@@ -40,6 +40,9 @@ Usage:
                    --keep-settings  leave your settings and history
   opsie daemon     run the background checks (the dashboard installs
                    this as a service; you don't need to run it yourself)
+  opsie mcp        run the Model Context Protocol (MCP) server for AI agents
+                   --http        serve Streamable HTTP on 127.0.0.1 (for Tunnel / Tailscale)
+                   --init-token  generate a bearer token and save it to config.toml
   opsie help       show this help
 
 Settings live in config.toml (see "opsie paths").
@@ -95,6 +98,8 @@ func Main(args []string, version, channel string) int {
 		err = preview(env, rest)
 	case "daemon":
 		err = runDaemon(env, rest)
+	case "mcp":
+		err = runMCP(env, rest)
 	case "motd", "--motd":
 		err = runMotd(env, rest)
 	case "uninstall":

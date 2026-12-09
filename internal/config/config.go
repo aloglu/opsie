@@ -38,6 +38,7 @@ type Config struct {
 	Docker     Docker     `toml:"docker"`
 	Agents     Agents     `toml:"agents"`
 	Charts     Charts     `toml:"charts"`
+	MCP        MCP        `toml:"mcp"`
 
 	badTheme string
 	badAt    string
@@ -348,6 +349,19 @@ type Thresholds struct {
 	LoadCrit   float64 `toml:"load_crit"`
 }
 
+// MCP holds settings for `opsie mcp`, the Model Context Protocol server.
+type MCP struct {
+	// Listen is the host:port for HTTP mode (`opsie mcp --http`).
+	// Defaults to "127.0.0.1:7337" (localhost only, for Cloudflare Tunnel or Tailscale Serve).
+	Listen string `toml:"listen"`
+	// Token is the bearer token required for HTTP mode.
+	Token string `toml:"token"`
+	// AllowMutate enables routine fix tools (off by default).
+	AllowMutate bool `toml:"allow_mutate"`
+	// AllowDestructive enables destructive/lockout-risk tools (off by default).
+	AllowDestructive bool `toml:"allow_destructive"`
+}
+
 // Default returns the settings used when config.toml doesn't say otherwise.
 func Default() Config {
 	return Config{
@@ -368,6 +382,7 @@ func Default() Config {
 		Charts:     Charts{Style: "bars", CPU: "same", Memory: "same", Network: "same", Disk: "same"},
 		AppsDir:    "~/apps",
 		Backup:     Backup{Keep: 5, At: "03:30", Stop: true, EveryDays: 1},
+		MCP:        MCP{Listen: "127.0.0.1:7337"},
 	}
 }
 
