@@ -12,7 +12,6 @@ import (
 )
 
 func TestRunAgainstALocalServer(t *testing.T) {
-	var uploaded int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/cdn-cgi/trace":
@@ -28,8 +27,7 @@ func TestRunAgainstALocalServer(t *testing.T) {
 				n -= k
 			}
 		case "/__up":
-			n, _ := io.Copy(io.Discard, r.Body)
-			uploaded += n
+			_, _ = io.Copy(io.Discard, r.Body)
 		}
 	}))
 	defer srv.Close()
