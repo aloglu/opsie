@@ -87,6 +87,21 @@ func TestListToolsAreAllReadOnly(t *testing.T) {
 	defer srv.Close()
 
 	session := connectInMemory(t, srv)
+	initRes := session.InitializeResult()
+	if initRes == nil || initRes.ServerInfo == nil {
+		t.Fatal("missing InitializeResult.ServerInfo")
+	}
+	if initRes.ServerInfo.WebsiteURL != "https://github.com/aloglu/opsie" || initRes.ServerInfo.Description == "" {
+		t.Errorf("unexpected server metadata: %+v", initRes.ServerInfo)
+	}
+	if len(initRes.ServerInfo.Icons) != 2 {
+		t.Fatalf("expected 2 server icons (dark + light), got %d", len(initRes.ServerInfo.Icons))
+	}
+	for _, ic := range initRes.ServerInfo.Icons {
+		if !strings.HasPrefix(ic.Source, "data:image/svg+xml;base64,") || ic.MIMEType != "image/svg+xml" {
+			t.Errorf("bad icon: %+v", ic)
+		}
+	}
 	res, err := session.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)

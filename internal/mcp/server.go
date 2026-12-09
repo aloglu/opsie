@@ -119,9 +119,12 @@ func New(ctx context.Context, opt Options) *Server {
 	cancel()
 
 	s.mcp = sdk.NewServer(&sdk.Implementation{
-		Name:    "opsie",
-		Title:   "opsie Linux Server Dashboard",
-		Version: env.Version,
+		Name:        "opsie",
+		Title:       "opsie",
+		Description: "Monitor and manage your Linux server — health checklist, metrics, Docker, services, logs, storage, network, tunnels, security, updates, and backups.",
+		Version:     env.Version,
+		WebsiteURL:  "https://github.com/aloglu/opsie",
+		Icons:       serverIcons(),
 	}, &sdk.ServerOptions{
 		Instructions: fmt.Sprintf("opsie monitors and manages this Linux server (permission mode: %s). Every mutating action is recorded in opsie's audit log. If admin_available is false on a response, privileged checks and actions require running opsie mcp with sudo or passwordless sudo for opsie helper.", s.policyModeLabel()),
 	})
