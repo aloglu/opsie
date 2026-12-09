@@ -135,6 +135,10 @@ func Describe(e Entry) string {
 		w = "Refreshed background checks"
 	case "service.remove":
 		w = "Turned off background checks"
+	case "mcp.service-install":
+		w = "Installed MCP background service"
+	case "mcp.service-remove":
+		w = "Removed MCP background service"
 	}
 	if strings.TrimSpace(w) != "" {
 		return w

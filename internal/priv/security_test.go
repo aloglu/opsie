@@ -198,6 +198,12 @@ func TestServiceUnit(t *testing.T) {
 			t.Errorf("unit lacks %q:\n%s", want, u)
 		}
 	}
+	mu := mcpServiceUnit("/home/debian/.config/opsie/config.toml", "debian")
+	for _, want := range []string{"ExecStart=/usr/local/libexec/opsie/opsie mcp --http --config /home/debian/.config/opsie/config.toml --user debian", "WantedBy=multi-user.target"} {
+		if !strings.Contains(mu, want) {
+			t.Errorf("mcp unit lacks %q:\n%s", want, mu)
+		}
+	}
 }
 
 func TestServiceInstallChecksConfigPath(t *testing.T) {

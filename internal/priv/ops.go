@@ -97,6 +97,8 @@ var ops = map[string]func(ctx context.Context, args map[string]string) (any, err
 	"service.install":      opServiceInstall,
 	"service.refresh":      opServiceRefresh,
 	"service.remove":       opServiceRemove,
+	"mcp.service-install":  opMCPServiceInstall,
+	"mcp.service-remove":   opMCPServiceRemove,
 	"system.reboot": func(ctx context.Context, _ map[string]string) (any, error) {
 		return nil, run(ctx, "systemctl", "reboot")
 	},

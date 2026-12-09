@@ -41,8 +41,12 @@ Usage:
   opsie daemon     run the background checks (the dashboard installs
                    this as a service; you don't need to run it yourself)
   opsie mcp        run the Model Context Protocol (MCP) server for AI agents
-                   --http        serve Streamable HTTP on 127.0.0.1 (for Tunnel / Tailscale)
-                   --init-token  generate a bearer token and save it to config.toml
+                   --http               serve Streamable HTTP on 127.0.0.1 (for Tunnel / Tailscale)
+                   --init-token         generate a bearer token and save it to config.toml
+                   --allow-mutate       enable routine fix tools (off by default)
+                   --allow-destructive  enable destructive tools (off by default)
+                   --install-service    run opsie mcp --http as a systemd service
+                   --remove-service     stop and remove the MCP systemd service
   opsie help       show this help
 
 Settings live in config.toml (see "opsie paths").

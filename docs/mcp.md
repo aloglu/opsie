@@ -10,10 +10,16 @@ By default, `opsie mcp` is **strictly read-only** — agents can inspect everyth
    ```bash
    opsie mcp --init-token
    ```
-2. Start the localhost-only Streamable HTTP server (use `sudo opsie mcp --http` if you want Docker, firewall, SSH, apt, and backup visibility):
+2. Start the localhost-only Streamable HTTP server (use `sudo opsie mcp --http` for full Docker, firewall, SSH, apt, and backup visibility):
    ```bash
    sudo opsie mcp --http
    ```
+   Or install it as a background systemd service so it stays running across reboots:
+   ```bash
+   sudo opsie mcp --install-service
+   ```
+   (Remove it anytime with `sudo opsie mcp --remove-service`.)
+
    By default it binds strictly to `127.0.0.1:7337` and refuses non-loopback addresses so it can never be exposed directly to the internet.
 3. In **Cloudflare Zero Trust → Networks → Tunnels**, add a public hostname (for example `mcp.example.com`) pointing to `http://127.0.0.1:7337`, and protect it with a **Cloudflare Access** policy.
 4. Point your MCP client at `https://mcp.example.com/mcp` with the header:
@@ -73,3 +79,19 @@ Or from your laptop over SSH:
 - `backups_status` — app backups, nightly schedule/runs, and offsite destinations
 - `agents_usage` — Claude Code, Codex, Antigravity usage and API spend
 - `audit_log` — recent actions recorded by opsie
+
+## Enabling opt-in actions
+
+By default, **zero action tools** are exposed. You can opt in via CLI flags or `[mcp]` in `config.toml`:
+
+```toml
+[mcp]
+listen = "127.0.0.1:7337"
+token = "opsie_..."
+allow_mutate = false       # routine fixes (restart containers/services, backups, apt updates, block IPs)
+allow_destructive = false  # high-risk actions (reboot, SSH/sudo/firewall changes, restore/delete backups, prune)
+```
+
+- **Routine fixes (`--allow-mutate` or `allow_mutate = true`)** enable `docker_action`, `service_action`, `backup_action`, `maintenance_action`, and `security_action` for safe day-to-day operations while blocking destructive actions.
+- **Destructive actions (`--allow-destructive` or `allow_destructive = true`)** additionally permit reboots, container removal/pruning, backup restore/delete, and SSH/sudo/UFW changes.
+- Every action an agent takes is recorded in opsie's Audit log (visible in the dashboard) with secrets automatically redacted.

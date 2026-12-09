@@ -123,9 +123,10 @@ func New(ctx context.Context, opt Options) *Server {
 		Title:   "opsie Linux Server Dashboard",
 		Version: env.Version,
 	}, &sdk.ServerOptions{
-		Instructions: "opsie monitors and diagnoses this Linux server. All tools currently exposed are read-only. If admin_available is false on a response, privileged checks (Docker, firewall, SSH, apt, backups) require running opsie mcp with sudo or passwordless sudo for opsie helper.",
+		Instructions: fmt.Sprintf("opsie monitors and manages this Linux server (permission mode: %s). Every mutating action is recorded in opsie's audit log. If admin_available is false on a response, privileged checks and actions require running opsie mcp with sudo or passwordless sudo for opsie helper.", s.policyModeLabel()),
 	})
 	s.registerReadTools()
+	s.registerActionTools()
 	return s
 }
 
@@ -207,7 +208,7 @@ func (s *Server) ServeHTTP(ctx context.Context, addr, token string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if s.log != nil {
-		fmt.Fprintf(s.log, "opsie mcp listening on http://%s/mcp (read-only, bearer auth enabled)\n", ln.Addr().String())
+		fmt.Fprintf(s.log, "opsie mcp listening on http://%s/mcp (%s, bearer auth enabled)\n", ln.Addr().String(), s.policyModeLabel())
 	}
 
 	errCh := make(chan error, 1)
