@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -32,8 +33,8 @@ type agentsState struct {
 	list    []agents.Agent
 	at      time.Time
 	loading bool
-	// claude is what Anthropic last said about the plan's limits.
-	claude claudeLimits
+	// limits holds the last live-fetched plan limits per agent ID.
+	limits map[string]liveLimits
 	// services are the pay-as-you-go services with a key, as last asked.
 	services   []agents.Service
 	servicesAt time.Time
@@ -41,16 +42,18 @@ type agentsState struct {
 	asking bool
 }
 
-type claudeLimits struct {
-	limits []agents.Window
-	plan   string
-	err    string
-	at     time.Time
+type liveLimits struct {
+	limits  []agents.Window
+	plan    string
+	version string
+	source  string
+	err     string
+	at      time.Time
 }
 
 type agentsMsg struct {
 	list     []agents.Agent
-	claude   *claudeLimits
+	limits   map[string]liveLimits
 	services []agents.Service
 	asked    bool
 	// only is set when just the services were asked, not the logs read.
@@ -63,7 +66,8 @@ func (m *Model) agentsPoll(again bool) tea.Cmd {
 		return nil
 	}
 	a.loading = true
-	ask := m.env.Config.Agents.ClaudeLimits && (again || time.Since(a.claude.at) > limitsFresh)
+	wantClaude := m.env.Config.Agents.ClaudeLimits && (again || time.Since(a.limits["claude"].at) > limitsFresh)
+	wantAntigravity := again || time.Since(a.limits["antigravity"].at) > limitsFresh
 	keys := m.env.Config.Agents.Keys()
 	askServices := again || time.Since(a.servicesAt) > limitsFresh
 	return func() tea.Msg {
@@ -71,22 +75,67 @@ func (m *Model) agentsPoll(again bool) tea.Cmd {
 		if err != nil {
 			return agentsMsg{}
 		}
-		msg := agentsMsg{list: agents.Read(home, time.Now())}
-		if ask {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			c := &claudeLimits{at: time.Now()}
-			var err error
-			if c.limits, c.plan, err = agents.ClaudeLimits(ctx, filepath.Join(home, ".claude")); err != nil {
-				c.err = err.Error()
+		now := time.Now()
+		msg := agentsMsg{list: agents.Read(home, now)}
+		present := map[string]bool{}
+		for _, ag := range msg.list {
+			present[ag.ID] = true
+		}
+
+		var (
+			wg sync.WaitGroup
+			mu sync.Mutex
+		)
+		setLimit := func(id string, l liveLimits) {
+			mu.Lock()
+			if msg.limits == nil {
+				msg.limits = map[string]liveLimits{}
 			}
-			msg.claude = c
+			msg.limits[id] = l
+			mu.Unlock()
+		}
+
+		if wantClaude && present["claude"] {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				l := liveLimits{source: "Anthropic", at: time.Now()}
+				var err error
+				if l.limits, l.plan, err = agents.ClaudeLimits(ctx, filepath.Join(home, ".claude")); err != nil {
+					l.err = err.Error()
+				}
+				setLimit("claude", l)
+			}()
+		}
+		if wantAntigravity && present["antigravity"] {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				l := liveLimits{source: "agy usage", at: time.Now()}
+				var err error
+				if l.limits, l.version, err = agents.AntigravityLimits(ctx, home, time.Now()); err != nil {
+					l.err = err.Error()
+				}
+				setLimit("antigravity", l)
+			}()
 		}
 		if askServices {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			msg.services, msg.asked = agents.Services(ctx, keys), true
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				s := agents.Services(ctx, keys)
+				mu.Lock()
+				msg.services, msg.asked = s, true
+				mu.Unlock()
+			}()
 		}
+		wg.Wait()
 		return msg
 	}
 }
@@ -132,8 +181,13 @@ func (m *Model) agentsUpdated(msg agentsMsg) {
 		return
 	}
 	a.list, a.at, a.loading = msg.list, time.Now(), false
-	if msg.claude != nil {
-		a.claude = *msg.claude
+	if len(msg.limits) > 0 {
+		if a.limits == nil {
+			a.limits = map[string]liveLimits{}
+		}
+		for id, l := range msg.limits {
+			a.limits[id] = l
+		}
 	}
 	if msg.asked {
 		a.services, a.servicesAt = msg.services, time.Now()
@@ -146,18 +200,22 @@ func (m *Model) agent(id string) (agents.Agent, bool) {
 		if a.ID != id {
 			continue
 		}
-		if id == "claude" {
-			c := m.agents.claude
+		if id == "claude" && !m.env.Config.Agents.ClaudeLimits {
+			a.LimitsNote = "Its plan limits aren't written to disk. opsie can ask Anthropic for them."
+			return a, true
+		}
+		if l, ok := m.agents.limits[id]; ok {
 			switch {
-			case !m.env.Config.Agents.ClaudeLimits:
-				a.LimitsNote = "Its plan limits aren't written to disk. opsie can ask Anthropic for them."
-			case c.err != "":
-				a.LimitsNote = "Plan limits: " + c.err + "."
-			case len(c.limits) > 0:
-				a.Limits, a.LimitsAt, a.LimitsNote = c.limits, c.at, ""
+			case l.err != "":
+				a.LimitsNote = "Plan limits: " + l.err + "."
+			case len(l.limits) > 0:
+				a.Limits, a.LimitsAt, a.LimitsSource, a.LimitsNote = l.limits, l.at, l.source, ""
 			}
-			if c.plan != "" {
-				a.Plan = c.plan
+			if l.plan != "" {
+				a.Plan = l.plan
+			}
+			if l.version != "" && a.Version == "" {
+				a.Version = l.version
 			}
 		}
 		return a, true
@@ -215,7 +273,7 @@ func (m *Model) agentsSections(inner int) []section {
 	}
 	var out []section
 	if len(m.agents.list) == 0 {
-		out = append(out, section{title: "Agents", intro: wrap("No AI coding agents found in your home folder. opsie looks for Claude Code (~/.claude) and Codex (~/.codex), and reads the usage they record there.", inner)})
+		out = append(out, section{title: "Agents", intro: wrap("No AI coding agents found in your home folder. opsie looks for Claude Code (~/.claude), Codex (~/.codex) and Antigravity (~/.gemini/antigravity-cli), and reads the usage they record there.", inner)})
 	}
 	for _, a := range m.agents.list {
 		a, _ = m.agent(a.ID)
@@ -537,7 +595,11 @@ func (m *Model) agentSection(a agents.Agent, inner int) section {
 		}
 	}
 	if len(a.Limits) > 0 && m.now.Sub(a.LimitsAt) > 10*time.Minute {
-		lines = append(lines, t.dim.Render(fit("as of "+human.Duration(m.now.Sub(a.LimitsAt))+" ago, when it was last used", inner)))
+		when := "as of " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
+		if a.LimitsSource == "" {
+			when += ", when it was last used"
+		}
+		lines = append(lines, t.dim.Render(fit(when, inner)))
 	}
 	if a.LimitsNote != "" {
 		for _, line := range wrap(a.LimitsNote, inner) {
@@ -622,8 +684,8 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	}
 	if len(a.Limits) > 0 {
 		from := "what " + a.Name + " wrote down when it was last used, " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
-		if id == "claude" {
-			from = "what Anthropic said " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
+		if a.LimitsSource != "" {
+			from = "what " + a.LimitsSource + " said " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
 		}
 		b.text("These are the plan's limits, the ones its own usage screen shows: "+from+".", t.subtle)
 	}
@@ -669,8 +731,9 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	if !a.LastActive.IsZero() {
 		b.kv("Last used", human.Duration(m.now.Sub(a.LastActive))+" ago"+t.dim.Render(" · "+a.LastActive.Local().Format("2 Jan 15:04")))
 	}
-	where := map[string]string{"claude": "~/.claude/projects", "codex": "~/.codex/sessions"}[id]
-	b.text("Counted from the session logs in "+where+", for your user on this server. Tokens read from cache are most of the count and the cheapest part of it.", t.dim)
+	if a.LogSource != "" {
+		b.text("Counted from the session logs in "+a.LogSource+", for your user on this server. Tokens read from cache are most of the count and the cheapest part of it.", t.dim)
+	}
 
 	word := "not used today"
 	if a.Today.Total() > 0 {

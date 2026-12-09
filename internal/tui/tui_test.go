@@ -228,11 +228,16 @@ func newTabs(m *Model) {
 		{ID: "claude", Name: "Claude Code", Version: "2.9.1", Model: "claude-fable-5-2", LastActive: now.Add(-time.Minute),
 			Today: agents.Tokens{Input: 1200, Output: 45000, CacheRead: 8 << 20, CacheWrite: 300000}, Week: agents.Tokens{Input: 9000, Output: 400000, CacheRead: 190 << 20},
 			Daily: [agents.Days]uint64{0, 5 << 20, 90 << 20, 0, 60 << 20, 30 << 20, 8 << 20}, SessionsToday: 1, SessionsWeek: 7,
-			Models: map[string]uint64{"claude-fable-5-2": 180 << 20, "claude-haiku-5-5": 10 << 20}, LimitsNote: "Claude Code doesn't write its plan limits to disk."},
+			Models: map[string]uint64{"claude-fable-5-2": 180 << 20, "claude-haiku-5-5": 10 << 20}, LogSource: "~/.claude/projects", LimitsNote: "Claude Code doesn't write its plan limits to disk."},
 		{ID: "codex", Name: "Codex", Version: "0.167.2", Plan: "plus", Model: "gpt-6.1-with-a-long-name", LastActive: now.Add(-9 * time.Hour),
 			Week: agents.Tokens{Input: 5000, Output: 90000, CacheRead: 200 << 20}, Daily: [agents.Days]uint64{1 << 20, 0, 0, 0, 0, 0, 0}, SessionsWeek: 10,
-			Models: map[string]uint64{"gpt-6.1-with-a-long-name": 200 << 20}, LimitsAt: now.Add(-9 * time.Hour),
+			Models: map[string]uint64{"gpt-6.1-with-a-long-name": 200 << 20}, LogSource: "~/.codex/sessions", LimitsAt: now.Add(-9 * time.Hour),
 			Limits: []agents.Window{{Name: "5 hours", Used: 0}, {Name: "Week", Used: 93, Resets: now.Add(50 * time.Hour)}}},
+		{ID: "antigravity", Name: "Antigravity", Version: "1.5.27", Model: "gemini-4-neon-medium", LastActive: now.Add(-2 * time.Minute),
+			Today: agents.Tokens{Input: 25000, Output: 4000, CacheRead: 120000}, Week: agents.Tokens{Input: 80000, Output: 12000, CacheRead: 400000},
+			Daily: [agents.Days]uint64{0, 0, 0, 100000, 0, 240000, 149000}, SessionsToday: 2, SessionsWeek: 4,
+			Models: map[string]uint64{"gemini-4-neon-medium": 492000}, LogSource: "~/.gemini/antigravity-cli", LimitsSource: "agy usage", LimitsAt: now.Add(-time.Minute),
+			Limits: []agents.Window{{Name: "Gemini, 5h", Used: 3, Resets: now.Add(3 * time.Hour)}, {Name: "Gemini, Week", Used: 48, Resets: now.Add(72 * time.Hour)}}},
 	}}
 }
 
@@ -1818,7 +1823,7 @@ func TestNewTabsOpenTheirItems(t *testing.T) {
 	for tab, want := range map[tabID][]string{
 		tabStorage: {"history:io", "vol:/", "du:/var", "clean", "clean:apt", "clean:unneeded", "prune:unused", "prune"},
 		tabNetwork: {"history:net", "speedtest"},
-		tabAgents:  {"agent:claude", "agent:codex"},
+		tabAgents:  {"agent:claude", "agent:codex", "agent:antigravity"},
 	} {
 		m.switchTab(tab)
 		m.render()
@@ -1844,9 +1849,15 @@ func TestNewTabsOpenTheirItems(t *testing.T) {
 		t.Errorf("note %q", a.LimitsNote)
 	}
 	m.env.Config.Agents.ClaudeLimits = true
-	m.agents.claude = claudeLimits{at: time.Now(), plan: "max", limits: []agents.Window{{Name: "Week", Used: 40}}}
-	if a, _ := m.agent("claude"); len(a.Limits) != 1 || a.Plan != "max" || a.LimitsNote != "" {
+	m.agents.limits = map[string]liveLimits{
+		"claude":      {at: time.Now(), plan: "max", source: "Anthropic", limits: []agents.Window{{Name: "Week", Used: 40}}},
+		"antigravity": {at: time.Now(), version: "1.5.27", source: "agy usage", limits: []agents.Window{{Name: "Gemini, 5h", Used: 12}}},
+	}
+	if a, _ := m.agent("claude"); len(a.Limits) != 1 || a.Plan != "max" || a.LimitsSource != "Anthropic" || a.LimitsNote != "" {
 		t.Errorf("agent %+v", a)
+	}
+	if a, _ := m.agent("antigravity"); len(a.Limits) != 1 || a.LimitsSource != "agy usage" || a.Version != "1.5.27" {
+		t.Errorf("antigravity %+v", a)
 	}
 }
 

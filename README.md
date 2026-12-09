@@ -25,7 +25,7 @@ More ways to install, and how to remove it, are in **[docs](docs/installing.md)*
 - **Storage:** every disk, what's using the space folder by folder, and what's safe to free.
 - **Network:** traffic charts, a speed test, and your Cloudflare Tunnel with every hostname it serves.
 - **Security and updates:** who can log in, what's exposed to the internet, the firewall, and pending updates.
-- **AI agents:** how much Claude Code and Codex have been used on the server, and what OpenRouter or DeepSeek keys have spent.
+- **AI agents:** how much Claude Code, Codex and Antigravity have been used on the server, and what OpenRouter or DeepSeek keys have spent.
 - **Background checks:** an optional service that watches while you're away and alerts through ntfy, Telegram or a webhook.
 - **Phone and desktop:** the layout follows the screen, nothing needs Ctrl or Alt, and everything can be tapped. Eleven themes, among them Dracula, Catppuccin, Nord, Gruvbox and Tokyo Night, and four ways to draw the charts.
 

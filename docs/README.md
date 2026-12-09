@@ -17,7 +17,7 @@ opsie is a dashboard for your server that lives in the terminal. These pages go 
 - [Storage](storage.md): disks, what's using the space, and what's safe to free.
 - [Network](network.md): traffic, the speed test, and your Cloudflare Tunnel.
 - [Security and updates](security-and-updates.md)
-- [AI agents](agents.md): Claude Code, Codex, OpenRouter and DeepSeek usage.
+- [AI agents](agents.md): Claude Code, Codex, Antigravity, OpenRouter and DeepSeek usage.
 
 ## Settings and alerts
 

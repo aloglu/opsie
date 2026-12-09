@@ -50,7 +50,7 @@ type Window struct {
 
 // Agent is one agent's usage.
 type Agent struct {
-	// ID is "claude" or "codex"; Name is what it's called.
+	// ID is "claude", "codex", or "antigravity"; Name is what it's called.
 	ID, Name string
 	Version  string
 	Plan     string
@@ -71,6 +71,11 @@ type Agent struct {
 	Limits     []Window
 	LimitsAt   time.Time
 	LimitsNote string
+	// LogSource describes where the session logs were read from (for display).
+	LogSource string
+	// LimitsSource names the live source of Limits (e.g. "Anthropic" or
+	// "agy usage"); empty means they were read from the agent's own logs.
+	LimitsSource string
 }
 
 // Read finds the agents installed for the user whose home this is and
@@ -82,6 +87,9 @@ func Read(home string, now time.Time) []Agent {
 	}
 	if dir := filepath.Join(home, ".codex"); isDir(dir) {
 		out = append(out, readCodex(dir, now))
+	}
+	if dirs := antigravityDirs(home); len(dirs) > 0 {
+		out = append(out, readAntigravity(home, dirs, now))
 	}
 	return out
 }
@@ -147,6 +155,7 @@ func eachLine(path string, fn func(line []byte)) {
 
 func readClaude(dir string, now time.Time) Agent {
 	a := Agent{ID: "claude", Name: "Claude Code", Models: map[string]uint64{},
+		LogSource:  "~/.claude/projects",
 		LimitsNote: "Claude Code doesn't write its plan limits to disk."}
 	seen := map[string]bool{}
 	sessToday, sessWeek := map[string]bool{}, map[string]bool{}
@@ -288,7 +297,8 @@ func parseClaudeLimits(body []byte) ([]Window, error) {
 // --- Codex ---
 
 func readCodex(dir string, now time.Time) Agent {
-	a := Agent{ID: "codex", Name: "Codex", Models: map[string]uint64{}}
+	a := Agent{ID: "codex", Name: "Codex", Models: map[string]uint64{},
+		LogSource: "~/.codex/sessions"}
 	sessToday, sessWeek := 0, 0
 	for _, path := range recentLogs(filepath.Join(dir, "sessions"), now) {
 		// A session counts its tokens up from zero, so each reading is
