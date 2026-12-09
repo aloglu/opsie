@@ -31,6 +31,8 @@ func Serve(in io.Reader, out io.Writer) error {
 	if os.Geteuid() != 0 {
 		return errors.New("the helper runs as root; opsie starts it with sudo")
 	}
+	serveCtx, cancelServe := context.WithCancel(context.Background())
+	defer cancelServe()
 	dec := json.NewDecoder(in)
 	enc := json.NewEncoder(out)
 	var (
@@ -40,26 +42,25 @@ func Serve(in io.Reader, out io.Writer) error {
 	for {
 		var req request
 		if err := dec.Decode(&req); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
+			cancelServe()
 			wg.Wait()
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
 			return err
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp := handle(req)
+			resp := handle(serveCtx, req)
 			wmu.Lock()
 			_ = enc.Encode(resp)
 			wmu.Unlock()
 		}()
 	}
-	wg.Wait()
-	return nil
 }
 
-func handle(req request) (resp response) {
+func handle(parent context.Context, req request) (resp response) {
 	resp.ID = req.ID
 	defer func() {
 		if r := recover(); r != nil {
@@ -71,7 +72,10 @@ func handle(req request) (resp response) {
 		resp.Err = fmt.Sprintf("unknown operation %q", req.Op)
 		return resp
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout(req.Op))
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, Timeout(req.Op))
 	defer cancel()
 	data, err := op(ctx, req.Args)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -256,5 +257,53 @@ func TestAnswerComesWithAnError(t *testing.T) {
 	err := Local{}.Call(context.Background(), "test.partial", nil, &info)
 	if err == nil || info.Path != "/b/a.tar.gz" {
 		t.Fatalf("got %+v, %v", info, err)
+	}
+}
+
+func TestRestoreFolderRejectsSystemAndSymlinks(t *testing.T) {
+	for _, bad := range []string{"/root/.ssh", "/var/spool/cron/crontabs", "/etc/nginx", "/"} {
+		if err := restoreFolder(bad); err == nil {
+			t.Errorf("expected %q to be rejected", bad)
+		}
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("/etc", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreFolder(filepath.Join(link, "myapp")); err == nil {
+		t.Error("expected symlink into /etc to be rejected")
+	}
+	if err := restoreFolder(filepath.Join(dir, "myapp")); err != nil {
+		t.Errorf("expected valid path to pass: %v", err)
+	}
+}
+
+func TestTerminateRejectsInvalidSessionIDs(t *testing.T) {
+	for _, bad := range []string{"", "-1", "--help", "1 2", "../x"} {
+		if _, err := opTerminate(context.Background(), map[string]string{"session": bad}); err == nil {
+			t.Errorf("expected %q to be rejected", bad)
+		}
+	}
+}
+
+func TestBindLocalRejectsBadPorts(t *testing.T) {
+	for _, bad := range []string{"", "0", "-1", "80abc", "70000"} {
+		if _, err := opBindLocal(context.Background(), map[string]string{"port": bad, "proto": "tcp"}); err == nil {
+			t.Errorf("expected port %q to be rejected", bad)
+		}
+	}
+}
+
+func TestEveryOpHasAccessClassification(t *testing.T) {
+	for name := range ops {
+		if a, ok := OpAccess(name); !ok || a == "" {
+			t.Errorf("op %q has no Access classification in opAccess", name)
+		}
+	}
+	for name := range opAccess {
+		if _, ok := ops[name]; !ok {
+			t.Errorf("opAccess entry %q does not exist in ops", name)
+		}
 	}
 }

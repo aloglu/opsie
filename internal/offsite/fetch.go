@@ -129,7 +129,7 @@ func (s S3) bucketURL() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.HasSuffix(strings.TrimRight(s.Endpoint, "/"), ".amazonaws.com") && !strings.Contains(s.Bucket, ".") {
+	if strings.HasSuffix(u.Hostname(), ".amazonaws.com") && !strings.Contains(s.Bucket, ".") {
 		u.Path = "/"
 	} else {
 		u.Path = "/" + s.Bucket
@@ -166,8 +166,11 @@ func (s S3) List(ctx context.Context) ([]Remote, error) {
 		if err != nil {
 			return nil, err
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
 		if resp.StatusCode/100 != 2 {
 			return nil, fmt.Errorf("the storage refused to list the backups (%s): %s", resp.Status, s3Error(string(body)))
 		}

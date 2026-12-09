@@ -32,6 +32,13 @@ type logView struct {
 	wrap   bool
 	busy   bool
 	gen    int
+
+	// Cached wrapped rows so 1s clock ticks don't re-wrap 1,000 lines.
+	cacheGen   int
+	cacheW     int
+	cacheWrap  bool
+	cacheValid bool
+	cacheRows  []string
 }
 
 type logLine struct {
@@ -202,41 +209,46 @@ func (m *Model) logsBody(w, h, top int) []string {
 	t := m.th
 	v := m.logs
 	inner := w - 4
-	// Show Docker's timestamps unless the program writes its own, so the
-	// time isn't there twice.
-	stamp := inner >= 40 && !ownStamps(v.lines)
-	const stampW = 9 // "15:04:05 "
-
-	// Render every line to rows of the card's width.
 	var rows []string
-	for _, l := range v.lines {
-		prefix, indent := "", ""
-		textW := inner
-		if stamp {
-			prefix = t.dim.Render(fit(l.at.Local().Format("15:04:05"), stampW))
-			if l.at.IsZero() {
-				prefix = strings.Repeat(" ", stampW)
+	if v.cacheValid && v.cacheGen == v.gen && v.cacheW == inner && v.cacheWrap == v.wrap {
+		rows = v.cacheRows
+	} else {
+		// Show Docker's timestamps unless the program writes its own, so the
+		// time isn't there twice.
+		stamp := inner >= 40 && !ownStamps(v.lines)
+		const stampW = 9 // "15:04:05 "
+
+		// Render every line to rows of the card's width.
+		for _, l := range v.lines {
+			prefix, indent := "", ""
+			textW := inner
+			if stamp {
+				prefix = t.dim.Render(fit(l.at.Local().Format("15:04:05"), stampW))
+				if l.at.IsZero() {
+					prefix = strings.Repeat(" ", stampW)
+				}
+				indent = strings.Repeat(" ", stampW)
+				textW -= stampW
 			}
-			indent = strings.Repeat(" ", stampW)
-			textW -= stampW
-		}
-		style := m.logStyle(l.text)
-		if !v.wrap {
-			rows = append(rows, prefix+style.Render(fit(l.text, textW)))
-			continue
-		}
-		if !stamp {
-			// A hanging indent tells continued lines from new ones.
-			indent = "  "
-			textW -= 2
-		}
-		for i, part := range wrap(l.text, max(textW, 1)) {
-			if i == 0 {
-				rows = append(rows, prefix+style.Render(part))
-			} else {
-				rows = append(rows, indent+style.Render(part))
+			style := m.logStyle(l.text)
+			if !v.wrap {
+				rows = append(rows, prefix+style.Render(fit(l.text, textW)))
+				continue
+			}
+			if !stamp {
+				// A hanging indent tells continued lines from new ones.
+				indent = "  "
+				textW -= 2
+			}
+			for i, part := range wrap(l.text, max(textW, 1)) {
+				if i == 0 {
+					rows = append(rows, prefix+style.Render(part))
+				} else {
+					rows = append(rows, indent+style.Render(part))
+				}
 			}
 		}
+		v.cacheGen, v.cacheW, v.cacheWrap, v.cacheRows, v.cacheValid = v.gen, inner, v.wrap, rows, true
 	}
 
 	view := max(h-2, 1)

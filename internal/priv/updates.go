@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,12 +71,13 @@ func ParseUpgradable(out string) []Package {
 	return pkgs
 }
 
+var autoUpgradesRe = regexp.MustCompile(`(APT::Periodic::[A-Za-z-]+)\s+"([^"]*)"`)
+
 // ParseAutoUpgrades reads apt.conf settings for unattended upgrades:
 // both the list refresh and the upgrade itself must be on.
 func ParseAutoUpgrades(conf string) bool {
 	vals := map[string]string{}
-	re := regexp.MustCompile(`(APT::Periodic::[A-Za-z-]+)\s+"([^"]*)"`)
-	for _, m := range re.FindAllStringSubmatch(conf, -1) {
+	for _, m := range autoUpgradesRe.FindAllStringSubmatch(conf, -1) {
 		vals[m[1]] = m[2]
 	}
 	on := func(k string) bool { v := vals[k]; return v != "" && v != "0" }
@@ -220,7 +222,7 @@ func opStale(context.Context, map[string]string) (any, error) {
 		}
 		s.PIDs = append(s.PIDs, pid)
 		for _, l := range libs {
-			if !contains(s.Libs, l) {
+			if !slices.Contains(s.Libs, l) {
 				s.Libs = append(s.Libs, l)
 			}
 		}
@@ -252,20 +254,11 @@ func deletedLibs(maps string) []string {
 			continue
 		}
 		path := strings.TrimSuffix(line[i+1:], " (deleted)")
-		if IsLibrary(path) && !contains(libs, path) {
+		if IsLibrary(path) && !slices.Contains(libs, path) {
 			libs = append(libs, path)
 		}
 	}
 	return libs
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func opReexecSystemd(ctx context.Context, _ map[string]string) (any, error) {

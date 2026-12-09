@@ -195,8 +195,6 @@ func (t theme) cardBand(title, badge string, body []string, w, minBody, selected
 	return b
 }
 
-var _ = blockBars
-
 // chart draws the last w values as vertical bars h rows tall, scaled to
 // top. colorOf picks each bar's color from its value. Columns without data
 // show a faint baseline.

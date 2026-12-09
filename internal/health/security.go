@@ -298,6 +298,9 @@ func logins(f facts.Facts) []Result {
 			r.Status = Warn
 			r.Detail = append(r.Detail, "Password login is on and nothing slows the guessing down. Turn passwords off, or install fail2ban to ban addresses that keep failing.")
 			r.Fixes = append(append(PasswordFixes(f), Fail2banFixes(f)...), tab)
+		} else if PasswordsOn(f) {
+			r.Detail = append(r.Detail, "Password login is on, and fail2ban is banning addresses that keep failing. Turning password login off is still safer.")
+			r.Fixes = append(PasswordFixes(f), tab)
 		} else {
 			r.Detail = append(r.Detail, "Password login is off, so guessing can't get in.")
 		}

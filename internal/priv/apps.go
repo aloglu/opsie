@@ -108,20 +108,33 @@ func opImages(ctx context.Context, _ map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	digests := map[string][]string{}
+	type row struct{ name, ref, id string }
+	var rows []row
+	seen := map[string]bool{}
+	var uniqIDs []string
 	for _, line := range strings.Split(strings.TrimSpace(list), "\n") {
 		f := strings.Split(line, "|")
 		if len(f) != 3 {
 			continue
 		}
-		d, ok := digests[f[2]]
-		if !ok {
-			if raw, err := output(ctx, "docker", "image", "inspect", "--format", "{{range .RepoDigests}}{{.}} {{end}}", f[2]); err == nil {
-				d = strings.Fields(raw)
-			}
-			digests[f[2]] = d
+		rows = append(rows, row{strings.TrimPrefix(f[0], "/"), f[1], f[2]})
+		if !seen[f[2]] {
+			seen[f[2]] = true
+			uniqIDs = append(uniqIDs, f[2])
 		}
-		out = append(out, ImageInfo{Container: strings.TrimPrefix(f[0], "/"), Ref: f[1], Digests: d})
+	}
+	digests := map[string][]string{}
+	if len(uniqIDs) > 0 {
+		if raw, err := output(ctx, "docker", append([]string{"image", "inspect", "--format", "{{.Id}}|{{range .RepoDigests}}{{.}} {{end}}"}, uniqIDs...)...); err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+				if id, ds, ok := strings.Cut(line, "|"); ok {
+					digests[id] = strings.Fields(ds)
+				}
+			}
+		}
+	}
+	for _, r := range rows {
+		out = append(out, ImageInfo{Container: r.name, Ref: r.ref, Digests: digests[r.id]})
 	}
 	return out, nil
 }

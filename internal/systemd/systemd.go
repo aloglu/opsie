@@ -15,7 +15,7 @@ import (
 // Unit is a service and its current state.
 type Unit struct {
 	Name, Description  string
-	Load, Active, Sub  string
+	Active, Sub        string
 	FileState          string // enabled, disabled, static, …
 	Result             string
 	MainPID            int
@@ -101,7 +101,7 @@ func ParseShow(out string) []Unit {
 			continue
 		}
 		u := Unit{
-			Name: p["Id"], Description: p["Description"], Load: p["LoadState"], Active: p["ActiveState"], Sub: p["SubState"],
+			Name: p["Id"], Description: p["Description"], Active: p["ActiveState"], Sub: p["SubState"],
 			FileState: p["UnitFileState"], Result: p["Result"], Fragment: p["FragmentPath"], TriggeredBy: p["TriggeredBy"], Type: p["Type"],
 			CanReload: p["CanReload"] == "yes", CanStop: p["CanStop"] != "no", RefuseStop: p["RefuseManualStop"] == "yes",
 		}

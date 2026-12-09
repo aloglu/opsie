@@ -106,7 +106,13 @@ func (n *nightly) loop(ctx context.Context) {
 		s.Day = now.Format("2006-01-02")
 		saveJSON(path, s, 0o644) // once a day, even if one fails midway
 		for _, app := range cfg.Backup.Nightly {
+			if ctx.Err() != nil {
+				return
+			}
 			run := n.backup(ctx, cfg, app)
+			if ctx.Err() != nil && !run.OK {
+				return
+			}
 			n.logf("nightly backup of %s: ok=%v %s", app, run.OK, run.Err)
 			kept := []health.BackupRun{run}
 			for _, r := range s.Runs {
@@ -147,11 +153,7 @@ func (n *nightly) backup(ctx context.Context, cfg config.Config, app string) hea
 	}
 	run.OK, run.Opened, run.Files = true, v.Opened, v.Files
 	if offsite.Configured(cfg.Backup) {
-		files := []string{info.Path}
-		if side := offsite.Sidecar(info.Path); side != "" {
-			files = append(files, side)
-		}
-		if err := offsite.Copy(ctx, cfg.Backup, files, n.opt.User); err != nil {
+		if err := offsite.CopyWithSidecar(ctx, cfg.Backup, info.Path, n.opt.User); err != nil {
 			run.CopyErr = err.Error()
 		} else {
 			run.Copied = true

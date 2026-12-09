@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -49,7 +50,7 @@ func BindLocal(text, port, proto string) (string, int) {
 // compose file and recreating what changed.
 func opBindLocal(ctx context.Context, args map[string]string) (any, error) {
 	port, proto := args["port"], args["proto"]
-	if _, err := fmt.Sscanf(port, "%d", new(int)); err != nil || (proto != "tcp" && proto != "udp") {
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 || (proto != "tcp" && proto != "udp") {
 		return nil, fmt.Errorf("%q/%q isn't a port", port, proto)
 	}
 	base, err := composeArgs(ctx, args["project"])
@@ -84,7 +85,10 @@ func opBindLocal(ctx context.Context, args map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	old, _ := os.ReadFile(file)
+	old, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
 	keep := file + ".before-opsie-" + time.Now().Format("20060102-150405")
 	if err := writeLike(keep, old, info); err != nil {
 		return nil, err
@@ -108,12 +112,9 @@ func opBindLocal(ctx context.Context, args map[string]string) (any, error) {
 
 // writeLike writes data to path with the mode and owner of info.
 func writeLike(path string, data []byte, info os.FileInfo) error {
-	tmp := path + ".opsie-tmp"
-	if err := os.WriteFile(tmp, data, info.Mode().Perm()); err != nil {
-		return err
-	}
+	uid, gid := -1, -1
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		_ = os.Chown(tmp, int(st.Uid), int(st.Gid))
+		uid, gid = int(st.Uid), int(st.Gid)
 	}
-	return os.Rename(tmp, path)
+	return writeFileAtomicOwned(path, data, info.Mode().Perm(), uid, gid)
 }

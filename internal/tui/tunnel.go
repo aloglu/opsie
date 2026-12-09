@@ -266,7 +266,7 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 		b.kv("App", app+t.dim.Render(" · "+health.ContainerStatus(c, m.now)))
 		target := "ctr:" + c.Name
 		for _, p := range m.projects() {
-			if p.name == c.Project && p.name != "" && (p.single() || len(p.containers) > 0) {
+			if p.name == c.Project && p.name != "" {
 				target = "proj:" + p.name
 			}
 		}

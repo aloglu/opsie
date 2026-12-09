@@ -156,13 +156,8 @@ func trailingComment(line string) string {
 	return ""
 }
 
-// FileValues reads which settings the file itself sets, by dotted key.
-func FileValues(path string) map[string]any {
+func flattenTOML(raw map[string]any) map[string]any {
 	out := map[string]any{}
-	var raw map[string]any
-	if _, err := toml.DecodeFile(path, &raw); err != nil {
-		return out
-	}
 	var walk func(prefix string, m map[string]any)
 	walk = func(prefix string, m map[string]any) {
 		for k, v := range m {
@@ -177,25 +172,22 @@ func FileValues(path string) map[string]any {
 	return out
 }
 
+// FileValues reads which settings the file itself sets, by dotted key.
+func FileValues(path string) map[string]any {
+	var raw map[string]any
+	if _, err := toml.DecodeFile(path, &raw); err != nil {
+		return map[string]any{}
+	}
+	return flattenTOML(raw)
+}
+
 // Values is every effective setting by dotted key, defaults included.
 func (c Config) Values() map[string]any {
 	var b bytes.Buffer
 	_ = toml.NewEncoder(&b).Encode(c)
 	var raw map[string]any
 	_, _ = toml.Decode(b.String(), &raw)
-	out := map[string]any{}
-	var walk func(prefix string, m map[string]any)
-	walk = func(prefix string, m map[string]any) {
-		for k, v := range m {
-			if sub, ok := v.(map[string]any); ok {
-				walk(prefix+k+".", sub)
-				continue
-			}
-			out[prefix+k] = v
-		}
-	}
-	walk("", raw)
-	return out
+	return flattenTOML(raw)
 }
 
 // ValidHours reports whether s is a range like "23:00-08:00".

@@ -44,11 +44,12 @@ func KeyName(f facts.Facts, l priv.Login) string {
 	return ""
 }
 
-// loginAlerts works out which new logins to tell about.
-func loginAlerts(dir string, f facts.Facts, n config.Notify, host string, now time.Time) []notify.Message {
+// loginAlerts works out which new logins to tell about and returns a commit
+// function that records them once delivery succeeds.
+func loginAlerts(dir string, f facts.Facts, n config.Notify, host string, now time.Time) ([]notify.Message, func()) {
 	l, _ := ReadLogins(dir)
 	fresh, first := l.Step(f.Failures.Accepted, now)
-	saveJSON(filepath.Join(dir, loginsFile), l, 0o644)
+	save := func() { saveJSON(filepath.Join(dir, loginsFile), l, 0o644) }
 	var out []notify.Message
 	for i, a := range fresh {
 		if n.Logins == "off" || (n.Logins == "new" && !first[i]) || (!first[i] && n.Quiet(now)) {
@@ -67,5 +68,5 @@ func loginAlerts(dir string, f facts.Facts, n config.Notify, host string, now ti
 		}
 		out = append(out, m)
 	}
-	return out
+	return out, save
 }

@@ -63,23 +63,38 @@ func (m *Model) sectionItems(tab tabID) []string {
 // sectionsPage lays a tab's sections out as cards, leaving out the first
 // skip of them for a page that draws those itself.
 func (m *Model) sectionsPage(tab tabID, w, skip int) block {
-	ids := m.items(tab)
+	// Cache sections by column inner width so sectionsFor runs at most
+	// once per distinct column width (1-2 times) instead of 2+S times.
+	n := columnsFor(w)
+	widths := split(w, n, 1)
+	byWidth := map[int][]section{}
+	get := func(inner int) []section {
+		if s, ok := byWidth[inner]; ok {
+			return s
+		}
+		s := m.sectionsFor(tab, inner)
+		byWidth[inner] = s
+		return s
+	}
+	base := get(widths[0] - 4)
+	var ids []string
+	for _, s := range base {
+		for _, e := range s.entries {
+			ids = append(ids, e.id)
+		}
+	}
 	l := &m.lists[tab]
 	selected := ""
 	if l.sel < len(ids) {
 		selected = ids[l.sel]
 	}
-	// Every card is built at its column's width; the column count doesn't
-	// depend on the content, so the section list is the same for each.
-	n := columnsFor(w)
-	widths := split(w, n, 1)
 	var builds []func(inner int) cardSpec
-	for i := range m.sectionsFor(tab, widths[0]-4) {
+	for i := range base {
 		if i < skip {
 			continue
 		}
 		builds = append(builds, func(inner int) cardSpec {
-			secs := m.sectionsFor(tab, inner)
+			secs := get(inner)
 			if i >= len(secs) {
 				return cardSpec{selected: -1, focus: noFocus()}
 			}

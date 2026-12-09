@@ -132,6 +132,9 @@ func (m *Model) historyCharts(kind string, b *detailBuilder) {
 	case h.at.IsZero() || h.loading:
 		b.text("Reading the history…", t.dim)
 		return
+	case h.err != "":
+		b.text("Couldn't read the history: "+h.err, t.subtle)
+		return
 	case len(h.samples) == 0:
 		note := "No history yet. The background checks record one reading a minute while they're on, and keep eight days."
 		if m.env.Dev {

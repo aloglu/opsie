@@ -3,8 +3,6 @@ package tui
 import (
 	"context"
 	"os"
-	"os/exec"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -41,12 +39,6 @@ func (m *Model) readWatcher() tea.Cmd {
 				w.Motd = motd.Installed(home, os.Getenv("SHELL"))
 			}
 			w.Installed = priv.ServiceInstalled()
-			if w.Installed {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				out, _ := exec.CommandContext(ctx, "systemctl", "is-active", priv.ServiceUnit).Output()
-				cancel()
-				w.Active = strings.TrimSpace(string(out)) == "active"
-			}
 		}
 		if st, err := daemon.ReadStatus(env.Paths.Service); err == nil {
 			w.HaveStatus = true

@@ -45,9 +45,13 @@ func sshParts(dest string) (host, dir string, err error) {
 	return m[1] + "@" + m[2], dir, nil
 }
 
+func s3Configured(s config.S3) bool {
+	return s.Bucket != "" && s.Endpoint != "" && s.KeyID != "" && s.Secret != ""
+}
+
 // Configured reports whether copies have a place to go.
 func Configured(b config.Backup) bool {
-	return b.SSH != "" || (b.S3.Bucket != "" && b.S3.Endpoint != "" && b.S3.KeyID != "" && b.S3.Secret != "")
+	return b.SSH != "" || s3Configured(b.S3)
 }
 
 // Where names the destinations, for showing.
@@ -56,7 +60,7 @@ func Where(b config.Backup) []string {
 	if b.SSH != "" {
 		out = append(out, b.SSH)
 	}
-	if b.S3.Bucket != "" {
+	if s3Configured(b.S3) {
 		out = append(out, "s3://"+b.S3.Bucket+"/"+strings.Trim(b.S3.Prefix, "/"))
 	}
 	return out
@@ -74,7 +78,7 @@ func Copy(ctx context.Context, b config.Backup, files []string, asUser string) e
 			errs = append(errs, err.Error())
 		}
 	}
-	if b.S3.Bucket != "" {
+	if s3Configured(b.S3) {
 		s := S3{Endpoint: b.S3.Endpoint, Region: b.S3.Region, Bucket: b.S3.Bucket, Prefix: b.S3.Prefix, KeyID: b.S3.KeyID, Secret: b.S3.Secret}
 		for _, f := range files {
 			if err := s.Put(ctx, f); err != nil {
@@ -145,6 +149,16 @@ func sshProblem(out string, err error) string {
 		return lines[len(lines)-1]
 	}
 	return err.Error()
+}
+
+// CopyWithSidecar copies file and its sidecar description (if present) to
+// every configured offsite destination.
+func CopyWithSidecar(ctx context.Context, b config.Backup, file, asUser string) error {
+	files := []string{file}
+	if side := Sidecar(file); side != "" {
+		files = append(files, side)
+	}
+	return Copy(ctx, b, files, asUser)
 }
 
 // Sidecar is the description saved next to a backup, which goes along.

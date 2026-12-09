@@ -350,16 +350,13 @@ func (m *Model) tabBar(w, y int, spread bool) string {
 	}
 
 	var b strings.Builder
-	arrow := func(show bool, glyph string, x, to int) {
-		if !show {
-			return
-		}
+	arrow := func(x, to int) {
 		id := tabs[to].id
 		m.hits = append(m.hits, hit{x: x - 1, y: y, w: 3, h: 1, click: func(m *Model) tea.Cmd { return m.switchTab(id) }})
 	}
 	if more[0] {
 		b.WriteString(" " + t.navText.Render("‹") + strings.Repeat(" ", left-2))
-		arrow(true, "‹", 1, first-1)
+		arrow(1, first-1)
 	} else {
 		b.WriteString(strings.Repeat(" ", left))
 	}
@@ -390,7 +387,7 @@ func (m *Model) tabBar(w, y int, spread bool) string {
 	}
 	if more[1] {
 		b.WriteString(strings.Repeat(" ", max(w-2-x, 0)) + t.navText.Render("›"))
-		arrow(true, "›", w-2, last+1)
+		arrow(w-2, last+1)
 	}
 	if spread || !fits {
 		return fit(b.String(), w)

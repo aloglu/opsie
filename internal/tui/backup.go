@@ -156,11 +156,7 @@ func (m *Model) backupsUpdated(msg backupsMsg) {
 // keyFile reads the secret keys kept on this server, and their public
 // keys.
 func (m *Model) keyFile() (secret string, public []string, ok bool) {
-	data, err := os.ReadFile(m.env.Paths.BackupKey())
-	if err != nil {
-		return "", nil, false
-	}
-	return string(data), backup.PublicKeys(string(data)), true
+	return backup.ReadKeyFile(m.env.Paths.BackupKey())
 }
 
 // newBackupKey makes a key pair, adds the secret key to the key file and
@@ -169,17 +165,7 @@ func (m *Model) keyFile() (secret string, public []string, ok bool) {
 func (m *Model) newBackupKey() tea.Cmd {
 	secret, public, err := backup.NewKey()
 	if err == nil {
-		err = os.MkdirAll(m.env.Paths.Config, 0o700)
-	}
-	if err == nil {
-		var f *os.File
-		f, err = os.OpenFile(m.env.Paths.BackupKey(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if err == nil {
-			_, err = f.WriteString("# opsie backup key, made " + time.Now().Format("2 Jan 2006 15:04") + "\n# public key: " + public + "\n" + secret + "\n")
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-		}
+		err = backup.AppendKey(m.env.Paths.BackupKey(), secret, public, "made")
 	}
 	if err == nil {
 		err = config.Set(m.env.Paths.ConfigFile(), "backup.encrypt_to", public)
@@ -571,11 +557,7 @@ func (m *Model) copyOff(path string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
 		defer cancel()
-		files := []string{path}
-		if side := offsite.Sidecar(path); side != "" {
-			files = append(files, side)
-		}
-		return copyDoneMsg{name: filepath.Base(path), err: offsite.Copy(ctx, b, files, "")}
+		return copyDoneMsg{name: filepath.Base(path), err: offsite.CopyWithSidecar(ctx, b, path, "")}
 	}
 }
 

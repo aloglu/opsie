@@ -282,7 +282,7 @@ func rates(prev, cur map[string]diskCount, dt time.Duration) DiskIO {
 		io.Ready = true
 		io.ReadRate += float64(n.read-p.read) / dt.Seconds()
 		io.WriteRate += float64(n.written-p.written) / dt.Seconds()
-		io.Busy = max(io.Busy, min(float64(n.busyMs-p.busyMs)/float64(dt.Milliseconds())*100, 100))
+		io.Busy = max(io.Busy, min(float64(n.busyMs-p.busyMs)/(dt.Seconds()*1000)*100, 100))
 	}
 	sort.Strings(io.Devices)
 	return io

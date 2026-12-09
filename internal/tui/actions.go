@@ -16,28 +16,11 @@ import (
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/offsite"
+	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/sites"
 	"github.com/aloglu/opsie/internal/update"
 )
-
-// fixGrace is how much longer the dashboard waits for an action than the
-// helper gives it, so the helper's own answer is the one that's shown.
-const fixGrace = 5 * time.Minute
-
-// redact hides a pasted secret key: it goes to the helper, never into
-// the log.
-func redact(args map[string]string) map[string]string {
-	if _, ok := args["identity"]; !ok {
-		return args
-	}
-	out := map[string]string{}
-	for k, v := range args {
-		out[k] = v
-	}
-	out["identity"] = "(hidden)"
-	return out
-}
 
 // runFix carries out a fix.
 func (m *Model) runFix(f health.Fix) tea.Cmd {
@@ -145,19 +128,10 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	if m.modal != nil {
 		m.modal.stage, m.modal.err, m.modal.started = stageRunning, "", time.Now()
 	}
-	admin, logPath := m.admin, m.env.Paths.AuditLog()
-	logged := redact(f.Args)
+	runner := ops.Runner{Caller: m.admin, AuditLog: m.env.Paths.AuditLog(), Policy: ops.AllowAll}
 	return func() tea.Msg {
-		_ = audit.Log(logPath, audit.Entry{Action: f.Op, Args: logged, Result: "requested"})
-		ctx, cancel := context.WithTimeout(context.Background(), priv.Timeout(f.Op)+fixGrace)
-		defer cancel()
 		var out json.RawMessage
-		err := admin.Call(ctx, f.Op, f.Args, &out)
-		entry := audit.Entry{Action: f.Op, Args: logged, Result: "ok"}
-		if err != nil {
-			entry.Result, entry.Error = "failed", err.Error()
-		}
-		_ = audit.Log(logPath, entry)
+		err := runner.Run(context.Background(), f.Op, f.Args, &out)
 		return fixDoneMsg{fix: f, out: out, err: err}
 	}
 }
@@ -175,8 +149,9 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 			// It may have got part of the way: look at the folder again.
 			m.bk = backupsState{}
 			m.forgetDisk()
+			return tea.Batch(m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second), m.loadBackups(true))
 		}
-		return tea.Batch(m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second), m.loadBackups(true))
+		return m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second)
 	}
 	done := msg.fix.Done
 	switch msg.fix.Op {

@@ -73,9 +73,8 @@ type Model struct {
 	gathering bool
 	nextFacts time.Time
 
-	admin         *priv.Client
-	adminErr      error
-	adminStarting bool
+	admin    *priv.Client
+	adminErr error
 
 	results []health.Result
 
@@ -182,7 +181,6 @@ type (
 )
 
 func (m *Model) Init() tea.Cmd {
-	m.adminStarting = true
 	return tea.Batch(
 		tea.RequestBackgroundColor,
 		m.sampleNow(),
@@ -302,7 +300,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.sampleLater()
 
 	case adminMsg:
-		m.adminStarting = false
 		if m.admin != nil {
 			m.admin.Close()
 		}
@@ -432,7 +429,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			return m, m.setFlash("Not unlocked: "+msg.err.Error(), flashError, 5*time.Second)
 		}
-		m.adminStarting = true
 		return m, startAdmin()
 
 	case selfUpdatedMsg:
@@ -476,7 +472,15 @@ func (m *Model) evaluate() {
 		PublicPorts: m.env.Config.Docker.PublicPorts,
 		Update:      m.updateVersion,
 		Watcher:     m.watcher, HaveWatcher: m.haveWatcher,
-		Spending: m.spending(),
+		Nightly: health.Nightly{
+			Apps:    m.env.Config.Backup.Nightly,
+			At:      m.env.Config.Backup.At,
+			Every:   m.env.Config.Backup.EveryDays,
+			Runs:    m.watcher.Backups,
+			Running: m.watcher.Running(m.now),
+		},
+		HaveNightly: m.haveWatcher,
+		Spending:    m.spending(),
 	})
 	m.syncLists()
 }

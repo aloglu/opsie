@@ -377,12 +377,12 @@ func checkInput(kind, value string) (note, problem string) {
 		}
 		return human.Plural(len(ids), "secret key", "secret keys"), ""
 	case "key":
+		if strings.HasPrefix(value, "-----") || strings.Contains(value, "PRIVATE KEY") {
+			return "", "That's a private key. Paste the public one (the .pub file) instead."
+		}
 		k, ok := priv.ParseKey(value)
 		if !ok {
 			return "", "That isn't an SSH public key. It's one line starting with ssh-ed25519, ssh-rsa or ecdsa-sha2-, usually from a .pub file."
-		}
-		if strings.HasPrefix(value, "-----") || strings.Contains(value, "PRIVATE KEY") {
-			return "", "That's a private key. Paste the public one (the .pub file) instead."
 		}
 		note = k.Type + " " + k.Fingerprint
 		if k.Comment != "" {

@@ -87,21 +87,6 @@ type Listener struct {
 	Docker bool `json:"docker,omitempty"`
 }
 
-// Rule is one ufw rule.
-type Rule struct {
-	Num    int    `json:"num"`
-	To     string `json:"to"`
-	Action string `json:"action"`
-	From   string `json:"from"`
-	V6     bool   `json:"v6,omitempty"`
-}
-
-// Text is the rule the way ufw prints it, which is how rules are named
-// when deleting them.
-func (r Rule) Text() string {
-	return strings.Join(strings.Fields(r.To+" "+r.Action+" "+r.From), " ")
-}
-
 // SudoState is how sudo treats an account.
 type SudoState struct {
 	// Sources are the files granting passwordless sudo.
@@ -300,51 +285,6 @@ func ParseListeners(out string) []Listener {
 	return out2
 }
 
-var ruleRe = regexp.MustCompile(`^\[\s*(\d+)\]\s+(.+?)\s{2,}(ALLOW|DENY|REJECT|LIMIT)( IN| OUT| FWD)?\s+(.+?)\s*$`)
-
-// ParseRules reads `ufw status numbered` output.
-func ParseRules(out string) []Rule {
-	var rules []Rule
-	for _, line := range strings.Split(out, "\n") {
-		m := ruleRe.FindStringSubmatch(strings.TrimRight(line, " "))
-		if m == nil {
-			continue
-		}
-		num, _ := strconv.Atoi(m[1])
-		r := Rule{Num: num, To: strings.TrimSpace(m[2]), Action: strings.TrimSpace(m[3] + m[4]), From: strings.TrimSpace(m[5])}
-		r.V6 = strings.Contains(r.To, "(v6)") || strings.Contains(r.From, "(v6)")
-		rules = append(rules, r)
-	}
-	return rules
-}
-
-// AllowsPort reports whether rules let traffic in on port/proto.
-func AllowsPort(rules []Rule, port int, proto string) bool {
-	for _, r := range rules {
-		if !strings.HasPrefix(r.Action, "ALLOW") && !strings.HasPrefix(r.Action, "LIMIT") {
-			continue
-		}
-		to := strings.TrimSpace(strings.TrimSuffix(r.To, "(v6)"))
-		if to == "Anywhere" {
-			return true
-		}
-		p, pr, _ := strings.Cut(to, "/")
-		if pr != "" && pr != proto {
-			continue
-		}
-		if lo, hi, isRange := strings.Cut(p, ":"); isRange {
-			l, _ := strconv.Atoi(lo)
-			h, _ := strconv.Atoi(hi)
-			if port >= l && port <= h {
-				return true
-			}
-		} else if n, err := strconv.Atoi(p); err == nil && n == port {
-			return true
-		}
-	}
-	return false
-}
-
 // --- reading ops ---
 
 type account struct {
@@ -430,7 +370,8 @@ func opFailures(ctx context.Context, _ map[string]string) (any, error) {
 }
 
 // opSessionKey finds which key a login used, from sshd's log line for its
-// address and port.
+// address and port. It streams journalctl output to avoid buffering 30 days
+// of brute-force logs in memory.
 func opSessionKey(ctx context.Context, args map[string]string) (any, error) {
 	user, ip, port := args["user"], args["ip"], args["port"]
 	if net.ParseIP(ip) == nil {
@@ -439,19 +380,32 @@ func opSessionKey(ctx context.Context, args map[string]string) (any, error) {
 	if _, err := strconv.Atoi(port); err != nil {
 		return nil, fmt.Errorf("%q isn't a port", port)
 	}
-	out, err := sshJournal(ctx, "-30d")
+	jpath, err := lookPath("journalctl")
+	if err != nil {
+		return "", nil
+	}
+	cmd := exec.CommandContext(ctx, jpath, "--since", "-30d", "--no-pager", "--quiet",
+		"-o", "short-unix", "-u", "ssh.service", "-u", "sshd.service", "--grep", "Accepted publickey")
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
-	needle := fmt.Sprintf("for %s from %s port %s ", user, ip, port)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	needle := fmt.Sprintf("Accepted publickey for %s from %s port %s ", user, ip, port)
 	fp := ""
-	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "Accepted publickey "+needle) {
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.Contains(line, needle) {
 			if m := acceptRe.FindStringSubmatch(line); m != nil {
 				fp = m[4]
 			}
 		}
 	}
+	_ = cmd.Wait()
 	return fp, nil
 }
 
@@ -641,6 +595,10 @@ func sshService() string {
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	return writeFileAtomicOwned(path, data, mode, -1, -1)
+}
+
+func writeFileAtomicOwned(path string, data []byte, mode os.FileMode, uid, gid int) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -649,6 +607,9 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
+	}
+	if uid >= 0 && gid >= 0 {
+		_ = tmp.Chown(uid, gid)
 	}
 	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
@@ -674,7 +635,7 @@ func opSSHPasswords(ctx context.Context, args map[string]string) (any, error) {
 		}
 		return nil, setSSHD(ctx, map[string]string{"passwordauthentication": "no", "kbdinteractiveauthentication": "no"})
 	case "yes":
-		return nil, setSSHD(ctx, map[string]string{"passwordauthentication": "yes"})
+		return nil, setSSHD(ctx, map[string]string{"passwordauthentication": "yes", "kbdinteractiveauthentication": "yes"})
 	}
 	return nil, errors.New("enabled must be yes or no")
 }
@@ -731,10 +692,10 @@ func opKeyAdd(_ context.Context, args map[string]string) (any, error) {
 		content += "\n"
 	}
 	content += line + "\n"
-	if err := writeFileAtomic(path, []byte(content), 0o600); err != nil {
+	if err := writeFileAtomicOwned(path, []byte(content), 0o600, a.uid, a.gid); err != nil {
 		return nil, err
 	}
-	return key.Fingerprint, os.Lchown(path, a.uid, a.gid)
+	return key.Fingerprint, nil
 }
 
 func opKeyRemove(ctx context.Context, args map[string]string) (any, error) {
@@ -746,7 +707,14 @@ func opKeyRemove(ctx context.Context, args map[string]string) (any, error) {
 	if fp != "" && fp == args["session_key"] {
 		return nil, errors.New("this is the key you're logged in with; remove it from another session")
 	}
+	dir := filepath.Join(a.home, ".ssh")
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s is a symlink; not touching it", dir)
+	}
 	path := keysFile(a)
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s is a symlink; not touching it", path)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -775,160 +743,20 @@ func opKeyRemove(ctx context.Context, args map[string]string) (any, error) {
 	if content != "" {
 		content += "\n"
 	}
-	if err := writeFileAtomic(path, []byte(content), 0o600); err != nil {
-		return nil, err
-	}
-	return nil, os.Lchown(path, a.uid, a.gid)
+	return nil, writeFileAtomicOwned(path, []byte(content), 0o600, a.uid, a.gid)
 }
+
+var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 func opTerminate(ctx context.Context, args map[string]string) (any, error) {
 	id := args["session"]
-	if _, err := strconv.Atoi(id); err != nil {
+	if !sessionIDRe.MatchString(id) {
 		return nil, fmt.Errorf("%q isn't a session id", id)
 	}
 	if id == args["caller_session"] {
 		return nil, errors.New("that's this session; just quit instead")
 	}
-	return nil, run(ctx, "loginctl", "terminate-session", id)
-}
-
-var portRe = regexp.MustCompile(`^(\d{1,5})(?::(\d{1,5}))?$`)
-
-func validPort(spec, proto string) (string, error) {
-	m := portRe.FindStringSubmatch(spec)
-	if m == nil {
-		return "", fmt.Errorf("%q isn't a port; use a number like 443, or a range like 6000:6010", spec)
-	}
-	for _, p := range m[1:] {
-		if p == "" {
-			continue
-		}
-		if n, _ := strconv.Atoi(p); n < 1 || n > 65535 {
-			return "", fmt.Errorf("ports go from 1 to 65535")
-		}
-	}
-	switch proto {
-	case "tcp", "udp":
-		return spec + "/" + proto, nil
-	case "", "any":
-		if m[2] != "" {
-			return "", errors.New("a port range needs tcp or udp")
-		}
-		return spec, nil
-	}
-	return "", fmt.Errorf("%q isn't tcp or udp", proto)
-}
-
-// parsePortInput reads what someone typed: "443", "443/tcp", "6000:6010/udp".
-func parsePortInput(s string) (string, string) {
-	s = strings.ToLower(strings.TrimSpace(s))
-	port, proto, _ := strings.Cut(s, "/")
-	if f := strings.Fields(port); len(f) == 2 {
-		port, proto = f[0], f[1]
-	}
-	return strings.TrimSpace(port), strings.TrimSpace(proto)
-}
-
-func opUFWAllow(ctx context.Context, args map[string]string) (any, error) {
-	port, proto := parsePortInput(args["port"])
-	if p := args["proto"]; p != "" {
-		proto = p
-	}
-	spec, err := validPort(port, proto)
-	if err != nil {
-		return nil, err
-	}
-	return nil, run(ctx, "ufw", "allow", spec)
-}
-
-// sshPorts are the ports sshd listens on.
-func sshPorts(ctx context.Context) []string {
-	out, err := output(ctx, "sshd", "-T")
-	if err != nil {
-		return []string{"22"}
-	}
-	ports := strings.Fields(ParseSSHD(out)["port"])
-	if len(ports) == 0 {
-		return []string{"22"}
-	}
-	return ports
-}
-
-func opUFWDelete(ctx context.Context, args map[string]string) (any, error) {
-	want := args["rule"]
-	out, err := output(ctx, "ufw", "status", "numbered")
-	if err != nil {
-		return nil, err
-	}
-	rules := ParseRules(out)
-	var target *Rule
-	for i := range rules {
-		if rules[i].Text() == want {
-			target = &rules[i]
-			break
-		}
-	}
-	if target == nil {
-		return nil, errors.New("that rule isn't there anymore")
-	}
-	if strings.Contains(out, "Status: active") {
-		for _, p := range sshPorts(ctx) {
-			n, _ := strconv.Atoi(p)
-			if !AllowsPort([]Rule{*target}, n, "tcp") {
-				continue
-			}
-			var others []Rule
-			for _, r := range rules {
-				if r.Num != target.Num && r.V6 == target.V6 {
-					others = append(others, r)
-				}
-			}
-			if !AllowsPort(others, n, "tcp") {
-				return nil, fmt.Errorf("this rule is what lets SSH (port %s) in; deleting it would lock you out", p)
-			}
-		}
-	}
-	return nil, run(ctx, "ufw", "--force", "delete", strconv.Itoa(target.Num))
-}
-
-func opUFWDeny(ctx context.Context, args map[string]string) (any, error) {
-	ip := strings.TrimSpace(args["ip"])
-	if net.ParseIP(ip) == nil {
-		if _, _, err := net.ParseCIDR(ip); err != nil {
-			return nil, fmt.Errorf("%q isn't an address", ip)
-		}
-	}
-	if mine := net.ParseIP(args["caller_ip"]); mine != nil {
-		one := net.ParseIP(ip)
-		_, many, _ := net.ParseCIDR(ip)
-		if (one != nil && one.Equal(mine)) || (many != nil && many.Contains(mine)) {
-			return nil, errors.New("that would block the address you're connected from")
-		}
-	}
-	// prepend puts the block ahead of any allow rule; it fails when there
-	// are no rules yet, and then order doesn't matter.
-	if err := run(ctx, "ufw", "prepend", "deny", "from", ip); err != nil {
-		return nil, run(ctx, "ufw", "deny", "from", ip)
-	}
-	return nil, nil
-}
-
-func opUFWEnable(ctx context.Context, _ map[string]string) (any, error) {
-	if _, err := lookPath("ufw"); err != nil {
-		return nil, err
-	}
-	// Let SSH in before anything else, so turning the firewall on can't
-	// cut off this session.
-	for _, p := range sshPorts(ctx) {
-		if err := run(ctx, "ufw", "allow", p+"/tcp"); err != nil {
-			return nil, err
-		}
-	}
-	return nil, run(ctx, "ufw", "--force", "enable")
-}
-
-func opUFWDisable(ctx context.Context, _ map[string]string) (any, error) {
-	return nil, run(ctx, "ufw", "disable")
+	return nil, run(ctx, "loginctl", "terminate-session", "--", id)
 }
 
 // visudoInstall checks content with visudo before putting it in place.
@@ -1020,43 +848,6 @@ func opFail2banInstall(ctx context.Context, _ map[string]string) (any, error) {
 		return nil, err
 	}
 	return nil, run(ctx, "systemctl", "restart", "fail2ban.service")
-}
-
-func opUFWInstall(ctx context.Context, _ map[string]string) (any, error) {
-	_, err := aptGet(ctx, "install", "ufw")
-	return nil, err
-}
-
-// RuleSet is ufw's state with its rules.
-type RuleSet struct {
-	Installed bool   `json:"installed"`
-	Active    bool   `json:"active"`
-	Default   string `json:"default,omitempty"`
-	Rules     []Rule `json:"rules"`
-}
-
-func opRules(ctx context.Context, _ map[string]string) (any, error) {
-	rs := RuleSet{Rules: []Rule{}}
-	if _, err := lookPath("ufw"); err != nil {
-		return rs, nil
-	}
-	rs.Installed = true
-	verbose, err := output(ctx, "ufw", "status", "verbose")
-	if err != nil {
-		return nil, err
-	}
-	fw := ParseUFW(verbose)
-	rs.Active, rs.Default = fw.Active, fw.Default
-	if rs.Active {
-		out, err := output(ctx, "ufw", "status", "numbered")
-		if err != nil {
-			return nil, err
-		}
-		if r := ParseRules(out); r != nil {
-			rs.Rules = r
-		}
-	}
-	return rs, nil
 }
 
 // caller is the account that started the helper. sudo says so in

@@ -138,9 +138,6 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 	}
 	if len(out) == 0 {
 		r := Result{ID: "sites", Status: OK, Title: "Sites", Summary: human.Plural(len(f.Sites), "site answers", "sites answer")}
-		if len(f.Sites) == 1 {
-			r.Summary = "1 site answers"
-		}
 		for _, s := range f.Sites {
 			r.Detail = append(r.Detail, fmt.Sprintf("%s: %d in %s.", s.Host, s.Status, human.Seconds(s.Took)))
 		}

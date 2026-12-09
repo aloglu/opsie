@@ -14,7 +14,6 @@ import (
 type Watcher struct {
 	Dev       bool // a development build, which runs it by hand
 	Installed bool
-	Active    bool
 	// From the service's status file:
 	HaveStatus bool
 	Version    string

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -88,36 +89,61 @@ type cached struct {
 	at     time.Time
 }
 
+const errEvery = 2 * time.Minute
+
 // Checks asks about every image the containers use, each tag at most
 // once per Every. Images built here are left out.
 func Checks(ctx context.Context, images []priv.ImageInfo) []Check {
-	var out []Check
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
+	type group struct {
+		ref  Ref
+		imgs []priv.ImageInfo
+	}
+	byKey := map[string]*group{}
+	var order []string
 	for _, img := range images {
 		ref, err := Parse(img.Ref)
 		if err != nil || len(img.Digests) == 0 {
 			continue
 		}
+		key := ref.String()
+		g, ok := byKey[key]
+		if !ok {
+			g = &group{ref: ref}
+			byKey[key] = g
+			order = append(order, key)
+		}
+		g.imgs = append(g.imgs, img)
+	}
+	var out []Check
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, key := range order {
+		g := byKey[key]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			digest, at, err := remoteDigest(ctx, ref)
-			c := Check{Ref: img.Ref, Container: img.Container, At: at}
-			switch {
-			case errors.Is(err, ErrLocal):
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
 				return
-			case err != nil:
-				c.Err = err.Error()
-			default:
-				c.Remote = digest
-				c.Newer = !hasDigest(img.Digests, digest)
+			}
+			digest, at, err := remoteDigest(ctx, g.ref)
+			if errors.Is(err, ErrLocal) {
+				return
 			}
 			mu.Lock()
-			out = append(out, c)
+			for _, img := range g.imgs {
+				c := Check{Ref: img.Ref, Container: img.Container, At: at}
+				if err != nil {
+					c.Err = err.Error()
+				} else {
+					c.Remote = digest
+					c.Newer = !hasDigest(img.Digests, digest)
+				}
+				out = append(out, c)
+			}
 			mu.Unlock()
 		}()
 	}
@@ -139,8 +165,14 @@ func remoteDigest(ctx context.Context, ref Ref) (string, time.Time, error) {
 	cache.Lock()
 	c, ok := cache.digests[key]
 	cache.Unlock()
-	if ok && time.Since(c.at) < Every {
-		return c.digest, c.at, c.err
+	if ok {
+		ttl := Every
+		if c.err != nil && !errors.Is(c.err, ErrLocal) {
+			ttl = errEvery
+		}
+		if time.Since(c.at) < ttl {
+			return c.digest, c.at, c.err
+		}
 	}
 	digest, err := head(ctx, ref)
 	if ctx.Err() != nil {
@@ -242,7 +274,7 @@ func anonymousToken(ctx context.Context, challenge string) (string, error) {
 		Token       string `json:"token"`
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&t); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&t); err != nil {
 		return "", err
 	}
 	if t.Token == "" {

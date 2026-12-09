@@ -91,8 +91,7 @@ type Facts struct {
 	ImageChecks []registry.Check
 
 	// Tunnels are the Cloudflare Tunnel connectors running here.
-	Tunnels   []priv.Tunnel
-	TunnelErr string
+	Tunnels []priv.Tunnel
 
 	// User is who's running opsie, and Session where they're connected
 	// from, for refusing actions that would cut them off.
@@ -102,66 +101,87 @@ type Facts struct {
 
 // Session is how this opsie got here.
 type Session struct {
-	ID         string // logind session
-	IP, Port   string // SSH client address
-	ServerPort string
+	ID       string // logind session
+	IP, Port string // SSH client address
 }
 
 // Here reads the current session from the environment.
 func Here() Session {
 	s := Session{ID: os.Getenv("XDG_SESSION_ID")}
 	if f := strings.Fields(os.Getenv("SSH_CONNECTION")); len(f) == 4 {
-		s.IP, s.Port, s.ServerPort = f[0], f[1], f[3]
+		s.IP, s.Port = f[0], f[1]
 	}
 	return s
 }
 
-// slow readings are costly or change rarely, so they're reused for a
-// while instead of read on every pass.
-var slow = struct {
-	sync.Mutex
+const (
+	slowEvery    = 5 * time.Minute
+	slowErrEvery = 15 * time.Second
+)
+
+// Gatherer collects server facts with its own instance-scoped cache so
+// independent callers (dashboard, daemon, MCP) don't share mutable globals.
+type Gatherer struct {
+	mu   sync.Mutex
 	at   map[string]time.Time
 	data map[string][]byte
 	errs map[string]string
-}{at: map[string]time.Time{}, data: map[string][]byte{}, errs: map[string]string{}}
 
-const slowEvery = 5 * time.Minute
+	skMu   sync.Mutex
+	skDone bool
+	skFP   string
+}
+
+// NewGatherer creates a Gatherer with fresh caches.
+func NewGatherer() *Gatherer {
+	return &Gatherer{
+		at:   map[string]time.Time{},
+		data: map[string][]byte{},
+		errs: map[string]string{},
+	}
+}
+
+// DefaultGatherer is used by the package-level Gather/GatherFor/Invalidate
+// helpers.
+var DefaultGatherer = NewGatherer()
 
 // Invalidate drops the reused readings, after an action that may have
 // changed them.
-func Invalidate() {
-	slow.Lock()
-	defer slow.Unlock()
-	slow.at = map[string]time.Time{}
+func (g *Gatherer) Invalidate() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.at = map[string]time.Time{}
 }
 
-func cachedCall(ctx context.Context, admin priv.Caller, op string, args map[string]string, out any) string {
-	key := op
-	slow.Lock()
-	if at, ok := slow.at[key]; ok && time.Since(at) < slowEvery {
-		data, errText := slow.data[key], slow.errs[key]
-		slow.Unlock()
-		if errText == "" {
-			_ = json.Unmarshal(data, out)
+// Invalidate drops the DefaultGatherer's reused readings.
+func Invalidate() { DefaultGatherer.Invalidate() }
+
+func (g *Gatherer) cachedCall(ctx context.Context, admin priv.Caller, op string, out any) string {
+	g.mu.Lock()
+	if at, ok := g.at[op]; ok {
+		ttl := slowEvery
+		if g.errs[op] != "" {
+			ttl = slowErrEvery
 		}
-		return errText
+		if time.Since(at) < ttl {
+			data, errText := g.data[op], g.errs[op]
+			g.mu.Unlock()
+			if errText == "" {
+				_ = json.Unmarshal(data, out)
+			}
+			return errText
+		}
 	}
-	slow.Unlock()
+	g.mu.Unlock()
 	errText := ""
-	if err := admin.Call(ctx, op, args, out); err != nil {
+	if err := admin.Call(ctx, op, nil, out); err != nil {
 		errText = err.Error()
 	}
-	slow.Lock()
+	g.mu.Lock()
 	raw, _ := json.Marshal(out)
-	slow.at[key], slow.data[key], slow.errs[key] = time.Now(), raw, errText
-	slow.Unlock()
+	g.at[op], g.data[op], g.errs[op] = time.Now(), raw, errText
+	g.mu.Unlock()
 	return errText
-}
-
-var sessionKey struct {
-	sync.Mutex
-	done bool
-	fp   string
 }
 
 // TimeSync is the clock's state from timedatectl.
@@ -181,16 +201,43 @@ type Admin struct {
 // running.
 const errNoAdmin = "needs admin access"
 
-// Gather collects everything. admin may be nil, in which case the readings
-// that need root are reported as unavailable.
+// Gather collects everything using DefaultGatherer. admin may be nil, in which
+// case the readings that need root are reported as unavailable.
 func Gather(ctx context.Context, admin priv.Caller, adminErr error) Facts {
-	return GatherFor(ctx, admin, adminErr, "")
+	return DefaultGatherer.GatherFor(ctx, admin, adminErr, "")
 }
+
+// GatherFor gathers on behalf of an account using DefaultGatherer.
+func GatherFor(ctx context.Context, admin priv.Caller, adminErr error, account string) Facts {
+	return DefaultGatherer.GatherFor(ctx, admin, adminErr, account)
+}
+
+// Gather collects everything using g's caches.
+func (g *Gatherer) Gather(ctx context.Context, admin priv.Caller, adminErr error) Facts {
+	return g.GatherFor(ctx, admin, adminErr, "")
+}
+
+// Domain selects which subsets of server facts to gather.
+type Domain uint32
+
+const (
+	DomainSystem Domain = 1 << iota
+	DomainDocker
+	DomainSecurity
+	DomainUpdates
+	DomainTunnel
+	DomainAll = DomainSystem | DomainDocker | DomainSecurity | DomainUpdates | DomainTunnel
+)
 
 // GatherFor gathers on behalf of an account, for the background service,
 // which runs as root but reports on the person who set it up. An empty
 // name means whoever runs this.
-func GatherFor(ctx context.Context, admin priv.Caller, adminErr error, account string) Facts {
+func (g *Gatherer) GatherFor(ctx context.Context, admin priv.Caller, adminErr error, account string) Facts {
+	return g.GatherDomains(ctx, admin, adminErr, account, DomainAll)
+}
+
+// GatherDomains gathers only the requested domains of server facts.
+func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminErr error, account string, domains Domain) Facts {
 	f := Facts{At: time.Now(), Session: Here()}
 	if u, err := user.Current(); err == nil {
 		f.User = u.Username
@@ -210,16 +257,21 @@ func GatherFor(ctx context.Context, admin priv.Caller, adminErr error, account s
 		f.Admin.Err = "the admin helper isn't running"
 	}
 
+	want := func(d Domain) bool { return domains&d != 0 }
 	var wg sync.WaitGroup
 	do := func(fn func()) {
 		wg.Add(1)
 		go func() { defer wg.Done(); fn() }()
 	}
 
-	do(func() { f.RebootRequired, f.RebootPackages = rebootRequired() })
-	do(func() { f.FailedUnits, f.FailedUnitsErr = failedUnits(ctx) })
-	do(func() { f.Time = timeSync(ctx) })
-	if account == "" {
+	if want(DomainSystem) || want(DomainUpdates) {
+		do(func() { f.RebootRequired, f.RebootPackages = rebootRequired() })
+	}
+	if want(DomainSystem) {
+		do(func() { f.FailedUnits, f.FailedUnitsErr = failedUnits(ctx) })
+		do(func() { f.Time = timeSync(ctx) })
+	}
+	if want(DomainSecurity) && account == "" {
 		do(func() { f.PasswordlessSudo = passwordlessSudo(ctx) })
 	}
 
@@ -230,35 +282,50 @@ func GatherFor(ctx context.Context, admin priv.Caller, adminErr error, account s
 			}
 			return ""
 		}
-		do(func() { f.SSHDErr = call("sshd.config", &f.SSHD) })
-		do(func() { f.FirewallErr = call("firewall.status", &f.Firewall) })
-		do(func() {
-			f.DockerErr = call("docker.list", &f.Containers)
-			if f.DockerErr == priv.ErrNoDocker.Error() {
-				f.DockerErr, f.NoDocker = "", true
-			}
-		})
-		do(func() { f.KeysErr = call("ssh.keys", &f.Keys) })
-		do(func() { f.RulesErr = call("firewall.rules", &f.Rules) })
-		do(func() { f.ListenErr = call("net.listen", &f.Listen) })
-		do(func() { f.SudoErr = call("sudo.status", &f.Sudo) })
-		do(func() { f.Fail2banErr = call("fail2ban.status", &f.Fail2ban) })
-		do(func() { f.AptErr = call("apt.status", &f.Apt) })
-		do(func() { f.FailuresErr = cachedCall(ctx, admin, "auth.failures", nil, &f.Failures) })
-		do(func() { f.StaleErr = cachedCall(ctx, admin, "restart.needed", nil, &f.Stale) })
-		do(func() { f.TunnelErr = call("tunnel.status", &f.Tunnels) })
-		do(func() { cachedCall(ctx, admin, "docker.images", nil, &f.Images) })
-		do(func() { call("reboot.scheduled", &f.Scheduled) })
-		do(func() { f.HaveLogDefault = call("docker.logdefault", &f.LogDefault) == "" })
-		do(func() { f.SessionKey = findSessionKey(ctx, admin, f.User, f.Session) })
+		if want(DomainSecurity) {
+			do(func() { f.SSHDErr = call("sshd.config", &f.SSHD) })
+			do(func() { f.FirewallErr = call("firewall.status", &f.Firewall) })
+			do(func() { f.KeysErr = call("ssh.keys", &f.Keys) })
+			do(func() { f.RulesErr = call("firewall.rules", &f.Rules) })
+			do(func() { f.ListenErr = call("net.listen", &f.Listen) })
+			do(func() { f.SudoErr = call("sudo.status", &f.Sudo) })
+			do(func() { f.Fail2banErr = call("fail2ban.status", &f.Fail2ban) })
+			do(func() { f.FailuresErr = g.cachedCall(ctx, admin, "auth.failures", &f.Failures) })
+			do(func() { f.SessionKey = g.findSessionKey(ctx, admin, f.User, f.Session) })
+		}
+		if want(DomainDocker) {
+			do(func() {
+				f.DockerErr = call("docker.list", &f.Containers)
+				if f.DockerErr == priv.ErrNoDocker.Error() {
+					f.DockerErr, f.NoDocker = "", true
+				}
+			})
+			do(func() { g.cachedCall(ctx, admin, "docker.images", &f.Images) })
+			do(func() { f.HaveLogDefault = call("docker.logdefault", &f.LogDefault) == "" })
+		}
+		if want(DomainUpdates) {
+			do(func() { f.AptErr = call("apt.status", &f.Apt) })
+			do(func() { f.StaleErr = g.cachedCall(ctx, admin, "restart.needed", &f.Stale) })
+			do(func() { call("reboot.scheduled", &f.Scheduled) })
+		}
+		if want(DomainTunnel) {
+			do(func() { call("tunnel.status", &f.Tunnels) })
+		}
 	} else {
-		for _, e := range []*string{&f.SSHDErr, &f.FirewallErr, &f.DockerErr, &f.KeysErr, &f.RulesErr, &f.ListenErr,
-			&f.SudoErr, &f.Fail2banErr, &f.AptErr, &f.FailuresErr, &f.StaleErr, &f.TunnelErr} {
-			*e = errNoAdmin
+		if want(DomainSecurity) {
+			for _, e := range []*string{&f.SSHDErr, &f.FirewallErr, &f.KeysErr, &f.RulesErr, &f.ListenErr, &f.SudoErr, &f.Fail2banErr, &f.FailuresErr} {
+				*e = errNoAdmin
+			}
+		}
+		if want(DomainDocker) {
+			f.DockerErr = errNoAdmin
+		}
+		if want(DomainUpdates) {
+			f.AptErr, f.StaleErr = errNoAdmin, errNoAdmin
 		}
 	}
 	wg.Wait()
-	if account != "" && f.SudoErr == "" {
+	if want(DomainSecurity) && account != "" && f.SudoErr == "" {
 		// Root can't ask sudo on someone's behalf; read the rules instead.
 		f.PasswordlessSudo = len(f.Sudo.Sources) > 0 && !f.Sudo.Override
 	}
@@ -267,17 +334,17 @@ func GatherFor(ctx context.Context, admin priv.Caller, adminErr error, account s
 
 // findSessionKey asks sshd's log which key this session used. It never
 // changes, so it's looked up once.
-func findSessionKey(ctx context.Context, admin priv.Caller, user string, s Session) string {
-	sessionKey.Lock()
-	defer sessionKey.Unlock()
-	if sessionKey.done || s.IP == "" {
-		return sessionKey.fp
+func (g *Gatherer) findSessionKey(ctx context.Context, admin priv.Caller, user string, s Session) string {
+	g.skMu.Lock()
+	defer g.skMu.Unlock()
+	if g.skDone || s.IP == "" {
+		return g.skFP
 	}
 	var fp string
 	if err := admin.Call(ctx, "ssh.sessionkey", map[string]string{"user": user, "ip": s.IP, "port": s.Port}, &fp); err == nil {
-		sessionKey.fp, sessionKey.done = fp, true
+		g.skFP, g.skDone = fp, true
 	}
-	return sessionKey.fp
+	return g.skFP
 }
 
 func rebootRequired() (bool, []string) {
@@ -298,6 +365,8 @@ func rebootRequired() (bool, []string) {
 }
 
 func failedUnits(ctx context.Context) ([]string, string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	out, err := exec.CommandContext(ctx, "systemctl", "list-units", "--failed", "--plain", "--no-legend", "--all").Output()
 	if err != nil {
 		return nil, "couldn't ask systemd: " + err.Error()
@@ -312,6 +381,8 @@ func failedUnits(ctx context.Context) ([]string, string) {
 }
 
 func timeSync(ctx context.Context) TimeSync {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	out, err := exec.CommandContext(ctx, "timedatectl", "show").Output()
 	if err != nil {
 		return TimeSync{Timezone: localZone()}

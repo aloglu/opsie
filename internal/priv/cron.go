@@ -40,9 +40,13 @@ func ReadCron(root string) CronTable {
 	}
 	read := func(path, owner string, system bool) {
 		data, err := os.ReadFile(at(path))
-		if err == nil {
-			t.Jobs = append(t.Jobs, cron.ParseFile(string(data), path, owner, system)...)
+		if err != nil {
+			if os.IsPermission(err) {
+				t.Unreadable = true
+			}
+			return
 		}
+		t.Jobs = append(t.Jobs, cron.ParseFile(string(data), path, owner, system)...)
 	}
 	read("/etc/crontab", "", true)
 	if names, err := os.ReadDir(at("/etc/cron.d")); err == nil {
@@ -65,9 +69,6 @@ func ReadCron(root string) CronTable {
 				continue
 			}
 			path := spool + "/" + n.Name()
-			if _, err := os.ReadFile(at(path)); os.IsPermission(err) {
-				t.Unreadable = true
-			}
 			read(path, n.Name(), false)
 		}
 		break

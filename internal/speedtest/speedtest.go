@@ -101,7 +101,10 @@ func (t *Test) Run(ctx context.Context) (Result, error) {
 
 	t.phase.Store("download")
 	down, moved, err := t.measure(ctx, downCap, func(ctx context.Context, count func(int)) error {
-		req, _ := http.NewRequestWithContext(ctx, "GET", t.url(fmt.Sprintf("/__down?bytes=%d", downPart)), nil)
+		req, err := http.NewRequestWithContext(ctx, "GET", t.url(fmt.Sprintf("/__down?bytes=%d", downPart)), nil)
+		if err != nil {
+			return err
+		}
 		req.Header.Set("User-Agent", "opsie")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -130,7 +133,10 @@ func (t *Test) Run(ctx context.Context) (Result, error) {
 
 	t.phase.Store("upload")
 	up, moved, err := t.measure(ctx, upCap, func(ctx context.Context, count func(int)) error {
-		req, _ := http.NewRequestWithContext(ctx, "POST", t.url("/__up"), &zeros{left: upPart, count: count})
+		req, err := http.NewRequestWithContext(ctx, "POST", t.url("/__up"), &zeros{left: upPart, count: count})
+		if err != nil {
+			return err
+		}
 		req.Header.Set("User-Agent", "opsie")
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.ContentLength = upPart
@@ -159,7 +165,10 @@ func (t *Test) Run(ctx context.Context) (Result, error) {
 func (t *Test) server(ctx context.Context, client *http.Client) string {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", t.url("/cdn-cgi/trace"), nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", t.url("/cdn-cgi/trace"), nil)
+	if err != nil {
+		return ""
+	}
 	req.Header.Set("User-Agent", "opsie")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -181,7 +190,11 @@ func (t *Test) ping(ctx context.Context, client *http.Client) (ping, jitter time
 	var times []time.Duration
 	for i := 0; i < 9; i++ {
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		req, _ := http.NewRequestWithContext(rctx, "GET", t.url("/__down?bytes=0"), nil)
+		req, err := http.NewRequestWithContext(rctx, "GET", t.url("/__down?bytes=0"), nil)
+		if err != nil {
+			cancel()
+			return 0, 0, err
+		}
 		req.Header.Set("User-Agent", "opsie")
 		start := time.Now()
 		resp, rerr := client.Do(req)

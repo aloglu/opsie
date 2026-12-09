@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -132,6 +133,10 @@ func recentLogs(dir string, now time.Time) []string {
 	return files
 }
 
+var lineReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, 256<<10) },
+}
+
 // eachLine calls fn with every line of a file, however long.
 func eachLine(path string, fn func(line []byte)) {
 	f, err := os.Open(path)
@@ -139,7 +144,12 @@ func eachLine(path string, fn func(line []byte)) {
 		return
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 1<<20)
+	r := lineReaderPool.Get().(*bufio.Reader)
+	r.Reset(f)
+	defer func() {
+		r.Reset(nil)
+		lineReaderPool.Put(r)
+	}()
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
@@ -246,11 +256,15 @@ func ClaudeLimits(ctx context.Context, dir string) (limits []Window, plan string
 	if cred.OAuth.ExpiresAt > 0 && time.Now().After(time.UnixMilli(cred.OAuth.ExpiresAt)) {
 		return nil, plan, errors.New("Claude Code's login has run out; it renews it the next time you use it")
 	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", claudeUsageURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", claudeUsageURL, nil)
+	if err != nil {
+		return nil, plan, err
+	}
 	req.Header.Set("Authorization", "Bearer "+cred.OAuth.AccessToken)
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
 	req.Header.Set("User-Agent", "opsie")
-	resp, err := http.DefaultClient.Do(req)
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, plan, errors.New("couldn't reach Anthropic")
 	}

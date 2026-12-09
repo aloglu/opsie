@@ -48,8 +48,8 @@ var ops = map[string]func(ctx context.Context, args map[string]string) (any, err
 	"unit.logs":         opUnitLogs,
 
 	// Changing
-	"unit.restart":         unitOp("restart"),
-	"unit.reset-failed":    unitOp("reset-failed"),
+	"unit.restart":         unitChange("restart"),
+	"unit.reset-failed":    unitChange("reset-failed"),
 	"docker.restart":       containerOp("restart"),
 	"docker.start":         containerOp("start"),
 	"docker.stop":          containerOp("stop"),
@@ -199,7 +199,15 @@ func opDockerList(ctx context.Context, _ map[string]string) (any, error) {
 	out, err := outputBytes(ctx, "docker", append([]string{"inspect", "--type", "container"}, fields...)...)
 	if err != nil {
 		// A container removed between the two calls makes inspect fail;
-		// one retry catches up.
+		// re-list once to catch up.
+		ids, lerr := output(ctx, "docker", "ps", "-aq", "--no-trunc")
+		if lerr != nil {
+			return nil, lerr
+		}
+		fields = strings.Fields(ids)
+		if len(fields) == 0 {
+			return []Container{}, nil
+		}
 		if out, err = outputBytes(ctx, "docker", append([]string{"inspect", "--type", "container"}, fields...)...); err != nil {
 			return nil, err
 		}
@@ -419,14 +427,19 @@ func opPreflight(ctx context.Context, args map[string]string) (any, error) {
 		return nil, err
 	}
 	seen := map[string]bool{}
+	var uniq []string
 	for _, img := range strings.Fields(images) {
-		if seen[img] {
-			continue
+		if !seen[img] {
+			seen[img] = true
+			uniq = append(uniq, img)
 		}
-		seen[img] = true
-		if size, err := output(ctx, "docker", "image", "inspect", "--format", "{{.Size}}", img); err == nil {
-			n, _ := strconv.ParseUint(strings.TrimSpace(size), 10, 64)
-			p.Images += n
+	}
+	if len(uniq) > 0 {
+		if sizes, err := output(ctx, "docker", append([]string{"image", "inspect", "--format", "{{.Size}}"}, uniq...)...); err == nil {
+			for _, line := range strings.Fields(sizes) {
+				n, _ := strconv.ParseUint(line, 10, 64)
+				p.Images += n
+			}
 		}
 	}
 	if data, err := os.ReadFile("/proc/meminfo"); err == nil {
@@ -489,16 +502,6 @@ func opPrune(ctx context.Context, args map[string]string) (any, error) {
 		}
 	}
 	return total, nil
-}
-
-func unitOp(verb string) func(context.Context, map[string]string) (any, error) {
-	return func(ctx context.Context, args map[string]string) (any, error) {
-		unit := args["unit"]
-		if !ValidUnit(unit) {
-			return nil, fmt.Errorf("%q isn't a unit name", unit)
-		}
-		return nil, run(ctx, "systemctl", verb, "--", unit)
-	}
 }
 
 func containerOp(verb string) func(context.Context, map[string]string) (any, error) {

@@ -3,11 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
-	"net"
-	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,22 +12,14 @@ import (
 
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
+	"github.com/aloglu/opsie/internal/metrics"
 	"github.com/aloglu/opsie/internal/speedtest"
 )
 
 // The Network tab: traffic, a speed test and the interfaces.
 
-type iface struct {
-	name   string
-	up     bool
-	addrs  []string
-	rx, tx uint64
-	// virtual interfaces belong to containers and bridges.
-	virtual bool
-}
-
 type netState struct {
-	ifaces []iface
+	ifaces []metrics.Interface
 	// results are the speed tests so far, newest first.
 	results []speedtest.Result
 	loaded  bool
@@ -43,7 +31,7 @@ type netState struct {
 
 type (
 	netMsg struct {
-		ifaces  []iface
+		ifaces  []metrics.Interface
 		results []speedtest.Result
 	}
 	speedMsg struct {
@@ -58,7 +46,7 @@ func (m *Model) speedFile() string { return filepath.Join(m.env.Paths.State, "sp
 func (m *Model) networkPoll() tea.Cmd {
 	path := m.speedFile()
 	return func() tea.Msg {
-		return netMsg{ifaces: readIfaces(), results: speedtest.Load(path)}
+		return netMsg{ifaces: metrics.Interfaces(), results: speedtest.Load(path)}
 	}
 }
 
@@ -67,42 +55,6 @@ func (m *Model) netUpdated(msg netMsg) {
 	if m.net.test == nil {
 		m.net.results = msg.results
 	}
-}
-
-func readIfaces() []iface {
-	list, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	var out []iface
-	for _, in := range list {
-		if in.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		f := iface{name: in.Name, up: in.Flags&net.FlagUp != 0 && in.Flags&net.FlagRunning != 0}
-		for _, prefix := range []string{"veth", "br-", "docker", "virbr", "cni", "flannel", "cali"} {
-			if strings.HasPrefix(in.Name, prefix) {
-				f.virtual = true
-			}
-		}
-		addrs, _ := in.Addrs()
-		for _, a := range addrs {
-			ip, _, err := net.ParseCIDR(a.String())
-			if err != nil || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			f.addrs = append(f.addrs, ip.String())
-		}
-		stat := func(name string) uint64 {
-			data, _ := os.ReadFile(filepath.Join("/sys/class/net", in.Name, "statistics", name))
-			n, _ := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
-			return n
-		}
-		f.rx, f.tx = stat("rx_bytes"), stat("tx_bytes")
-		out = append(out, f)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return !out[i].virtual && out[j].virtual })
-	return out
 }
 
 // runSpeedTest starts a test; the page shows its progress as it goes.
@@ -242,19 +194,19 @@ func (m *Model) ifaceSection(inner int) section {
 	}
 	virtual := 0
 	for _, f := range m.net.ifaces {
-		if f.virtual {
+		if f.Virtual {
 			virtual++
 			continue
 		}
 		state := t.okText.Render("up")
-		if !f.up {
+		if !f.Up {
 			state = t.subtle.Render("down")
 		}
-		s.intro = append(s.intro, m.itemRow(t.bold.Render(f.name), state, inner)...)
-		for _, a := range f.addrs {
+		s.intro = append(s.intro, m.itemRow(t.bold.Render(f.Name), state, inner)...)
+		for _, a := range f.Addrs {
 			s.intro = append(s.intro, "  "+fit(a, inner-2))
 		}
-		s.intro = append(s.intro, t.dim.Render(fit(fmt.Sprintf("  since boot ↓ %s  ↑ %s", human.Bytes(f.rx), human.Bytes(f.tx)), inner)))
+		s.intro = append(s.intro, t.dim.Render(fit(fmt.Sprintf("  since boot ↓ %s  ↑ %s", human.Bytes(f.RxBytes), human.Bytes(f.TxBytes)), inner)))
 	}
 	if virtual > 0 {
 		s.intro = append(s.intro, t.dim.Render(fit("and "+human.Plural(virtual, "more for containers", "more for containers"), inner)))

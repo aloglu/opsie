@@ -384,8 +384,8 @@ func opBackupCreate(ctx context.Context, args map[string]string) (any, error) {
 		info.Size = uint64(st.Size())
 	}
 	side := sidecar(final)
-	if data, err := json.MarshalIndent(info, "", "  "); err == nil && os.WriteFile(side, data, 0o600) == nil {
-		_ = os.Chown(side, uid, gid)
+	if data, err := json.MarshalIndent(info, "", "  "); err == nil {
+		_ = writeFileAtomicOwned(side, data, 0o600, uid, gid)
 	}
 	pruneBackups(dir, m.Project, keep)
 	if serr != nil {
@@ -613,6 +613,8 @@ func backupFile(args map[string]string) (dir, file string, err error) {
 }
 
 func opBackupDelete(_ context.Context, args map[string]string) (any, error) {
+	backupMu.Lock()
+	defer backupMu.Unlock()
 	_, file, err := backupFile(args)
 	if err != nil {
 		return nil, err
@@ -656,14 +658,48 @@ func readKey(args map[string]string) (string, error) {
 	return string(data), nil
 }
 
+// evalExistingPath resolves symlinks in the deepest existing ancestor of p
+// and reattaches the remaining path segments.
+func evalExistingPath(p string) (string, error) {
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return real, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 // restoreFolder checks where a backup wants its folder to go back to.
 func restoreFolder(folder string) error {
 	if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder || strings.Count(folder, "/") < 2 {
 		return fmt.Errorf("this backup's folder %q isn't somewhere opsie will restore to", folder)
 	}
-	for _, sys := range []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/run", "/sbin", "/sys", "/usr", "/var/lib/docker", "/var/lib/containerd"} {
-		if folder == sys || strings.HasPrefix(folder, sys+"/") {
-			return fmt.Errorf("this backup's folder is %s, a system folder; opsie won't restore there", folder)
+	real, err := evalExistingPath(folder)
+	if err != nil {
+		return fmt.Errorf("couldn't check restore folder %q: %w", folder, err)
+	}
+	if !filepath.IsAbs(real) || strings.Count(real, "/") < 2 {
+		return fmt.Errorf("this backup's folder %q isn't somewhere opsie will restore to", folder)
+	}
+	for _, sys := range []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var/lib/docker", "/var/lib/containerd", "/var/spool"} {
+		for _, candidate := range []string{folder, real} {
+			if candidate == sys || strings.HasPrefix(candidate, sys+"/") {
+				return fmt.Errorf("this backup's folder is %s, a system folder; opsie won't restore there", folder)
+			}
 		}
 	}
 	return nil
@@ -695,6 +731,9 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 	cleanup := func() {
 		for _, s := range swaps {
 			os.RemoveAll(s.staged)
+		}
+		for _, v := range created {
+			_ = run(context.Background(), "docker", "volume", "rm", "--", v)
 		}
 	}
 	f, err := os.Open(file)
@@ -729,12 +768,15 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 		dirs["folder"] = folderStage
 		swaps = append(swaps, swap{staged: folderStage, live: target, aside: target + ".before-restore-" + stamp})
 		for _, v := range m.Volumes {
+			if !validVolume.MatchString(v) {
+				return nil, fmt.Errorf("%q isn't a valid Docker volume name", v)
+			}
 			mp, err := volumePath(ctx, v)
 			if err != nil {
 				// Gone since: make it again, labelled as compose would.
 				short := strings.TrimPrefix(v, m.Project+"_")
 				if err := run(ctx, "docker", "volume", "create", "--label", "com.docker.compose.project="+m.Project,
-					"--label", "com.docker.compose.volume="+short, v); err != nil {
+					"--label", "com.docker.compose.volume="+short, "--", v); err != nil {
 					return nil, fmt.Errorf("couldn't make volume %s: %w", v, err)
 				}
 				created = append(created, v)
@@ -754,9 +796,6 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 	})
 	if err != nil {
 		cleanup()
-		for _, v := range created {
-			_ = run(context.Background(), "docker", "volume", "rm", v)
-		}
 		switch {
 		case errors.Is(err, backup.ErrWrongKey), errors.Is(err, backup.ErrNeedKey):
 			return nil, err
@@ -835,10 +874,8 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 		}
 		if data, err := json.MarshalIndent(a, "", "  "); err == nil {
 			rec := asideRecord(dir, m.Project)
-			if os.WriteFile(rec, data, 0o600) == nil {
-				uid, gid := owner(caller(args))
-				_ = os.Chown(rec, uid, gid)
-			}
+			uid, gid := owner(caller(args))
+			_ = writeFileAtomicOwned(rec, data, 0o600, uid, gid)
 		}
 	}
 
@@ -866,6 +903,8 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 
 // opBackupDiscard deletes what a project's restores set aside.
 func opBackupDiscard(_ context.Context, args map[string]string) (any, error) {
+	backupMu.Lock()
+	defer backupMu.Unlock()
 	dir, err := backupDir(args["dir"], caller(args), false)
 	if err != nil {
 		return nil, err
@@ -888,10 +927,21 @@ func opBackupDiscard(_ context.Context, args map[string]string) (any, error) {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || !asideNameRe.MatchString(filepath.Base(p)) {
 			return nil, fmt.Errorf("%s isn't something a restore set aside", p)
 		}
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s is a symlink; refusing to delete", p)
+		}
 		if strings.HasPrefix(filepath.Base(p), "opsie-before-restore-") {
 			// A volume's old data sits next to the volume's _data.
-			if info, err := os.Stat(filepath.Join(filepath.Dir(p), "_data")); err != nil || !info.IsDir() {
+			realParent, err := filepath.EvalSymlinks(filepath.Dir(p))
+			if err != nil {
 				return nil, fmt.Errorf("%s isn't in a Docker volume", p)
+			}
+			if info, err := os.Stat(filepath.Join(realParent, "_data")); err != nil || !info.IsDir() {
+				return nil, fmt.Errorf("%s isn't in a Docker volume", p)
+			}
+		} else {
+			if err := restoreFolder(p); err != nil {
+				return nil, err
 			}
 		}
 	}

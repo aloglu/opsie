@@ -81,17 +81,7 @@ var Backgrounds = []string{"auto", "dark", "light"}
 
 // Apps is AppsDir with "~" expanded to home.
 func (c Config) Apps(home string) string {
-	d := strings.TrimSpace(c.AppsDir)
-	if d == "~" {
-		return home
-	}
-	if rest, ok := strings.CutPrefix(d, "~/"); ok {
-		return filepath.Join(home, rest)
-	}
-	if !filepath.IsAbs(d) {
-		return filepath.Join(home, d)
-	}
-	return filepath.Clean(d)
+	return Expand(c.AppsDir, home)
 }
 
 // Agents holds settings about the AI coding agents on the server.
@@ -507,8 +497,10 @@ func (c Config) Problems() []string {
 
 func trim(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
+var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+
 func validWeekly(s string) bool {
 	d, clock, ok := strings.Cut(strings.ToLower(s), " ")
 	_, err := time.Parse("15:04", strings.TrimSpace(clock))
-	return ok && err == nil && strings.Contains("sun mon tue wed thu fri sat", d) && len(d) == 3
+	return ok && err == nil && slices.Contains(weekdays, d)
 }

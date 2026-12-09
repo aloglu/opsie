@@ -95,7 +95,6 @@ func (v Voice) Wordmark() {
 
 func (v Voice) OK(s string) string     { return v.t.okText.Render(s) }
 func (v Voice) Fail(s string) string   { return v.t.dangerText.Render(s) }
-func (v Voice) Warn(s string) string   { return v.t.warnText.Render(s) }
 func (v Voice) Bold(s string) string   { return v.t.bold.Render(s) }
 func (v Voice) Subtle(s string) string { return v.t.subtle.Render(s) }
 func (v Voice) Dim(s string) string    { return v.t.dim.Render(s) }

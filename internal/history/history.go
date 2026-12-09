@@ -157,8 +157,11 @@ type Bucket struct {
 // Buckets splits [from, to) into n equal stretches and summarizes what
 // pick returns for the samples in each; pick's false skips a sample.
 func Buckets(samples []Sample, from, to time.Time, n int, pick func(Sample) (float64, bool)) []Bucket {
+	if n <= 0 {
+		return nil
+	}
 	out := make([]Bucket, n)
-	if n <= 0 || !to.After(from) {
+	if !to.After(from) {
 		return out
 	}
 	span := to.Sub(from)

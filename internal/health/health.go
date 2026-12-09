@@ -26,35 +26,53 @@ const (
 	Crit
 )
 
+// String returns the status name for display and structured outputs.
+func (s Status) String() string {
+	switch s {
+	case OK:
+		return "ok"
+	case Info:
+		return "info"
+	case Unknown:
+		return "unknown"
+	case Warn:
+		return "warn"
+	case Crit:
+		return "crit"
+	default:
+		return "unknown"
+	}
+}
+
 // Result is one line of the checklist.
 type Result struct {
 	// ID stays the same across runs so the selection can follow a result.
-	ID      string
-	Status  Status
-	Title   string
-	Summary string
+	ID      string `json:"id"`
+	Status  Status `json:"status"`
+	Title   string `json:"title"`
+	Summary string `json:"summary,omitempty"`
 	// Detail explains the result in a few sentences.
-	Detail []string
-	Fixes  []Fix
+	Detail []string `json:"detail,omitempty"`
+	Fixes  []Fix    `json:"fixes,omitempty"`
 }
 
 // Fix is an action that addresses a result.
 type Fix struct {
-	Label string
+	Label string `json:"label"`
 	// Op and Args are sent to the admin helper. Special fixes ("unlock",
 	// "update") are handled by the dashboard itself instead.
-	Op      string
-	Args    map[string]string
-	Special string
+	Op      string            `json:"op,omitempty"`
+	Args    map[string]string `json:"args,omitempty"`
+	Special string            `json:"special,omitempty"`
 	// Danger fixes ask for confirmation first, and Countdown more seconds
 	// of grace after that.
-	Danger    bool
-	Confirm   string
-	Countdown int
+	Danger    bool   `json:"danger,omitempty"`
+	Confirm   string `json:"confirm,omitempty"`
+	Countdown int    `json:"countdown,omitempty"`
 	// Done is the message shown when the fix worked.
-	Done string
+	Done string `json:"done,omitempty"`
 	// Input, when set, asks for a value first, which goes into Args.
-	Input *Input
+	Input *Input `json:"input,omitempty"`
 }
 
 // Input is a value a fix asks for before running.

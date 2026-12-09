@@ -266,15 +266,18 @@ func ParseTunnelMetrics(text string) TunnelMetrics {
 
 // --- reading it ---
 
-// tunnelCache keeps what the full log said, which only changes when
+type tunnelCacheEntry struct {
+	at  time.Time
+	log TunnelLog
+}
+
+// tunnelCache keeps what the full log said per tunnel, which only changes when
 // Cloudflare sends a new configuration, so the whole log isn't read on
 // every check.
 var tunnelCache = struct {
 	sync.Mutex
-	key string
-	at  time.Time
-	log TunnelLog
-}{}
+	entries map[string]tunnelCacheEntry
+}{entries: map[string]tunnelCacheEntry{}}
 
 const tunnelFullEvery = 10 * time.Minute
 
@@ -388,13 +391,14 @@ func tunnelLog(key string, full, day func() io.Reader) TunnelLog {
 	now := time.Now()
 	since, hour := now.Add(-24*time.Hour), now.Add(-time.Hour)
 	tunnelCache.Lock()
-	cached := tunnelCache.key == key && time.Since(tunnelCache.at) < tunnelFullEvery
-	base := tunnelCache.log
+	entry, ok := tunnelCache.entries[key]
+	cached := ok && time.Since(entry.at) < tunnelFullEvery
+	base := entry.log
 	tunnelCache.Unlock()
 	if !cached {
 		base = ParseTunnelLog(full(), since, hour)
 		tunnelCache.Lock()
-		tunnelCache.key, tunnelCache.at, tunnelCache.log = key, now, base
+		tunnelCache.entries[key] = tunnelCacheEntry{at: now, log: base}
 		tunnelCache.Unlock()
 		return base
 	}

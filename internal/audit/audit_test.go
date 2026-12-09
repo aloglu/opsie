@@ -38,3 +38,18 @@ func TestRead(t *testing.T) {
 		t.Error("limit ignored")
 	}
 }
+
+func TestLogRedactsIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	args := map[string]string{"project": "app", "identity": "AGE-SECRET-KEY-1TOPSECRET"}
+	if err := Log(path, Entry{Action: "backup.restore", Args: args, Result: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if args["identity"] != "AGE-SECRET-KEY-1TOPSECRET" {
+		t.Fatal("Log mutated caller's args map")
+	}
+	got := Read(path, 1)
+	if len(got) != 1 || got[0].Args["identity"] != "(hidden)" {
+		t.Fatalf("identity not redacted: %+v", got)
+	}
+}

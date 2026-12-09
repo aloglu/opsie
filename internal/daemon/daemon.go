@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aloglu/opsie/internal/config"
@@ -83,9 +84,12 @@ func Run(ctx context.Context, opt Options) error {
 	if err := os.MkdirAll(opt.StateDir, 0o755); err != nil {
 		return err
 	}
+	var logMu sync.Mutex
 	logf := func(format string, a ...any) {
 		if opt.Log != nil {
+			logMu.Lock()
 			fmt.Fprintf(opt.Log, format+"\n", a...)
+			logMu.Unlock()
 		}
 	}
 	state := loadState(filepath.Join(opt.StateDir, stateFile))
@@ -95,7 +99,13 @@ func Run(ctx context.Context, opt Options) error {
 	rec := &history.Recorder{Dir: opt.StateDir}
 	logf("opsie %s watching, state in %s", opt.Version, opt.StateDir)
 	nb := &nightly{opt: opt, call: priv.Local{}.Call, logf: logf}
-	go nb.loop(ctx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		nb.loop(ctx)
+	}()
+	defer wg.Wait()
 	sp := &spendWatch{}
 
 	for {
@@ -136,16 +146,24 @@ func Run(ctx context.Context, opt Options) error {
 			}
 		}
 		if f.FailuresErr == "" {
-			for _, m := range loginAlerts(opt.StateDir, f, cfg.Notify, snap.Host.Hostname, now) {
+			msgs, saveLogins := loginAlerts(opt.StateDir, f, cfg.Notify, snap.Host.Hostname, now)
+			sendOK := true
+			for _, m := range msgs {
 				logf("%s", strings.ReplaceAll(m.Text(), "\n", " · "))
 				if st.Targets {
 					sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 					if err := notify.Send(sendCtx, cfg.Notify, m); err != nil {
+						sendOK = false
 						st.SendError = err.Error()
 						logf("couldn't send: %v", err)
+					} else {
+						st.SendError, st.LastSent = "", now
 					}
 					cancel()
 				}
+			}
+			if sendOK {
+				saveLogins()
 			}
 		}
 		appendHistory(filepath.Join(opt.StateDir, historyFile), events)
@@ -236,7 +254,22 @@ func trimHistory(path string) {
 	if i := strings.IndexByte(string(half), '\n'); i >= 0 {
 		half = half[i+1:]
 	}
-	_ = os.WriteFile(path, half, 0o644)
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(half); err != nil {
+		tmp.Close()
+		return
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return
+	}
+	if tmp.Close() == nil {
+		_ = os.Rename(tmp.Name(), path)
+	}
 }
 
 // ReadStatus reads what the service in dir last did.
@@ -251,6 +284,9 @@ func ReadStatus(dir string) (Status, error) {
 
 // ReadHistory returns up to n of the newest events, newest first.
 func ReadHistory(dir string, n int) []watch.Event {
+	if n <= 0 {
+		return nil
+	}
 	f, err := os.Open(filepath.Join(dir, historyFile))
 	if err != nil {
 		return nil

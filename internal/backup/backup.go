@@ -340,7 +340,9 @@ func Extract(r io.Reader, identity string, place func(Manifest) (map[string]stri
 			return m, err
 		}
 		if hdr.Typeflag != tar.TypeSymlink {
-			if err := root.Chmod(name, mode.Perm()|mode&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky)); err != nil {
+			// Strip SUID/SGID bits on restore: archives live in user-owned
+			// folders, so restoring them as root must never create setuid files.
+			if err := root.Chmod(name, mode.Perm()|mode&fs.ModeSticky); err != nil {
 				return m, err
 			}
 			_ = root.Chtimes(name, hdr.ModTime, hdr.ModTime)
@@ -354,10 +356,17 @@ func Extract(r io.Reader, identity string, place func(Manifest) (map[string]stri
 		if err := d.root.Lchown(d.name, d.hdr.Uid, d.hdr.Gid); err != nil {
 			return m, err
 		}
-		if err := d.root.Chmod(d.name, mode.Perm()|mode&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky)); err != nil {
+		if err := d.root.Chmod(d.name, mode.Perm()|mode&fs.ModeSticky); err != nil {
 			return m, err
 		}
 		_ = d.root.Chtimes(d.name, d.hdr.ModTime, d.hdr.ModTime)
+	}
+	// Drain and close gzip so a truncated stream or bad CRC32 trailer is caught.
+	if _, err := io.Copy(io.Discard, gz); err != nil {
+		return m, fmt.Errorf("this backup is damaged or cut short: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return m, fmt.Errorf("this backup is damaged or cut short: %w", err)
 	}
 	return m, nil
 }

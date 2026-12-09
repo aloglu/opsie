@@ -408,11 +408,7 @@ func (m *Model) packAll() tea.Cmd {
 			}
 			if offsite.Configured(cfg) {
 				move.say(fmt.Sprintf("%s (%d of %d): copying off the server", app, i+1, len(apps)))
-				files := []string{info.Path}
-				if side := offsite.Sidecar(info.Path); side != "" {
-					files = append(files, side)
-				}
-				if cerr := offsite.Copy(ctx, cfg, files, ""); cerr != nil {
+				if cerr := offsite.CopyWithSidecar(ctx, cfg, info.Path, ""); cerr != nil {
 					failed++
 					line = moveLine{health.Crit, app + ": backed up, but " + cerr.Error()}
 				} else if err == nil {
@@ -578,7 +574,7 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 			move.say(fmt.Sprintf("%s (%d of %d)", app, i+1, len(jobs)))
 			var res priv.RestoreResult
 			err := admin.Call(ctx, "backup.restore", j.args, &res)
-			entry := audit.Entry{Action: "backup.restore", Args: redact(j.args), Result: "ok"}
+			entry := audit.Entry{Action: "backup.restore", Args: j.args, Result: "ok"}
 			if err != nil {
 				entry.Result, entry.Error = "failed", err.Error()
 			}

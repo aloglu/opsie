@@ -8,8 +8,21 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
+
+var logMu sync.Mutex
+
+// RedactArgs hides sensitive arguments before writing to the audit log.
+func RedactArgs(args map[string]string) map[string]string {
+	if _, ok := args["identity"]; !ok {
+		return args
+	}
+	out := maps.Clone(args)
+	out["identity"] = "(hidden)"
+	return out
+}
 
 // Entry is one line of the audit log.
 type Entry struct {
@@ -26,6 +39,9 @@ func Log(path string, e Entry) error {
 	if e.Time.IsZero() {
 		e.Time = time.Now()
 	}
+	e.Args = RedactArgs(e.Args)
+	logMu.Lock()
+	defer logMu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -59,9 +75,21 @@ func trim(path string) {
 	if i := strings.IndexByte(string(half), '\n'); i >= 0 {
 		half = half[i+1:]
 	}
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, half, 0o600) == nil {
-		_ = os.Rename(tmp, path)
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(half); err != nil {
+		tmp.Close()
+		return
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return
+	}
+	if tmp.Close() == nil {
+		_ = os.Rename(tmp.Name(), path)
 	}
 }
 

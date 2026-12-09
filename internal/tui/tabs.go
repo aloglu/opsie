@@ -107,9 +107,7 @@ func (m *Model) items(tab tabID) []string {
 }
 
 func (m *Model) syncLists() {
-	for tab := tabID(0); tab < tabCount; tab++ {
-		m.lists[tab].sync(m.items(tab))
-	}
+	m.lists[m.tab].sync(m.items(m.tab))
 }
 
 func (m *Model) move(delta int) {
@@ -150,6 +148,7 @@ func (m *Model) switchTab(tab tabID) tea.Cmd {
 	m.tab = tab
 	m.modal, m.logs, m.help = nil, nil, false
 	m.lists[tab].follow = true
+	m.lists[tab].sync(m.items(tab))
 	return m.tabPoll()
 }
 

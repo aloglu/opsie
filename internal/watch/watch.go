@@ -10,6 +10,7 @@ import (
 
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/health"
+	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/notify"
 )
 
@@ -169,7 +170,7 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 	}
 	m := &notify.Message{Level: notify.LevelOK}
 	if first {
-		m.Lines = append(m.Lines, fmt.Sprintf("Watching. %s:", plural(len(events), "thing needs", "things need")+" attention"))
+		m.Lines = append(m.Lines, fmt.Sprintf("Watching. %s:", human.Plural(len(events), "thing needs", "things need")+" attention"))
 	}
 	for _, e := range events {
 		m.Lines = append(m.Lines, e.Line())
@@ -181,13 +182,6 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 		}
 	}
 	return m, events
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, many)
 }
 
 // Clone copies the state, to put back if sending fails.

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/aloglu/opsie/internal/update"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/app"
+	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/backup"
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/cron"
@@ -30,6 +30,7 @@ import (
 	"github.com/aloglu/opsie/internal/sites"
 	"github.com/aloglu/opsie/internal/speedtest"
 	"github.com/aloglu/opsie/internal/systemd"
+	"github.com/aloglu/opsie/internal/update"
 	"github.com/aloglu/opsie/internal/watch"
 )
 
@@ -124,11 +125,11 @@ func testModel(t *testing.T) *Model {
 	m.dock.preflight = map[string]preflightState{"site": {p: priv.Preflight{Free: 20 << 30, Images: 2 << 30, MemAvailable: 2 << 30}}}
 	now := time.Now()
 	m.svc = svcState{loaded: true, units: []systemd.Unit{
-		{Name: "a-service-with-a-really-long-name-for-testing.service", Load: "loaded", Active: "failed", Sub: "failed", Result: "exit-code", FileState: "enabled", Since: now.Add(-time.Hour)},
-		{Name: "ssh.service", Description: "OpenBSD Secure Shell server", Load: "loaded", Active: "active", Sub: "running", FileState: "enabled", MainPID: 734, Memory: 9 << 20, HaveMemory: true, CPU: 8 * time.Minute, Tasks: 1, Since: now.Add(-6 * 24 * time.Hour), CanReload: true, CanStop: true, Fragment: "/usr/lib/systemd/system/ssh.service"},
-		{Name: "docker.service", Load: "loaded", Active: "active", Sub: "running", FileState: "enabled", Memory: 80 << 20, HaveMemory: true, Restarts: 4, CanStop: true, Since: now.Add(-time.Hour)},
-		{Name: "cron.service", Load: "loaded", Active: "inactive", Sub: "dead", FileState: "enabled", CanStop: true},
-		{Name: "apt-daily.service", Load: "loaded", Active: "inactive", Sub: "dead", FileState: "static", TriggeredBy: "apt-daily.timer"},
+		{Name: "a-service-with-a-really-long-name-for-testing.service", Active: "failed", Sub: "failed", Result: "exit-code", FileState: "enabled", Since: now.Add(-time.Hour)},
+		{Name: "ssh.service", Description: "OpenBSD Secure Shell server", Active: "active", Sub: "running", FileState: "enabled", MainPID: 734, Memory: 9 << 20, HaveMemory: true, CPU: 8 * time.Minute, Tasks: 1, Since: now.Add(-6 * 24 * time.Hour), CanReload: true, CanStop: true, Fragment: "/usr/lib/systemd/system/ssh.service"},
+		{Name: "docker.service", Active: "active", Sub: "running", FileState: "enabled", Memory: 80 << 20, HaveMemory: true, Restarts: 4, CanStop: true, Since: now.Add(-time.Hour)},
+		{Name: "cron.service", Active: "inactive", Sub: "dead", FileState: "enabled", CanStop: true},
+		{Name: "apt-daily.service", Active: "inactive", Sub: "dead", FileState: "static", TriggeredBy: "apt-daily.timer"},
 	}, timers: []systemd.Timer{
 		{Name: "apt-daily.timer", Activates: "apt-daily.service", Next: now.Add(3 * time.Hour), Last: now.Add(-9 * time.Hour)},
 		{Name: "never.timer", Activates: "never.service"},
@@ -219,7 +220,7 @@ func newTabs(m *Model) {
 	m.clean = cleanState{at: now, c: priv.Cleanable{Journal: 2 << 30, AptCache: 300 << 20, Autoremove: []string{"libfoo1"}, AutoremoveSize: 40 << 20}}
 	m.dock.unused = []priv.UnusedImage{{Ref: "ghcr.io/someone/an-app-with-a-long-name:1.0.0-beta.7", ID: "sha256:aa", Size: 400 << 20}, {ID: "sha256:bb", Size: 30 << 20}}
 	m.net = netState{loaded: true,
-		ifaces: []iface{{name: "ens3", up: true, addrs: []string{"203.0.113.50", "2001:db8:701:1100:aaaa:bbbb:cccc:45f"}, rx: 125 << 30, tx: 8 << 30}, {name: "veth1", virtual: true}},
+		ifaces: []metrics.Interface{{Name: "ens3", Up: true, Addrs: []string{"203.0.113.50", "2001:db8:701:1100:aaaa:bbbb:cccc:45f"}, RxBytes: 125 << 30, TxBytes: 8 << 30}, {Name: "veth1", Virtual: true}},
 		results: []speedtest.Result{
 			{At: now.Add(-time.Hour), Down: 9.4e8, Up: 4.1e7, Ping: 12 * time.Millisecond, Jitter: 900 * time.Microsecond, Server: "FRA", Moved: 600 << 20},
 			{At: now.Add(-30 * time.Hour), Down: 8.1e5, Up: 2.2e9, Ping: 140 * time.Millisecond, Jitter: 30 * time.Millisecond},
@@ -1656,7 +1657,7 @@ func TestBackups(t *testing.T) {
 	if m.modal.stage != stageConfirm || m.modal.focus != 1 || m.modal.fix.Args["identity"] == "" {
 		t.Fatalf("after the key: stage %v focus %d", m.modal.stage, m.modal.focus)
 	}
-	if redact(m.modal.fix.Args)["identity"] != "(hidden)" {
+	if audit.RedactArgs(m.modal.fix.Args)["identity"] != "(hidden)" {
 		t.Error("the secret key would be logged")
 	}
 
