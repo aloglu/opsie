@@ -107,6 +107,8 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	case f.Special == "backupkey:show":
 		m.modal = &modal{key: "backupkey"}
 		return nil
+	case f.Special == "mcp:newtoken":
+		return m.newMCPToken()
 	case f.Special == "folder":
 		return m.folderShell(f.Args["dir"])
 	case f.Special == "shell":

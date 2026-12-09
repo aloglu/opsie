@@ -19,6 +19,7 @@ import (
 	"github.com/aloglu/opsie/internal/daemon"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
+	"github.com/aloglu/opsie/internal/mcp"
 	"github.com/aloglu/opsie/internal/offsite"
 	"github.com/aloglu/opsie/internal/priv"
 )
@@ -424,6 +425,10 @@ func checkInput(kind, value string) (note, problem string) {
 	case "chat":
 		if !chatRe.MatchString(value) {
 			return "", "Use the chat's number, like 123456789 or -1001234567890, or @channelname."
+		}
+	case "loopback":
+		if !mcp.IsLoopbackAddr(value) {
+			return "", "Use a localhost address and port like 127.0.0.1:7337 or [::1]:7337."
 		}
 	}
 	if lo, hi, ok := numberRange(kind); ok {

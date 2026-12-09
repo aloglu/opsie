@@ -4,6 +4,8 @@
 
 By default, `opsie mcp` is **strictly read-only** — agents can inspect everything and change nothing.
 
+You can configure everything from the **Settings → MCP server** card inside the `opsie` dashboard (generate a bearer token, change the localhost address, toggle routine/destructive permissions, and turn the background service on or off), or from the command line below.
+
 ## Connecting remotely via Cloudflare Tunnel (recommended)
 
 1. Generate a bearer token (saved automatically to `[mcp].token` in `config.toml`):

@@ -109,6 +109,15 @@ var settingGroups = []settingGroup{
 		{key: "images.check", label: "Look for new images", kind: "choice", options: []string{"on", "off"}, boolean: true,
 			help: "Every six hours, asks Docker Hub, GitHub and the other registries your images come from whether their tags point at a newer image. It only reads, never downloads, and skips images built here."},
 	}},
+	{"MCP server", []setting{
+		{key: "mcp.listen", label: "HTTP address", kind: "loopback", placeholder: "127.0.0.1:7337",
+			help: "The localhost address `opsie mcp --http` listens on. Only loopback addresses (127.0.0.1, ::1, localhost) are allowed; expose it safely through Cloudflare Tunnel or Tailscale Serve."},
+		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true,
+			help: "Lets connected AI agents run routine fixes: restart containers or services, run backups, vacuum logs, install apt updates, or block an attacking IP. Off by default (read-only)."},
+		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true,
+			help: "Lets connected AI agents run high-risk actions: reboot the server, change SSH/sudo/firewall settings, remove or prune containers, or restore/delete backups. Off by default."},
+		{key: "mcp.token", label: "Bearer token", kind: "text", secret: true, optional: true, hidden: true},
+	}},
 	{"Agents", []setting{
 		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true,
 			help: "Claude Code doesn't write its plan's limits to disk, so the Agents tab can only show them by asking Anthropic. When this is on, opsie reads the login Claude Code keeps in ~/.claude and asks api.anthropic.com with it, at most every five minutes while the Agents tab is open. The login is only read: never changed, stored or sent anywhere else. Codex's limits need nothing; it writes them down itself."},
@@ -299,6 +308,14 @@ func (m *Model) settingsSections(inner int) []section {
 			sec.entries = append(sec.entries, entry{id: "set:packall", lines: m.action("Back up everything", inner)})
 			sec.entries = append(sec.entries, entry{id: "set:restoreall", lines: m.action("Restore from backups", inner)})
 		}
+		if g.title == "MCP server" {
+			tokRight := t.subtle.Render(m.mcpTokenWord())
+			if strings.TrimSpace(m.env.Config.MCP.Token) == "" {
+				tokRight = t.dim.Render("not set")
+			}
+			sec.entries = append(sec.entries, entry{id: "set:mcp-token", lines: m.itemRow("Bearer token", tokRight, inner)})
+			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("Background service", t.subtle.Render(m.mcpServiceWord()), inner)})
+		}
 		if g.title == "Alerts" && len(m.env.Config.Problems()) > 0 {
 			sec.outro = wrap(t.warnText.Render(strings.Join(m.env.Config.Problems(), "; ")+"."), inner)
 		}
@@ -359,6 +376,10 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		return detail{title: "Weekly summary", body: b.body, fixes: []health.Fix{{Label: "Send it now", Special: "notify:weekly"}}}
 	case "version":
 		return m.versionDetail(b)
+	case "mcp-token":
+		return m.mcpTokenDetail(b)
+	case "mcp-service":
+		return m.mcpServiceDetail(b)
 	case "motd":
 		if m.watcher.Motd {
 			b.text("A short summary of the server shows each time you log in over SSH.", plain)

@@ -2096,3 +2096,52 @@ func TestVersionInSettings(t *testing.T) {
 		t.Errorf("a failed check: %+v", m.modal)
 	}
 }
+
+func TestMCPSettingsTab(t *testing.T) {
+	m := testModel(t)
+	m.env.Paths.Config = t.TempDir()
+	m.env.Dev = false
+	m.tab = tabSettings
+
+	// Settings tab lists the MCP server section and its controls.
+	ids := m.items(tabSettings)
+	for _, want := range []string{"set:mcp.listen", "set:mcp.allow_mutate", "set:mcp.allow_destructive", "set:mcp-token", "set:mcp-service"} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("Settings tab missing %q", want)
+		}
+	}
+
+	// Loopback validation rejects public addresses.
+	if _, err := checkInput("loopback", "0.0.0.0:7337"); err == "" {
+		t.Error("expected 0.0.0.0:7337 to be rejected")
+	}
+	if _, err := checkInput("loopback", "127.0.0.1:7337"); err != "" {
+		t.Errorf("expected 127.0.0.1:7337 to be accepted, got %q", err)
+	}
+
+	// Without a token, service modal prompts to generate one first.
+	d := m.detailFor("set:mcp-service", 50)
+	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:newtoken" {
+		t.Fatalf("expected mcp:newtoken fix before token exists, got %+v", d.fixes)
+	}
+
+	// Generating a token saves it to config.toml and opens the token modal.
+	m.runFix(health.Fix{Special: "mcp:newtoken"})
+	if !strings.HasPrefix(m.env.Config.MCP.Token, "opsie_") {
+		t.Fatalf("expected generated opsie_ token, got %q", m.env.Config.MCP.Token)
+	}
+	if m.modal == nil || m.modal.key != "set:mcp-token" {
+		t.Fatalf("expected set:mcp-token modal, got %+v", m.modal)
+	}
+	tokDetail := m.detailFor("set:mcp-token", 100)
+	body := ansi.Strip(strings.Join(tokDetail.body, "\n"))
+	if !strings.Contains(body, "Authorization: Bearer "+m.env.Config.MCP.Token) {
+		t.Errorf("token modal missing Bearer header:\n%s", body)
+	}
+
+	// With a token set, service modal offers mcp.service-install.
+	d = m.detailFor("set:mcp-service", 50)
+	if len(d.fixes) != 1 || d.fixes[0].Op != "mcp.service-install" {
+		t.Fatalf("expected mcp.service-install fix once token exists, got %+v", d.fixes)
+	}
+}
