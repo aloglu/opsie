@@ -94,34 +94,34 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 
 	if m.env.Dev {
 		b.text("Development builds don't install systemd services; install a release build of opsie for that.", t.subtle)
-		return detail{title: "MCP background service", headline: headline(t, health.Info, "dev build", ""), body: b.body}
+		return detail{title: "MCP HTTP server", headline: headline(t, health.Info, "dev build", ""), body: b.body}
 	}
 
 	var fixes []health.Fix
 	if installed {
 		fixes = append(fixes,
-			health.Fix{Label: "Restart MCP service", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
+			health.Fix{Label: "Restart HTTP server", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
 				Done: "Restarted " + priv.MCPServiceUnit + " with the current settings"},
-			health.Fix{Label: "Turn off MCP service", Op: "mcp.service-remove", Danger: true,
+			health.Fix{Label: "Turn off HTTP server", Op: "mcp.service-remove", Danger: true,
 				Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Agents connected over HTTP will lose access.",
 				Done:    "Stopped and removed " + priv.MCPServiceUnit},
 		)
-		return detail{title: "MCP background service", headline: headline(t, health.OK, "on", priv.MCPServiceUnit), body: b.body, fixes: fixes}
+		return detail{title: "MCP HTTP server", headline: headline(t, health.OK, "on", priv.MCPServiceUnit), body: b.body, fixes: fixes}
 	}
 
 	if !hasSecret {
 		b.text("Generate an OAuth passphrase first so the HTTP server is protected before turning it on.", t.warnText)
 		fixes = append(fixes, health.Fix{Label: "Generate a passphrase", Special: "mcp:newsecret"})
-		return detail{title: "MCP background service", headline: headline(t, health.Info, "off", "needs a passphrase"), body: b.body, fixes: fixes}
+		return detail{title: "MCP HTTP server", headline: headline(t, health.Info, "off", "needs a passphrase"), body: b.body, fixes: fixes}
 	}
 
 	fixes = append(fixes, health.Fix{
-		Label: "Turn on MCP service",
+		Label: "Turn on HTTP server",
 		Op:    "mcp.service-install",
 		Args:  map[string]string{"config": m.env.Paths.ConfigFile(), "caller": m.facts.User},
 		Done:  "Installed and started " + priv.MCPServiceUnit + " on " + mcp.ListenDisplay(addr),
 	})
-	return detail{title: "MCP background service", headline: headline(t, health.Info, "off", ""), body: b.body, fixes: fixes}
+	return detail{title: "MCP HTTP server", headline: headline(t, health.Info, "off", ""), body: b.body, fixes: fixes}
 }
 
 func (m *Model) mcpPermSummary() string {

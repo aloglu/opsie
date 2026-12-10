@@ -18,7 +18,7 @@ Installing the background service requires a release build of `opsie`.
 
 1. Open `opsie` and go to **Settings → MCP server**.
 2. Open **OAuth passphrase** and select **Generate a passphrase**. Copy the passphrase.
-3. Open **Background service** and select **Turn on MCP service**.
+3. Open **HTTP server** and select **Turn on HTTP server**.
 
 `opsie-mcp.service` now listens on `http://127.0.0.1:7337` (localhost only).
 

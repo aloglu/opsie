@@ -314,7 +314,7 @@ func (m *Model) settingsSections(inner int) []section {
 				secRight = t.dim.Render("not set")
 			}
 			sec.entries = append(sec.entries, entry{id: "set:mcp-secret", lines: m.itemRow("OAuth passphrase", secRight, inner)})
-			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("Background service", t.subtle.Render(m.mcpServiceWord()), inner)})
+			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("HTTP server", t.subtle.Render(m.mcpServiceWord()), inner)})
 		}
 		if g.title == "Alerts" && len(m.env.Config.Problems()) > 0 {
 			sec.outro = wrap(t.warnText.Render(strings.Join(m.env.Config.Problems(), "; ")+"."), inner)
