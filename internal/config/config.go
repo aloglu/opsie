@@ -508,13 +508,22 @@ func (c Config) Problems() []string {
 	if (c.Notify.TelegramToken == "") != (c.Notify.TelegramChat == "") {
 		out = append(out, "Telegram needs both telegram_token and telegram_chat")
 	}
-	if addr := strings.TrimSpace(c.MCP.Listen); addr != "" && !isLoopbackListen(addr) {
-		out = append(out, fmt.Sprintf("mcp.listen %q must be a loopback host:port like \"127.0.0.1:7337\"", addr))
+	if addr := strings.TrimSpace(c.MCP.Listen); addr != "" && !isValidMCPListen(addr) {
+		out = append(out, fmt.Sprintf("mcp.listen %q must be a loopback/private host:port (like \"127.0.0.1:7337\") or unix socket (\"unix:/run/opsie-mcp/mcp.sock\")", addr))
 	}
 	return out
 }
 
-func isLoopbackListen(addr string) bool {
+var cgnatCIDR = func() *net.IPNet {
+	_, n, _ := net.ParseCIDR("100.64.0.0/10")
+	return n
+}()
+
+func isValidMCPListen(addr string) bool {
+	if raw, ok := strings.CutPrefix(addr, "unix:"); ok {
+		raw = strings.TrimPrefix(raw, "//")
+		return raw != "" && filepath.IsAbs(raw) && !strings.ContainsAny(raw, " \t\r\n") && filepath.Clean(raw) != "/"
+	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil || port == "" {
 		return false
@@ -523,7 +532,10 @@ func isLoopbackListen(addr string) bool {
 		return true
 	}
 	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	if ip == nil || ip.IsUnspecified() {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnatCIDR.Contains(ip)
 }
 
 func trim(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }

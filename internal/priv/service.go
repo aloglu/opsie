@@ -139,6 +139,8 @@ After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
+RuntimeDirectory=opsie-mcp
+RuntimeDirectoryMode=0755
 ExecStart=%s mcp --http --config %s --user %s
 Restart=on-failure
 RestartSec=10

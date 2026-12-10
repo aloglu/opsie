@@ -54,9 +54,9 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 		return detail{title: "MCP OAuth passphrase", headline: headline(t, health.Info, "not set", ""), body: b.body, fixes: fixes}
 	}
 
-	b.kv("Tunnel URL", "http://"+addr)
+	b.kv("Tunnel URL", mcp.ListenDisplay(addr))
 	b.kv("Passphrase", sec)
-	b.text("Point Cloudflare Tunnel or Tailscale Serve at http://"+addr+". Then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
+	b.text("Point Cloudflare Tunnel or Tailscale Serve at "+mcp.ListenDisplay(addr)+". Then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
 
 	fixes = append(fixes,
 		health.Fix{Label: "Rotate passphrase", Special: "mcp:newsecret", Danger: true,
@@ -88,8 +88,8 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 	addr := m.mcpListenAddr()
 	hasSecret := strings.TrimSpace(m.env.Config.MCP.Secret) != ""
 
-	b.text("Runs `opsie mcp --http` in the background as "+priv.MCPServiceUnit+", listening strictly on "+addr+" with OAuth 2.1 so Cloudflare Tunnel or Tailscale Serve can reach it across reboots.", plain)
-	b.kv("Tunnel URL", "http://"+addr)
+	b.text("Runs `opsie mcp --http` in the background as "+priv.MCPServiceUnit+", listening on "+mcp.ListenDisplay(addr)+" with OAuth 2.1 so Cloudflare Tunnel or Tailscale Serve can reach it across reboots.", plain)
+	b.kv("Tunnel URL", mcp.ListenDisplay(addr))
 	b.kv("Permissions", m.mcpPermSummary())
 
 	if m.env.Dev {
@@ -119,7 +119,7 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 		Label: "Turn on MCP service",
 		Op:    "mcp.service-install",
 		Args:  map[string]string{"config": m.env.Paths.ConfigFile(), "caller": m.facts.User},
-		Done:  "Installed and started " + priv.MCPServiceUnit + " on http://" + addr,
+		Done:  "Installed and started " + priv.MCPServiceUnit + " on " + mcp.ListenDisplay(addr),
 	})
 	return detail{title: "MCP background service", headline: headline(t, health.Info, "off", ""), body: b.body, fixes: fixes}
 }

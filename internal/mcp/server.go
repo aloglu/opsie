@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -150,8 +151,8 @@ func (s *Server) RunStdio(ctx context.Context) error {
 
 // IsLoopbackAddr reports whether addr ("host:port") binds strictly to loopback.
 func IsLoopbackAddr(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
 		return false
 	}
 	if strings.EqualFold(host, "localhost") {
@@ -159,6 +160,60 @@ func IsLoopbackAddr(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// UnixSocketPath extracts the filesystem path from a "unix:/path/to.sock" listen
+// address. It returns ("", false) if addr is not a valid absolute unix socket spec.
+func UnixSocketPath(addr string) (string, bool) {
+	raw, ok := strings.CutPrefix(strings.TrimSpace(addr), "unix:")
+	if !ok {
+		return "", false
+	}
+	raw = strings.TrimPrefix(raw, "//")
+	if raw == "" || !filepath.IsAbs(raw) || strings.ContainsAny(raw, " \t\r\n") {
+		return "", false
+	}
+	cleaned := filepath.Clean(raw)
+	if cleaned == "/" || cleaned == "." {
+		return "", false
+	}
+	return cleaned, true
+}
+
+var cgnatNet = func() *net.IPNet {
+	_, n, _ := net.ParseCIDR("100.64.0.0/10")
+	return n
+}()
+
+// IsValidListenAddr reports whether addr is allowed for opsie mcp --http:
+// a Unix domain socket ("unix:/run/opsie-mcp/mcp.sock"), a loopback TCP
+// address ("127.0.0.1:7337", "[::1]:7337", "localhost:7337"), or a private /
+// CGNAT interface IP:port (e.g. a Docker bridge like "172.18.0.1:7337" or a
+// Tailscale IP). Wildcards (0.0.0.0, ::) and public internet IPs are refused.
+func IsValidListenAddr(addr string) bool {
+	if _, ok := UnixSocketPath(addr); ok {
+		return true
+	}
+	if IsLoopbackAddr(addr) {
+		return true
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsUnspecified() {
+		return false
+	}
+	return ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnatNet.Contains(ip)
+}
+
+// ListenDisplay formats a listen address for human display (URL or unix socket).
+func ListenDisplay(addr string) string {
+	if p, ok := UnixSocketPath(addr); ok {
+		return "unix:" + p
+	}
+	return "http://" + addr
 }
 
 // HTTPHandler returns an http.Handler serving MCP Streamable HTTP on /mcp
@@ -215,26 +270,64 @@ func (s *Server) userHome() string {
 	return home
 }
 
-// ServeHTTP starts a localhost-only Streamable HTTP MCP server protected by
-// OAuth 2.1, shutting down cleanly when ctx is cancelled.
+// ServeHTTP starts a Streamable HTTP MCP server protected by OAuth 2.1 on a
+// loopback TCP address, private interface IP:port, or Unix domain socket
+// ("unix:/run/opsie-mcp/mcp.sock"), shutting down cleanly when ctx is cancelled.
 func (s *Server) ServeHTTP(ctx context.Context, addr, secret string) error {
-	if !IsLoopbackAddr(addr) {
-		return fmt.Errorf("refusing to listen on non-loopback address %q; bind to 127.0.0.1 or [::1] and expose via Cloudflare Tunnel or Tailscale Serve", addr)
+	if !IsValidListenAddr(addr) {
+		return fmt.Errorf("refusing to listen on %q; use 127.0.0.1:7337, unix:/run/opsie-mcp/mcp.sock, or a private interface IP:port and expose via Cloudflare Tunnel or Tailscale Serve", addr)
 	}
 	if strings.TrimSpace(secret) == "" {
 		return errors.New("HTTP mode requires an OAuth passphrase; run `opsie mcp --init` or generate one in Settings -> MCP server")
 	}
 
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
+	var (
+		ln       net.Listener
+		err      error
+		sockPath string
+	)
+	if p, isUnix := UnixSocketPath(addr); isUnix {
+		sockPath = p
+		if err := os.MkdirAll(filepath.Dir(sockPath), 0o755); err != nil {
+			return fmt.Errorf("create socket directory: %w", err)
+		}
+		if info, statErr := os.Lstat(sockPath); statErr == nil {
+			if info.Mode()&os.ModeSocket == 0 {
+				return fmt.Errorf("%s already exists and is not a socket; refusing to overwrite", sockPath)
+			}
+			if err := os.Remove(sockPath); err != nil {
+				return fmt.Errorf("remove stale socket %s: %w", sockPath, err)
+			}
+		}
+		ln, err = net.Listen("unix", sockPath)
+		if err != nil {
+			return err
+		}
+		// Allow non-root tunnel/proxy processes (such as Dockerized cloudflared
+		// running as UID 65532) to connect; OAuth 2.1 authenticates every request.
+		if err := os.Chmod(sockPath, 0o666); err != nil {
+			ln.Close()
+			_ = os.Remove(sockPath)
+			return err
+		}
+		defer os.Remove(sockPath)
+	} else {
+		ln, err = net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
 	}
+
 	srv := &http.Server{
 		Handler:           s.HTTPHandler(secret),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if s.log != nil {
-		fmt.Fprintf(s.log, "opsie mcp listening on http://%s/mcp (%s, OAuth 2.1 enabled)\n", ln.Addr().String(), s.policyModeLabel())
+		if sockPath != "" {
+			fmt.Fprintf(s.log, "opsie mcp listening on unix:%s (%s, OAuth 2.1 enabled)\n", sockPath, s.policyModeLabel())
+		} else {
+			fmt.Fprintf(s.log, "opsie mcp listening on http://%s/mcp (%s, OAuth 2.1 enabled)\n", ln.Addr().String(), s.policyModeLabel())
+		}
 	}
 
 	errCh := make(chan error, 1)

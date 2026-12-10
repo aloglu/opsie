@@ -70,7 +70,7 @@ load_warn = 1.5
 load_crit = 3
 
 [mcp]
-listen = "127.0.0.1:7337" # loopback host:port only (for Cloudflare Tunnel / Tailscale Serve)
+listen = "127.0.0.1:7337" # loopback/private host:port or unix:/run/opsie-mcp/mcp.sock (for Cloudflare Tunnel / Tailscale Serve)
 secret = ""               # OAuth 2.1 passphrase (set via Settings -> MCP server or `opsie mcp --init`)
 allow_mutate = false      # allow routine fix tools over MCP
 allow_destructive = false # allow high-risk / lockout-risk tools over MCP

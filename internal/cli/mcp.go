@@ -25,7 +25,7 @@ func runMCP(env *app.Env, args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(env.Err)
 	httpMode := fs.Bool("http", false, "serve MCP over localhost Streamable HTTP with OAuth 2.1 (for Cloudflare Tunnel / Tailscale Serve)")
-	listen := fs.String("listen", "", "localhost host:port for --http (default from [mcp].listen or 127.0.0.1:7337)")
+	listen := fs.String("listen", "", "listen address for --http: loopback/private host:port or unix:/run/opsie-mcp/mcp.sock (default 127.0.0.1:7337)")
 	initSecret := fs.Bool("init", false, "generate an OAuth passphrase and save it to [mcp].secret in config.toml")
 	configPath := fs.String("config", env.Paths.ConfigFile(), "config.toml to read")
 	userName := fs.String("user", os.Getenv("SUDO_USER"), "account to inspect when running as root")
@@ -84,7 +84,7 @@ func runMCP(env *app.Env, args []string) error {
 		fmt.Fprintf(env.Out, "Saved a new MCP OAuth passphrase to %s ([mcp].secret).\n\n", cfgPath)
 		fmt.Fprintf(env.Out, "Passphrase:\n  %s\n\n", sec)
 		fmt.Fprintf(env.Out, "Install and start the background service:\n  opsie mcp --install-service\n\n")
-		fmt.Fprintf(env.Out, "Point Cloudflare Tunnel or Tailscale Serve at http://%s,\nthen connect any MCP client to https://<your-domain>/mcp and sign in with the passphrase above.\n", addr)
+		fmt.Fprintf(env.Out, "Point Cloudflare Tunnel or Tailscale Serve at %s,\nthen connect any MCP client to https://<your-domain>/mcp and sign in with the passphrase above.\n", mcp.ListenDisplay(addr))
 		return nil
 	}
 
@@ -175,7 +175,7 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 		if addr == "" {
 			addr = "127.0.0.1:7337"
 		}
-		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on http://%s (OAuth 2.1 MCP endpoint: /mcp, configured via %s).\n", priv.MCPServiceUnit, addr, cfgPath)
+		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on %s (OAuth 2.1 MCP endpoint: /mcp, configured via %s).\n", priv.MCPServiceUnit, mcp.ListenDisplay(addr), cfgPath)
 		return nil
 	}
 	if err := runner.Run(ctx, "mcp.service-remove", nil, nil); err != nil {

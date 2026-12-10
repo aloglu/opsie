@@ -153,14 +153,18 @@ func TestSiteVisitMinutes(t *testing.T) {
 }
 
 func TestConfigProblemsChecksMCPListen(t *testing.T) {
-	cfg := Default()
-	cfg.MCP.Listen = "0.0.0.0:7337"
-	probs := cfg.Problems()
-	if len(probs) == 0 {
-		t.Fatal("expected problem for non-loopback mcp.listen")
+	for _, bad := range []string{"0.0.0.0:7337", "8.8.8.8:7337", "unix:relative.sock"} {
+		cfg := Default()
+		cfg.MCP.Listen = bad
+		if len(cfg.Problems()) == 0 {
+			t.Fatalf("expected problem for invalid mcp.listen %q", bad)
+		}
 	}
-	cfg.MCP.Listen = "127.0.0.1:7337"
-	if len(cfg.Problems()) != 0 {
-		t.Fatalf("unexpected problems for valid loopback listen: %v", cfg.Problems())
+	for _, good := range []string{"127.0.0.1:7337", "172.18.0.1:7337", "unix:/run/opsie-mcp/mcp.sock"} {
+		cfg := Default()
+		cfg.MCP.Listen = good
+		if probs := cfg.Problems(); len(probs) != 0 {
+			t.Fatalf("unexpected problems for valid mcp.listen %q: %v", good, probs)
+		}
 	}
 }

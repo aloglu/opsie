@@ -41,13 +41,32 @@ Installing the background service requires a release build of `opsie`.
 
 ## 2. Expose remotely (optional)
 
-`opsie mcp --http` only binds to loopback (`127.0.0.1` or `::1`). Use a tunnel to reach it remotely.
+`opsie mcp --http` binds only to loopback (`127.0.0.1` or `::1`), a private interface IP, or a Unix domain socket (`unix:/run/opsie-mcp/mcp.sock`). Use a tunnel to reach it remotely.
 
-### Cloudflare Tunnel
+### Cloudflare Tunnel (host `cloudflared`)
 
 1. In **Cloudflare Zero Trust → Networks → Tunnels**, add a **Public Hostname** (for example `mcp.example.com`).
 2. Set **Service Type** to `HTTP` and **URL** to `127.0.0.1:7337` (do not add `/mcp` here).
 3. Do **not** protect this hostname with Cloudflare Access. `opsie` handles OAuth 2.1 directly, and a Cloudflare Access login page blocks MCP discovery.
+
+### Cloudflare Tunnel (Docker `cloudflared`)
+
+When `cloudflared` runs inside a Docker bridge container, `127.0.0.1` points to the container itself, not the host. Use a **Unix domain socket** instead (no firewall rules or hardcoded bridge IPs needed):
+
+1. In `opsie` (**Settings → MCP server → HTTP address**) or `config.toml`, set:
+   ```toml
+   [mcp]
+   listen = "unix:/run/opsie-mcp/mcp.sock"
+   ```
+   Then restart `opsie-mcp.service`.
+2. Mount `/run/opsie-mcp` read-only into your `cloudflared` container's `compose.yaml`:
+   ```yaml
+   volumes:
+     - /run/opsie-mcp:/run/opsie-mcp:ro
+   ```
+   Then recreate the `cloudflared` container (`docker compose up -d`).
+3. In **Cloudflare Zero Trust → Networks → Tunnels**, set **Service Type** to `UNIX` and **URL** to `/run/opsie-mcp/mcp.sock`.
+4. Do **not** protect this hostname with Cloudflare Access.
 
 ### Tailscale Serve
 

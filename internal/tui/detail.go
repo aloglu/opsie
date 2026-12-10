@@ -427,8 +427,8 @@ func checkInput(kind, value string) (note, problem string) {
 			return "", "Use the chat's number, like 123456789 or -1001234567890, or @channelname."
 		}
 	case "loopback":
-		if !mcp.IsLoopbackAddr(value) {
-			return "", "Use a localhost address and port like 127.0.0.1:7337 or [::1]:7337."
+		if !mcp.IsValidListenAddr(value) {
+			return "", "Use 127.0.0.1:7337, unix:/run/opsie-mcp/mcp.sock, or a private interface IP:port."
 		}
 	}
 	if lo, hi, ok := numberRange(kind); ok {

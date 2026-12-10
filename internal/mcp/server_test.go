@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -593,5 +594,93 @@ func TestActionToolsPruneAndAutoremovePassRequiredArgs(t *testing.T) {
 	}
 	if len(seenOps) < 3 || seenOps[1] != "disk.cleanable" || seenOps[2] != "apt.autoremove" || seenArgs[2]["expect"] != "libfoo libbar" {
 		t.Fatalf("apt_autoremove ops=%v args=%v", seenOps, seenArgs)
+	}
+}
+
+func TestListenAddrValidationAndUnixSocketServe(t *testing.T) {
+	valid := []string{
+		"127.0.0.1:7337",
+		"[::1]:7337",
+		"localhost:7337",
+		"172.18.0.1:7337",
+		"10.0.0.5:7337",
+		"100.64.0.1:7337",
+		"unix:/run/opsie-mcp/mcp.sock",
+	}
+	for _, a := range valid {
+		if !IsValidListenAddr(a) {
+			t.Errorf("IsValidListenAddr(%q) = false, want true", a)
+		}
+	}
+	invalid := []string{
+		"0.0.0.0:7337",
+		"[::]:7337",
+		"8.8.8.8:7337",
+		"unix:relative.sock",
+		"unix:/",
+		"unix:/tmp/bad path.sock",
+		"127.0.0.1",
+	}
+	for _, a := range invalid {
+		if IsValidListenAddr(a) {
+			t.Errorf("IsValidListenAddr(%q) = true, want false", a)
+		}
+	}
+
+	dir := t.TempDir()
+	env := &app.Env{
+		Version: "test",
+		Paths:   app.Paths{Config: dir, State: dir, Service: dir, Backups: dir},
+		Config:  config.Default(),
+	}
+	s := New(context.Background(), Options{Env: env, Caller: &fakeCaller{}, Policy: ops.ReadOnly})
+	defer s.Close()
+
+	// Must refuse to overwrite a regular (non-socket) file.
+	regFile := filepath.Join(dir, "not-a-socket")
+	if err := os.WriteFile(regFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ServeHTTP(context.Background(), "unix:"+regFile, "test-secret"); err == nil {
+		t.Fatal("expected ServeHTTP to refuse overwriting regular file")
+	}
+
+	// Serve over a real Unix domain socket and hit /healthz.
+	sockPath := filepath.Join(dir, "sub", "mcp.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- s.ServeHTTP(ctx, "unix:"+sockPath, "test-secret")
+	}()
+
+	// Wait briefly for socket creation.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(sockPath); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+			},
+		},
+	}
+	resp, err := client.Get("http://unix/healthz")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		cancel()
+		t.Fatalf("GET /healthz over unix socket: status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("ServeHTTP shutdown error: %v", err)
+	}
+	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
+		t.Errorf("expected socket %s to be removed on shutdown", sockPath)
 	}
 }

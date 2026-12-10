@@ -111,7 +111,7 @@ var settingGroups = []settingGroup{
 	}},
 	{"MCP server", []setting{
 		{key: "mcp.listen", label: "HTTP address", kind: "loopback", placeholder: "127.0.0.1:7337",
-			help: "The localhost address `opsie mcp --http` listens on. Only loopback addresses (127.0.0.1, ::1, localhost) are allowed; expose it safely through Cloudflare Tunnel or Tailscale Serve."},
+			help: "Where `opsie mcp --http` listens. Accepts loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, recommended for Dockerized cloudflared), or a private interface IP:port. Public IPs and 0.0.0.0 are refused."},
 		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true,
 			help: "Lets connected AI agents run routine fixes: restart containers or services, run backups, vacuum logs, install apt updates, or block an attacking IP. Off by default (read-only)."},
 		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true,
