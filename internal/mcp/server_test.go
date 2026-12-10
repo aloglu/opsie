@@ -258,7 +258,7 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 	}
 
 	sec, err := GenerateSecret()
-	if err != nil || !strings.HasPrefix(sec, "opsie_") || len(sec) < 35 {
+	if err != nil || len(strings.Split(sec, "-")) != 6 || len(sec) < 25 {
 		t.Fatalf("bad secret: %q, %v", sec, err)
 	}
 
@@ -682,5 +682,40 @@ func TestListenAddrValidationAndUnixSocketServe(t *testing.T) {
 	}
 	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
 		t.Errorf("expected socket %s to be removed on shutdown", sockPath)
+	}
+}
+
+func TestGenerateSecretWordlistAndFormat(t *testing.T) {
+	if len(passphraseWords) < 1024 {
+		t.Fatalf("wordlist too small: %d", len(passphraseWords))
+	}
+	seen := make(map[string]bool, len(passphraseWords))
+	for _, w := range passphraseWords {
+		if len(w) < 4 || len(w) > 8 {
+			t.Fatalf("unexpected word length: %q", w)
+		}
+		for _, r := range w {
+			if r < 'a' || r > 'z' {
+				t.Fatalf("non-lowercase ASCII word: %q", w)
+			}
+		}
+		if seen[w] {
+			t.Fatalf("duplicate word in wordlist: %q", w)
+		}
+		seen[w] = true
+	}
+	s1, err := GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parts := strings.Split(s1, "-"); len(parts) != 6 {
+		t.Fatalf("expected 6 words, got %q", s1)
+	}
+	if s1 == s2 {
+		t.Fatalf("two generated secrets collided: %q", s1)
 	}
 }

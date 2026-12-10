@@ -47,10 +47,15 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 
 	b.text("The passphrase you enter once in your browser when connecting an AI client over OAuth 2.1. Rotating it immediately revokes all previously connected clients.", plain)
 
+	customInput := &health.Input{Prompt: "Passphrase", Arg: "value", Kind: "passphrase", Secret: true, Placeholder: "at least 16 characters"}
+
 	var fixes []health.Fix
 	if sec == "" {
 		b.kv("Passphrase", t.dim.Render("not set"))
-		fixes = append(fixes, health.Fix{Label: "Generate a passphrase", Special: "mcp:newsecret"})
+		fixes = append(fixes,
+			health.Fix{Label: "Generate", Special: "mcp:newsecret"},
+			health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret"}, Input: customInput},
+		)
 		return detail{title: "MCP OAuth passphrase", headline: headline(t, health.Info, "not set", ""), body: b.body, fixes: fixes}
 	}
 
@@ -59,12 +64,23 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 	b.text("Point Cloudflare Tunnel or Tailscale Serve at "+mcp.ListenDisplay(addr)+". Then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
 
 	fixes = append(fixes,
-		health.Fix{Label: "Rotate passphrase", Special: "mcp:newsecret", Danger: true,
+		health.Fix{Label: "Copy", Special: "mcp:copysecret"},
+		health.Fix{Label: "Rotate", Special: "mcp:newsecret", Danger: true,
 			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
-		health.Fix{Label: "Clear passphrase", Special: "config:unset", Args: map[string]string{"key": "mcp.secret"}, Danger: true,
+		health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret"}, Danger: true, Input: customInput,
+			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
+		health.Fix{Label: "Clear", Special: "config:unset", Args: map[string]string{"key": "mcp.secret"}, Danger: true,
 			Confirm: "Clears [mcp].secret from config.toml and immediately revokes all connected clients. The HTTP MCP server won't accept logins without a passphrase."},
 	)
 	return detail{title: "MCP OAuth passphrase", headline: headline(t, health.OK, "set", maskSecret(sec)), body: b.body, fixes: fixes}
+}
+
+func (m *Model) copyMCPSecret() tea.Cmd {
+	sec := strings.TrimSpace(m.env.Config.MCP.Secret)
+	if sec == "" {
+		return m.setFlash("No passphrase set", flashError, 4*time.Second)
+	}
+	return tea.Batch(tea.SetClipboard(sec), m.setFlash("Copied passphrase to clipboard", flashOK, 4*time.Second))
 }
 
 func (m *Model) newMCPSecret() tea.Cmd {
@@ -111,7 +127,7 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 
 	if !hasSecret {
 		b.text("Generate an OAuth passphrase first so the HTTP server is protected before turning it on.", t.warnText)
-		fixes = append(fixes, health.Fix{Label: "Generate a passphrase", Special: "mcp:newsecret"})
+		fixes = append(fixes, health.Fix{Label: "Generate", Special: "mcp:newsecret"})
 		return detail{title: "MCP HTTP server", headline: headline(t, health.Info, "off", "needs a passphrase"), body: b.body, fixes: fixes}
 	}
 

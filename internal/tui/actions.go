@@ -109,6 +109,8 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return nil
 	case f.Special == "mcp:newsecret":
 		return m.newMCPSecret()
+	case f.Special == "mcp:copysecret":
+		return m.copyMCPSecret()
 	case f.Special == "folder":
 		return m.folderShell(f.Args["dir"])
 	case f.Special == "shell":

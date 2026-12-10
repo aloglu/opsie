@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -95,13 +96,23 @@ func (o *oauthServer) currentSecret() string {
 	return strings.TrimSpace(o.secretFn())
 }
 
-// GenerateSecret creates a cryptographically random passphrase for OAuth login.
+// MinSecretLength is the minimum length for a custom MCP OAuth passphrase.
+const MinSecretLength = 16
+
+// GenerateSecret creates a cryptographically random 6-word hyphenated
+// passphrase (e.g. "amber-creek-fossil-orbit-velvet-cedar") for OAuth login.
 func GenerateSecret() (string, error) {
-	buf := make([]byte, 24)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
+	const numWords = 6
+	limit := big.NewInt(int64(len(passphraseWords)))
+	words := make([]string, numWords)
+	for i := range words {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
+		}
+		words[i] = passphraseWords[n.Int64()]
 	}
-	return "opsie_" + base64.RawURLEncoding.EncodeToString(buf), nil
+	return strings.Join(words, "-"), nil
 }
 
 func randomID(n int) string {

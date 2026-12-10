@@ -2129,10 +2129,10 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Fatalf("expected mcp:newsecret fix before secret exists, got %+v", d.fixes)
 	}
 
-	// Generating a passphrase saves it to config.toml and opens the secret modal.
+	// Generating a passphrase saves a 6-word hyphenated passphrase to config.toml and opens the secret modal.
 	m.runFix(health.Fix{Special: "mcp:newsecret"})
-	if !strings.HasPrefix(m.env.Config.MCP.Secret, "opsie_") {
-		t.Fatalf("expected generated opsie_ secret, got %q", m.env.Config.MCP.Secret)
+	if parts := strings.Split(m.env.Config.MCP.Secret, "-"); len(parts) != 6 {
+		t.Fatalf("expected 6-word hyphenated secret, got %q", m.env.Config.MCP.Secret)
 	}
 	if m.modal == nil || m.modal.key != "set:mcp-secret" {
 		t.Fatalf("expected set:mcp-secret modal, got %+v", m.modal)
@@ -2141,6 +2141,15 @@ func TestMCPSettingsTab(t *testing.T) {
 	body := ansi.Strip(strings.Join(secDetail.body, "\n"))
 	if !strings.Contains(body, m.env.Config.MCP.Secret) {
 		t.Errorf("secret modal missing passphrase:\n%s", body)
+	}
+	if len(secDetail.fixes) != 4 || secDetail.fixes[0].Special != "mcp:copysecret" {
+		t.Fatalf("expected Copy/Rotate/Set custom/Clear fixes, got %+v", secDetail.fixes)
+	}
+	if _, err := checkInput("passphrase", "too-short"); err == "" {
+		t.Error("expected short custom passphrase to be rejected")
+	}
+	if _, err := checkInput("passphrase", "a-valid-custom-passphrase"); err != "" {
+		t.Errorf("expected valid custom passphrase to be accepted, got %q", err)
 	}
 
 	// With a passphrase set, service modal offers mcp.service-install.

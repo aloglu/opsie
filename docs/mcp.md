@@ -17,7 +17,7 @@ Installing the background service requires a release build of `opsie`.
 ### Option A: From the dashboard (recommended)
 
 1. Open `opsie` and go to **Settings → MCP server**.
-2. Open **OAuth passphrase** and select **Generate a passphrase**. Copy the passphrase.
+2. Open **OAuth passphrase** and select **Generate** (or **Set custom**). Use **Copy** to copy it to your clipboard.
 3. Open **HTTP server** and select **Turn on HTTP server**.
 
 `opsie-mcp.service` now listens on `http://127.0.0.1:7337` (localhost only).
@@ -173,7 +173,7 @@ To enable actions, toggle them in **Settings → MCP server** and restart the MC
 ```toml
 [mcp]
 listen = "127.0.0.1:7337"
-secret = "opsie_..."
+secret = "amber-creek-fossil-orbit-velvet-cedar"
 allow_mutate = false       # routine fixes: restart containers/services, backups, apt updates, block IPs
 allow_destructive = false  # high-risk: reboot, SSH/sudo/firewall changes, restore/delete backups, prune
 ```
