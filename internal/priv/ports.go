@@ -238,7 +238,6 @@ func AddMount(text, service, dir string) (string, bool, error) {
 			return strings.Join(out, "\n"), true, nil
 		}
 		itemIndent := keyIndent + 2
-		insertAt := volIdx + 1
 		for i := volIdx + 1; i < volEnd; i++ {
 			if isBlankOrComment(lines[i]) {
 				continue
@@ -246,13 +245,16 @@ func AddMount(text, service, dir string) (string, bool, error) {
 			trimmed := strings.TrimSpace(lines[i])
 			if strings.HasPrefix(trimmed, "-") {
 				itemIndent = indentOf(lines[i])
-				insertAt = i + 1
 				val := strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))
 				val = strings.Trim(val, `"'`)
 				if val == mountSpec || val == dir+":"+dir || strings.HasPrefix(val, dir+":"+dir+":") {
 					return text, false, nil
 				}
 			}
+		}
+		insertAt := volEnd
+		for insertAt > volIdx+1 && strings.TrimSpace(lines[insertAt-1]) == "" {
+			insertAt--
 		}
 		newLine := strings.Repeat(" ", itemIndent) + "- " + mountSpec
 		out := make([]string, 0, len(lines)+1)

@@ -88,7 +88,18 @@ func TestAddMount(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", out4, want4)
 	}
 
-	// 5. Rejects non-/run/ paths in opComposeMount.
+	// 5. Preserves multi-line long-form volume syntax (inserts at end of volumes block).
+	longVols := "services:\n  cloudflared:\n    image: cloudflare/cloudflared:latest\n    volumes:\n      - type: bind\n        source: /home/debian/apps/ntfy/run\n        target: /run/ntfy\n        read_only: true\n"
+	out5, changed5, err := AddMount(longVols, "cloudflared", "/run/opsie-mcp")
+	if err != nil || !changed5 {
+		t.Fatalf("AddMount with long-form volumes: changed=%v err=%v", changed5, err)
+	}
+	want5 := longVols + "      - /run/opsie-mcp:/run/opsie-mcp:ro\n"
+	if out5 != want5 {
+		t.Fatalf("got:\n%s\nwant:\n%s", out5, want5)
+	}
+
+	// 6. Rejects non-/run/ paths in opComposeMount.
 	for _, bad := range []string{"", "/", "/etc", "/home/debian", "/run", "/run/../etc"} {
 		if _, err := opComposeMount(t.Context(), map[string]string{"project": "cloudflared", "service": "cloudflared", "dir": bad}); err == nil {
 			t.Errorf("expected opComposeMount to reject %q", bad)
