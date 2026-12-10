@@ -17,10 +17,8 @@ Installing the background service requires a release build of `opsie`.
 ### Option A: From the dashboard (recommended)
 
 1. Open `opsie` and go to **Settings → MCP server → Remote access**.
-2. *(Optional, for Docker `cloudflared`)* Select **Change address** and set `unix:/run/opsie-mcp/mcp.sock`.
-3. Select **Turn on**. `opsie` automatically generates a 6-word OAuth passphrase, starts `opsie-mcp.service`, and displays your passphrase with a **Copy passphrase** button.
-
-`opsie-mcp.service` now listens on `http://127.0.0.1:7337` (or your chosen listen address). Changing **Listen address** or permissions later automatically restarts the service.
+2. Select **Turn on**. `opsie` automatically chooses `unix:/run/opsie-mcp/mcp.sock` if `cloudflared` runs in Docker (or `127.0.0.1:7337` otherwise), generates a 6-word OAuth passphrase, and starts `opsie-mcp.service`.
+3. **Listen address** and **Passphrase** now appear directly below **Remote access**. Open **Listen address** if you need to change where it listens, and open **Passphrase** to copy, rotate, or set a custom passphrase.
 
 ### Option B: From the command line
 
@@ -53,12 +51,7 @@ Installing the background service requires a release build of `opsie`.
 
 When `cloudflared` runs inside a Docker bridge container, `127.0.0.1` points to the container itself, not the host. Use a **Unix domain socket** instead (no firewall rules or hardcoded bridge IPs needed):
 
-1. In `opsie` (**Settings → MCP server → Listen address**) or `config.toml`, set:
-   ```toml
-   [mcp]
-   listen = "unix:/run/opsie-mcp/mcp.sock"
-   ```
-   Then restart `opsie-mcp.service`.
+1. If `opsie` didn't already set `unix:/run/opsie-mcp/mcp.sock` automatically when you turned on **Remote access**, set it in **Settings → MCP server → Listen address** (or set `listen = "unix:/run/opsie-mcp/mcp.sock"` under `[mcp]` in `config.toml` and restart `opsie-mcp.service`).
 2. Mount `/run/opsie-mcp` read-only into your `cloudflared` container's `compose.yaml`:
    ```yaml
    volumes:

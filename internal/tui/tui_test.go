@@ -2121,6 +2121,17 @@ func TestMCPSettingsTab(t *testing.T) {
 		}
 	}
 
+	// Auto-detection picks Unix socket for Docker cloudflared, TCP otherwise.
+	if got := mcpDefaultListen([]priv.Tunnel{{Kind: "container"}}); got != mcpDefaultUnix {
+		t.Errorf("Docker cloudflared default=%q, want %q", got, mcpDefaultUnix)
+	}
+	if got := mcpDefaultListen([]priv.Tunnel{{Kind: "service"}}); got != mcpDefaultTCP {
+		t.Errorf("host cloudflared default=%q, want %q", got, mcpDefaultTCP)
+	}
+	if got := mcpDefaultListen(nil); got != mcpDefaultTCP {
+		t.Errorf("no tunnel default=%q, want %q", got, mcpDefaultTCP)
+	}
+
 	// Loopback validation rejects public addresses.
 	if _, err := checkInput("loopback", "0.0.0.0:7337"); err == "" {
 		t.Error("expected 0.0.0.0:7337 to be rejected")
@@ -2129,10 +2140,10 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Errorf("expected 127.0.0.1:7337 to be accepted, got %q", err)
 	}
 
-	// Remote access modal offers one-click Turn on + Change address when off.
+	// Remote access modal when off shows only [ Turn on ] with no prose.
 	d := m.detailFor("set:mcp-service", 60)
-	if len(d.fixes) != 2 || d.fixes[0].Special != "mcp:turnon" || d.fixes[1].Special != "config:set" {
-		t.Fatalf("expected mcp:turnon and config:set fixes when off, got %+v", d.fixes)
+	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:turnon" || len(d.body) != 0 {
+		t.Fatalf("expected clean off modal with only mcp:turnon, got body=%q fixes=%+v", d.body, d.fixes)
 	}
 
 	// Turn on refuses to write a passphrase while admin access is locked.
@@ -2154,16 +2165,24 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Fatalf("mcpRestartedMsg closed open modal: %+v", m.modal)
 	}
 
-	// Once remote access is on, Listen address and Passphrase appear in Settings.
+	// Once remote access is on, rows appear in chronological order:
+	// Remote access -> Listen address -> Passphrase -> Routine fixes -> Destructive actions.
 	installed = true
 	ids = m.items(tabSettings)
-	for _, want := range []string{"set:mcp-service", "set:mcp.listen", "set:mcp-secret", "set:mcp.allow_mutate", "set:mcp.allow_destructive"} {
-		if !slices.Contains(ids, want) {
-			t.Errorf("Settings tab missing %q when remote access is on", want)
+	wantOrder := []string{"set:mcp-service", "set:mcp.listen", "set:mcp-secret", "set:mcp.allow_mutate", "set:mcp.allow_destructive"}
+	pos := -1
+	for _, want := range wantOrder {
+		idx := slices.Index(ids, want)
+		if idx < 0 {
+			t.Fatalf("Settings tab missing %q when remote access is on", want)
 		}
+		if idx <= pos {
+			t.Fatalf("MCP settings out of order: %q at %d after %d (%v)", want, idx, pos, ids)
+		}
+		pos = idx
 	}
 
-	// Passphrase modal shows Copy/Rotate/Set custom (no Clear button).
+	// Passphrase modal shows only passphrase + Copy / Rotate / Set custom.
 	secDetail := m.detailFor("set:mcp-secret", 100)
 	body := ansi.Strip(strings.Join(secDetail.body, "\n"))
 	if !strings.Contains(body, m.env.Config.MCP.Secret) {
@@ -2179,9 +2198,9 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Errorf("expected valid custom passphrase to be accepted, got %q", err)
 	}
 
-	// Remote access modal shows passphrase + Copy passphrase / Restart / Turn off when on.
+	// Remote access modal when on shows only [ Restart ] [ Turn off ] with no prose.
 	d = m.detailFor("set:mcp-service", 100)
-	if len(d.fixes) != 3 || d.fixes[0].Special != "mcp:copysecret" || d.fixes[2].Op != "mcp.service-remove" {
-		t.Fatalf("expected Copy passphrase / Restart / Turn off fixes when on, got %+v", d.fixes)
+	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" || d.fixes[1].Op != "mcp.service-remove" || len(d.body) != 0 {
+		t.Fatalf("expected clean on modal with Restart / Turn off, got body=%q fixes=%+v", d.body, d.fixes)
 	}
 }

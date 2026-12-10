@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/health"
@@ -15,11 +14,35 @@ import (
 	"github.com/aloglu/opsie/internal/priv"
 )
 
+const (
+	mcpDefaultTCP  = "127.0.0.1:7337"
+	mcpDefaultUnix = "unix:/run/opsie-mcp/mcp.sock"
+)
+
 func (m *Model) mcpListenAddr() string {
 	if a := strings.TrimSpace(m.env.Config.MCP.Listen); a != "" {
 		return a
 	}
-	return "127.0.0.1:7337"
+	return mcpDefaultTCP
+}
+
+// mcpDefaultListen picks the right listen address for this server when
+// mcp.listen isn't already set: a Unix socket when cloudflared runs in a
+// Docker container (and not as a host service), otherwise 127.0.0.1:7337.
+func mcpDefaultListen(tunnels []priv.Tunnel) string {
+	hasContainer, hasService := false, false
+	for _, t := range tunnels {
+		switch t.Kind {
+		case "container":
+			hasContainer = true
+		case "service":
+			hasService = true
+		}
+	}
+	if hasContainer && !hasService {
+		return mcpDefaultUnix
+	}
+	return mcpDefaultTCP
 }
 
 func (m *Model) mcpSecretWord() string {
@@ -43,36 +66,33 @@ func (m *Model) mcpServiceWord() string {
 
 func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
 	sec := strings.TrimSpace(m.env.Config.MCP.Secret)
-	addr := m.mcpListenAddr()
-
-	b.text("The passphrase you enter once in your browser when connecting an AI client over OAuth 2.1. Rotating it immediately revokes all previously connected clients.", plain)
-
 	customInput := &health.Input{Prompt: "Passphrase", Arg: "value", Kind: "passphrase", Secret: true, Placeholder: "at least 16 characters"}
 
-	var fixes []health.Fix
 	if sec == "" {
-		b.kv("Passphrase", t.dim.Render("not set"))
-		fixes = append(fixes,
-			health.Fix{Label: "Generate", Special: "mcp:newsecret"},
-			health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Input: customInput},
-		)
-		return detail{title: "MCP OAuth passphrase", headline: headline(t, health.Info, "not set", ""), body: b.body, fixes: fixes}
+		b.row(t.dim.Render("not set"))
+		return detail{
+			title: "Passphrase",
+			body:  b.body,
+			fixes: []health.Fix{
+				{Label: "Generate", Special: "mcp:newsecret"},
+				{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Input: customInput},
+			},
+		}
 	}
 
-	b.kv("Listen address", mcp.ListenDisplay(addr))
-	b.kv("Passphrase", sec)
-	b.text("Point Cloudflare Tunnel or Tailscale Serve at "+mcp.ListenDisplay(addr)+". Then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
-
-	fixes = append(fixes,
-		health.Fix{Label: "Copy", Special: "mcp:copysecret"},
-		health.Fix{Label: "Rotate", Special: "mcp:newsecret", Danger: true,
-			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
-		health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Danger: true, Input: customInput,
-			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
-	)
-	return detail{title: "MCP OAuth passphrase", headline: headline(t, health.OK, "set", maskSecret(sec)), body: b.body, fixes: fixes}
+	b.row(t.bold.Render(sec))
+	return detail{
+		title: "Passphrase",
+		body:  b.body,
+		fixes: []health.Fix{
+			{Label: "Copy", Special: "mcp:copysecret"},
+			{Label: "Rotate", Special: "mcp:newsecret", Danger: true,
+				Confirm: "Replaces the passphrase and immediately revokes all connected clients."},
+			{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Danger: true, Input: customInput,
+				Confirm: "Replaces the passphrase and immediately revokes all connected clients."},
+		},
+	}
 }
 
 func (m *Model) copyMCPSecret() tea.Cmd {
@@ -94,55 +114,35 @@ func (m *Model) newMCPSecret() tea.Cmd {
 	cfg, cerr := config.Load(m.env.Paths.ConfigFile())
 	m.env.Config, m.env.ConfigErr = cfg, cerr
 	m.modal = &modal{key: "set:mcp-secret"}
-	return m.setFlash("Generated a new MCP OAuth passphrase", flashOK, 6*time.Second)
+	return m.setFlash("Generated a new passphrase", flashOK, 5*time.Second)
 }
 
 func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
-	installed := mcpServiceInstalled()
-	addr := m.mcpListenAddr()
-	sec := strings.TrimSpace(m.env.Config.MCP.Secret)
-
-	b.text("Lets remote AI clients (such as Claude Web or Mobile) connect over Cloudflare Tunnel or Tailscale Serve with OAuth 2.1. Local and SSH clients (`opsie mcp`) work without this.", plain)
-	b.kv("Listen address", mcp.ListenDisplay(addr))
-	if installed && sec != "" {
-		b.kv("Passphrase", sec)
-	}
-	b.kv("Permissions", m.mcpPermSummary())
-
 	if m.env.Dev {
-		b.text("Development builds don't install systemd services; install a release build of opsie for that.", t.subtle)
-		return detail{title: "Remote MCP access", headline: headline(t, health.Info, "dev build", ""), body: b.body}
+		b.text("Development builds don't install systemd services.", t.subtle)
+		return detail{title: "Remote access", headline: headline(t, health.Info, "dev build", ""), body: b.body}
 	}
 
-	var fixes []health.Fix
-	if installed {
-		b.text("Point Cloudflare Tunnel or Tailscale Serve at "+mcp.ListenDisplay(addr)+", then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
-		if sec != "" {
-			fixes = append(fixes, health.Fix{Label: "Copy passphrase", Special: "mcp:copysecret"})
+	if mcpServiceInstalled() {
+		return detail{
+			title:    "Remote access",
+			headline: headline(t, health.OK, "on", priv.MCPServiceUnit),
+			fixes: []health.Fix{
+				{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
+					Done: "Restarted " + priv.MCPServiceUnit},
+				{Label: "Turn off", Op: "mcp.service-remove", Danger: true,
+					Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Remote AI clients will lose access.",
+					Done:    "Turned off remote MCP access"},
+			},
 		}
-		fixes = append(fixes,
-			health.Fix{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
-				Done: "Restarted " + priv.MCPServiceUnit + " with the current settings"},
-			health.Fix{Label: "Turn off", Op: "mcp.service-remove", Danger: true,
-				Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Remote AI clients will lose access.",
-				Done:    "Turned off remote MCP access"},
-		)
-		return detail{title: "Remote MCP access", headline: headline(t, health.OK, "on", priv.MCPServiceUnit), body: b.body, fixes: fixes}
 	}
 
-	addrInput := &health.Input{
-		Prompt:      "Listen address",
-		Arg:         "value",
-		Kind:        "loopback",
-		Placeholder: "127.0.0.1:7337 or unix:/run/opsie-mcp/mcp.sock",
+	return detail{
+		title:    "Remote access",
+		headline: headline(t, health.Info, "off", ""),
+		fixes:    []health.Fix{{Label: "Turn on", Special: "mcp:turnon"}},
 	}
-	fixes = append(fixes,
-		health.Fix{Label: "Turn on", Special: "mcp:turnon"},
-		health.Fix{Label: "Change address", Special: "config:set", Args: map[string]string{"key": "mcp.listen", "reopen": "set:mcp-service"}, Input: addrInput},
-	)
-	return detail{title: "Remote MCP access", headline: headline(t, health.Info, "off", ""), body: b.body, fixes: fixes}
 }
 
 func (m *Model) turnOnMCP() tea.Cmd {
@@ -152,21 +152,34 @@ func (m *Model) turnOnMCP() tea.Cmd {
 	if m.admin == nil || !m.admin.Alive() {
 		return m.setFlash("Admin access is locked; unlock it first", flashError, 5*time.Second)
 	}
+	cfgPath := m.env.Paths.ConfigFile()
+	_, file := m.settingValues()
+	changed := false
+	if _, set := file["mcp.listen"]; !set {
+		addr := mcpDefaultListen(m.facts.Tunnels)
+		if err := config.Set(cfgPath, "mcp.listen", addr); err != nil {
+			return m.setFlash("Couldn't save listen address: "+err.Error(), flashError, 6*time.Second)
+		}
+		changed = true
+	}
 	if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
 		sec, err := mcp.GenerateSecret()
 		if err == nil {
-			err = config.Set(m.env.Paths.ConfigFile(), "mcp.secret", sec)
+			err = config.Set(cfgPath, "mcp.secret", sec)
 		}
 		if err != nil {
 			return m.setFlash("Couldn't generate a passphrase: "+err.Error(), flashError, 6*time.Second)
 		}
-		cfg, cerr := config.Load(m.env.Paths.ConfigFile())
+		changed = true
+	}
+	if changed {
+		cfg, cerr := config.Load(cfgPath)
 		m.env.Config, m.env.ConfigErr = cfg, cerr
 	}
 	return m.runFix(health.Fix{
 		Label: "Turn on",
 		Op:    "mcp.service-install",
-		Args:  map[string]string{"config": m.env.Paths.ConfigFile(), "caller": m.facts.User},
+		Args:  map[string]string{"config": cfgPath, "caller": m.facts.User},
 		Done:  "Remote MCP access is on (" + mcp.ListenDisplay(m.mcpListenAddr()) + ")",
 	})
 }
@@ -181,18 +194,5 @@ func (m *Model) restartMCPService() tea.Cmd {
 		defer cancel()
 		err := runner.Run(ctx, "unit.restart", map[string]string{"unit": priv.MCPServiceUnit}, nil)
 		return mcpRestartedMsg{err: err}
-	}
-}
-
-func (m *Model) mcpPermSummary() string {
-	switch {
-	case m.env.Config.MCP.AllowMutate && m.env.Config.MCP.AllowDestructive:
-		return "read + routine fixes + destructive"
-	case m.env.Config.MCP.AllowDestructive:
-		return "read + destructive"
-	case m.env.Config.MCP.AllowMutate:
-		return "read + routine fixes"
-	default:
-		return "read-only"
 	}
 }

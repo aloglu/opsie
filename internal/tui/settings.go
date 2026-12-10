@@ -281,11 +281,7 @@ func (m *Model) settingsSections(inner int) []section {
 	for _, g := range settingGroups {
 		sec := section{title: g.title}
 		if g.title == "MCP server" {
-			remoteWord := m.mcpServiceWord()
-			if mcpServiceInstalled() {
-				remoteWord = "on · " + m.mcpListenAddr()
-			}
-			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("Remote access", t.subtle.Render(remoteWord), inner)})
+			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("Remote access", t.subtle.Render(m.mcpServiceWord()), inner)})
 		}
 		for _, s := range g.settings {
 			if s.hidden {
@@ -308,6 +304,13 @@ func (m *Model) settingsSections(inner int) []section {
 				right = t.dim.Render(v + " · default")
 			}
 			sec.entries = append(sec.entries, entry{id: "set:" + s.key, lines: m.itemRow(s.label, right, inner)})
+			if s.key == "mcp.listen" && mcpServiceInstalled() {
+				secRight := t.subtle.Render(m.mcpSecretWord())
+				if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
+					secRight = t.dim.Render("not set")
+				}
+				sec.entries = append(sec.entries, entry{id: "set:mcp-secret", lines: m.itemRow("Passphrase", secRight, inner)})
+			}
 		}
 		if g.title == "Alerts" && m.env.Config.Notify.Targets() {
 			sec.entries = append(sec.entries, entry{id: "set:test", lines: m.action("Send a test alert", inner)})
@@ -317,13 +320,6 @@ func (m *Model) settingsSections(inner int) []section {
 			sec.entries = append(sec.entries, entry{id: "set:encryption", lines: m.itemRow("Encryption", t.subtle.Render(m.encryptionWord()), inner)})
 			sec.entries = append(sec.entries, entry{id: "set:packall", lines: m.action("Back up everything", inner)})
 			sec.entries = append(sec.entries, entry{id: "set:restoreall", lines: m.action("Restore from backups", inner)})
-		}
-		if g.title == "MCP server" && mcpServiceInstalled() {
-			secRight := t.subtle.Render(m.mcpSecretWord())
-			if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
-				secRight = t.dim.Render("not set")
-			}
-			sec.entries = append(sec.entries, entry{id: "set:mcp-secret", lines: m.itemRow("Passphrase", secRight, inner)})
 		}
 		if g.title == "Alerts" && len(m.env.Config.Problems()) > 0 {
 			sec.outro = wrap(t.warnText.Render(strings.Join(m.env.Config.Problems(), "; ")+"."), inner)

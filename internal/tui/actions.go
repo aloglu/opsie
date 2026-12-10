@@ -198,13 +198,8 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 		m.dock.dfAt = time.Time{} // measure again
 	}
 	// Removing a container or stopping a project leaves the detail view
-	// with nothing to show, so close it after any action — except turning on
-	// remote MCP access, where we show the generated passphrase right away.
-	if msg.fix.Op == "mcp.service-install" {
-		m.modal = &modal{key: "set:mcp-service"}
-	} else {
-		m.modal = nil
-	}
+	// with nothing to show, so close it after any action.
+	m.modal = nil
 	m.gathering = false
 	facts.Invalidate()
 	return tea.Batch(m.setFlash(done, flashOK, 5*time.Second), m.gather(), m.tabPoll(), copyCmd)
