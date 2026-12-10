@@ -70,14 +70,26 @@ type Paths struct {
 // NewPaths follows the XDG base directory spec. Development builds use
 // "opsie-dev" so they never touch the installed opsie's settings or history.
 func NewPaths(dev bool) Paths {
+	home, _ := os.UserHomeDir()
+	return newPaths(home, dev, true)
+}
+
+// NewPathsForHome returns opsie's standard paths under an explicit home
+// directory (used when a root service runs on behalf of a non-root account).
+func NewPathsForHome(home string, dev bool) Paths {
+	return newPaths(home, dev, false)
+}
+
+func newPaths(home string, dev, useXDG bool) Paths {
 	name := "opsie"
 	if dev {
 		name = "opsie-dev"
 	}
-	home, _ := os.UserHomeDir()
 	base := func(env, fallback string) string {
-		if v := os.Getenv(env); v != "" && filepath.IsAbs(v) {
-			return v
+		if useXDG {
+			if v := os.Getenv(env); v != "" && filepath.IsAbs(v) {
+				return v
+			}
 		}
 		return filepath.Join(home, fallback)
 	}

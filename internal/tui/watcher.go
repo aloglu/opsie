@@ -52,6 +52,7 @@ func (m *Model) readWatcher() tea.Cmd {
 
 func (m *Model) watcherUpdated(msg watcherMsg) {
 	m.watcher, m.haveWatcher, m.history = msg.w, true, msg.history
+	m.env.ConfigErr = msg.cfgErr
 	if msg.cfgErr == nil {
 		m.env.Config = msg.cfg
 		m.applyTheme()

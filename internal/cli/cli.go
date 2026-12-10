@@ -42,6 +42,7 @@ Usage:
                    this as a service; you don't need to run it yourself)
   opsie mcp        run the Model Context Protocol (MCP) server for AI agents
                    --http               serve Streamable HTTP with OAuth 2.1 on 127.0.0.1
+                   --listen ADDR        loopback host:port for --http (default 127.0.0.1:7337)
                    --init               generate an OAuth passphrase and save it to config.toml
                    --allow-mutate       enable routine fix tools (off by default)
                    --allow-destructive  enable destructive tools (off by default)

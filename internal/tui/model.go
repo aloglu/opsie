@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/aloglu/opsie/internal/app"
+	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/health"
@@ -166,6 +167,8 @@ type (
 	}
 	shellDoneMsg struct {
 		container string
+		action    string
+		args      map[string]string
 		err       error
 	}
 	unlockDoneMsg  struct{ err error }
@@ -409,6 +412,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case shellDoneMsg:
+		if msg.action != "" {
+			e := audit.Entry{Action: msg.action, Args: msg.args, Result: "ok"}
+			if msg.err != nil {
+				e.Result, e.Error = "failed", msg.err.Error()
+			}
+			_ = audit.Log(m.env.Paths.AuditLog(), e)
+		}
 		if msg.err != nil {
 			return m, m.setFlash("Shell in "+msg.container+" ended: "+msg.err.Error(), flashError, 6*time.Second)
 		}

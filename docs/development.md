@@ -13,7 +13,7 @@ make preview W=45 H=32 SCREEN=detail     # also help, docker, prune,
                                          # storage, network, agents, settings, explore:/
 ```
 
-Builds from a checkout are development builds. They keep their own settings and audit log in `~/.config/opsie-dev` and `~/.local/state/opsie-dev`, say **dev** in the header, never update themselves, and never install the background service: `make daemon` runs it by hand, keeping its status in `/run/opsie-dev` where the dev dashboard looks, so working on opsie never touches the copy you installed from a release.
+Builds from a checkout are development builds. They keep their own settings and audit log in `~/.config/opsie-dev` and `~/.local/state/opsie-dev`, say **dev** in the header, never update themselves, and never install background services (`opsie.service` or `opsie-mcp.service`): `make daemon` runs it by hand, keeping its status in `/run/opsie-dev` where the dev dashboard looks, so working on opsie never touches the copy you installed from a release.
 
 The tests render every screen at sizes from 30×10 up to 200×60 and fail if any line is wider or taller than the terminal, so the phone layout can't quietly break.
 

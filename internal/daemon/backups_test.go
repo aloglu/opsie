@@ -62,3 +62,22 @@ func TestWeekly(t *testing.T) {
 		t.Error("an old problem was counted")
 	}
 }
+
+func TestMidnightCrossingCatchUpWindows(t *testing.T) {
+	// Nightly backup scheduled at 23:30 should still catch up at 00:15 the next day.
+	now := time.Date(2026, 12, 10, 0, 15, 0, 0, time.UTC)
+	slot, ok := dueDay(now, "23:30", "2026-12-08", 1)
+	if !ok || slot != "2026-12-09" {
+		t.Fatalf("dueDay midnight catch-up: slot=%q ok=%v, want 2026-12-09 true", slot, ok)
+	}
+	// Already ran for 2026-12-09 -> must not run again.
+	if _, ok := dueDay(now, "23:30", "2026-12-09", 1); ok {
+		t.Error("dueDay should not re-run for same slot day")
+	}
+
+	// Weekly summary scheduled sun 22:00 should still catch up mon 01:00.
+	mon := time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC) // Monday
+	if !weeklyDue(mon, "sun 22:00", time.Time{}) {
+		t.Error("weeklyDue should catch up across midnight into Monday")
+	}
+}

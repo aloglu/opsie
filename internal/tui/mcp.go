@@ -60,9 +60,9 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 
 	fixes = append(fixes,
 		health.Fix{Label: "Rotate passphrase", Special: "mcp:newsecret", Danger: true,
-			Confirm: "Replaces the OAuth passphrase and revokes all connected clients. Restart the MCP service after rotating."},
+			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
 		health.Fix{Label: "Clear passphrase", Special: "config:unset", Args: map[string]string{"key": "mcp.secret"}, Danger: true,
-			Confirm: "Clears [mcp].secret from config.toml. The HTTP MCP server won't start without a passphrase."},
+			Confirm: "Clears [mcp].secret from config.toml and immediately revokes all connected clients. The HTTP MCP server won't accept logins without a passphrase."},
 	)
 	return detail{title: "MCP OAuth passphrase", headline: headline(t, health.OK, "set", maskSecret(sec)), body: b.body, fixes: fixes}
 }

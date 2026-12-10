@@ -168,7 +168,7 @@ func Run(ctx context.Context, opt Options) error {
 		}
 		appendHistory(filepath.Join(opt.StateDir, historyFile), events)
 		if st.Targets && cfg.Notify.Weekly != "" {
-			weeklyStep(opt.StateDir, cfg.Notify.Weekly, now, func() notify.Message {
+			sent, err := weeklyStep(opt.StateDir, cfg.Notify.Weekly, now, func() notify.Message {
 				samples, _ := history.Read(opt.StateDir, now.Add(-7*24*time.Hour))
 				return Weekly(snap.Host.Hostname, now, snap, results, ReadHistory(opt.StateDir, 500), samples, cfg.Backup.Nightly, ReadBackups(opt.StateDir))
 			}, func(m notify.Message) error {
@@ -176,6 +176,12 @@ func Run(ctx context.Context, opt Options) error {
 				defer cancel()
 				return notify.Send(sendCtx, cfg.Notify, m)
 			})
+			if err != nil {
+				st.SendError = err.Error()
+				logf("couldn't send weekly summary: %v", err)
+			} else if sent {
+				st.SendError, st.LastSent = "", now
+			}
 		}
 		saveJSON(filepath.Join(opt.StateDir, stateFile), state, 0o600)
 		st.Checked, st.Every = now, cfg.CheckSeconds

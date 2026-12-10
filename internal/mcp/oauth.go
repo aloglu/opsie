@@ -22,19 +22,31 @@ const (
 	accessTokenTTL  = 24 * time.Hour
 	refreshTokenTTL = 30 * 24 * time.Hour
 	authCodeTTL     = 2 * time.Minute
+	csrfTTL         = 10 * time.Minute
+
+	authFailLimit   = 5
+	authFailWindow  = 15 * time.Minute
+	regRateLimit    = 20
+	regRateWindow   = time.Hour
+	maxClients      = 512
+	maxFormBodySize = 64 << 10
 )
 
 // oauthServer implements MCP OAuth 2.1 (RFC 9728, RFC 8414, RFC 7591, PKCE S256)
 // backed by a single server passphrase ([mcp].secret). Access and refresh tokens
 // are HMAC-SHA256 signed with keys derived from that secret, so tokens survive
-// service restarts and rotating the secret immediately revokes all tokens.
+// service restarts and rotating or clearing the secret immediately revokes all tokens.
 type oauthServer struct {
-	secret    string
+	secretFn  func() string
 	modeLabel string
 
-	mu      sync.Mutex
-	clients map[string]oauthClient
-	codes   map[string]authCode
+	mu          sync.Mutex
+	clients     map[string]oauthClient
+	clientOrder []string
+	codes       map[string]authCode
+	csrfs       map[string]csrfEntry
+	authFails   map[string][]time.Time
+	regHits     map[string][]time.Time
 }
 
 type oauthClient struct {
@@ -50,19 +62,37 @@ type authCode struct {
 	ExpiresAt     time.Time
 }
 
+type csrfEntry struct {
+	ClientID      string
+	RedirectURI   string
+	CodeChallenge string
+	State         string
+	ExpiresAt     time.Time
+}
+
 type tokenClaims struct {
 	Kind string `json:"k"` // "at" or "rt"
 	CID  string `json:"cid"`
 	Exp  int64  `json:"exp"`
 }
 
-func newOAuthServer(secret, modeLabel string) *oauthServer {
+func newOAuthServer(secretFn func() string, modeLabel string) *oauthServer {
 	return &oauthServer{
-		secret:    secret,
+		secretFn:  secretFn,
 		modeLabel: modeLabel,
 		clients:   map[string]oauthClient{},
 		codes:     map[string]authCode{},
+		csrfs:     map[string]csrfEntry{},
+		authFails: map[string][]time.Time{},
+		regHits:   map[string][]time.Time{},
 	}
+}
+
+func (o *oauthServer) currentSecret() string {
+	if o.secretFn == nil {
+		return ""
+	}
+	return strings.TrimSpace(o.secretFn())
 }
 
 // GenerateSecret creates a cryptographically random passphrase for OAuth login.
@@ -80,18 +110,22 @@ func randomID(n int) string {
 	return base64.RawURLEncoding.EncodeToString(buf)
 }
 
-func (o *oauthServer) deriveKey(purpose string) []byte {
-	h := sha256.Sum256([]byte(purpose + ":" + o.secret))
+func (o *oauthServer) deriveKey(purpose, secret string) []byte {
+	h := sha256.Sum256([]byte(purpose + ":" + secret))
 	return h[:]
 }
 
 func (o *oauthServer) signToken(c tokenClaims) (string, error) {
+	sec := o.currentSecret()
+	if sec == "" {
+		return "", errors.New("OAuth passphrase is not configured")
+	}
 	payload, err := json.Marshal(c)
 	if err != nil {
 		return "", err
 	}
 	enc := base64.RawURLEncoding.EncodeToString(payload)
-	mac := hmac.New(sha256.New, o.deriveKey("oauth-token-"+c.Kind))
+	mac := hmac.New(sha256.New, o.deriveKey("oauth-token-"+c.Kind, sec))
 	mac.Write([]byte(enc))
 	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return "opsie_" + c.Kind + "." + enc + "." + sig, nil
@@ -99,11 +133,15 @@ func (o *oauthServer) signToken(c tokenClaims) (string, error) {
 
 func (o *oauthServer) verifyToken(raw, wantKind string) (tokenClaims, error) {
 	var c tokenClaims
+	sec := o.currentSecret()
+	if sec == "" {
+		return c, errors.New("OAuth passphrase is not configured")
+	}
 	parts := strings.Split(raw, ".")
 	if len(parts) != 3 || parts[0] != "opsie_"+wantKind {
 		return c, errors.New("invalid token format")
 	}
-	mac := hmac.New(sha256.New, o.deriveKey("oauth-token-"+wantKind))
+	mac := hmac.New(sha256.New, o.deriveKey("oauth-token-"+wantKind, sec))
 	mac.Write([]byte(parts[1]))
 	wantSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if subtle.ConstantTimeCompare([]byte(parts[2]), []byte(wantSig)) != 1 {
@@ -122,10 +160,127 @@ func (o *oauthServer) verifyToken(raw, wantKind string) (tokenClaims, error) {
 	return c, nil
 }
 
-func (o *oauthServer) signCSRF(clientID, redirectURI, challenge, state string) string {
-	mac := hmac.New(sha256.New, o.deriveKey("oauth-csrf"))
-	mac.Write([]byte(clientID + "\x00" + redirectURI + "\x00" + challenge + "\x00" + state))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+func (o *oauthServer) issueCSRF(clientID, redirectURI, challenge, state string) string {
+	tok := randomID(24)
+	now := time.Now()
+	o.mu.Lock()
+	for k, v := range o.csrfs {
+		if now.After(v.ExpiresAt) {
+			delete(o.csrfs, k)
+		}
+	}
+	o.csrfs[tok] = csrfEntry{
+		ClientID:      clientID,
+		RedirectURI:   redirectURI,
+		CodeChallenge: challenge,
+		State:         state,
+		ExpiresAt:     now.Add(csrfTTL),
+	}
+	o.mu.Unlock()
+	return tok
+}
+
+func (o *oauthServer) consumeCSRF(tok, clientID, redirectURI, challenge, state string) bool {
+	if tok == "" {
+		return false
+	}
+	now := time.Now()
+	o.mu.Lock()
+	entry, ok := o.csrfs[tok]
+	if ok {
+		delete(o.csrfs, tok)
+	}
+	o.mu.Unlock()
+	if !ok || now.After(entry.ExpiresAt) {
+		return false
+	}
+	return entry.ClientID == clientID &&
+		entry.RedirectURI == redirectURI &&
+		entry.CodeChallenge == challenge &&
+		entry.State == state
+}
+
+func clientIP(r *http.Request) string {
+	if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
+		return ip
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		if first := strings.TrimSpace(strings.Split(xff, ",")[0]); first != "" {
+			return first
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil && host != "" {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func pruneHits(hits []time.Time, cutoff time.Time) []time.Time {
+	n := 0
+	for _, t := range hits {
+		if t.After(cutoff) {
+			hits[n] = t
+			n++
+		}
+	}
+	return hits[:n]
+}
+
+func (o *oauthServer) authLocked(ip string, now time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	hits := pruneHits(o.authFails[ip], now.Add(-authFailWindow))
+	if len(hits) == 0 {
+		delete(o.authFails, ip)
+		return false
+	}
+	o.authFails[ip] = hits
+	return len(hits) >= authFailLimit
+}
+
+func (o *oauthServer) recordAuthFailure(ip string, now time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	hits := pruneHits(o.authFails[ip], now.Add(-authFailWindow))
+	o.authFails[ip] = append(hits, now)
+}
+
+func (o *oauthServer) clearAuthFailures(ip string) {
+	o.mu.Lock()
+	delete(o.authFails, ip)
+	o.mu.Unlock()
+}
+
+func (o *oauthServer) allowRegister(ip string, now time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	hits := pruneHits(o.regHits[ip], now.Add(-regRateWindow))
+	if len(hits) >= regRateLimit {
+		o.regHits[ip] = hits
+		return false
+	}
+	o.regHits[ip] = append(hits, now)
+	return true
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			origin = "*"
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version")
+		w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func requestOrigin(r *http.Request) string {
@@ -136,10 +291,8 @@ func requestOrigin(r *http.Request) string {
 	if p := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); p == "https" || p == "http" {
 		scheme = p
 	}
-	host := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
-	if host == "" {
-		host = r.Host
-	}
+	// Trust r.Host (set by the reverse proxy / tunnel), never client-spoofable X-Forwarded-Host.
+	host := strings.TrimSpace(r.Host)
 	// Behind Cloudflare Tunnel or Tailscale Serve, public hostnames are HTTPS.
 	if scheme == "http" && host != "" {
 		h := host
@@ -155,7 +308,7 @@ func requestOrigin(r *http.Request) string {
 
 func validRedirectURI(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return false
 	}
 	if u.Scheme == "https" {
@@ -174,8 +327,8 @@ func validRedirectURI(raw string) bool {
 func (o *oauthServer) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
-		tok, ok := strings.CutPrefix(auth, "Bearer ")
-		if !ok {
+		scheme, tok, ok := strings.Cut(auth, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
 			o.writeUnauthorized(w, r, "missing access token")
 			return
 		}
@@ -229,11 +382,16 @@ func (o *oauthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !o.allowRegister(clientIP(r), time.Now()) {
+		w.Header().Set("Retry-After", "3600")
+		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many client registrations; try again later")
+		return
+	}
 	var req struct {
 		ClientName   string   `json:"client_name"`
 		RedirectURIs []string `json:"redirect_uris"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxFormBodySize)).Decode(&req); err != nil {
 		oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "invalid JSON body")
 		return
 	}
@@ -254,11 +412,14 @@ func (o *oauthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		RedirectURIs: req.RedirectURIs,
 	}
 	o.mu.Lock()
-	// Bound in-memory registrations to prevent unbounded growth.
-	if len(o.clients) > 512 {
-		o.clients = map[string]oauthClient{}
+	// FIFO eviction so new registrations never wipe active clients.
+	for len(o.clientOrder) >= maxClients {
+		oldest := o.clientOrder[0]
+		o.clientOrder = o.clientOrder[1:]
+		delete(o.clients, oldest)
 	}
 	o.clients[cid] = c
+	o.clientOrder = append(o.clientOrder, cid)
 	o.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -320,6 +481,7 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		o.renderConsent(w, client, redirectURI, challenge, state, "")
 
 	case http.MethodPost:
+		r.Body = http.MaxBytesReader(w, r.Body, maxFormBodySize)
 		if err := r.ParseForm(); err != nil {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid form")
 			return
@@ -336,18 +498,30 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid authorization request")
 			return
 		}
-		wantCSRF := o.signCSRF(clientID, redirectURI, challenge, state)
-		if subtle.ConstantTimeCompare([]byte(csrf), []byte(wantCSRF)) != 1 {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid form token")
+		if !o.consumeCSRF(csrf, clientID, redirectURI, challenge, state) {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid or expired form token")
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(passphrase), []byte(o.secret)) != 1 {
+		sec := o.currentSecret()
+		if sec == "" {
+			oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "MCP OAuth passphrase is not set")
+			return
+		}
+		ip := clientIP(r)
+		now := time.Now()
+		if o.authLocked(ip, now) {
+			w.Header().Set("Retry-After", "900")
+			o.renderConsentStatus(w, http.StatusTooManyRequests, client, redirectURI, challenge, state, "Too many failed attempts. Try again in 15 minutes.")
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(passphrase), []byte(sec)) != 1 {
+			o.recordAuthFailure(ip, now)
 			o.renderConsent(w, client, redirectURI, challenge, state, "Incorrect passphrase.")
 			return
 		}
+		o.clearAuthFailures(ip)
 
 		code := randomID(32)
-		now := time.Now()
 		o.mu.Lock()
 		for k, v := range o.codes {
 			if now.After(v.ExpiresAt) {
@@ -385,12 +559,18 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormBodySize)
 	if err := r.ParseForm(); err != nil {
 		oauthError(w, http.StatusBadRequest, "invalid_request", "invalid form")
 		return
 	}
 	grantType := r.FormValue("grant_type")
 	clientID := r.FormValue("client_id")
+	if clientID == "" {
+		if u, _, ok := r.BasicAuth(); ok {
+			clientID = u
+		}
+	}
 
 	switch grantType {
 	case "authorization_code":
@@ -411,6 +591,10 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		if ac.ClientID != clientID || ac.RedirectURI != redirectURI {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "client_id or redirect_uri mismatch")
+			return
+		}
+		if len(verifier) < 43 || len(verifier) > 128 {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "invalid PKCE code_verifier length")
 			return
 		}
 		sum := sha256.Sum256([]byte(verifier))
@@ -504,7 +688,8 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
     </div>
   </div>
   <div class="info">
-    <b>{{.ClientName}}</b> is requesting access to your server via opsie MCP.
+    <b>{{.ClientName}}</b> is requesting access to your server via opsie MCP.<br>
+    <span style="color:#94a3b8;font-size:12px;">Redirecting to: <code style="color:#e2e8f0;">{{.RedirectHost}}</code></span>
   </div>
   <input type="hidden" name="client_id" value="{{.ClientID}}">
   <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
@@ -520,22 +705,34 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 </html>`))
 
 func (o *oauthServer) renderConsent(w http.ResponseWriter, c oauthClient, redirectURI, challenge, state, errMsg string) {
+	o.renderConsentStatus(w, http.StatusOK, c, redirectURI, challenge, state, errMsg)
+}
+
+func (o *oauthServer) renderConsentStatus(w http.ResponseWriter, status int, c oauthClient, redirectURI, challenge, state, errMsg string) {
 	name := c.ClientName
 	if name == "" {
 		name = "An MCP client"
 	}
+	redirHost := redirectURI
+	if u, err := url.Parse(redirectURI); err == nil && u.Host != "" {
+		redirHost = u.Scheme + "://" + u.Host
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
 	_ = consentTmpl.Execute(w, map[string]any{
 		"Icon":          template.URL(svgDataURI(iconDarkSVG)),
 		"Mode":          o.modeLabel,
 		"ClientName":    name,
 		"ClientID":      c.ClientID,
 		"RedirectURI":   redirectURI,
+		"RedirectHost":  redirHost,
 		"CodeChallenge": challenge,
 		"State":         state,
-		"CSRF":          o.signCSRF(c.ClientID, redirectURI, challenge, state),
+		"CSRF":          o.issueCSRF(c.ClientID, redirectURI, challenge, state),
 		"Err":           errMsg,
 	})
 }

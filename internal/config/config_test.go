@@ -151,3 +151,16 @@ func TestSiteVisitMinutes(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigProblemsChecksMCPListen(t *testing.T) {
+	cfg := Default()
+	cfg.MCP.Listen = "0.0.0.0:7337"
+	probs := cfg.Problems()
+	if len(probs) == 0 {
+		t.Fatal("expected problem for non-loopback mcp.listen")
+	}
+	cfg.MCP.Listen = "127.0.0.1:7337"
+	if len(cfg.Problems()) != 0 {
+		t.Fatalf("unexpected problems for valid loopback listen: %v", cfg.Problems())
+	}
+}

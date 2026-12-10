@@ -59,14 +59,21 @@ func isAnywhere(from string) bool {
 	return f == "" || f == "Anywhere"
 }
 
-// AllowsPort reports whether rules let traffic in on port/proto.
+// AllowsPort reports whether rules let inbound traffic in on port/proto.
 func AllowsPort(rules []Rule, port int, proto string) bool {
 	for _, r := range rules {
 		if !strings.HasPrefix(r.Action, "ALLOW") && !strings.HasPrefix(r.Action, "LIMIT") {
 			continue
 		}
+		if strings.Contains(r.Action, "OUT") || strings.Contains(r.Action, "FWD") {
+			continue
+		}
 		to := strings.TrimSpace(strings.TrimSuffix(r.To, "(v6)"))
 		if to == "Anywhere" {
+			return true
+		}
+		if port == 22 && (proto == "" || proto == "tcp") &&
+			(strings.EqualFold(to, "OpenSSH") || strings.EqualFold(to, "SSH")) {
 			return true
 		}
 		p, pr, _ := strings.Cut(to, "/")

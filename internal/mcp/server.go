@@ -113,6 +113,7 @@ func New(ctx context.Context, opt Options) *Server {
 	// Prime rate-based collectors once so the first tool call has a baseline.
 	primeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	s.collector.Collect(primeCtx)
+	s.procs.Sample()
 	cancel()
 
 	s.mcp = sdk.NewServer(&sdk.Implementation{
@@ -170,7 +171,7 @@ func (s *Server) HTTPHandler(secret string) http.Handler {
 		Stateless: true,
 	})
 
-	oauth := newOAuthServer(secret, s.policyModeLabel())
+	oauth := newOAuthServer(s.secretProvider(secret), s.policyModeLabel())
 	authed := oauth.protect(mcpHandler)
 
 	mux := http.NewServeMux()
@@ -181,12 +182,37 @@ func (s *Server) HTTPHandler(secret string) http.Handler {
 	mux.HandleFunc("/.well-known/oauth-protected-resource", oauth.handleProtectedResource)
 	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", oauth.handleProtectedResource)
 	mux.HandleFunc("/.well-known/oauth-authorization-server", oauth.handleAuthServerMetadata)
+	mux.HandleFunc("/.well-known/openid-configuration", oauth.handleAuthServerMetadata)
 	mux.HandleFunc("/oauth/register", oauth.handleRegister)
 	mux.HandleFunc("/oauth/authorize", oauth.handleAuthorize)
 	mux.HandleFunc("/oauth/token", oauth.handleToken)
 	mux.Handle("/mcp", authed)
 	mux.Handle("/", authed)
-	return mux
+	return withCORS(mux)
+}
+
+func (s *Server) secretProvider(fallback string) func() string {
+	return func() string {
+		if s.env != nil && s.env.Paths.Config != "" {
+			cfgPath := s.env.Paths.ConfigFile()
+			if _, err := os.Stat(cfgPath); err == nil {
+				if cfg, err := config.Load(cfgPath); err == nil {
+					return strings.TrimSpace(cfg.MCP.Secret)
+				}
+			}
+		}
+		return strings.TrimSpace(fallback)
+	}
+}
+
+func (s *Server) userHome() string {
+	if s.user != "" {
+		if u, err := user.Lookup(s.user); err == nil && u.HomeDir != "" {
+			return u.HomeDir
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return home
 }
 
 // ServeHTTP starts a localhost-only Streamable HTTP MCP server protected by

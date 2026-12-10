@@ -31,13 +31,18 @@ func ParseWeekly(s string) (time.Weekday, int, int, bool) {
 	return day, t.Hour(), t.Minute(), true
 }
 
-// weeklyDue reports whether the weekly summary should go now.
+// weeklyDue reports whether the weekly summary should go now, including
+// catch-up windows that cross midnight into the next day.
 func weeklyDue(now time.Time, when string, last time.Time) bool {
 	day, h, m, ok := ParseWeekly(when)
-	if !ok || now.Weekday() != day {
+	if !ok {
 		return false
 	}
-	at := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
+	delta := (int(now.Weekday()) - int(day) + 7) % 7
+	at := time.Date(now.Year(), now.Month(), now.Day()-delta, h, m, 0, 0, now.Location())
+	if at.After(now) {
+		at = at.AddDate(0, 0, -7)
+	}
 	return !now.Before(at) && now.Sub(at) < 6*time.Hour && now.Sub(last) > 24*time.Hour
 }
 
@@ -140,16 +145,19 @@ type weeklyState struct {
 	Last time.Time `json:"last"`
 }
 
-// weekly sends the summary when it's due.
-func weeklyStep(dir, when string, now time.Time, build func() notify.Message, send func(notify.Message) error) {
+// weeklyStep sends the summary when it's due. It reports whether a summary
+// was sent and any delivery error.
+func weeklyStep(dir, when string, now time.Time, build func() notify.Message, send func(notify.Message) error) (bool, error) {
 	path := filepath.Join(dir, weeklyFile)
 	var s weeklyState
 	readJSON(path, &s)
 	if !weeklyDue(now, when, s.Last) {
-		return
+		return false, nil
 	}
-	if send(build()) == nil {
-		s.Last = now
-		saveJSON(path, s, 0o644)
+	if err := send(build()); err != nil {
+		return false, err
 	}
+	s.Last = now
+	saveJSON(path, s, 0o644)
+	return true, nil
 }

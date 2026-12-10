@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -415,7 +414,7 @@ func (s *Server) toolStorageStatus(ctx context.Context, _ *sdk.CallToolRequest, 
 }
 
 type networkArgs struct {
-	CheckSites bool `json:"check_sites,omitempty" jsonschema:"probe configured and tunnel-hosted websites; defaults to true"`
+	CheckSites *bool `json:"check_sites,omitempty" jsonschema:"probe configured and tunnel-hosted websites; defaults to config setting (true)"`
 }
 
 func (s *Server) toolNetworkStatus(ctx context.Context, _ *sdk.CallToolRequest, args networkArgs) (*sdk.CallToolResult, any, error) {
@@ -429,7 +428,11 @@ func (s *Server) toolNetworkStatus(ctx context.Context, _ *sdk.CallToolRequest, 
 		"tunnels":         f.Tunnels,
 		"speedtests":      speedtest.Load(filepath.Join(s.env.Paths.State, "speedtest.json")),
 	}
-	if cfg.Sites.Check {
+	checkSites := cfg.Sites.Check
+	if args.CheckSites != nil {
+		checkSites = *args.CheckSites
+	}
+	if checkSites {
 		targets := sites.Targets(f.Tunnels, cfg.Sites.Extra)
 		if len(targets) > 0 {
 			out["sites"] = sites.Check(ctx, targets, sites.Options{Every: cfg.Sites.Visit(), Slow: cfg.Sites.Slow()})
@@ -506,7 +509,7 @@ func (s *Server) toolBackupsStatus(ctx context.Context, _ *sdk.CallToolRequest, 
 
 func (s *Server) toolAgentsUsage(ctx context.Context, _ *sdk.CallToolRequest, _ emptyArgs) (*sdk.CallToolResult, any, error) {
 	cfg := s.currentConfig()
-	home, _ := os.UserHomeDir()
+	home := s.userHome()
 	list := agents.Read(home, time.Now())
 	svcs := agents.Services(ctx, cfg.Agents.Keys())
 	return jsonResult(map[string]any{

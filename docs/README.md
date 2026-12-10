@@ -22,7 +22,7 @@ opsie is a dashboard for your server that lives in the terminal. These pages go 
 ## Settings and alerts
 
 - [Background checks and alerts](background-checks.md): the background service, notifications, the weekly summary and the login summary.
-- [MCP server (AI agents)](mcp.md): read-only MCP access over Cloudflare Tunnel, Tailscale Serve, or stdio.
+- [MCP server (AI agents)](mcp.md): read-only by default MCP access over Cloudflare Tunnel, Tailscale Serve, or stdio.
 - [Configuration](configuration.md): `config.toml`, every setting, and the themes.
 
 For developers: [Development](development.md).

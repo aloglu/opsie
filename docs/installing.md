@@ -28,7 +28,7 @@ opsie checks for a new release once a day and shows it in the checklist. To inst
 opsie update
 ```
 
-It shows what changed in every release since yours, installs the newest one, and swaps the binary in place. From inside the dashboard, open the update item and choose **Update opsie**; it restarts into the new version when it's done.
+It shows what changed in every release since yours, installs the newest one, swaps the binary in place, and refreshes installed background services (`opsie.service` and `opsie-mcp.service`). From inside the dashboard, open the update item and choose **Update opsie**; it restarts into the new version when it's done.
 
 ## Uninstall
 
@@ -36,7 +36,7 @@ It shows what changed in every release since yours, installs the newest one, and
 opsie uninstall
 ```
 
-It lists what it's about to remove and asks first: the login summary, the background checks service with its history (this part needs sudo), your settings, the audit log, and opsie itself. `--yes` skips the question, and `--keep-settings` leaves your settings and history for a later install.
+It lists what it's about to remove and asks first: the login summary, the background checks service with its history (`opsie.service`), the MCP background service (`opsie-mcp.service`) (the services need sudo), your settings, the audit log, and opsie itself. `--yes` skips the question, and `--keep-settings` leaves your settings and history for a later install.
 
 Some things are yours and stay:
 

@@ -80,9 +80,16 @@ func tilde(home, path string) string {
 // plan lists what there is to remove, in the order it's removed: the
 // things that need the binary first, the binary last.
 func (u *uninstaller) plan() (steps []step, kept []string) {
-	if motd.Installed(u.home, u.shell) {
-		steps = append(steps, step{"the login summary in " + tilde(u.home, motd.File(u.home, u.shell)), func(context.Context) error {
-			_, _, err := motd.Remove(u.home, u.shell)
+	seenMotd := map[string]bool{}
+	for _, sh := range []string{u.shell, "bash", "zsh", "fish"} {
+		file := motd.File(u.home, sh)
+		if seenMotd[file] || !motd.Installed(u.home, sh) {
+			continue
+		}
+		seenMotd[file] = true
+		shellName := sh
+		steps = append(steps, step{"the login summary in " + tilde(u.home, file), func(context.Context) error {
+			_, _, err := motd.Remove(u.home, shellName)
 			return err
 		}})
 	}
@@ -177,6 +184,8 @@ func serverLeftovers() []string {
 	}
 	if m, _ := filepath.Glob("/etc/sudoers.d/*opsie*"); len(m) > 0 {
 		out = append(out, "the sudo settings you chose, "+strings.Join(m, " and "))
+	} else if _, err := os.ReadDir("/etc/sudoers.d"); os.IsPermission(err) {
+		out = append(out, "any sudo settings you changed in /etc/sudoers.d/*opsie* (readable only by root)")
 	}
 	return out
 }

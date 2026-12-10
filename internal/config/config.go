@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -507,7 +508,22 @@ func (c Config) Problems() []string {
 	if (c.Notify.TelegramToken == "") != (c.Notify.TelegramChat == "") {
 		out = append(out, "Telegram needs both telegram_token and telegram_chat")
 	}
+	if addr := strings.TrimSpace(c.MCP.Listen); addr != "" && !isLoopbackListen(addr) {
+		out = append(out, fmt.Sprintf("mcp.listen %q must be a loopback host:port like \"127.0.0.1:7337\"", addr))
+	}
 	return out
+}
+
+func isLoopbackListen(addr string) bool {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func trim(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }

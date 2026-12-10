@@ -27,55 +27,52 @@ func actionAnnotations(title string, destructive bool) *sdk.ToolAnnotations {
 }
 
 func (s *Server) registerActionTools() {
-	if !s.policy.AllowMutate && !s.policy.AllowDestructive {
+	mut := s.policy.AllowMutate
+	dest := s.policy.AllowDestructive
+	if !mut && !dest {
 		return
 	}
 
-	dest := s.policy.AllowDestructive
-
-	dockerDesc := "Perform a Docker action. Routine actions (allow_mutate): start, stop, restart, log_truncate, project_start, project_stop, project_restart, compose_update."
-	if dest {
-		dockerDesc += " Destructive actions (allow_destructive): remove, prune."
+	actionDesc := func(base, routine, destructive string) string {
+		desc := base
+		if mut && routine != "" {
+			desc += " Routine actions (allow_mutate): " + routine + "."
+		}
+		if dest && destructive != "" {
+			desc += " Destructive actions (allow_destructive): " + destructive + "."
+		}
+		return desc
 	}
+
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:        "docker_action",
-		Description: dockerDesc,
+		Description: actionDesc("Perform a Docker action.", "start, stop, restart, log_truncate, project_start, project_stop, project_restart, compose_update", "remove, prune"),
 		Annotations: actionAnnotations("Docker Action", dest),
 	}, s.toolDockerAction)
 
-	sdk.AddTool(s.mcp, &sdk.Tool{
-		Name:        "service_action",
-		Description: "Manage a systemd service unit. Actions (allow_mutate): start, stop, restart, reload, enable, disable, reset_failed.",
-		Annotations: actionAnnotations("Systemd Service Action", false),
-	}, s.toolServiceAction)
-
-	backupDesc := "Manage Docker app backups. Routine actions (allow_mutate): create, verify."
-	if dest {
-		backupDesc += " Destructive actions (allow_destructive): restore, delete, discard."
+	if mut {
+		sdk.AddTool(s.mcp, &sdk.Tool{
+			Name:        "service_action",
+			Description: "Manage a systemd service unit. Actions (allow_mutate): start, stop, restart, reload, enable, disable, reset_failed.",
+			Annotations: actionAnnotations("Systemd Service Action", false),
+		}, s.toolServiceAction)
 	}
+
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:        "backup_action",
-		Description: backupDesc,
+		Description: actionDesc("Manage Docker app backups.", "create, verify", "restore, delete, discard"),
 		Annotations: actionAnnotations("Backup Action", dest),
 	}, s.toolBackupAction)
 
-	maintDesc := "Run system maintenance actions. Routine actions (allow_mutate): apt_update, apt_upgrade, apt_clean, apt_autoremove, journal_vacuum, ntp_on, systemd_reexec, reboot_cancel."
-	if dest {
-		maintDesc += " Destructive actions (allow_destructive): reboot, reboot_at."
-	}
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:        "maintenance_action",
-		Description: maintDesc,
+		Description: actionDesc("Run system maintenance actions.", "apt_update, apt_upgrade, apt_clean, apt_autoremove, journal_vacuum, ntp_on, systemd_reexec, reboot_cancel", "reboot, reboot_at"),
 		Annotations: actionAnnotations("System Maintenance Action", dest),
 	}, s.toolMaintenanceAction)
 
-	secDesc := "Run security and firewall actions. Routine actions (allow_mutate): ufw_allow, ufw_deny, ufw_enable."
-	if dest {
-		secDesc += " Destructive actions (allow_destructive): ufw_delete, ufw_disable, ssh_passwords, ssh_rootlogin, ssh_key_add, ssh_key_remove, session_terminate, sudo_passwordless."
-	}
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:        "security_action",
-		Description: secDesc,
+		Description: actionDesc("Run security and firewall actions.", "ufw_allow, ufw_deny, ufw_enable", "ufw_delete, ufw_disable, ssh_passwords, ssh_rootlogin, ssh_key_add, ssh_key_remove, session_terminate, sudo_passwordless"),
 		Annotations: actionAnnotations("Security & Firewall Action", dest),
 	}, s.toolSecurityAction)
 }
@@ -110,7 +107,7 @@ type dockerActionArgs struct {
 	Action    string `json:"action" jsonschema:"one of: start, stop, restart, log_truncate, project_start, project_stop, project_restart, compose_update, remove, prune"`
 	Container string `json:"container,omitempty" jsonschema:"container name (for start, stop, restart, log_truncate, remove)"`
 	Project   string `json:"project,omitempty" jsonschema:"compose project name (for project_*, compose_update)"`
-	Mode      string `json:"mode,omitempty" jsonschema:"for compose_update: pull (default), build, or recreate"`
+	Mode      string `json:"mode,omitempty" jsonschema:"for compose_update: pull (default), build, or recreate; for prune: safe (default), unused, or all"`
 }
 
 func (s *Server) toolDockerAction(ctx context.Context, _ *sdk.CallToolRequest, a dockerActionArgs) (*sdk.CallToolResult, any, error) {
@@ -138,7 +135,11 @@ func (s *Server) toolDockerAction(ctx context.Context, _ *sdk.CallToolRequest, a
 		}
 		return s.callAction(ctx, "compose.update", map[string]string{"project": a.Project, "mode": mode})
 	case "prune":
-		return s.callAction(ctx, "docker.prune", nil)
+		mode := strings.TrimSpace(a.Mode)
+		if mode == "" {
+			mode = "safe"
+		}
+		return s.callAction(ctx, "docker.prune", map[string]string{"mode": mode})
 	default:
 		return nil, nil, fmt.Errorf("unknown docker action %q", a.Action)
 	}
@@ -243,7 +244,20 @@ func (s *Server) toolMaintenanceAction(ctx context.Context, _ *sdk.CallToolReque
 	case "apt_clean":
 		return s.callAction(ctx, "apt.clean", nil)
 	case "apt_autoremove":
-		return s.callAction(ctx, "apt.autoremove", nil)
+		var clean priv.Cleanable
+		if err := s.callRead(ctx, "disk.cleanable", nil, &clean); err != nil {
+			return nil, nil, err
+		}
+		if len(clean.Autoremove) == 0 {
+			return jsonResult(map[string]any{
+				"ok":          true,
+				"op":          "apt.autoremove",
+				"description": "No unused packages to remove",
+			})
+		}
+		return s.callAction(ctx, "apt.autoremove", map[string]string{
+			"expect": strings.Join(clean.Autoremove, " "),
+		})
 	case "journal_vacuum":
 		return s.callAction(ctx, "journal.vacuum", nil)
 	case "ntp_on":

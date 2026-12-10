@@ -507,7 +507,7 @@ func (m *Model) backupFileDetail(path string, b *detailBuilder) detail {
 		b.kv("App was", map[bool]string{true: "stopped while copied", false: "running while copied"}[bk.Stopped])
 	}
 	b.kv("File", tildePath(bk.Path))
-	args := map[string]string{"project": bk.Project, "file": bk.Path, "dir": m.backupDir()}
+	args := map[string]string{"project": bk.Project, "file": bk.Path, "dir": m.backupDir(), "apps": m.appsDir()}
 	restore := health.Fix{Label: "Restore", Op: "backup.restore", Args: args, Danger: true, Done: "Restored " + bk.Project + " from " + m.backupWhen(bk.Created),
 		Confirm: "Replace " + bk.Project + "'s folder and volumes with this backup from " + m.backupWhen(bk.Created) + "? The app stops while it's restored and starts again after. What's there now is set aside, not deleted, so you can go back."}
 	if bk.Encrypted() {

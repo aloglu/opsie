@@ -354,7 +354,7 @@ func (m *Model) settingsSections(inner int) []section {
 	if len(last.outro) > 0 {
 		last.outro = append(last.outro, "")
 	}
-	last.outro = append(last.outro, wrap(t.dim.Render("Saved in "+tildePath(m.env.Paths.ConfigFile())+", which you can also edit by hand. The background checks pick changes up on their own."), inner)...)
+	last.outro = append(last.outro, wrap(t.dim.Render("Saved in "+tildePath(m.env.Paths.ConfigFile())+", which you can also edit by hand. Background checks pick changes up on their own; restart the MCP service after changing its listen address or permissions."), inner)...)
 	return out
 }
 

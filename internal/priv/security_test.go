@@ -313,3 +313,39 @@ func TestEveryOpHasAccessClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowsPortRejectsOutboundAndMatchesOpenSSH(t *testing.T) {
+	outOnly := []Rule{{Num: 1, To: "22/tcp", Action: "ALLOW OUT", From: "Anywhere"}}
+	if AllowsPort(outOnly, 22, "tcp") {
+		t.Error("ALLOW OUT must not satisfy inbound SSH check")
+	}
+	openSSH := []Rule{{Num: 1, To: "OpenSSH", Action: "ALLOW IN", From: "Anywhere"}}
+	if !AllowsPort(openSSH, 22, "tcp") {
+		t.Error("OpenSSH app profile should satisfy inbound port 22/tcp check")
+	}
+}
+
+func TestParseAuthLogPreservesSubsecondTimestamps(t *testing.T) {
+	log := "1700000000.100000 host sshd[1]: Accepted publickey for alice from 1.2.3.4 port 1000 ssh2: ED25519 SHA256:aaa\n" +
+		"1700000000.900000 host sshd[2]: Accepted publickey for bob from 5.6.7.8 port 1001 ssh2: ED25519 SHA256:bbb\n"
+	f := ParseAuthLog(log)
+	if len(f.Accepted) != 2 {
+		t.Fatalf("got %d logins, want 2", len(f.Accepted))
+	}
+	if !f.Accepted[1].At.After(f.Accepted[0].At) {
+		t.Errorf("second login (%v) should be after first (%v)", f.Accepted[1].At, f.Accepted[0].At)
+	}
+}
+
+func TestSudoerMatchesChecksGroupMembership(t *testing.T) {
+	groups := map[string]bool{"sudo": true, "#27": true}
+	if !sudoerMatches("alice", "alice", groups) {
+		t.Error("direct user should match")
+	}
+	if !sudoerMatches("%sudo", "alice", groups) {
+		t.Error("member group should match")
+	}
+	if sudoerMatches("%backup", "alice", groups) {
+		t.Error("unrelated group must not match")
+	}
+}

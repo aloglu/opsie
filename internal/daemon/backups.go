@@ -40,24 +40,38 @@ func ReadBackups(dir string) []health.BackupRun {
 }
 
 // due reports whether the nightly backups should start now: it's their
-// time of day, and every days have gone by since the day they last ran.
+// time of day (including catch-up windows crossing midnight), and every days
+// have gone by since the day they last ran.
 func due(now time.Time, at, lastDay string, every int) bool {
+	_, ok := dueDay(now, at, lastDay, every)
+	return ok
+}
+
+func dueDay(now time.Time, at, lastDay string, every int) (string, bool) {
 	t, err := time.ParseInLocation("15:04", at, now.Location())
 	if err != nil {
-		return false
+		return "", false
 	}
 	start := time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, now.Location())
-	if lastDay == now.Format("2006-01-02") || now.Before(start) || now.Sub(start) >= window {
-		return false
+	if now.Before(start) {
+		// Check yesterday's slot in case the catch-up window crosses midnight.
+		start = start.AddDate(0, 0, -1)
+	}
+	if now.Before(start) || now.Sub(start) >= window {
+		return "", false
+	}
+	slotDay := start.Format("2006-01-02")
+	if lastDay == slotDay {
+		return "", false
 	}
 	if last, err := time.ParseInLocation("2006-01-02", lastDay, now.Location()); err == nil && every > 1 {
-		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		slot := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, now.Location())
 		// Whole days, however long a day with a clock change in it is.
-		if int(today.Sub(last).Hours()/24+0.5) < every {
-			return false
+		if int(slot.Sub(last).Hours()/24+0.5) < every {
+			return "", false
 		}
 	}
-	return true
+	return slotDay, true
 }
 
 // BackupsDir is where backups go for account, by the settings.
@@ -100,10 +114,11 @@ func (n *nightly) loop(ctx context.Context) {
 			_ = json.Unmarshal(data, &s)
 		}
 		now := time.Now()
-		if !due(now, cfg.Backup.At, s.Day, cfg.Backup.EveryDays) {
+		slotDay, ok := dueDay(now, cfg.Backup.At, s.Day, cfg.Backup.EveryDays)
+		if !ok {
 			continue
 		}
-		s.Day = now.Format("2006-01-02")
+		s.Day = slotDay
 		saveJSON(path, s, 0o644) // once a day, even if one fails midway
 		for _, app := range cfg.Backup.Nightly {
 			if ctx.Err() != nil {

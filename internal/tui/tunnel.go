@@ -426,7 +426,9 @@ func (m *Model) folderShell(dir string) tea.Cmd {
 	}
 	script := `printf '\n  In %s. Type exit to go back to opsie.\n\n' "$1"; cd "$2" && exec "$3"`
 	cmd := exec.Command("sh", "-c", script, "opsie-folder", tildePath(dir), dir, shell)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return shellDoneMsg{container: tildePath(dir), err: err} })
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return shellDoneMsg{container: tildePath(dir), action: "folder.shell", args: map[string]string{"dir": dir}, err: err}
+	})
 }
 
 // --- site checks ---

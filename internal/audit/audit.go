@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -42,17 +43,21 @@ func Log(path string, e Entry) error {
 	e.Args = RedactArgs(e.Args)
 	logMu.Lock()
 	defer logMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	uid, gid := targetOwner(path)
+	if err := mkdirAllOwned(filepath.Dir(path), 0o700, uid, gid); err != nil {
 		return err
 	}
 	if info, err := os.Stat(path); err == nil && info.Size() > maxSize {
-		trim(path)
+		trim(path, uid, gid)
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if uid >= 0 {
+		_ = f.Chown(uid, gid)
+	}
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -61,12 +66,59 @@ func Log(path string, e Entry) error {
 	return err
 }
 
+// targetOwner finds the non-root uid/gid that owns path (or its nearest
+// existing parent) when the current process is running as root. This keeps
+// root-run services (like opsie-mcp.service) from locking a user out of
+// their own audit log.
+func targetOwner(path string) (int, int) {
+	if os.Geteuid() != 0 {
+		return -1, -1
+	}
+	for cur := path; ; {
+		if info, err := os.Stat(cur); err == nil {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid != 0 {
+				return int(st.Uid), int(st.Gid)
+			}
+			// Stop walking once we hit an existing directory owned by root
+			// (e.g. /root or /tmp) unless we haven't checked parents of a
+			// nonexistent file yet.
+			if cur != path {
+				return -1, -1
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return -1, -1
+		}
+		cur = parent
+	}
+}
+
+func mkdirAllOwned(dir string, perm os.FileMode, uid, gid int) error {
+	if _, err := os.Stat(dir); err == nil {
+		return nil
+	}
+	parent := filepath.Dir(dir)
+	if parent != dir {
+		if err := mkdirAllOwned(parent, perm, uid, gid); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(dir, perm); err != nil && !os.IsExist(err) {
+		return err
+	}
+	if uid >= 0 {
+		_ = os.Chown(dir, uid, gid)
+	}
+	return nil
+}
+
 // maxSize is how big the log grows before its older half goes: years of
 // normal use.
 const maxSize = 2 << 20
 
 // trim keeps the newer half of the log.
-func trim(path string) {
+func trim(path string, uid, gid int) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -87,6 +139,9 @@ func trim(path string) {
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return
+	}
+	if uid >= 0 {
+		_ = tmp.Chown(uid, gid)
 	}
 	if tmp.Close() == nil {
 		_ = os.Rename(tmp.Name(), path)

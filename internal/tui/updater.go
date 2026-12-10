@@ -278,16 +278,23 @@ func tildePath(path string) string {
 // installed, if it's set up. It only works when sudo needs no password;
 // otherwise the dashboard offers it next time.
 func refreshService(ctx context.Context, exe, configPath string) string {
-	if !priv.ServiceInstalled() {
+	svc, mcpSvc := priv.ServiceInstalled(), priv.MCPServiceInstalled()
+	if !svc && !mcpSvc {
 		return ""
+	}
+	what := "Background checks"
+	if !svc && mcpSvc {
+		what = "The MCP service"
+	} else if svc && mcpSvc {
+		what = "Background services"
 	}
 	admin, err := priv.StartExe(ctx, exe)
 	if err != nil {
-		return "Background checks still run the old version; open opsie to update them."
+		return what + " still run the old version; open opsie to update."
 	}
 	defer admin.Close()
 	if err := admin.Call(ctx, "service.refresh", map[string]string{"config": configPath}, nil); err != nil {
-		return "Couldn't update the background checks: " + err.Error()
+		return "Couldn't update " + strings.ToLower(what) + ": " + err.Error()
 	}
-	return "Background checks updated too."
+	return what + " updated too."
 }

@@ -290,7 +290,7 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 			do(func() { f.ListenErr = call("net.listen", &f.Listen) })
 			do(func() { f.SudoErr = call("sudo.status", &f.Sudo) })
 			do(func() { f.Fail2banErr = call("fail2ban.status", &f.Fail2ban) })
-			do(func() { f.FailuresErr = g.cachedCall(ctx, admin, "auth.failures", &f.Failures) })
+			do(func() { f.FailuresErr = call("auth.failures", &f.Failures) })
 			do(func() { f.SessionKey = g.findSessionKey(ctx, admin, f.User, f.Session) })
 		}
 		if want(DomainDocker) {

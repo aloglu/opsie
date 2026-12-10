@@ -4,16 +4,20 @@
 
 By default, `opsie mcp` is **read-only**. Nothing starts or opens until you turn it on.
 
-Remote HTTP connections use standard **MCP OAuth 2.1** (PKCE + Dynamic Client Registration). You do not need custom headers or a third-party identity provider.
+Remote HTTP connections use standard **MCP OAuth 2.1**. Your AI client signs in through your browser using a single passphrase. You do not need custom headers or a third-party identity provider.
 
 ---
 
 ## 1. Set up the server
 
+If you plan to connect **locally** or **over SSH** (stdio mode), skip Steps 1 and 2 and go straight to Step 3.
+
+Installing the background service requires a release build of `opsie`.
+
 ### Option A: From the dashboard (recommended)
 
 1. Open `opsie` and go to **Settings → MCP server**.
-2. Open **OAuth passphrase** and select **Generate a passphrase**. Copy it.
+2. Open **OAuth passphrase** and select **Generate a passphrase**. Copy the passphrase.
 3. Open **Background service** and select **Turn on MCP service**.
 
 `opsie-mcp.service` now listens on `http://127.0.0.1:7337` (localhost only).
@@ -26,9 +30,12 @@ Remote HTTP connections use standard **MCP OAuth 2.1** (PKCE + Dynamic Client Re
    ```
 2. Install and start the background service:
    ```bash
-   sudo opsie mcp --install-service
+   opsie mcp --install-service
    ```
-   *(To run in the foreground instead, use `sudo opsie mcp --http`. To remove the service, run `sudo opsie mcp --remove-service`.)*
+   `opsie` prompts for your sudo password if needed.
+
+- To run in the foreground instead, use `sudo opsie mcp --http`.
+- To stop and remove the service later, run `opsie mcp --remove-service`.
 
 ---
 
@@ -40,7 +47,7 @@ Remote HTTP connections use standard **MCP OAuth 2.1** (PKCE + Dynamic Client Re
 
 1. In **Cloudflare Zero Trust → Networks → Tunnels**, add a **Public Hostname** (for example `mcp.example.com`).
 2. Set **Service Type** to `HTTP` and **URL** to `127.0.0.1:7337` (do not add `/mcp` here).
-3. Do **not** add a Cloudflare Access application on this hostname — `opsie` handles OAuth 2.1 natively. (A Cloudflare Access wall blocks MCP OAuth discovery.)
+3. Do **not** protect this hostname with Cloudflare Access. `opsie` handles OAuth 2.1 directly, and a Cloudflare Access login page blocks MCP discovery.
 
 ### Tailscale Serve
 
@@ -54,7 +61,9 @@ Your remote endpoint is `https://<your-node>.<tailnet>.ts.net/mcp`.
 
 ## 3. Connect your AI agent
 
-Replace `https://mcp.example.com/mcp` with your remote URL. When prompted in your browser, enter your **OAuth passphrase** once and approve.
+Replace `https://mcp.example.com/mcp` with your remote URL. When your browser opens the approval page, enter your **OAuth passphrase** once and approve.
+
+For **Local** and **Over SSH** stdio modes, `opsie mcp` uses `sudo -n opsie helper` for privileged checks (Docker, firewall, SSH, updates, backups). Configure passwordless sudo for your account if you want full access in stdio mode; otherwise `admin_available` is `false`.
 
 ### Claude (Web, Desktop, Mobile)
 
@@ -94,14 +103,14 @@ Replace `https://mcp.example.com/mcp` with your remote URL. When prompted in you
 
 ### Antigravity
 
-Add to `~/.gemini/config/mcp_config.json`:
+Open `~/.gemini/config/mcp_config.json` (or **Settings → Customizations → Open MCP Config**), add one of the entries below, and reload Antigravity:
 
 - **Remote HTTP (OAuth 2.1):**
   ```json
   {
     "mcpServers": {
       "opsie": {
-        "url": "https://mcp.example.com/mcp"
+        "serverUrl": "https://mcp.example.com/mcp"
       }
     }
   }
@@ -131,11 +140,16 @@ Add to `~/.gemini/config/mcp_config.json`:
 
 ---
 
-## 4. Permissions & revoking access
+## 4. Permissions and revoking access
 
-By default, only **14 read-only tools** are exposed (`server_overview`, `system_metrics`, `docker_status`, `docker_logs`, `services_status`, `service_logs`, `processes_list`, `storage_status`, `network_status`, `security_status`, `updates_status`, `backups_status`, `agents_usage`, `audit_log`).
+By default, only **14 read-only tools** are exposed:
 
-To enable actions, toggle them in **Settings → MCP server** (then restart the MCP service) or edit `config.toml`:
+- **Health and system:** `server_overview`, `system_metrics`, `processes_list`, `storage_status`
+- **Services and Docker:** `docker_status`, `docker_logs`, `services_status`, `service_logs`
+- **Network and security:** `network_status`, `security_status`, `updates_status`
+- **Backups, agents, and audit:** `backups_status`, `agents_usage`, `audit_log`
+
+To enable actions, toggle them in **Settings → MCP server** and restart the MCP service, or edit `config.toml`:
 
 ```toml
 [mcp]
@@ -145,6 +159,8 @@ allow_mutate = false       # routine fixes: restart containers/services, backups
 allow_destructive = false  # high-risk: reboot, SSH/sudo/firewall changes, restore/delete backups, prune
 ```
 
-To revoke all connected clients immediately, rotate your passphrase in **Settings → MCP server → OAuth passphrase** (or run `opsie mcp --init`) and restart `opsie-mcp.service`.
+For stdio or foreground runs, you can also pass `--allow-mutate` or `--allow-destructive` on the command line.
+
+To revoke all connected clients immediately, rotate or clear your passphrase in **Settings → MCP server → OAuth passphrase** (or run `opsie mcp --init`). Passphrase changes take effect immediately without restarting `opsie-mcp.service`.
 
 Every action an agent runs is recorded in opsie's **Audit log** with secrets redacted.

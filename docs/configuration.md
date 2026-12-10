@@ -68,6 +68,12 @@ memory_crit = 97
 swap_warn = 60
 load_warn = 1.5
 load_crit = 3
+
+[mcp]
+listen = "127.0.0.1:7337" # loopback host:port only (for Cloudflare Tunnel / Tailscale Serve)
+secret = ""               # OAuth 2.1 passphrase (set via Settings -> MCP server or `opsie mcp --init`)
+allow_mutate = false      # allow routine fix tools over MCP
+allow_destructive = false # allow high-risk / lockout-risk tools over MCP
 ```
 
 `opsie themes` shows what each theme looks like. Two are opsie's own:
@@ -110,4 +116,4 @@ A color scheme has fewer colors than opsie has parts, so in those some parts sha
 
 `memory` covers swap too, and `disk` covers what the disks read and write and how full they are. The styles apply to the live charts and to the last day and week. A chart one row tall, like the ones on a small screen's **Now** card and beside each container, is always bars. In every style a reading that passes its warning turns the warning's color where it does. The styles other than `bars` are drawn with [ntcharts](https://github.com/NimbleMarkets/ntcharts).
 
-Text and the background stay your terminal's own. Changes to `config.toml` are picked up while opsie runs.
+Text and the background stay your terminal's own. Changes to `config.toml` are picked up while opsie runs (for `[mcp]`, passphrase changes take effect immediately, while `listen` and permission changes require restarting `opsie-mcp.service`).

@@ -102,9 +102,12 @@ func opBindLocal(ctx context.Context, args map[string]string) (any, error) {
 	}
 	if out, err := exec.CommandContext(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
 		// Put the file back the way it was, and the app with it.
+		// Use a fresh context so rollback still runs if ctx was cancelled/timed out.
 		_ = writeLike(file, old, info)
 		_ = os.Remove(keep)
-		_ = exec.CommandContext(ctx, docker, append(base, "up", "--detach")...).Run()
+		recCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = exec.CommandContext(recCtx, docker, append(base, "up", "--detach")...).Run()
+		cancel()
 		return nil, fmt.Errorf("compose up failed, so the file is back as it was: %s", lastLines(string(out), 2))
 	}
 	return keep, nil

@@ -927,7 +927,12 @@ func opBackupDiscard(_ context.Context, args map[string]string) (any, error) {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || !asideNameRe.MatchString(filepath.Base(p)) {
 			return nil, fmt.Errorf("%s isn't something a restore set aside", p)
 		}
-		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		info, err := os.Lstat(p)
+		if os.IsNotExist(err) {
+			// Already removed externally (e.g. `docker volume rm`); nothing to clean here.
+			continue
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("%s is a symlink; refusing to delete", p)
 		}
 		if strings.HasPrefix(filepath.Base(p), "opsie-before-restore-") {

@@ -287,7 +287,21 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		b.kv("opsie's settings", "a copy from "+settingsWhen(file))
 		back := health.Fix{Label: "Bring back opsie's settings", Special: "move:settings", Danger: true,
 			Confirm: "Replace this server's opsie settings with the copy from " + settingsWhen(file) + "? The settings here now are kept beside them, as config.toml.before-restore."}
-		if _, _, have := m.keyFile(); !have {
+		localKey, _, have := m.keyFile()
+		canOpen := false
+		if sealed, err := os.ReadFile(file); err == nil {
+			if have {
+				if _, err := backup.Open(sealed, localKey); err == nil {
+					canOpen = true
+				}
+			}
+			if !canOpen && m.moving().key != "" {
+				if _, err := backup.Open(sealed, m.moving().key); err == nil {
+					canOpen = true
+				}
+			}
+		}
+		if !canOpen {
 			back.Input = &health.Input{Prompt: "Secret key", Arg: "identity", Kind: "agekey", Secret: true, Placeholder: "AGE-SECRET-KEY-1…"}
 		}
 		fixes = append(fixes, back)
@@ -622,9 +636,9 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 // the backups. What was here is kept beside it.
 func (m *Model) restoreSettings(identity string) tea.Cmd {
 	file, cfgFile := m.settingsCopy(), m.env.Paths.ConfigFile()
-	if identity == "" {
-		identity, _, _ = m.keyFile()
-	}
+	pasted := identity != ""
+	localKey, _, _ := m.keyFile()
+	savedKey := m.moving().key
 	return m.runMove("restoreall", func() moveDoneMsg {
 		fail := func(text string) moveDoneMsg {
 			return moveDoneMsg{report: []moveLine{{health.Crit, "opsie's settings: " + text}}, flash: "Couldn't bring back the settings"}
@@ -633,12 +647,30 @@ func (m *Model) restoreSettings(identity string) tea.Cmd {
 		if err != nil {
 			return fail(err.Error())
 		}
-		data, err := backup.Open(sealed, identity)
-		switch {
-		case errors.Is(err, backup.ErrWrongKey), errors.Is(err, backup.ErrNeedKey):
-			return fail("the secret key doesn't open them")
-		case err != nil:
-			return fail(err.Error())
+		var data []byte
+		candidates := []string{identity}
+		if !pasted {
+			candidates = []string{localKey, savedKey}
+		}
+		for _, k := range candidates {
+			if k == "" {
+				continue
+			}
+			data, err = backup.Open(sealed, k)
+			if err == nil {
+				break
+			}
+		}
+		if err != nil || data == nil {
+			if err == nil {
+				err = backup.ErrNeedKey
+			}
+			switch {
+			case errors.Is(err, backup.ErrWrongKey), errors.Is(err, backup.ErrNeedKey):
+				return fail("the secret key doesn't open them")
+			default:
+				return fail(err.Error())
+			}
 		}
 		var check config.Config
 		if _, err := toml.Decode(string(data), &check); err != nil {
@@ -659,8 +691,12 @@ func (m *Model) restoreSettings(identity string) tea.Cmd {
 		if err := os.Rename(tmp, cfgFile); err != nil {
 			return fail(err.Error())
 		}
-		return moveDoneMsg{reload: true, flash: "Brought back opsie's settings",
+		msg := moveDoneMsg{reload: true, flash: "Brought back opsie's settings",
 			report: []moveLine{{health.OK, "opsie's settings are the ones from " + settingsWhen(file) + ". What was here is in " + tildePath(cfgFile+".before-restore") + "."}}}
+		if pasted {
+			msg.key = identity
+		}
+		return msg
 	})
 }
 

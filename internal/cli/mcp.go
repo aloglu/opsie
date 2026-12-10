@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	osuser "os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -35,12 +37,34 @@ func runMCP(env *app.Env, args []string) error {
 		return err
 	}
 
-	// If --config points elsewhere (e.g. from opsie-mcp.service running as root),
-	// reload settings and align Paths.Config so backup keys & config match.
+	explicitConfig := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			explicitConfig = true
+		}
+	})
+
+	// When running as root on behalf of a non-root user (either via `sudo opsie mcp ...`
+	// or via opsie-mcp.service `--user <user>`), align Config, State, and Backups with
+	// that user's home directory instead of /root.
+	acct := strings.TrimSpace(*userName)
 	cfgPath := *configPath
-	if cfgPath != "" && cfgPath != env.Paths.ConfigFile() {
-		envCopy := *env
+	envCopy := *env
+	pathsChanged := false
+	if os.Geteuid() == 0 && acct != "" && acct != "root" {
+		if u, err := osuser.Lookup(acct); err == nil && u.HomeDir != "" {
+			envCopy.Paths = app.NewPathsForHome(u.HomeDir, env.Dev)
+			pathsChanged = true
+			if !explicitConfig {
+				cfgPath = envCopy.Paths.ConfigFile()
+			}
+		}
+	}
+	if cfgPath != "" && cfgPath != envCopy.Paths.ConfigFile() {
 		envCopy.Paths.Config = filepath.Dir(cfgPath)
+		pathsChanged = true
+	}
+	if pathsChanged {
 		envCopy.Config, envCopy.ConfigErr = config.Load(cfgPath)
 		env = &envCopy
 	}
@@ -59,13 +83,17 @@ func runMCP(env *app.Env, args []string) error {
 		}
 		fmt.Fprintf(env.Out, "Saved a new MCP OAuth passphrase to %s ([mcp].secret).\n\n", cfgPath)
 		fmt.Fprintf(env.Out, "Passphrase:\n  %s\n\n", sec)
-		fmt.Fprintf(env.Out, "Install and start the background service:\n  sudo opsie mcp --install-service\n\n")
+		fmt.Fprintf(env.Out, "Install and start the background service:\n  opsie mcp --install-service\n\n")
 		fmt.Fprintf(env.Out, "Point Cloudflare Tunnel or Tailscale Serve at http://%s,\nthen connect any MCP client to https://<your-domain>/mcp and sign in with the passphrase above.\n", addr)
 		return nil
 	}
 
 	if *installSvc || *removeSvc {
-		return manageMCPService(env, cfgPath, *userName, *installSvc)
+		return manageMCPService(env, cfgPath, acct, *installSvc)
+	}
+
+	if env.ConfigErr != nil {
+		return fmt.Errorf("couldn't read %s: %w", cfgPath, env.ConfigErr)
 	}
 
 	policy := ops.Policy{
@@ -82,7 +110,7 @@ func runMCP(env *app.Env, args []string) error {
 	}
 	srv := mcp.New(ctx, mcp.Options{
 		Env:    env,
-		User:   *userName,
+		User:   acct,
 		Policy: policy,
 		Log:    logOut,
 	})
@@ -107,10 +135,13 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 	if install && env.Dev {
 		return errors.New("development builds don't install systemd services; install a release build of opsie for that")
 	}
+	if install && env.ConfigErr != nil {
+		return fmt.Errorf("couldn't read %s: %w", cfgPath, env.ConfigErr)
+	}
 	if install && strings.TrimSpace(env.Config.MCP.Secret) == "" {
 		return errors.New("no [mcp].secret found in config.toml; run `opsie mcp --init` first")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	var caller priv.Caller
@@ -118,6 +149,13 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 		caller = priv.Local{}
 	} else {
 		c, err := priv.Start(ctx)
+		if errors.Is(err, priv.ErrNeedsPassword) && stdinIsTTY() {
+			unlock := exec.CommandContext(ctx, "sudo", "-v", "-p", "opsie needs your sudo password to manage "+priv.MCPServiceUnit+": ")
+			unlock.Stdin, unlock.Stdout, unlock.Stderr = os.Stdin, env.Out, env.Err
+			if uerr := unlock.Run(); uerr == nil {
+				c, err = priv.Start(ctx)
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("admin access needed (run with sudo): %w", err)
 		}
@@ -145,4 +183,9 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 	}
 	fmt.Fprintf(env.Out, "Stopped and removed %s.\n", priv.MCPServiceUnit)
 	return nil
+}
+
+func stdinIsTTY() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

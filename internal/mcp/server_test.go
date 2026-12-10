@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -26,22 +28,33 @@ import (
 type fakeCaller struct {
 	alive   bool
 	answers map[string]any
+	fn      func(op string, args map[string]string) (any, error)
 }
 
 func (f *fakeCaller) Alive() bool { return f.alive }
 
-func (f *fakeCaller) Call(_ context.Context, op string, _ map[string]string, out any) error {
+func (f *fakeCaller) Call(_ context.Context, op string, args map[string]string, out any) error {
 	if !f.alive {
 		return priv.ErrHelperGone
 	}
-	v, ok := f.answers[op]
-	if !ok {
-		return nil
+	var v any
+	if f.fn != nil {
+		var err error
+		v, err = f.fn(op, args)
+		if err != nil {
+			return err
+		}
+	} else {
+		var ok bool
+		v, ok = f.answers[op]
+		if !ok {
+			return nil
+		}
+		if err, isErr := v.(error); isErr {
+			return err
+		}
 	}
-	if err, isErr := v.(error); isErr {
-		return err
-	}
-	if out == nil {
+	if out == nil || v == nil {
 		return nil
 	}
 	raw, err := json.Marshal(v)
@@ -311,7 +324,7 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 	}
 
 	// 3. PKCE S256 challenge & GET /oauth/authorize consent page.
-	verifier := "test-pkce-code-verifier-1234567890abcdef"
+	verifier := "test-pkce-code-verifier-1234567890abcdef12345678"
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
@@ -414,3 +427,171 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[mcp]\nsecret = \"initial-secret-value\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := &app.Env{
+		Version: "1.1.4-test",
+		Paths:   app.Paths{Config: dir, State: dir, Service: dir, Backups: dir},
+		Config:  config.Default(),
+	}
+	s := New(context.Background(), Options{Env: env, Caller: &fakeCaller{}, Policy: ops.ReadOnly})
+	defer s.Close()
+
+	ts := httptest.NewServer(s.HTTPHandler("initial-secret-value"))
+	defer ts.Close()
+
+	// 1. CORS OPTIONS preflight returns 204 without auth.
+	req, _ := http.NewRequest(http.MethodOptions, ts.URL+"/mcp", nil)
+	req.Header.Set("Origin", "https://claude.ai")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("OPTIONS /mcp: status=%v err=%v", resp, err)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "https://claude.ai" {
+		t.Fatalf("CORS Allow-Origin=%q, want https://claude.ai", got)
+	}
+	resp.Body.Close()
+
+	// 2. X-Forwarded-Host must NOT poison /.well-known/openid-configuration.
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/.well-known/openid-configuration", nil)
+	req.Header.Set("X-Forwarded-Host", "evil.example")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("openid-configuration: status=%v err=%v", resp, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(body), "evil.example") {
+		t.Fatalf("X-Forwarded-Host poisoned discovery metadata: %s", body)
+	}
+
+	// 3. Consent page shows redirect host, CSRF is single-use, and 5 failed attempts lock out (429).
+	verifier := "valid-pkce-code-verifier-for-hardening-test-123456789"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	fetchCSRF := func() string {
+		u := ts.URL + "/oauth/authorize?" + url.Values{
+			"response_type":         {"code"},
+			"client_id":             {"test-client"},
+			"redirect_uri":          {"https://claude.ai/api/mcp/auth_callback"},
+			"code_challenge":        {challenge},
+			"code_challenge_method": {"S256"},
+			"state":                 {"s1"},
+		}.Encode()
+		r, err := http.Get(u)
+		if err != nil || r.StatusCode != http.StatusOK {
+			t.Fatalf("GET authorize: status=%v err=%v", r, err)
+		}
+		b, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if !strings.Contains(string(b), "https://claude.ai") {
+			t.Fatalf("consent page should display redirect host")
+		}
+		m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindSubmatch(b)
+		if m == nil {
+			t.Fatal("missing csrf")
+		}
+		return string(m[1])
+	}
+
+	csrf1 := fetchCSRF()
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	postAuth := func(csrf, secret string) *http.Response {
+		r, err := noFollow.PostForm(ts.URL+"/oauth/authorize", url.Values{
+			"client_id":      {"test-client"},
+			"redirect_uri":   {"https://claude.ai/api/mcp/auth_callback"},
+			"code_challenge": {challenge},
+			"state":          {"s1"},
+			"csrf":           {csrf},
+			"secret":         {secret},
+		})
+		if err != nil {
+			t.Fatalf("POST authorize: %v", err)
+		}
+		return r
+	}
+
+	// Wrong passphrase consumes csrf1; replaying csrf1 must be rejected (400).
+	r := postAuth(csrf1, "wrong-1")
+	r.Body.Close()
+	r = postAuth(csrf1, "wrong-replay")
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("CSRF replay status=%d, want 400", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 4 more failed attempts (total 5) -> 6th attempt gets 429 Too Many Requests.
+	for i := 0; i < 4; i++ {
+		r := postAuth(fetchCSRF(), "wrong")
+		r.Body.Close()
+	}
+	r = postAuth(fetchCSRF(), "initial-secret-value")
+	if r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 lockout after 5 failures, got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 4. Live secret rotation immediately invalidates old tokens without server restart.
+	o := newOAuthServer(s.secretProvider("initial-secret-value"), "read-only")
+	tok, err := o.signToken(tokenClaims{Kind: "at", CID: "c1", Exp: time.Now().Add(time.Hour).Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.verifyToken(tok, "at"); err != nil {
+		t.Fatalf("token should verify before rotation: %v", err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("[mcp]\nsecret = \"rotated-secret-value\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.verifyToken(tok, "at"); err == nil {
+		t.Fatal("old token must be rejected immediately after secret rotation")
+	}
+}
+
+func TestActionToolsPruneAndAutoremovePassRequiredArgs(t *testing.T) {
+	var seenOps []string
+	var seenArgs []map[string]string
+	fc := &fakeCaller{
+		alive: true,
+		fn: func(op string, args map[string]string) (any, error) {
+			seenOps = append(seenOps, op)
+			seenArgs = append(seenArgs, args)
+			if op == "disk.cleanable" {
+				return priv.Cleanable{Autoremove: []string{"libfoo", "libbar"}}, nil
+			}
+			return map[string]any{"ok": true}, nil
+		},
+	}
+	dir := t.TempDir()
+	env := &app.Env{
+		Version: "1.1.4-test",
+		Paths:   app.Paths{Config: dir, State: dir, Service: dir, Backups: dir},
+		Config:  config.Default(),
+	}
+	s := New(context.Background(), Options{
+		Env:    env,
+		Caller: fc,
+		Policy: ops.Policy{AllowMutate: true, AllowDestructive: true},
+	})
+	defer s.Close()
+
+	if _, _, err := s.toolDockerAction(context.Background(), nil, dockerActionArgs{Action: "prune"}); err != nil {
+		t.Fatalf("docker prune: %v", err)
+	}
+	if len(seenArgs) == 0 || seenArgs[0]["mode"] != "safe" {
+		t.Fatalf("docker prune args=%v, want mode=safe", seenArgs)
+	}
+
+	if _, _, err := s.toolMaintenanceAction(context.Background(), nil, maintenanceActionArgs{Action: "apt_autoremove"}); err != nil {
+		t.Fatalf("apt_autoremove: %v", err)
+	}
+	if len(seenOps) < 3 || seenOps[1] != "disk.cleanable" || seenOps[2] != "apt.autoremove" || seenArgs[2]["expect"] != "libfoo libbar" {
+		t.Fatalf("apt_autoremove ops=%v args=%v", seenOps, seenArgs)
+	}
+}

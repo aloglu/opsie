@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	osuser "os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -161,11 +162,10 @@ func ParseAuthLog(out string) Failures {
 		if !ok {
 			continue
 		}
-		secs, err := strconv.ParseFloat(stamp, 64)
-		if err != nil {
+		at, ok := parseAuthStamp(stamp)
+		if !ok {
 			continue
 		}
-		at := time.Unix(int64(secs), 0)
 		if f.Since.IsZero() {
 			f.Since = at
 		}
@@ -215,10 +215,32 @@ func ParseAuthLog(out string) Failures {
 	if len(f.Users) > 5 {
 		f.Users = f.Users[:5]
 	}
-	if len(f.Accepted) > 10 {
-		f.Accepted = f.Accepted[len(f.Accepted)-10:]
+	if len(f.Accepted) > 50 {
+		f.Accepted = f.Accepted[len(f.Accepted)-50:]
 	}
 	return f
+}
+
+func parseAuthStamp(stamp string) (time.Time, bool) {
+	secStr, fracStr, hasFrac := strings.Cut(stamp, ".")
+	sec, err := strconv.ParseInt(secStr, 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	var nsec int64
+	if hasFrac && fracStr != "" {
+		if len(fracStr) > 9 {
+			fracStr = fracStr[:9]
+		} else {
+			fracStr += strings.Repeat("0", 9-len(fracStr))
+		}
+		n, err := strconv.ParseInt(fracStr, 10, 64)
+		if err != nil {
+			return time.Time{}, false
+		}
+		nsec = n
+	}
+	return time.Unix(sec, nsec), true
 }
 
 var processRe = regexp.MustCompile(`\(\("([^"]+)"`)
@@ -478,6 +500,7 @@ func opSudo(ctx context.Context, args map[string]string) (any, error) {
 		return nil, err
 	}
 	s := SudoState{}
+	groups := accountGroups(a.name)
 	for _, file := range sudoersFiles() {
 		if file == overrideFile(a.name) {
 			s.Override = true
@@ -492,7 +515,11 @@ func opSudo(ctx context.Context, args map[string]string) (any, error) {
 			if strings.HasPrefix(line, "#") || !strings.Contains(line, "NOPASSWD") {
 				continue
 			}
-			if who := strings.Fields(line)[0]; who == a.name || strings.HasPrefix(who, "%") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			if sudoerMatches(fields[0], a.name, groups) {
 				s.Sources = append(s.Sources, file)
 				break
 			}
@@ -504,6 +531,39 @@ func opSudo(ctx context.Context, args map[string]string) (any, error) {
 		}
 	}
 	return s, nil
+}
+
+// accountGroups returns the set of group names and numeric "#gid" tokens
+// that username belongs to.
+func accountGroups(username string) map[string]bool {
+	out := map[string]bool{}
+	u, err := osuser.Lookup(username)
+	if err != nil {
+		return out
+	}
+	gids, err := u.GroupIds()
+	if err != nil {
+		if u.Gid != "" {
+			gids = []string{u.Gid}
+		}
+	}
+	for _, gid := range gids {
+		out["#"+gid] = true
+		if g, err := osuser.LookupGroupId(gid); err == nil && g.Name != "" {
+			out[g.Name] = true
+		}
+	}
+	return out
+}
+
+func sudoerMatches(who, username string, groups map[string]bool) bool {
+	if who == username {
+		return true
+	}
+	if strings.HasPrefix(who, "%") {
+		return groups[strings.TrimPrefix(who, "%")]
+	}
+	return false
 }
 
 // --- changing ops ---

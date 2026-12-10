@@ -212,7 +212,9 @@ func (m *Model) shell(container string) tea.Cmd {
 	script := `printf '\n  Shell in %s. Type exit to go back to opsie.\n\n' "$1"
 exec sudo docker exec -it "$1" sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'`
 	cmd := exec.Command("sh", "-c", script, "opsie-shell", container)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return shellDoneMsg{container: container, err: err} })
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return shellDoneMsg{container: container, action: "docker.shell", args: map[string]string{"container": container}, err: err}
+	})
 }
 
 // tabPoll refreshes whatever the current tab shows on its own schedule.

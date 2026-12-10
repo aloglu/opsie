@@ -35,7 +35,8 @@ func PrintMotd(env *app.Env) error {
 	if w, _, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 {
 		width = w
 	}
-	text := motdText(themeFor(env.Config), env, snap, st, err == nil, priv.ServiceInstalled(), time.Now(), width)
+	installed := !env.Dev && priv.ServiceInstalled()
+	text := motdText(themeFor(env.Config), env, snap, st, err == nil, installed, time.Now(), width)
 	_, err = lipgloss.Fprint(env.Out, text)
 	return err
 }
