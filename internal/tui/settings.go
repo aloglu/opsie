@@ -116,7 +116,7 @@ var settingGroups = []settingGroup{
 			help: "Lets connected AI agents run routine fixes: restart containers or services, run backups, vacuum logs, install apt updates, or block an attacking IP. Off by default (read-only)."},
 		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true,
 			help: "Lets connected AI agents run high-risk actions: reboot the server, change SSH/sudo/firewall settings, remove or prune containers, or restore/delete backups. Off by default."},
-		{key: "mcp.token", label: "Bearer token", kind: "text", secret: true, optional: true, hidden: true},
+		{key: "mcp.secret", label: "OAuth passphrase", kind: "text", secret: true, optional: true, hidden: true},
 	}},
 	{"Agents", []setting{
 		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true,
@@ -309,11 +309,11 @@ func (m *Model) settingsSections(inner int) []section {
 			sec.entries = append(sec.entries, entry{id: "set:restoreall", lines: m.action("Restore from backups", inner)})
 		}
 		if g.title == "MCP server" {
-			tokRight := t.subtle.Render(m.mcpTokenWord())
-			if strings.TrimSpace(m.env.Config.MCP.Token) == "" {
-				tokRight = t.dim.Render("not set")
+			secRight := t.subtle.Render(m.mcpSecretWord())
+			if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
+				secRight = t.dim.Render("not set")
 			}
-			sec.entries = append(sec.entries, entry{id: "set:mcp-token", lines: m.itemRow("Bearer token", tokRight, inner)})
+			sec.entries = append(sec.entries, entry{id: "set:mcp-secret", lines: m.itemRow("OAuth passphrase", secRight, inner)})
 			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("Background service", t.subtle.Render(m.mcpServiceWord()), inner)})
 		}
 		if g.title == "Alerts" && len(m.env.Config.Problems()) > 0 {
@@ -376,8 +376,8 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		return detail{title: "Weekly summary", body: b.body, fixes: []health.Fix{{Label: "Send it now", Special: "notify:weekly"}}}
 	case "version":
 		return m.versionDetail(b)
-	case "mcp-token":
-		return m.mcpTokenDetail(b)
+	case "mcp-secret":
+		return m.mcpSecretDetail(b)
 	case "mcp-service":
 		return m.mcpServiceDetail(b)
 	case "motd":

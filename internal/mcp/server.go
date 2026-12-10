@@ -1,14 +1,11 @@
 // Package mcp exposes opsie's server monitoring and diagnostics over the
 // Model Context Protocol (MCP), supporting both stdio (local / SSH) and
-// localhost-only Streamable HTTP with Bearer token authentication (for
+// localhost-only Streamable HTTP with OAuth 2.1 authentication (for
 // Cloudflare Tunnel or Tailscale Serve).
 package mcp
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,15 +147,6 @@ func (s *Server) RunStdio(ctx context.Context) error {
 	return s.mcp.Run(ctx, &sdk.StdioTransport{})
 }
 
-// GenerateToken creates a cryptographically random bearer token for HTTP mode.
-func GenerateToken() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return "opsie_" + base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
 // IsLoopbackAddr reports whether addr ("host:port") binds strictly to loopback.
 func IsLoopbackAddr(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
@@ -173,33 +161,42 @@ func IsLoopbackAddr(addr string) bool {
 }
 
 // HTTPHandler returns an http.Handler serving MCP Streamable HTTP on /mcp
-// (protected by Bearer token auth) and a minimal liveness probe on /healthz.
-func (s *Server) HTTPHandler(token string) http.Handler {
+// protected by OAuth 2.1 (RFC 9728, RFC 8414, RFC 7591, PKCE S256), plus
+// a minimal liveness probe on /healthz.
+func (s *Server) HTTPHandler(secret string) http.Handler {
 	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server {
 		return s.mcp
 	}, &sdk.StreamableHTTPOptions{
 		Stateless: true,
 	})
 
-	authed := requireBearer(token, mcpHandler)
+	oauth := newOAuthServer(secret, s.policyModeLabel())
+	authed := oauth.protect(mcpHandler)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
 	})
+	mux.HandleFunc("/.well-known/oauth-protected-resource", oauth.handleProtectedResource)
+	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", oauth.handleProtectedResource)
+	mux.HandleFunc("/.well-known/oauth-authorization-server", oauth.handleAuthServerMetadata)
+	mux.HandleFunc("/oauth/register", oauth.handleRegister)
+	mux.HandleFunc("/oauth/authorize", oauth.handleAuthorize)
+	mux.HandleFunc("/oauth/token", oauth.handleToken)
 	mux.Handle("/mcp", authed)
 	mux.Handle("/", authed)
 	return mux
 }
 
 // ServeHTTP starts a localhost-only Streamable HTTP MCP server protected by
-// token, shutting down cleanly when ctx is cancelled.
-func (s *Server) ServeHTTP(ctx context.Context, addr, token string) error {
+// OAuth 2.1, shutting down cleanly when ctx is cancelled.
+func (s *Server) ServeHTTP(ctx context.Context, addr, secret string) error {
 	if !IsLoopbackAddr(addr) {
 		return fmt.Errorf("refusing to listen on non-loopback address %q; bind to 127.0.0.1 or [::1] and expose via Cloudflare Tunnel or Tailscale Serve", addr)
 	}
-	if strings.TrimSpace(token) == "" {
-		return errors.New("HTTP mode requires a bearer token; run `opsie mcp --init-token` or set [mcp].token in config.toml")
+	if strings.TrimSpace(secret) == "" {
+		return errors.New("HTTP mode requires an OAuth passphrase; run `opsie mcp --init` or generate one in Settings -> MCP server")
 	}
 
 	ln, err := net.Listen("tcp", addr)
@@ -207,11 +204,11 @@ func (s *Server) ServeHTTP(ctx context.Context, addr, token string) error {
 		return err
 	}
 	srv := &http.Server{
-		Handler:           s.HTTPHandler(token),
+		Handler:           s.HTTPHandler(secret),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if s.log != nil {
-		fmt.Fprintf(s.log, "opsie mcp listening on http://%s/mcp (%s, bearer auth enabled)\n", ln.Addr().String(), s.policyModeLabel())
+		fmt.Fprintf(s.log, "opsie mcp listening on http://%s/mcp (%s, OAuth 2.1 enabled)\n", ln.Addr().String(), s.policyModeLabel())
 	}
 
 	errCh := make(chan error, 1)
@@ -231,20 +228,6 @@ func (s *Server) ServeHTTP(ctx context.Context, addr, token string) error {
 	case err := <-errCh:
 		return err
 	}
-}
-
-func requireBearer(token string, next http.Handler) http.Handler {
-	want := []byte(token)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		got, ok := strings.CutPrefix(auth, "Bearer ")
-		if !ok || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="opsie-mcp"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func (s *Server) currentConfig() config.Config {

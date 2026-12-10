@@ -1,0 +1,541 @@
+package mcp
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	accessTokenTTL  = 24 * time.Hour
+	refreshTokenTTL = 30 * 24 * time.Hour
+	authCodeTTL     = 2 * time.Minute
+)
+
+// oauthServer implements MCP OAuth 2.1 (RFC 9728, RFC 8414, RFC 7591, PKCE S256)
+// backed by a single server passphrase ([mcp].secret). Access and refresh tokens
+// are HMAC-SHA256 signed with keys derived from that secret, so tokens survive
+// service restarts and rotating the secret immediately revokes all tokens.
+type oauthServer struct {
+	secret    string
+	modeLabel string
+
+	mu      sync.Mutex
+	clients map[string]oauthClient
+	codes   map[string]authCode
+}
+
+type oauthClient struct {
+	ClientID     string   `json:"client_id"`
+	ClientName   string   `json:"client_name,omitempty"`
+	RedirectURIs []string `json:"redirect_uris"`
+}
+
+type authCode struct {
+	ClientID      string
+	RedirectURI   string
+	CodeChallenge string
+	ExpiresAt     time.Time
+}
+
+type tokenClaims struct {
+	Kind string `json:"k"` // "at" or "rt"
+	CID  string `json:"cid"`
+	Exp  int64  `json:"exp"`
+}
+
+func newOAuthServer(secret, modeLabel string) *oauthServer {
+	return &oauthServer{
+		secret:    secret,
+		modeLabel: modeLabel,
+		clients:   map[string]oauthClient{},
+		codes:     map[string]authCode{},
+	}
+}
+
+// GenerateSecret creates a cryptographically random passphrase for OAuth login.
+func GenerateSecret() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return "opsie_" + base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func randomID(n int) string {
+	buf := make([]byte, n)
+	_, _ = rand.Read(buf)
+	return base64.RawURLEncoding.EncodeToString(buf)
+}
+
+func (o *oauthServer) deriveKey(purpose string) []byte {
+	h := sha256.Sum256([]byte(purpose + ":" + o.secret))
+	return h[:]
+}
+
+func (o *oauthServer) signToken(c tokenClaims) (string, error) {
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	enc := base64.RawURLEncoding.EncodeToString(payload)
+	mac := hmac.New(sha256.New, o.deriveKey("oauth-token-"+c.Kind))
+	mac.Write([]byte(enc))
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return "opsie_" + c.Kind + "." + enc + "." + sig, nil
+}
+
+func (o *oauthServer) verifyToken(raw, wantKind string) (tokenClaims, error) {
+	var c tokenClaims
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || parts[0] != "opsie_"+wantKind {
+		return c, errors.New("invalid token format")
+	}
+	mac := hmac.New(sha256.New, o.deriveKey("oauth-token-"+wantKind))
+	mac.Write([]byte(parts[1]))
+	wantSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(parts[2]), []byte(wantSig)) != 1 {
+		return c, errors.New("invalid token signature")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return c, errors.New("invalid token payload")
+	}
+	if err := json.Unmarshal(payload, &c); err != nil || c.Kind != wantKind {
+		return c, errors.New("invalid token claims")
+	}
+	if time.Now().Unix() > c.Exp {
+		return c, errors.New("token expired")
+	}
+	return c, nil
+}
+
+func (o *oauthServer) signCSRF(clientID, redirectURI, challenge, state string) string {
+	mac := hmac.New(sha256.New, o.deriveKey("oauth-csrf"))
+	mac.Write([]byte(clientID + "\x00" + redirectURI + "\x00" + challenge + "\x00" + state))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func requestOrigin(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if p := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); p == "https" || p == "http" {
+		scheme = p
+	}
+	host := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+	if host == "" {
+		host = r.Host
+	}
+	// Behind Cloudflare Tunnel or Tailscale Serve, public hostnames are HTTPS.
+	if scheme == "http" && host != "" {
+		h := host
+		if splitHost, _, err := net.SplitHostPort(host); err == nil {
+			h = splitHost
+		}
+		if h != "localhost" && !strings.HasPrefix(h, "127.") && h != "::1" {
+			scheme = "https"
+		}
+	}
+	return scheme + "://" + host
+}
+
+func validRedirectURI(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme == "http" {
+		h := u.Hostname()
+		if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+			return true
+		}
+	}
+	return false
+}
+
+// protect wraps an MCP HTTP handler with OAuth 2.1 access token verification.
+func (o *oauthServer) protect(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		tok, ok := strings.CutPrefix(auth, "Bearer ")
+		if !ok {
+			o.writeUnauthorized(w, r, "missing access token")
+			return
+		}
+		if _, err := o.verifyToken(strings.TrimSpace(tok), "at"); err != nil {
+			o.writeUnauthorized(w, r, err.Error())
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (o *oauthServer) writeUnauthorized(w http.ResponseWriter, r *http.Request, desc string) {
+	metaURL := requestOrigin(r) + "/.well-known/oauth-protected-resource"
+	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata=%q`, metaURL))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error":             "invalid_token",
+		"error_description": desc,
+		"resource_metadata": metaURL,
+	})
+}
+
+func (o *oauthServer) handleProtectedResource(w http.ResponseWriter, r *http.Request) {
+	origin := requestOrigin(r)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"resource":                 origin + "/mcp",
+		"authorization_servers":    []string{origin},
+		"bearer_methods_supported": []string{"header"},
+	})
+}
+
+func (o *oauthServer) handleAuthServerMetadata(w http.ResponseWriter, r *http.Request) {
+	origin := requestOrigin(r)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"issuer":                                origin,
+		"authorization_endpoint":                origin + "/oauth/authorize",
+		"token_endpoint":                        origin + "/oauth/token",
+		"registration_endpoint":                 origin + "/oauth/register",
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"token_endpoint_auth_methods_supported": []string{"none"},
+		"code_challenge_methods_supported":      []string{"S256"},
+	})
+}
+
+func (o *oauthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ClientName   string   `json:"client_name"`
+		RedirectURIs []string `json:"redirect_uris"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "invalid JSON body")
+		return
+	}
+	if len(req.RedirectURIs) == 0 {
+		oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uris is required")
+		return
+	}
+	for _, u := range req.RedirectURIs {
+		if !validRedirectURI(u) {
+			oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect URI must use https or localhost")
+			return
+		}
+	}
+	cid := "opsie_cid_" + randomID(16)
+	c := oauthClient{
+		ClientID:     cid,
+		ClientName:   strings.TrimSpace(req.ClientName),
+		RedirectURIs: req.RedirectURIs,
+	}
+	o.mu.Lock()
+	// Bound in-memory registrations to prevent unbounded growth.
+	if len(o.clients) > 512 {
+		o.clients = map[string]oauthClient{}
+	}
+	o.clients[cid] = c
+	o.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"client_id":                  c.ClientID,
+		"client_name":                c.ClientName,
+		"redirect_uris":              c.RedirectURIs,
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+		"token_endpoint_auth_method": "none",
+	})
+}
+
+func (o *oauthServer) lookupClient(clientID, redirectURI string) (oauthClient, bool) {
+	o.mu.Lock()
+	c, ok := o.clients[clientID]
+	o.mu.Unlock()
+	if ok {
+		for _, u := range c.RedirectURIs {
+			if u == redirectURI {
+				return c, true
+			}
+		}
+		return oauthClient{}, false
+	}
+	// Allow pre-registered/static client IDs if redirect_uri is a valid https/localhost URL
+	// (e.g. after a service restart before client re-registers).
+	if clientID != "" && validRedirectURI(redirectURI) {
+		return oauthClient{ClientID: clientID, RedirectURIs: []string{redirectURI}}, true
+	}
+	return oauthClient{}, false
+}
+
+func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		q := r.URL.Query()
+		clientID := q.Get("client_id")
+		redirectURI := q.Get("redirect_uri")
+		responseType := q.Get("response_type")
+		challenge := q.Get("code_challenge")
+		method := q.Get("code_challenge_method")
+		state := q.Get("state")
+
+		if responseType != "code" {
+			oauthError(w, http.StatusBadRequest, "unsupported_response_type", "only response_type=code is supported")
+			return
+		}
+		if challenge == "" || method != "S256" {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "PKCE S256 code_challenge is required")
+			return
+		}
+		client, ok := o.lookupClient(clientID, redirectURI)
+		if !ok {
+			oauthError(w, http.StatusBadRequest, "invalid_client", "invalid client_id or redirect_uri")
+			return
+		}
+		o.renderConsent(w, client, redirectURI, challenge, state, "")
+
+	case http.MethodPost:
+		if err := r.ParseForm(); err != nil {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid form")
+			return
+		}
+		clientID := r.FormValue("client_id")
+		redirectURI := r.FormValue("redirect_uri")
+		challenge := r.FormValue("code_challenge")
+		state := r.FormValue("state")
+		csrf := r.FormValue("csrf")
+		passphrase := strings.TrimSpace(r.FormValue("secret"))
+
+		client, ok := o.lookupClient(clientID, redirectURI)
+		if !ok || challenge == "" {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid authorization request")
+			return
+		}
+		wantCSRF := o.signCSRF(clientID, redirectURI, challenge, state)
+		if subtle.ConstantTimeCompare([]byte(csrf), []byte(wantCSRF)) != 1 {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid form token")
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(passphrase), []byte(o.secret)) != 1 {
+			o.renderConsent(w, client, redirectURI, challenge, state, "Incorrect passphrase.")
+			return
+		}
+
+		code := randomID(32)
+		now := time.Now()
+		o.mu.Lock()
+		for k, v := range o.codes {
+			if now.After(v.ExpiresAt) {
+				delete(o.codes, k)
+			}
+		}
+		o.codes[code] = authCode{
+			ClientID:      clientID,
+			RedirectURI:   redirectURI,
+			CodeChallenge: challenge,
+			ExpiresAt:     now.Add(authCodeTTL),
+		}
+		o.mu.Unlock()
+
+		redir, err := url.Parse(redirectURI)
+		if err != nil {
+			oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "bad redirect_uri")
+			return
+		}
+		rq := redir.Query()
+		rq.Set("code", code)
+		if state != "" {
+			rq.Set("state", state)
+		}
+		redir.RawQuery = rq.Encode()
+		http.Redirect(w, r, redir.String(), http.StatusFound)
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_request", "invalid form")
+		return
+	}
+	grantType := r.FormValue("grant_type")
+	clientID := r.FormValue("client_id")
+
+	switch grantType {
+	case "authorization_code":
+		code := r.FormValue("code")
+		redirectURI := r.FormValue("redirect_uri")
+		verifier := r.FormValue("code_verifier")
+
+		o.mu.Lock()
+		ac, ok := o.codes[code]
+		if ok {
+			delete(o.codes, code)
+		}
+		o.mu.Unlock()
+
+		if !ok || time.Now().After(ac.ExpiresAt) {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "authorization code is invalid or expired")
+			return
+		}
+		if ac.ClientID != clientID || ac.RedirectURI != redirectURI {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "client_id or redirect_uri mismatch")
+			return
+		}
+		sum := sha256.Sum256([]byte(verifier))
+		gotChallenge := base64.RawURLEncoding.EncodeToString(sum[:])
+		if subtle.ConstantTimeCompare([]byte(gotChallenge), []byte(ac.CodeChallenge)) != 1 {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
+			return
+		}
+		o.issueTokenPair(w, clientID)
+
+	case "refresh_token":
+		rt := r.FormValue("refresh_token")
+		claims, err := o.verifyToken(rt, "rt")
+		if err != nil {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "refresh token is invalid or expired")
+			return
+		}
+		if clientID != "" && claims.CID != clientID {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "client_id mismatch")
+			return
+		}
+		o.issueTokenPair(w, claims.CID)
+
+	default:
+		oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and refresh_token are supported")
+	}
+}
+
+func (o *oauthServer) issueTokenPair(w http.ResponseWriter, clientID string) {
+	now := time.Now()
+	at, err := o.signToken(tokenClaims{Kind: "at", CID: clientID, Exp: now.Add(accessTokenTTL).Unix()})
+	if err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "failed to sign token")
+		return
+	}
+	rt, err := o.signToken(tokenClaims{Kind: "rt", CID: clientID, Exp: now.Add(refreshTokenTTL).Unix()})
+	if err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "failed to sign refresh token")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"access_token":  at,
+		"token_type":    "Bearer",
+		"expires_in":    int(accessTokenTTL.Seconds()),
+		"refresh_token": rt,
+	})
+}
+
+func oauthError(w http.ResponseWriter, status int, code, desc string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error":             code,
+		"error_description": desc,
+	})
+}
+
+var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Authorize opsie MCP</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0d1017; color: #e2e8f0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .card { background: #161b26; border: 1px solid #283044; border-radius: 16px; padding: 28px; width: 100%; max-width: 380px; }
+  .head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .head img { width: 44px; height: 44px; border-radius: 10px; }
+  h1 { font-size: 18px; font-weight: 600; }
+  .sub { font-size: 13px; color: #94a3b8; margin-top: 2px; }
+  .info { background: #0f131d; border: 1px solid #232a3b; border-radius: 10px; padding: 12px 14px; font-size: 13px; color: #cbd5e1; margin-bottom: 18px; line-height: 1.5; }
+  .info b { color: #f8fafc; }
+  label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
+  input[type=password] { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0d1017; color: #f8fafc; font-size: 14px; font-family: ui-monospace, monospace; }
+  input[type=password]:focus { outline: none; border-color: #818cf8; }
+  .err { color: #f87171; font-size: 13px; margin-top: 8px; }
+  button { width: 100%; margin-top: 16px; padding: 11px; border: 0; border-radius: 8px; background: #6366f1; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+  button:hover { background: #4f46e5; }
+</style>
+</head>
+<body>
+<form class="card" method="POST" action="/oauth/authorize">
+  <div class="head">
+    <img src="{{.Icon}}" alt="opsie">
+    <div>
+      <h1>Authorize opsie MCP</h1>
+      <div class="sub">Access mode: {{.Mode}}</div>
+    </div>
+  </div>
+  <div class="info">
+    <b>{{.ClientName}}</b> is requesting access to your server via opsie MCP.
+  </div>
+  <input type="hidden" name="client_id" value="{{.ClientID}}">
+  <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
+  <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
+  <input type="hidden" name="state" value="{{.State}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label for="secret">MCP Passphrase (from opsie Settings → MCP server)</label>
+  <input id="secret" name="secret" type="password" autocomplete="current-password" autofocus required>
+  {{if .Err}}<div class="err">{{.Err}}</div>{{end}}
+  <button type="submit">Approve &amp; Connect</button>
+</form>
+</body>
+</html>`))
+
+func (o *oauthServer) renderConsent(w http.ResponseWriter, c oauthClient, redirectURI, challenge, state, errMsg string) {
+	name := c.ClientName
+	if name == "" {
+		name = "An MCP client"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Frame-Options", "DENY")
+	_ = consentTmpl.Execute(w, map[string]any{
+		"Icon":          template.URL(svgDataURI(iconDarkSVG)),
+		"Mode":          o.modeLabel,
+		"ClientName":    name,
+		"ClientID":      c.ClientID,
+		"RedirectURI":   redirectURI,
+		"CodeChallenge": challenge,
+		"State":         state,
+		"CSRF":          o.signCSRF(c.ClientID, redirectURI, challenge, state),
+		"Err":           errMsg,
+	})
+}

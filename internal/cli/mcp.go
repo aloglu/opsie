@@ -22,10 +22,9 @@ import (
 func runMCP(env *app.Env, args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(env.Err)
-	httpMode := fs.Bool("http", false, "serve MCP over localhost Streamable HTTP instead of stdio (for Cloudflare Tunnel / Tailscale Serve)")
+	httpMode := fs.Bool("http", false, "serve MCP over localhost Streamable HTTP with OAuth 2.1 (for Cloudflare Tunnel / Tailscale Serve)")
 	listen := fs.String("listen", "", "localhost host:port for --http (default from [mcp].listen or 127.0.0.1:7337)")
-	token := fs.String("token", "", "bearer token for --http (default from OPSIE_MCP_TOKEN or [mcp].token)")
-	initToken := fs.Bool("init-token", false, "generate a bearer token and save it to [mcp].token in config.toml")
+	initSecret := fs.Bool("init", false, "generate an OAuth passphrase and save it to [mcp].secret in config.toml")
 	configPath := fs.String("config", env.Paths.ConfigFile(), "config.toml to read")
 	userName := fs.String("user", os.Getenv("SUDO_USER"), "account to inspect when running as root")
 	allowMutate := fs.Bool("allow-mutate", false, "enable routine fix tools (restart containers/services, run backups, apt updates)")
@@ -46,23 +45,22 @@ func runMCP(env *app.Env, args []string) error {
 		env = &envCopy
 	}
 
-	if *initToken {
-		tok, err := mcp.GenerateToken()
+	if *initSecret {
+		sec, err := mcp.GenerateSecret()
 		if err != nil {
 			return err
 		}
-		if err := config.Set(cfgPath, "mcp.token", tok); err != nil {
+		if err := config.Set(cfgPath, "mcp.secret", sec); err != nil {
 			return err
 		}
 		addr := env.Config.MCP.Listen
 		if addr == "" {
 			addr = "127.0.0.1:7337"
 		}
-		fmt.Fprintf(env.Out, "Saved a new MCP bearer token to %s ([mcp].token).\n\n", cfgPath)
-		fmt.Fprintf(env.Out, "Token:\n  %s\n\n", tok)
-		fmt.Fprintf(env.Out, "Start the localhost HTTP server:\n  sudo opsie mcp --http\n\n")
-		fmt.Fprintf(env.Out, "Or install it as a background service:\n  sudo opsie mcp --install-service\n\n")
-		fmt.Fprintf(env.Out, "Then point Cloudflare Tunnel or Tailscale Serve at http://%s\nand connect your MCP client to https://<your-domain>/mcp with:\n  Authorization: Bearer %s\n", addr, tok)
+		fmt.Fprintf(env.Out, "Saved a new MCP OAuth passphrase to %s ([mcp].secret).\n\n", cfgPath)
+		fmt.Fprintf(env.Out, "Passphrase:\n  %s\n\n", sec)
+		fmt.Fprintf(env.Out, "Install and start the background service:\n  sudo opsie mcp --install-service\n\n")
+		fmt.Fprintf(env.Out, "Point Cloudflare Tunnel or Tailscale Serve at http://%s,\nthen connect any MCP client to https://<your-domain>/mcp and sign in with the passphrase above.\n", addr)
 		return nil
 	}
 
@@ -101,22 +99,16 @@ func runMCP(env *app.Env, args []string) error {
 	if addr == "" {
 		addr = "127.0.0.1:7337"
 	}
-	tok := strings.TrimSpace(*token)
-	if tok == "" {
-		tok = strings.TrimSpace(os.Getenv("OPSIE_MCP_TOKEN"))
-	}
-	if tok == "" {
-		tok = strings.TrimSpace(env.Config.MCP.Token)
-	}
-	return srv.ServeHTTP(ctx, addr, tok)
+	sec := strings.TrimSpace(env.Config.MCP.Secret)
+	return srv.ServeHTTP(ctx, addr, sec)
 }
 
 func manageMCPService(env *app.Env, cfgPath, userName string, install bool) error {
 	if install && env.Dev {
 		return errors.New("development builds don't install systemd services; install a release build of opsie for that")
 	}
-	if install && strings.TrimSpace(env.Config.MCP.Token) == "" {
-		return errors.New("no [mcp].token found in config.toml; run `opsie mcp --init-token` first")
+	if install && strings.TrimSpace(env.Config.MCP.Secret) == "" {
+		return errors.New("no [mcp].secret found in config.toml; run `opsie mcp --init` first")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -145,7 +137,7 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 		if addr == "" {
 			addr = "127.0.0.1:7337"
 		}
-		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on http://%s (MCP endpoint: /mcp, configured via %s).\n", priv.MCPServiceUnit, addr, cfgPath)
+		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on http://%s (OAuth 2.1 MCP endpoint: /mcp, configured via %s).\n", priv.MCPServiceUnit, addr, cfgPath)
 		return nil
 	}
 	if err := runner.Run(ctx, "mcp.service-remove", nil, nil); err != nil {

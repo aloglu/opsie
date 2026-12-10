@@ -4,6 +4,8 @@
 
 By default, `opsie mcp` is **read-only**. Nothing starts or opens until you turn it on.
 
+Remote HTTP connections use standard **MCP OAuth 2.1** (PKCE + Dynamic Client Registration). You do not need custom headers or a third-party identity provider.
+
 ---
 
 ## 1. Set up the server
@@ -11,16 +13,16 @@ By default, `opsie mcp` is **read-only**. Nothing starts or opens until you turn
 ### Option A: From the dashboard (recommended)
 
 1. Open `opsie` and go to **Settings → MCP server**.
-2. Open **Bearer token** and select **Generate a token**. Copy the token.
+2. Open **OAuth passphrase** and select **Generate a passphrase**. Copy it.
 3. Open **Background service** and select **Turn on MCP service**.
 
 `opsie-mcp.service` now listens on `http://127.0.0.1:7337` (localhost only).
 
 ### Option B: From the command line
 
-1. Generate and save a bearer token:
+1. Generate and save an OAuth passphrase:
    ```bash
-   opsie mcp --init-token
+   opsie mcp --init
    ```
 2. Install and start the background service:
    ```bash
@@ -38,9 +40,7 @@ By default, `opsie mcp` is **read-only**. Nothing starts or opens until you turn
 
 1. In **Cloudflare Zero Trust → Networks → Tunnels**, add a **Public Hostname** (for example `mcp.example.com`).
 2. Set **Service Type** to `HTTP` and **URL** to `127.0.0.1:7337` (do not add `/mcp` here).
-3. **Important about Cloudflare Access:**
-   - **Simplest:** Do **not** put a Cloudflare Access OAuth/login app on this hostname. `opsie` already requires the Bearer token on every request. (A Cloudflare Access OAuth app intercepts the `Authorization` header and returns `401 invalid_token` before requests reach `opsie`.)
-   - **Double lock (optional):** If you also want Cloudflare Access, create a **Service Token** (**Access → Service Auth → Service Tokens**), add a **Service Auth** policy to the Access application, and pass `CF-Access-Client-Id` and `CF-Access-Client-Secret` alongside `Authorization: Bearer <token>`.
+3. Do **not** add a Cloudflare Access application on this hostname — `opsie` handles OAuth 2.1 natively. (A Cloudflare Access wall blocks MCP OAuth discovery.)
 
 ### Tailscale Serve
 
@@ -54,16 +54,21 @@ Your remote endpoint is `https://<your-node>.<tailnet>.ts.net/mcp`.
 
 ## 3. Connect your AI agent
 
-Replace `https://mcp.example.com/mcp` and `<token>` with your URL and Bearer token.
+Replace `https://mcp.example.com/mcp` with your remote URL. When prompted in your browser, enter your **OAuth passphrase** once and approve.
+
+### Claude (Web, Desktop, Mobile)
+
+1. Go to **Settings → Connectors → Add custom connector**.
+2. Enter `https://mcp.example.com/mcp` and click **Connect**.
+3. Sign in with your opsie OAuth passphrase when the approval page opens.
 
 ### Claude Code
 
-- **Remote HTTP:**
+- **Remote HTTP (OAuth 2.1):**
   ```bash
-  claude mcp add --transport http opsie https://mcp.example.com/mcp \
-    --header "Authorization: Bearer <token>"
+  claude mcp add --transport http opsie https://mcp.example.com/mcp
   ```
-- **Local (on the same server, no token needed):**
+- **Local (on the same server, no OAuth needed):**
   ```bash
   claude mcp add opsie -- opsie mcp
   ```
@@ -74,11 +79,9 @@ Replace `https://mcp.example.com/mcp` and `<token>` with your URL and Bearer tok
 
 ### Codex
 
-- **Remote HTTP:**
+- **Remote HTTP (OAuth 2.1):**
   ```bash
-  export OPSIE_MCP_TOKEN="<token>"
-  codex mcp add opsie --url https://mcp.example.com/mcp \
-    --bearer-token-env-var OPSIE_MCP_TOKEN
+  codex mcp add opsie --url https://mcp.example.com/mcp
   ```
 - **Local (on the same server):**
   ```bash
@@ -93,6 +96,16 @@ Replace `https://mcp.example.com/mcp` and `<token>` with your URL and Bearer tok
 
 Add to `~/.gemini/config/mcp_config.json`:
 
+- **Remote HTTP (OAuth 2.1):**
+  ```json
+  {
+    "mcpServers": {
+      "opsie": {
+        "url": "https://mcp.example.com/mcp"
+      }
+    }
+  }
+  ```
 - **Local (on the same server):**
   ```json
   {
@@ -118,7 +131,7 @@ Add to `~/.gemini/config/mcp_config.json`:
 
 ---
 
-## 4. Permissions
+## 4. Permissions & revoking access
 
 By default, only **14 read-only tools** are exposed (`server_overview`, `system_metrics`, `docker_status`, `docker_logs`, `services_status`, `service_logs`, `processes_list`, `storage_status`, `network_status`, `security_status`, `updates_status`, `backups_status`, `agents_usage`, `audit_log`).
 
@@ -127,9 +140,11 @@ To enable actions, toggle them in **Settings → MCP server** (then restart the 
 ```toml
 [mcp]
 listen = "127.0.0.1:7337"
-token = "opsie_..."
+secret = "opsie_..."
 allow_mutate = false       # routine fixes: restart containers/services, backups, apt updates, block IPs
 allow_destructive = false  # high-risk: reboot, SSH/sudo/firewall changes, restore/delete backups, prune
 ```
+
+To revoke all connected clients immediately, rotate your passphrase in **Settings → MCP server → OAuth passphrase** (or run `opsie mcp --init`) and restart `opsie-mcp.service`.
 
 Every action an agent runs is recorded in opsie's **Audit log** with secrets redacted.

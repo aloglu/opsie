@@ -2,10 +2,15 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -238,12 +243,12 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 		t.Fatal("expected empty token ServeHTTP to fail")
 	}
 
-	tok, err := GenerateToken()
-	if err != nil || !strings.HasPrefix(tok, "opsie_") || len(tok) < 40 {
-		t.Fatalf("bad token: %q, %v", tok, err)
+	sec, err := GenerateSecret()
+	if err != nil || !strings.HasPrefix(sec, "opsie_") || len(sec) < 35 {
+		t.Fatalf("bad secret: %q, %v", sec, err)
 	}
 
-	ts := httptest.NewServer(srv.HTTPHandler(tok))
+	ts := httptest.NewServer(srv.HTTPHandler(sec))
 	defer ts.Close()
 
 	// /healthz works without auth.
@@ -253,8 +258,8 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// /mcp rejects missing or wrong bearer token.
-	for _, hdr := range []string{"", "Bearer wrong", "Basic abc"} {
+	// /mcp rejects missing, wrong, AND raw static secret as Bearer token.
+	for _, hdr := range []string{"", "Bearer wrong", "Bearer " + sec, "Basic abc"} {
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{}`))
 		if hdr != "" {
 			req.Header.Set("Authorization", hdr)
@@ -267,13 +272,115 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("auth %q: expected 401, got %d", hdr, resp.StatusCode)
 		}
+		if !strings.Contains(resp.Header.Get("WWW-Authenticate"), "oauth-protected-resource") {
+			t.Errorf("missing RFC 9728 WWW-Authenticate header: %q", resp.Header.Get("WWW-Authenticate"))
+		}
 	}
 
-	// End-to-end Streamable HTTP MCP client with valid Bearer token.
+	// 1. OAuth discovery metadata.
+	resp, err = http.Get(ts.URL + "/.well-known/oauth-protected-resource")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("protected resource metadata: %v", err)
+	}
+	resp.Body.Close()
+
+	resp, err = http.Get(ts.URL + "/.well-known/oauth-authorization-server")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("auth server metadata: %v", err)
+	}
+	var meta map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&meta)
+	resp.Body.Close()
+	if meta["authorization_endpoint"] != ts.URL+"/oauth/authorize" || meta["token_endpoint"] != ts.URL+"/oauth/token" {
+		t.Fatalf("unexpected metadata: %+v", meta)
+	}
+
+	// 2. Dynamic Client Registration.
+	regBody := `{"client_name":"Test Agent","redirect_uris":["http://127.0.0.1:9999/cb"]}`
+	resp, err = http.Post(ts.URL+"/oauth/register", "application/json", strings.NewReader(regBody))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("register: status=%v err=%v", resp, err)
+	}
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&reg)
+	resp.Body.Close()
+	if reg.ClientID == "" {
+		t.Fatal("missing client_id from /oauth/register")
+	}
+
+	// 3. PKCE S256 challenge & GET /oauth/authorize consent page.
+	verifier := "test-pkce-code-verifier-1234567890abcdef"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	authURL := ts.URL + "/oauth/authorize?" + url.Values{
+		"response_type":         {"code"},
+		"client_id":             {reg.ClientID},
+		"redirect_uri":          {"http://127.0.0.1:9999/cb"},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"state":                 {"xyz"},
+	}.Encode()
+	resp, err = http.Get(authURL)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET authorize: status=%v err=%v", resp, err)
+	}
+	htmlBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindSubmatch(htmlBytes)
+	if m == nil {
+		t.Fatalf("csrf token missing from consent page")
+	}
+	csrf := string(m[1])
+
+	// 4. POST /oauth/authorize with correct passphrase -> 302 redirect with code.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err = noFollow.PostForm(ts.URL+"/oauth/authorize", url.Values{
+		"client_id":      {reg.ClientID},
+		"redirect_uri":   {"http://127.0.0.1:9999/cb"},
+		"code_challenge": {challenge},
+		"state":          {"xyz"},
+		"csrf":           {csrf},
+		"secret":         {sec},
+	})
+	if err != nil || resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST authorize: status=%v err=%v", resp, err)
+	}
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	resp.Body.Close()
+	code := loc.Query().Get("code")
+	if code == "" || loc.Query().Get("state") != "xyz" {
+		t.Fatalf("bad redirect location: %v", loc)
+	}
+
+	// 5. Exchange code + PKCE verifier at /oauth/token.
+	resp, err = http.PostForm(ts.URL+"/oauth/token", url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"client_id":     {reg.ClientID},
+		"redirect_uri":  {"http://127.0.0.1:9999/cb"},
+		"code_verifier": {verifier},
+	})
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("token exchange: status=%v err=%v", resp, err)
+	}
+	var tokResp struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&tokResp)
+	resp.Body.Close()
+	if tokResp.AccessToken == "" || tokResp.RefreshToken == "" {
+		t.Fatalf("missing tokens: %+v", tokResp)
+	}
+
+	// 6. Connect real Streamable HTTP MCP client using the OAuth access token.
 	authedClient := &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			r2 := r.Clone(r.Context())
-			r2.Header.Set("Authorization", "Bearer "+tok)
+			r2.Header.Set("Authorization", "Bearer "+tokResp.AccessToken)
 			return http.DefaultTransport.RoundTrip(r2)
 		}),
 	}
@@ -283,7 +390,7 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 		HTTPClient: authedClient,
 	}, nil)
 	if err != nil {
-		t.Fatalf("Streamable HTTP connect: %v", err)
+		t.Fatalf("Streamable HTTP connect with OAuth token: %v", err)
 	}
 	defer session.Close()
 
@@ -291,6 +398,17 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 	if err != nil || len(tools.Tools) != 14 {
 		t.Fatalf("HTTP ListTools: len=%d err=%v", len(tools.Tools), err)
 	}
+
+	// 7. Refresh token flow.
+	resp, err = http.PostForm(ts.URL+"/oauth/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {tokResp.RefreshToken},
+		"client_id":     {reg.ClientID},
+	})
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("refresh token: status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

@@ -20,12 +20,12 @@ func (m *Model) mcpListenAddr() string {
 	return "127.0.0.1:7337"
 }
 
-func (m *Model) mcpTokenWord() string {
-	tok := strings.TrimSpace(m.env.Config.MCP.Token)
-	if tok == "" {
+func (m *Model) mcpSecretWord() string {
+	sec := strings.TrimSpace(m.env.Config.MCP.Secret)
+	if sec == "" {
 		return "not set"
 	}
-	return maskSecret(tok)
+	return maskSecret(sec)
 }
 
 // mcpServiceInstalled is a package var so tests don't depend on the host's
@@ -39,46 +39,46 @@ func (m *Model) mcpServiceWord() string {
 	return "off"
 }
 
-func (m *Model) mcpTokenDetail(b *detailBuilder) detail {
+func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 	t := m.th
 	plain := lipgloss.NewStyle()
-	tok := strings.TrimSpace(m.env.Config.MCP.Token)
+	sec := strings.TrimSpace(m.env.Config.MCP.Secret)
 	addr := m.mcpListenAddr()
 
-	b.text("The secret token required in the Authorization header when connecting an AI agent over HTTP (through Cloudflare Tunnel or Tailscale Serve). Generating a new one replaces the old token.", plain)
+	b.text("The passphrase you enter once in your browser when connecting an AI client over OAuth 2.1. Rotating it immediately revokes all previously connected clients.", plain)
 
 	var fixes []health.Fix
-	if tok == "" {
-		b.kv("Token", t.dim.Render("not set"))
-		fixes = append(fixes, health.Fix{Label: "Generate a token", Special: "mcp:newtoken"})
-		return detail{title: "MCP bearer token", headline: headline(t, health.Info, "not set", ""), body: b.body, fixes: fixes}
+	if sec == "" {
+		b.kv("Passphrase", t.dim.Render("not set"))
+		fixes = append(fixes, health.Fix{Label: "Generate a passphrase", Special: "mcp:newsecret"})
+		return detail{title: "MCP OAuth passphrase", headline: headline(t, health.Info, "not set", ""), body: b.body, fixes: fixes}
 	}
 
 	b.kv("Tunnel URL", "http://"+addr)
-	b.kv("Header", "Authorization: Bearer "+tok)
-	b.text("Point Cloudflare Tunnel or Tailscale Serve at http://"+addr+", then connect your MCP client to https://<your-domain>/mcp with the header above.", t.subtle)
+	b.kv("Passphrase", sec)
+	b.text("Point Cloudflare Tunnel or Tailscale Serve at http://"+addr+". Then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
 
 	fixes = append(fixes,
-		health.Fix{Label: "Generate a new token", Special: "mcp:newtoken", Danger: true,
-			Confirm: "This replaces the current MCP token. Any connected agent will need the new token."},
-		health.Fix{Label: "Clear token", Special: "config:unset", Args: map[string]string{"key": "mcp.token"}, Danger: true,
-			Confirm: "Clears [mcp].token from config.toml. The HTTP MCP server won't start without a token."},
+		health.Fix{Label: "Rotate passphrase", Special: "mcp:newsecret", Danger: true,
+			Confirm: "Replaces the OAuth passphrase and revokes all connected clients. Restart the MCP service after rotating."},
+		health.Fix{Label: "Clear passphrase", Special: "config:unset", Args: map[string]string{"key": "mcp.secret"}, Danger: true,
+			Confirm: "Clears [mcp].secret from config.toml. The HTTP MCP server won't start without a passphrase."},
 	)
-	return detail{title: "MCP bearer token", headline: headline(t, health.OK, "set", maskSecret(tok)), body: b.body, fixes: fixes}
+	return detail{title: "MCP OAuth passphrase", headline: headline(t, health.OK, "set", maskSecret(sec)), body: b.body, fixes: fixes}
 }
 
-func (m *Model) newMCPToken() tea.Cmd {
-	tok, err := mcp.GenerateToken()
+func (m *Model) newMCPSecret() tea.Cmd {
+	sec, err := mcp.GenerateSecret()
 	if err == nil {
-		err = config.Set(m.env.Paths.ConfigFile(), "mcp.token", tok)
+		err = config.Set(m.env.Paths.ConfigFile(), "mcp.secret", sec)
 	}
 	if err != nil {
-		return m.setFlash("Couldn't generate a token: "+err.Error(), flashError, 6*time.Second)
+		return m.setFlash("Couldn't generate a passphrase: "+err.Error(), flashError, 6*time.Second)
 	}
 	cfg, cerr := config.Load(m.env.Paths.ConfigFile())
 	m.env.Config, m.env.ConfigErr = cfg, cerr
-	m.modal = &modal{key: "set:mcp-token"}
-	return m.setFlash("Generated a new MCP bearer token", flashOK, 6*time.Second)
+	m.modal = &modal{key: "set:mcp-secret"}
+	return m.setFlash("Generated a new MCP OAuth passphrase", flashOK, 6*time.Second)
 }
 
 func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
@@ -86,10 +86,10 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 	plain := lipgloss.NewStyle()
 	installed := mcpServiceInstalled()
 	addr := m.mcpListenAddr()
-	hasToken := strings.TrimSpace(m.env.Config.MCP.Token) != ""
+	hasSecret := strings.TrimSpace(m.env.Config.MCP.Secret) != ""
 
-	b.text("Runs `opsie mcp --http` in the background as "+priv.MCPServiceUnit+", listening strictly on "+addr+" so Cloudflare Tunnel or Tailscale Serve can reach it across reboots.", plain)
-	b.kv("Endpoint", "http://"+addr+"/mcp")
+	b.text("Runs `opsie mcp --http` in the background as "+priv.MCPServiceUnit+", listening strictly on "+addr+" with OAuth 2.1 so Cloudflare Tunnel or Tailscale Serve can reach it across reboots.", plain)
+	b.kv("Tunnel URL", "http://"+addr)
 	b.kv("Permissions", m.mcpPermSummary())
 
 	if m.env.Dev {
@@ -109,17 +109,17 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 		return detail{title: "MCP background service", headline: headline(t, health.OK, "on", priv.MCPServiceUnit), body: b.body, fixes: fixes}
 	}
 
-	if !hasToken {
-		b.text("Generate a bearer token first so the HTTP server is protected before turning it on.", t.warnText)
-		fixes = append(fixes, health.Fix{Label: "Generate a token", Special: "mcp:newtoken"})
-		return detail{title: "MCP background service", headline: headline(t, health.Info, "off", "needs a token"), body: b.body, fixes: fixes}
+	if !hasSecret {
+		b.text("Generate an OAuth passphrase first so the HTTP server is protected before turning it on.", t.warnText)
+		fixes = append(fixes, health.Fix{Label: "Generate a passphrase", Special: "mcp:newsecret"})
+		return detail{title: "MCP background service", headline: headline(t, health.Info, "off", "needs a passphrase"), body: b.body, fixes: fixes}
 	}
 
 	fixes = append(fixes, health.Fix{
 		Label: "Turn on MCP service",
 		Op:    "mcp.service-install",
 		Args:  map[string]string{"config": m.env.Paths.ConfigFile(), "caller": m.facts.User},
-		Done:  "Installed and started " + priv.MCPServiceUnit + " on http://" + addr + "/mcp",
+		Done:  "Installed and started " + priv.MCPServiceUnit + " on http://" + addr,
 	})
 	return detail{title: "MCP background service", headline: headline(t, health.Info, "off", ""), body: b.body, fixes: fixes}
 }

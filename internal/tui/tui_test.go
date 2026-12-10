@@ -2109,7 +2109,7 @@ func TestMCPSettingsTab(t *testing.T) {
 
 	// Settings tab lists the MCP server section and its controls.
 	ids := m.items(tabSettings)
-	for _, want := range []string{"set:mcp.listen", "set:mcp.allow_mutate", "set:mcp.allow_destructive", "set:mcp-token", "set:mcp-service"} {
+	for _, want := range []string{"set:mcp.listen", "set:mcp.allow_mutate", "set:mcp.allow_destructive", "set:mcp-secret", "set:mcp-service"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("Settings tab missing %q", want)
 		}
@@ -2123,29 +2123,29 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Errorf("expected 127.0.0.1:7337 to be accepted, got %q", err)
 	}
 
-	// Without a token, service modal prompts to generate one first.
+	// Without a passphrase, service modal prompts to generate one first.
 	d := m.detailFor("set:mcp-service", 50)
-	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:newtoken" {
-		t.Fatalf("expected mcp:newtoken fix before token exists, got %+v", d.fixes)
+	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:newsecret" {
+		t.Fatalf("expected mcp:newsecret fix before secret exists, got %+v", d.fixes)
 	}
 
-	// Generating a token saves it to config.toml and opens the token modal.
-	m.runFix(health.Fix{Special: "mcp:newtoken"})
-	if !strings.HasPrefix(m.env.Config.MCP.Token, "opsie_") {
-		t.Fatalf("expected generated opsie_ token, got %q", m.env.Config.MCP.Token)
+	// Generating a passphrase saves it to config.toml and opens the secret modal.
+	m.runFix(health.Fix{Special: "mcp:newsecret"})
+	if !strings.HasPrefix(m.env.Config.MCP.Secret, "opsie_") {
+		t.Fatalf("expected generated opsie_ secret, got %q", m.env.Config.MCP.Secret)
 	}
-	if m.modal == nil || m.modal.key != "set:mcp-token" {
-		t.Fatalf("expected set:mcp-token modal, got %+v", m.modal)
+	if m.modal == nil || m.modal.key != "set:mcp-secret" {
+		t.Fatalf("expected set:mcp-secret modal, got %+v", m.modal)
 	}
-	tokDetail := m.detailFor("set:mcp-token", 100)
-	body := ansi.Strip(strings.Join(tokDetail.body, "\n"))
-	if !strings.Contains(body, "Authorization: Bearer "+m.env.Config.MCP.Token) {
-		t.Errorf("token modal missing Bearer header:\n%s", body)
+	secDetail := m.detailFor("set:mcp-secret", 100)
+	body := ansi.Strip(strings.Join(secDetail.body, "\n"))
+	if !strings.Contains(body, m.env.Config.MCP.Secret) {
+		t.Errorf("secret modal missing passphrase:\n%s", body)
 	}
 
-	// With a token set, service modal offers mcp.service-install.
+	// With a passphrase set, service modal offers mcp.service-install.
 	d = m.detailFor("set:mcp-service", 50)
 	if len(d.fixes) != 1 || d.fixes[0].Op != "mcp.service-install" {
-		t.Fatalf("expected mcp.service-install fix once token exists, got %+v", d.fixes)
+		t.Fatalf("expected mcp.service-install fix once secret exists, got %+v", d.fixes)
 	}
 }

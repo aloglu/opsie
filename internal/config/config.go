@@ -354,8 +354,8 @@ type MCP struct {
 	// Listen is the host:port for HTTP mode (`opsie mcp --http`).
 	// Defaults to "127.0.0.1:7337" (localhost only, for Cloudflare Tunnel or Tailscale Serve).
 	Listen string `toml:"listen"`
-	// Token is the bearer token required for HTTP mode.
-	Token string `toml:"token"`
+	// Secret is the passphrase used to approve OAuth 2.1 logins and sign OAuth tokens.
+	Secret string `toml:"secret"`
 	// AllowMutate enables routine fix tools (off by default).
 	AllowMutate bool `toml:"allow_mutate"`
 	// AllowDestructive enables destructive/lockout-risk tools (off by default).
