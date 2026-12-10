@@ -52,12 +52,13 @@ Installing the background service requires a release build of `opsie`.
 When `cloudflared` runs inside a Docker bridge container, `127.0.0.1` points to the container itself, not the host. Use a **Unix domain socket** instead (no firewall rules or hardcoded bridge IPs needed):
 
 1. If `opsie` didn't already set `unix:/run/opsie-mcp/mcp.sock` automatically when you turned on **Remote access**, set it in **Settings → MCP server → Listen address** (or set `listen = "unix:/run/opsie-mcp/mcp.sock"` under `[mcp]` in `config.toml` and restart `opsie-mcp.service`).
-2. Mount `/run/opsie-mcp` read-only into your `cloudflared` container's `compose.yaml`:
-   ```yaml
-   volumes:
-     - /run/opsie-mcp:/run/opsie-mcp:ro
-   ```
-   Then recreate the `cloudflared` container (`docker compose up -d`).
+2. Mount `/run/opsie-mcp` into your `cloudflared` container:
+   - In `opsie`, open **Settings → MCP server → Remote access** and select **Mount in cloudflared** (adds `/run/opsie-mcp:/run/opsie-mcp:ro` to your compose file, keeps a backup, and restarts `cloudflared`), **or**
+   - Add it manually to your `cloudflared` `compose.yaml` and run `docker compose up -d`:
+     ```yaml
+     volumes:
+       - /run/opsie-mcp:/run/opsie-mcp:ro
+     ```
 3. In **Cloudflare One → Networks → Connectors → Cloudflare Tunnels**, open your tunnel, add a **Published application** (for example `mcp.example.com`), and set **Service URL** to `unix:/run/opsie-mcp/mcp.sock`.
 4. Do **not** protect this hostname with Cloudflare Access.
 

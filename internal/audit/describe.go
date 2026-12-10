@@ -61,6 +61,8 @@ func Describe(e Entry) string {
 		w = "Started the app in " + shortenHome(a["dir"])
 	case "compose.bindlocal":
 		w = "Made port " + a["port"] + "/" + a["proto"] + " of " + a["project"] + " local only"
+	case "compose.mount":
+		w = "Mounted " + a["dir"] + " in " + a["project"]
 	case "docker.prune":
 		w = "Docker clean-up"
 	case "docker.log-limit":

@@ -65,6 +65,7 @@ var opAccess = map[string]Access{
 	"compose.update":       AccessMutate,
 	"compose.up":           AccessMutate,
 	"compose.bindlocal":    AccessMutate,
+	"compose.mount":        AccessMutate,
 	"docker.log-limit":     AccessMutate,
 	"docker.log-truncate":  AccessMutate,
 	"journal.vacuum":       AccessMutate,

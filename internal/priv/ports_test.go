@@ -47,3 +47,40 @@ func TestParseUnixStamp(t *testing.T) {
 		}
 	}
 }
+
+func TestAddMount(t *testing.T) {
+	// 1. Existing volumes: block (exact shape of cloudflared/compose.yaml).
+	withVols := "services:\n  cloudflared:\n    image: cloudflare/cloudflared:latest\n    volumes:\n      - /home/debian/apps/ntfy/run:/run/ntfy:ro\n"
+	out, changed, err := AddMount(withVols, "cloudflared", "/run/opsie-mcp")
+	if err != nil || !changed {
+		t.Fatalf("AddMount with existing volumes: changed=%v err=%v", changed, err)
+	}
+	want := "services:\n  cloudflared:\n    image: cloudflare/cloudflared:latest\n    volumes:\n      - /home/debian/apps/ntfy/run:/run/ntfy:ro\n      - /run/opsie-mcp:/run/opsie-mcp:ro\n"
+	if out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+
+	// 2. Idempotent when already mounted.
+	out2, changed2, err := AddMount(out, "cloudflared", "/run/opsie-mcp")
+	if err != nil || changed2 || out2 != out {
+		t.Fatalf("AddMount should be idempotent: changed=%v err=%v", changed2, err)
+	}
+
+	// 3. No volumes: block yet, with a second service after it.
+	noVols := "services:\n  cloudflared:\n    image: cloudflare/cloudflared:latest\n    restart: unless-stopped\n\n  other:\n    image: nginx\n"
+	out3, changed3, err := AddMount(noVols, "cloudflared", "/run/opsie-mcp")
+	if err != nil || !changed3 {
+		t.Fatalf("AddMount without volumes: changed=%v err=%v", changed3, err)
+	}
+	want3 := "services:\n  cloudflared:\n    image: cloudflare/cloudflared:latest\n    restart: unless-stopped\n    volumes:\n      - /run/opsie-mcp:/run/opsie-mcp:ro\n\n  other:\n    image: nginx\n"
+	if out3 != want3 {
+		t.Fatalf("got:\n%s\nwant:\n%s", out3, want3)
+	}
+
+	// 4. Rejects non-/run/ paths in opComposeMount.
+	for _, bad := range []string{"", "/", "/etc", "/home/debian", "/run", "/run/../etc"} {
+		if _, err := opComposeMount(t.Context(), map[string]string{"project": "cloudflared", "service": "cloudflared", "dir": bad}); err == nil {
+			t.Errorf("expected opComposeMount to reject %q", bad)
+		}
+	}
+}

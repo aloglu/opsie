@@ -2218,4 +2218,32 @@ func TestMCPSettingsTab(t *testing.T) {
 	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" || d.fixes[1].Op != "mcp.service-remove" || len(d.body) != 0 {
 		t.Fatalf("expected clean on modal with Restart / Turn off, got body=%q fixes=%+v", d.body, d.fixes)
 	}
+
+	// With unix socket + Docker cloudflared missing the mount, shows "on · mount needed" and Mount in cloudflared button.
+	m.env.Config.MCP.Listen = mcpDefaultUnix
+	m.facts.Tunnels = []priv.Tunnel{{
+		Kind:    "container",
+		Name:    "cloudflared-cloudflared-1",
+		Running: true,
+		Project: "cloudflared",
+		Service: "cloudflared",
+		Mounts:  []priv.Mount{{Source: "/home/debian/apps/ntfy/run", Destination: "/run/ntfy"}},
+	}}
+	if got := m.mcpServiceWord(); got != "on · mount needed" {
+		t.Fatalf("mcpServiceWord=%q, want %q", got, "on · mount needed")
+	}
+	d = m.detailFor("set:mcp-service", 100)
+	if len(d.fixes) != 3 || d.fixes[0].Op != "compose.mount" || d.fixes[0].Args["dir"] != "/run/opsie-mcp" {
+		t.Fatalf("expected compose.mount fix when mount is missing, got %+v", d.fixes)
+	}
+
+	// Once /run/opsie-mcp is mounted, warning and button disappear.
+	m.facts.Tunnels[0].Mounts = append(m.facts.Tunnels[0].Mounts, priv.Mount{Source: "/run/opsie-mcp", Destination: "/run/opsie-mcp"})
+	if got := m.mcpServiceWord(); got != "on" {
+		t.Fatalf("mcpServiceWord=%q, want on after mount", got)
+	}
+	d = m.detailFor("set:mcp-service", 100)
+	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" {
+		t.Fatalf("expected mount fix to disappear once mounted, got %+v", d.fixes)
+	}
 }

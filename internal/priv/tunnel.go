@@ -25,6 +25,10 @@ type Tunnel struct {
 	Running bool      `json:"running"`
 	Since   time.Time `json:"since,omitzero"`
 
+	Project string  `json:"project,omitempty"` // compose project name (for container)
+	Service string  `json:"service,omitempty"` // compose service name (for container)
+	Mounts  []Mount `json:"mounts,omitempty"`  // bind mounts (for container)
+
 	TunnelID string `json:"tunnel_id,omitempty"`
 	Version  string `json:"version,omitempty"`
 
@@ -312,6 +316,14 @@ func containerTunnel(ctx context.Context, name, id string) Tunnel {
 			Running   bool
 			StartedAt time.Time
 		}
+		Config struct {
+			Labels map[string]string
+		}
+		Mounts []struct {
+			Type        string
+			Source      string
+			Destination string
+		}
 		HostConfig      struct{ NetworkMode string }
 		NetworkSettings struct {
 			Networks map[string]struct{ IPAddress string }
@@ -324,6 +336,13 @@ func containerTunnel(ctx context.Context, name, id string) Tunnel {
 	host := false
 	if len(info) == 1 {
 		t.Running, t.Since = info[0].State.Running, info[0].State.StartedAt
+		t.Project = info[0].Config.Labels["com.docker.compose.project"]
+		t.Service = info[0].Config.Labels["com.docker.compose.service"]
+		for _, m := range info[0].Mounts {
+			if m.Source != "" && m.Destination != "" {
+				t.Mounts = append(t.Mounts, Mount{Source: m.Source, Destination: m.Destination})
+			}
+		}
 		host = info[0].HostConfig.NetworkMode == "host"
 		for _, n := range info[0].NetworkSettings.Networks {
 			if n.IPAddress != "" {

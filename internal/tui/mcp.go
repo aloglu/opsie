@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -59,10 +60,46 @@ func (m *Model) mcpSecretWord() string {
 var mcpServiceInstalled = priv.MCPServiceInstalled
 
 func (m *Model) mcpServiceWord() string {
-	if mcpServiceInstalled() {
-		return "on"
+	if !mcpServiceInstalled() {
+		return "off"
 	}
-	return "off"
+	if _, _, missing := m.mcpMissingMount(); missing {
+		return "on · mount needed"
+	}
+	return "on"
+}
+
+// mcpMissingMount reports a running Docker cloudflared container that does not
+// have the Unix socket directory mounted when opsie-mcp.service is listening
+// on a unix: socket.
+func (m *Model) mcpMissingMount() (priv.Tunnel, string, bool) {
+	if !mcpServiceInstalled() {
+		return priv.Tunnel{}, "", false
+	}
+	sockPath, isUnix := mcp.UnixSocketPath(m.mcpListenAddr())
+	if !isUnix {
+		return priv.Tunnel{}, "", false
+	}
+	sockDir := filepath.Dir(sockPath)
+	for _, t := range m.facts.Tunnels {
+		if t.Kind != "container" || !t.Running {
+			continue
+		}
+		if !tunnelHasMount(t, sockDir, sockPath) {
+			return t, sockDir, true
+		}
+	}
+	return priv.Tunnel{}, "", false
+}
+
+func tunnelHasMount(t priv.Tunnel, sockDir, sockPath string) bool {
+	for _, m := range t.Mounts {
+		dst := filepath.Clean(m.Destination)
+		if dst == sockPath || dst == sockDir || strings.HasPrefix(sockDir+"/", dst+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
@@ -126,16 +163,32 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 	}
 
 	if mcpServiceInstalled() {
+		var fixes []health.Fix
+		if tun, dir, missing := m.mcpMissingMount(); missing {
+			b.text(tun.Name+" doesn't have "+dir+" mounted.", t.warnText)
+			if tun.Project != "" && tun.Service != "" {
+				fixes = append(fixes, health.Fix{
+					Label:   "Mount in cloudflared",
+					Op:      "compose.mount",
+					Args:    map[string]string{"project": tun.Project, "service": tun.Service, "dir": dir},
+					Danger:  true,
+					Confirm: "Adds " + dir + ":" + dir + ":ro to " + tun.Project + "'s compose file and restarts cloudflared (briefly drops sites behind the tunnel). Keeps a backup of the compose file.",
+					Done:    "Mounted " + dir + " in " + tun.Name,
+				})
+			}
+		}
+		fixes = append(fixes,
+			health.Fix{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
+				Done: "Restarted " + priv.MCPServiceUnit},
+			health.Fix{Label: "Turn off", Op: "mcp.service-remove", Danger: true,
+				Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Remote AI clients will lose access.",
+				Done:    "Turned off remote MCP access"},
+		)
 		return detail{
 			title:    "Remote access",
 			headline: headline(t, health.OK, "on", priv.MCPServiceUnit),
-			fixes: []health.Fix{
-				{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
-					Done: "Restarted " + priv.MCPServiceUnit},
-				{Label: "Turn off", Op: "mcp.service-remove", Danger: true,
-					Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Remote AI clients will lose access.",
-					Done:    "Turned off remote MCP access"},
-			},
+			body:     b.body,
+			fixes:    fixes,
 		}
 	}
 
