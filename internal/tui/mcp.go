@@ -11,6 +11,7 @@ import (
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/mcp"
+	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
@@ -55,12 +56,12 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 		b.kv("Passphrase", t.dim.Render("not set"))
 		fixes = append(fixes,
 			health.Fix{Label: "Generate", Special: "mcp:newsecret"},
-			health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret"}, Input: customInput},
+			health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Input: customInput},
 		)
 		return detail{title: "MCP OAuth passphrase", headline: headline(t, health.Info, "not set", ""), body: b.body, fixes: fixes}
 	}
 
-	b.kv("Tunnel URL", mcp.ListenDisplay(addr))
+	b.kv("Listen address", mcp.ListenDisplay(addr))
 	b.kv("Passphrase", sec)
 	b.text("Point Cloudflare Tunnel or Tailscale Serve at "+mcp.ListenDisplay(addr)+". Then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
 
@@ -68,7 +69,7 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 		health.Fix{Label: "Copy", Special: "mcp:copysecret"},
 		health.Fix{Label: "Rotate", Special: "mcp:newsecret", Danger: true,
 			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
-		health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret"}, Danger: true, Input: customInput,
+		health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Danger: true, Input: customInput,
 			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
 	)
 	return detail{title: "MCP OAuth passphrase", headline: headline(t, health.OK, "set", maskSecret(sec)), body: b.body, fixes: fixes}
@@ -148,6 +149,9 @@ func (m *Model) turnOnMCP() tea.Cmd {
 	if m.env.Dev {
 		return m.setFlash("Development builds don't install systemd services", flashError, 5*time.Second)
 	}
+	if m.admin == nil || !m.admin.Alive() {
+		return m.setFlash("Admin access is locked; unlock it first", flashError, 5*time.Second)
+	}
 	if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
 		sec, err := mcp.GenerateSecret()
 		if err == nil {
@@ -171,15 +175,12 @@ func (m *Model) restartMCPService() tea.Cmd {
 	if m.admin == nil || !m.admin.Alive() {
 		return nil
 	}
-	admin := m.admin
+	runner := ops.Runner{Caller: m.admin, AuditLog: m.env.Paths.AuditLog(), Policy: ops.AllowAll}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		err := admin.Call(ctx, "unit.restart", map[string]string{"unit": priv.MCPServiceUnit}, nil)
-		return fixDoneMsg{
-			fix: health.Fix{Label: "Restart", Op: "unit.restart", Done: "Restarted " + priv.MCPServiceUnit},
-			err: err,
-		}
+		err := runner.Run(ctx, "unit.restart", map[string]string{"unit": priv.MCPServiceUnit}, nil)
+		return mcpRestartedMsg{err: err}
 	}
 }
 

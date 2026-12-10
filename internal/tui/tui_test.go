@@ -2135,10 +2135,23 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Fatalf("expected mcp:turnon and config:set fixes when off, got %+v", d.fixes)
 	}
 
-	// Turn on auto-generates a 6-word passphrase before installing the service.
+	// Turn on refuses to write a passphrase while admin access is locked.
 	m.runFix(health.Fix{Special: "mcp:turnon"})
+	if m.env.Config.MCP.Secret != "" {
+		t.Fatalf("turnOnMCP should not write a secret while admin is locked, got %q", m.env.Config.MCP.Secret)
+	}
+
+	// Generating a passphrase saves a 6-word hyphenated secret.
+	m.runFix(health.Fix{Special: "mcp:newsecret"})
 	if parts := strings.Split(m.env.Config.MCP.Secret, "-"); len(parts) != 6 {
 		t.Fatalf("expected 6-word hyphenated secret, got %q", m.env.Config.MCP.Secret)
+	}
+
+	// Background MCP restart does not close an open modal.
+	m.modal = &modal{key: "set:mcp-secret"}
+	m.Update(mcpRestartedMsg{})
+	if m.modal == nil || m.modal.key != "set:mcp-secret" {
+		t.Fatalf("mcpRestartedMsg closed open modal: %+v", m.modal)
 	}
 
 	// Once remote access is on, Listen address and Passphrase appear in Settings.

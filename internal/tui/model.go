@@ -171,9 +171,10 @@ type (
 		args      map[string]string
 		err       error
 	}
-	unlockDoneMsg  struct{ err error }
-	selfUpdatedMsg struct{ err error }
-	updateFoundMsg string
+	unlockDoneMsg   struct{ err error }
+	mcpRestartedMsg struct{ err error }
+	selfUpdatedMsg  struct{ err error }
+	updateFoundMsg  string
 	// versionCheckedMsg is the answer to a check asked for in Settings.
 	versionCheckedMsg struct {
 		latest string
@@ -434,6 +435,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case fixDoneMsg:
 		return m, m.fixDone(msg)
+
+	case mcpRestartedMsg:
+		if msg.err != nil {
+			return m, m.setFlash("Couldn't restart "+priv.MCPServiceUnit+": "+msg.err.Error(), flashError, 6*time.Second)
+		}
+		return m, m.setFlash("Restarted "+priv.MCPServiceUnit, flashOK, 4*time.Second)
 
 	case unlockDoneMsg:
 		if msg.err != nil {
