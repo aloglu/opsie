@@ -40,8 +40,10 @@ func fakeInstall(t *testing.T) (*uninstaller, *bytes.Buffer, *int) {
 	var out bytes.Buffer
 	removed := 0
 	u := &uninstaller{say: func(s string) { out.WriteString(s) }, home: home, shell: "/bin/bash", exe: exe, paths: paths,
-		serviceInstalled: func() bool { return true },
-		removeService:    func(context.Context) error { removed++; return nil },
+		serviceInstalled:    func() bool { return true },
+		removeService:       func(context.Context) error { removed++; return nil },
+		mcpServiceInstalled: func() bool { return true },
+		removeMCPService:    func(context.Context) error { removed++; return nil },
 	}
 	return u, &out, &removed
 }
@@ -64,8 +66,8 @@ func TestUninstallRemovesWhatOpsieAdded(t *testing.T) {
 			t.Errorf("%s was removed", stays)
 		}
 	}
-	if *removed != 1 {
-		t.Errorf("service removed %d times", *removed)
+	if *removed != 2 {
+		t.Errorf("services removed %d times, want 2 (background checks + MCP)", *removed)
 	}
 	if motd.Installed(u.home, u.shell) {
 		t.Error("the login summary is still set up")

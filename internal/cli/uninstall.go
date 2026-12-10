@@ -30,10 +30,10 @@ type uninstaller struct {
 	paths        app.Paths
 	keepSettings bool
 
-	serviceInstalled func() bool
-	// removeService turns the background service off and deletes what it
-	// kept, as root.
-	removeService func(ctx context.Context) error
+	serviceInstalled    func() bool
+	removeService       func(ctx context.Context) error
+	mcpServiceInstalled func() bool
+	removeMCPService    func(ctx context.Context) error
 	// leftovers are server settings that were changed through opsie and
 	// stay as they are.
 	leftovers []string
@@ -86,8 +86,11 @@ func (u *uninstaller) plan() (steps []step, kept []string) {
 			return err
 		}})
 	}
-	if u.serviceInstalled() {
+	if u.serviceInstalled != nil && u.serviceInstalled() {
 		steps = append(steps, step{"the background checks service and its history (needs sudo)", u.removeService})
+	}
+	if u.mcpServiceInstalled != nil && u.mcpServiceInstalled() {
+		steps = append(steps, step{"the MCP background service (needs sudo)", u.removeMCPService})
 	}
 	key := u.paths.BackupKey()
 	hasBackups := exists(u.paths.Backups)
@@ -178,9 +181,9 @@ func serverLeftovers() []string {
 	return out
 }
 
-// removeServiceAsRoot asks the helper, getting sudo ready first if it
+// callAsRoot runs one privileged helper op, getting sudo ready first if it
 // wants a password.
-func removeServiceAsRoot(interactive bool) func(ctx context.Context) error {
+func callAsRoot(interactive bool, op string, args map[string]string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		c, err := priv.Start(ctx)
 		if errors.Is(err, priv.ErrNeedsPassword) && interactive {
@@ -197,7 +200,7 @@ func removeServiceAsRoot(interactive bool) func(ctx context.Context) error {
 		defer c.Close()
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		return c.Call(cctx, "service.remove", map[string]string{"purge": "1"}, nil)
+		return c.Call(cctx, op, args, nil)
 	}
 }
 
@@ -224,7 +227,8 @@ func runUninstall(env *app.Env, args []string) error {
 	l := look{ok: v.OK, fail: v.Fail, bold: v.Bold, subtle: v.Subtle, dim: v.Dim, key: v.Key, bullet: v.Bullet()}
 	u := &uninstaller{
 		say: v.Say, look: l, home: home, shell: os.Getenv("SHELL"), exe: exe, paths: env.Paths, keepSettings: *keep,
-		serviceInstalled: priv.ServiceInstalled, removeService: removeServiceAsRoot(env.IsTerminal),
+		serviceInstalled: priv.ServiceInstalled, removeService: callAsRoot(env.IsTerminal, "service.remove", map[string]string{"purge": "1"}),
+		mcpServiceInstalled: priv.MCPServiceInstalled, removeMCPService: callAsRoot(env.IsTerminal, "mcp.service-remove", nil),
 		leftovers: serverLeftovers(),
 	}
 	steps, kept := u.plan()
