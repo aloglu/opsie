@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/health"
@@ -138,10 +139,11 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 		}
 	}
 
+	b.text("Turn on remote MCP access?", lipgloss.NewStyle())
 	return detail{
-		title:    "Remote access",
-		headline: headline(t, health.Info, "off", ""),
-		fixes:    []health.Fix{{Label: "Turn on", Special: "mcp:turnon"}},
+		title: "Remote access",
+		body:  b.body,
+		fixes: []health.Fix{{Label: "Turn on", Special: "mcp:turnon"}},
 	}
 }
 

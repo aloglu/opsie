@@ -2140,11 +2140,26 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Errorf("expected 127.0.0.1:7337 to be accepted, got %q", err)
 	}
 
-	// Remote access modal when off shows only [ Turn on ] with no prose.
+	// Remote access modal when off asks a direct question with [ Turn on ].
 	d := m.detailFor("set:mcp-service", 60)
-	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:turnon" || len(d.body) != 0 {
-		t.Fatalf("expected clean off modal with only mcp:turnon, got body=%q fixes=%+v", d.body, d.fixes)
+	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:turnon" || !strings.Contains(ansi.Strip(strings.Join(d.body, "\n")), "Turn on remote MCP access?") {
+		t.Fatalf("expected direct Turn on question when off, got body=%q fixes=%+v", d.body, d.fixes)
 	}
+
+	// Listen address "Use the default" resets to the detected Docker cloudflared default, not 127.0.0.1:7337.
+	m.facts.Tunnels = []priv.Tunnel{{Kind: "container", Name: "cloudflared"}}
+	m.env.Config.MCP.Listen = "127.0.0.1:8888"
+	ld := m.detailFor("set:mcp.listen", 80)
+	if len(ld.fixes) != 2 || ld.fixes[1].Args["value"] != mcpDefaultUnix {
+		t.Fatalf("expected Use the default to target %q, got %+v", mcpDefaultUnix, ld.fixes)
+	}
+	m.env.Config.MCP.Listen = mcpDefaultUnix
+	ld = m.detailFor("set:mcp.listen", 80)
+	if len(ld.fixes) != 1 {
+		t.Fatalf("expected Use the default to be hidden when already on detected default, got %+v", ld.fixes)
+	}
+	m.facts.Tunnels = nil
+	m.env.Config.MCP.Listen = mcpDefaultTCP
 
 	// Turn on refuses to write a passphrase while admin access is locked.
 	m.runFix(health.Fix{Special: "mcp:turnon"})

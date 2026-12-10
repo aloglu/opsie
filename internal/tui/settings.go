@@ -300,6 +300,10 @@ func (m *Model) settingsSections(inner int) []section {
 				right = t.dim.Render("not set")
 			case s.secret:
 				right = t.subtle.Render(maskSecrets(eff[s.key]))
+			case s.key == "mcp.listen":
+				if v == mcpDefaultListen(m.facts.Tunnels) {
+					right = t.dim.Render(v + " · default")
+				}
 			case !set:
 				right = t.dim.Render(v + " · default")
 			}
@@ -406,6 +410,10 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		shown = strconv.Itoa(len(list)) + " set"
 	case s.secret:
 		shown = maskSecret(cur)
+	case s.key == "mcp.listen":
+		if cur == mcpDefaultListen(m.facts.Tunnels) {
+			shown += t.dim.Render(" · default")
+		}
 	case !set:
 		shown += t.dim.Render(" · default")
 	}
@@ -456,7 +464,11 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		in.Value = cur
 	}
 	fixes = append(fixes, health.Fix{Label: label, Special: "config:set", Args: args(), Input: in})
-	if set && (s.optional || cur != "") {
+	if s.key == "mcp.listen" {
+		if def := mcpDefaultListen(m.facts.Tunnels); cur != def {
+			fixes = append(fixes, health.Fix{Label: "Use the default", Special: "config:set", Args: args("value", def)})
+		}
+	} else if set && (s.optional || cur != "") {
 		clear := "Use the default"
 		if s.optional {
 			clear = "Clear"

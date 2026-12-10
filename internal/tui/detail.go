@@ -693,11 +693,15 @@ func (m *Model) modalBody(bg []string, w, h, top int) []string {
 	d.focus = min(d.focus, max(len(btns)-1, 0))
 	// A few buttons sit in a row; more than fit in one become a menu.
 	// head is the menu's rule, above its first row of buttons.
-	btnLines, spots := m.buttonRow(btns, inner)
+	var btnLines []string
+	var spots []btnSpot
 	menuTop, head := 0, 0
-	if btnLines == nil {
-		btnLines, spots, menuTop = m.buttonMenu(btns, inner, max((h-2)/2, 3))
-		head = 1
+	if len(btns) > 0 {
+		btnLines, spots = m.buttonRow(btns, inner)
+		if btnLines == nil {
+			btnLines, spots, menuTop = m.buttonMenu(btns, inner, max((h-2)/2, 3))
+			head = 1
+		}
 	}
 	d.spots, d.rows = spots, 0
 	for _, sp := range spots {
