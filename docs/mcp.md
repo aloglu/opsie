@@ -23,8 +23,9 @@ You can configure everything from the **Settings → MCP server** card inside th
    (Remove it anytime with `sudo opsie mcp --remove-service`.)
 
    By default it binds strictly to `127.0.0.1:7337` and refuses non-loopback addresses so it can never be exposed directly to the internet.
-3. In **Cloudflare Zero Trust → Networks → Tunnels**, add a public hostname (for example `mcp.example.com`) pointing to `http://127.0.0.1:7337`, and protect it with a **Cloudflare Access** policy.
-4. Point your MCP client at `https://mcp.example.com/mcp` with the header:
+3. In **Cloudflare Zero Trust → Networks → Tunnels**, add a public hostname (for example `mcp.example.com`) with **Service Type:** `HTTP` and **URL:** `127.0.0.1:7337` (no `/mcp` path).
+4. *(Optional extra layer)* If you also protect `mcp.example.com` with **Cloudflare Access**, create a **Service Token** in Cloudflare Zero Trust (**Access → Service Auth → Service Tokens**), add a **Service Auth** policy allowing that token on your Access application, and pass `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers alongside `Authorization`.
+5. Point your MCP client at `https://mcp.example.com/mcp` with the header:
    ```
    Authorization: Bearer <your-token>
    ```

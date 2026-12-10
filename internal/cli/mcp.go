@@ -62,7 +62,7 @@ func runMCP(env *app.Env, args []string) error {
 		fmt.Fprintf(env.Out, "Token:\n  %s\n\n", tok)
 		fmt.Fprintf(env.Out, "Start the localhost HTTP server:\n  sudo opsie mcp --http\n\n")
 		fmt.Fprintf(env.Out, "Or install it as a background service:\n  sudo opsie mcp --install-service\n\n")
-		fmt.Fprintf(env.Out, "Then point Cloudflare Tunnel or Tailscale Serve at http://%s/mcp\nand configure your MCP client with:\n  Authorization: Bearer %s\n", addr, tok)
+		fmt.Fprintf(env.Out, "Then point Cloudflare Tunnel or Tailscale Serve at http://%s\nand connect your MCP client to https://<your-domain>/mcp with:\n  Authorization: Bearer %s\n", addr, tok)
 		return nil
 	}
 
@@ -145,7 +145,7 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 		if addr == "" {
 			addr = "127.0.0.1:7337"
 		}
-		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on http://%s/mcp (configured via %s).\n", priv.MCPServiceUnit, addr, cfgPath)
+		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on http://%s (MCP endpoint: /mcp, configured via %s).\n", priv.MCPServiceUnit, addr, cfgPath)
 		return nil
 	}
 	if err := runner.Run(ctx, "mcp.service-remove", nil, nil); err != nil {

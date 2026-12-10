@@ -28,8 +28,12 @@ func (m *Model) mcpTokenWord() string {
 	return maskSecret(tok)
 }
 
+// mcpServiceInstalled is a package var so tests don't depend on the host's
+// /etc/systemd/system/opsie-mcp.service.
+var mcpServiceInstalled = priv.MCPServiceInstalled
+
 func (m *Model) mcpServiceWord() string {
-	if priv.MCPServiceInstalled() {
+	if mcpServiceInstalled() {
 		return "on"
 	}
 	return "off"
@@ -50,9 +54,9 @@ func (m *Model) mcpTokenDetail(b *detailBuilder) detail {
 		return detail{title: "MCP bearer token", headline: headline(t, health.Info, "not set", ""), body: b.body, fixes: fixes}
 	}
 
-	b.kv("Endpoint", "http://"+addr+"/mcp")
+	b.kv("Tunnel URL", "http://"+addr)
 	b.kv("Header", "Authorization: Bearer "+tok)
-	b.text("Point Cloudflare Tunnel (with Cloudflare Access) or Tailscale Serve at http://"+addr+"/mcp, then paste the header above into your MCP client.", t.subtle)
+	b.text("Point Cloudflare Tunnel or Tailscale Serve at http://"+addr+", then connect your MCP client to https://<your-domain>/mcp with the header above.", t.subtle)
 
 	fixes = append(fixes,
 		health.Fix{Label: "Generate a new token", Special: "mcp:newtoken", Danger: true,
@@ -80,7 +84,7 @@ func (m *Model) newMCPToken() tea.Cmd {
 func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 	t := m.th
 	plain := lipgloss.NewStyle()
-	installed := priv.MCPServiceInstalled()
+	installed := mcpServiceInstalled()
 	addr := m.mcpListenAddr()
 	hasToken := strings.TrimSpace(m.env.Config.MCP.Token) != ""
 

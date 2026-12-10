@@ -2098,6 +2098,10 @@ func TestVersionInSettings(t *testing.T) {
 }
 
 func TestMCPSettingsTab(t *testing.T) {
+	origInstalled := mcpServiceInstalled
+	mcpServiceInstalled = func() bool { return false }
+	defer func() { mcpServiceInstalled = origInstalled }()
+
 	m := testModel(t)
 	m.env.Paths.Config = t.TempDir()
 	m.env.Dev = false
