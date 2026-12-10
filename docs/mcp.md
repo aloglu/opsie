@@ -16,11 +16,11 @@ Installing the background service requires a release build of `opsie`.
 
 ### Option A: From the dashboard (recommended)
 
-1. Open `opsie` and go to **Settings → MCP server**.
-2. Open **OAuth passphrase** and select **Generate** (or **Set custom**). Use **Copy** to copy it to your clipboard.
-3. Open **HTTP server** and select **Turn on HTTP server**.
+1. Open `opsie` and go to **Settings → MCP server → Remote access**.
+2. *(Optional, for Docker `cloudflared`)* Select **Change address** and set `unix:/run/opsie-mcp/mcp.sock`.
+3. Select **Turn on**. `opsie` automatically generates a 6-word OAuth passphrase, starts `opsie-mcp.service`, and displays your passphrase with a **Copy passphrase** button.
 
-`opsie-mcp.service` now listens on `http://127.0.0.1:7337` (localhost only).
+`opsie-mcp.service` now listens on `http://127.0.0.1:7337` (or your chosen listen address). Changing **Listen address** or permissions later automatically restarts the service.
 
 ### Option B: From the command line
 
@@ -53,7 +53,7 @@ Installing the background service requires a release build of `opsie`.
 
 When `cloudflared` runs inside a Docker bridge container, `127.0.0.1` points to the container itself, not the host. Use a **Unix domain socket** instead (no firewall rules or hardcoded bridge IPs needed):
 
-1. In `opsie` (**Settings → MCP server → HTTP address**) or `config.toml`, set:
+1. In `opsie` (**Settings → MCP server → Listen address**) or `config.toml`, set:
    ```toml
    [mcp]
    listen = "unix:/run/opsie-mcp/mcp.sock"
@@ -180,6 +180,6 @@ allow_destructive = false  # high-risk: reboot, SSH/sudo/firewall changes, resto
 
 For stdio or foreground runs, you can also pass `--allow-mutate` or `--allow-destructive` on the command line.
 
-To revoke all connected clients immediately, rotate or clear your passphrase in **Settings → MCP server → OAuth passphrase** (or run `opsie mcp --init`). Passphrase changes take effect immediately without restarting `opsie-mcp.service`.
+To revoke all connected clients immediately, rotate your passphrase in **Settings → MCP server → Passphrase** (or run `opsie mcp --init`). Passphrase changes take effect immediately without restarting `opsie-mcp.service`.
 
 Every action an agent runs is recorded in opsie's **Audit log** with secrets redacted.

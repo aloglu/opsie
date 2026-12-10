@@ -110,7 +110,7 @@ var settingGroups = []settingGroup{
 			help: "Every six hours, asks Docker Hub, GitHub and the other registries your images come from whether their tags point at a newer image. It only reads, never downloads, and skips images built here."},
 	}},
 	{"MCP server", []setting{
-		{key: "mcp.listen", label: "HTTP address", kind: "loopback", placeholder: "127.0.0.1:7337",
+		{key: "mcp.listen", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337",
 			help: "Where `opsie mcp --http` listens. Accepts loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, recommended for Dockerized cloudflared), or a private interface IP:port. Public IPs and 0.0.0.0 are refused."},
 		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true,
 			help: "Lets connected AI agents run routine fixes: restart containers or services, run backups, vacuum logs, install apt updates, or block an attacking IP. Off by default (read-only)."},
@@ -280,8 +280,18 @@ func (m *Model) settingsSections(inner int) []section {
 	var out []section
 	for _, g := range settingGroups {
 		sec := section{title: g.title}
+		if g.title == "MCP server" {
+			remoteWord := m.mcpServiceWord()
+			if mcpServiceInstalled() {
+				remoteWord = "on · " + m.mcpListenAddr()
+			}
+			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("Remote access", t.subtle.Render(remoteWord), inner)})
+		}
 		for _, s := range g.settings {
 			if s.hidden {
+				continue
+			}
+			if s.key == "mcp.listen" && !mcpServiceInstalled() {
 				continue
 			}
 			v := formatValue(eff[s.key])
@@ -308,13 +318,12 @@ func (m *Model) settingsSections(inner int) []section {
 			sec.entries = append(sec.entries, entry{id: "set:packall", lines: m.action("Back up everything", inner)})
 			sec.entries = append(sec.entries, entry{id: "set:restoreall", lines: m.action("Restore from backups", inner)})
 		}
-		if g.title == "MCP server" {
+		if g.title == "MCP server" && mcpServiceInstalled() {
 			secRight := t.subtle.Render(m.mcpSecretWord())
 			if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
 				secRight = t.dim.Render("not set")
 			}
-			sec.entries = append(sec.entries, entry{id: "set:mcp-secret", lines: m.itemRow("OAuth passphrase", secRight, inner)})
-			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("HTTP server", t.subtle.Render(m.mcpServiceWord()), inner)})
+			sec.entries = append(sec.entries, entry{id: "set:mcp-secret", lines: m.itemRow("Passphrase", secRight, inner)})
 		}
 		if g.title == "Alerts" && len(m.env.Config.Problems()) > 0 {
 			sec.outro = wrap(t.warnText.Render(strings.Join(m.env.Config.Problems(), "; ")+"."), inner)
@@ -510,7 +519,11 @@ func (m *Model) saveSetting(f health.Fix) tea.Cmd {
 	cfg, err := config.Load(path)
 	m.env.Config, m.env.ConfigErr = cfg, err
 	m.applyTheme()
-	m.modal = nil
+	if reopen := f.Args["reopen"]; reopen != "" {
+		m.modal = &modal{key: reopen}
+	} else {
+		m.modal = nil
+	}
 	m.evaluate()
 	var again tea.Cmd
 	if strings.HasPrefix(s.key, "agents.") {
@@ -524,6 +537,12 @@ func (m *Model) saveSetting(f health.Fix) tea.Cmd {
 	}
 	if v == nil {
 		done = "Cleared " + strings.ToLower(s.label)
+	}
+	if (s.key == "mcp.listen" || s.key == "mcp.allow_mutate" || s.key == "mcp.allow_destructive") && mcpServiceInstalled() {
+		if cmd := m.restartMCPService(); cmd != nil {
+			again = tea.Batch(again, cmd)
+			done += " · restarting MCP service…"
+		}
 	}
 	return tea.Batch(m.setFlash(done, flashOK, 4*time.Second), m.readWatcher(), again)
 }

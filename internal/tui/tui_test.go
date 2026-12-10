@@ -2099,7 +2099,8 @@ func TestVersionInSettings(t *testing.T) {
 
 func TestMCPSettingsTab(t *testing.T) {
 	origInstalled := mcpServiceInstalled
-	mcpServiceInstalled = func() bool { return false }
+	installed := false
+	mcpServiceInstalled = func() bool { return installed }
 	defer func() { mcpServiceInstalled = origInstalled }()
 
 	m := testModel(t)
@@ -2107,11 +2108,16 @@ func TestMCPSettingsTab(t *testing.T) {
 	m.env.Dev = false
 	m.tab = tabSettings
 
-	// Settings tab lists the MCP server section and its controls.
+	// While remote access is off, Listen address and Passphrase are hidden.
 	ids := m.items(tabSettings)
-	for _, want := range []string{"set:mcp.listen", "set:mcp.allow_mutate", "set:mcp.allow_destructive", "set:mcp-secret", "set:mcp-service"} {
+	for _, want := range []string{"set:mcp-service", "set:mcp.allow_mutate", "set:mcp.allow_destructive"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("Settings tab missing %q", want)
+		}
+	}
+	for _, hidden := range []string{"set:mcp.listen", "set:mcp-secret"} {
+		if slices.Contains(ids, hidden) {
+			t.Errorf("Settings tab should hide %q while remote access is off", hidden)
 		}
 	}
 
@@ -2123,27 +2129,35 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Errorf("expected 127.0.0.1:7337 to be accepted, got %q", err)
 	}
 
-	// Without a passphrase, service modal prompts to generate one first.
-	d := m.detailFor("set:mcp-service", 50)
-	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:newsecret" {
-		t.Fatalf("expected mcp:newsecret fix before secret exists, got %+v", d.fixes)
+	// Remote access modal offers one-click Turn on + Change address when off.
+	d := m.detailFor("set:mcp-service", 60)
+	if len(d.fixes) != 2 || d.fixes[0].Special != "mcp:turnon" || d.fixes[1].Special != "config:set" {
+		t.Fatalf("expected mcp:turnon and config:set fixes when off, got %+v", d.fixes)
 	}
 
-	// Generating a passphrase saves a 6-word hyphenated passphrase to config.toml and opens the secret modal.
-	m.runFix(health.Fix{Special: "mcp:newsecret"})
+	// Turn on auto-generates a 6-word passphrase before installing the service.
+	m.runFix(health.Fix{Special: "mcp:turnon"})
 	if parts := strings.Split(m.env.Config.MCP.Secret, "-"); len(parts) != 6 {
 		t.Fatalf("expected 6-word hyphenated secret, got %q", m.env.Config.MCP.Secret)
 	}
-	if m.modal == nil || m.modal.key != "set:mcp-secret" {
-		t.Fatalf("expected set:mcp-secret modal, got %+v", m.modal)
+
+	// Once remote access is on, Listen address and Passphrase appear in Settings.
+	installed = true
+	ids = m.items(tabSettings)
+	for _, want := range []string{"set:mcp-service", "set:mcp.listen", "set:mcp-secret", "set:mcp.allow_mutate", "set:mcp.allow_destructive"} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("Settings tab missing %q when remote access is on", want)
+		}
 	}
+
+	// Passphrase modal shows Copy/Rotate/Set custom (no Clear button).
 	secDetail := m.detailFor("set:mcp-secret", 100)
 	body := ansi.Strip(strings.Join(secDetail.body, "\n"))
 	if !strings.Contains(body, m.env.Config.MCP.Secret) {
 		t.Errorf("secret modal missing passphrase:\n%s", body)
 	}
-	if len(secDetail.fixes) != 4 || secDetail.fixes[0].Special != "mcp:copysecret" {
-		t.Fatalf("expected Copy/Rotate/Set custom/Clear fixes, got %+v", secDetail.fixes)
+	if len(secDetail.fixes) != 3 || secDetail.fixes[0].Special != "mcp:copysecret" {
+		t.Fatalf("expected Copy/Rotate/Set custom fixes, got %+v", secDetail.fixes)
 	}
 	if _, err := checkInput("passphrase", "too-short"); err == "" {
 		t.Error("expected short custom passphrase to be rejected")
@@ -2152,9 +2166,9 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Errorf("expected valid custom passphrase to be accepted, got %q", err)
 	}
 
-	// With a passphrase set, service modal offers mcp.service-install.
-	d = m.detailFor("set:mcp-service", 50)
-	if len(d.fixes) != 1 || d.fixes[0].Op != "mcp.service-install" {
-		t.Fatalf("expected mcp.service-install fix once secret exists, got %+v", d.fixes)
+	// Remote access modal shows passphrase + Copy passphrase / Restart / Turn off when on.
+	d = m.detailFor("set:mcp-service", 100)
+	if len(d.fixes) != 3 || d.fixes[0].Special != "mcp:copysecret" || d.fixes[2].Op != "mcp.service-remove" {
+		t.Fatalf("expected Copy passphrase / Restart / Turn off fixes when on, got %+v", d.fixes)
 	}
 }

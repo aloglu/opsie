@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -69,8 +70,6 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
 		health.Fix{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret"}, Danger: true, Input: customInput,
 			Confirm: "Replaces the OAuth passphrase and immediately revokes all connected clients."},
-		health.Fix{Label: "Clear", Special: "config:unset", Args: map[string]string{"key": "mcp.secret"}, Danger: true,
-			Confirm: "Clears [mcp].secret from config.toml and immediately revokes all connected clients. The HTTP MCP server won't accept logins without a passphrase."},
 	)
 	return detail{title: "MCP OAuth passphrase", headline: headline(t, health.OK, "set", maskSecret(sec)), body: b.body, fixes: fixes}
 }
@@ -102,42 +101,86 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 	plain := lipgloss.NewStyle()
 	installed := mcpServiceInstalled()
 	addr := m.mcpListenAddr()
-	hasSecret := strings.TrimSpace(m.env.Config.MCP.Secret) != ""
+	sec := strings.TrimSpace(m.env.Config.MCP.Secret)
 
-	b.text("Runs `opsie mcp --http` in the background as "+priv.MCPServiceUnit+", listening on "+mcp.ListenDisplay(addr)+" with OAuth 2.1 so Cloudflare Tunnel or Tailscale Serve can reach it across reboots.", plain)
-	b.kv("Tunnel URL", mcp.ListenDisplay(addr))
+	b.text("Lets remote AI clients (such as Claude Web or Mobile) connect over Cloudflare Tunnel or Tailscale Serve with OAuth 2.1. Local and SSH clients (`opsie mcp`) work without this.", plain)
+	b.kv("Listen address", mcp.ListenDisplay(addr))
+	if installed && sec != "" {
+		b.kv("Passphrase", sec)
+	}
 	b.kv("Permissions", m.mcpPermSummary())
 
 	if m.env.Dev {
 		b.text("Development builds don't install systemd services; install a release build of opsie for that.", t.subtle)
-		return detail{title: "MCP HTTP server", headline: headline(t, health.Info, "dev build", ""), body: b.body}
+		return detail{title: "Remote MCP access", headline: headline(t, health.Info, "dev build", ""), body: b.body}
 	}
 
 	var fixes []health.Fix
 	if installed {
+		b.text("Point Cloudflare Tunnel or Tailscale Serve at "+mcp.ListenDisplay(addr)+", then add https://<your-domain>/mcp in your AI client and sign in with the passphrase above.", t.subtle)
+		if sec != "" {
+			fixes = append(fixes, health.Fix{Label: "Copy passphrase", Special: "mcp:copysecret"})
+		}
 		fixes = append(fixes,
-			health.Fix{Label: "Restart HTTP server", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
+			health.Fix{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
 				Done: "Restarted " + priv.MCPServiceUnit + " with the current settings"},
-			health.Fix{Label: "Turn off HTTP server", Op: "mcp.service-remove", Danger: true,
-				Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Agents connected over HTTP will lose access.",
-				Done:    "Stopped and removed " + priv.MCPServiceUnit},
+			health.Fix{Label: "Turn off", Op: "mcp.service-remove", Danger: true,
+				Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Remote AI clients will lose access.",
+				Done:    "Turned off remote MCP access"},
 		)
-		return detail{title: "MCP HTTP server", headline: headline(t, health.OK, "on", priv.MCPServiceUnit), body: b.body, fixes: fixes}
+		return detail{title: "Remote MCP access", headline: headline(t, health.OK, "on", priv.MCPServiceUnit), body: b.body, fixes: fixes}
 	}
 
-	if !hasSecret {
-		b.text("Generate an OAuth passphrase first so the HTTP server is protected before turning it on.", t.warnText)
-		fixes = append(fixes, health.Fix{Label: "Generate", Special: "mcp:newsecret"})
-		return detail{title: "MCP HTTP server", headline: headline(t, health.Info, "off", "needs a passphrase"), body: b.body, fixes: fixes}
+	addrInput := &health.Input{
+		Prompt:      "Listen address",
+		Arg:         "value",
+		Kind:        "loopback",
+		Placeholder: "127.0.0.1:7337 or unix:/run/opsie-mcp/mcp.sock",
 	}
+	fixes = append(fixes,
+		health.Fix{Label: "Turn on", Special: "mcp:turnon"},
+		health.Fix{Label: "Change address", Special: "config:set", Args: map[string]string{"key": "mcp.listen", "reopen": "set:mcp-service"}, Input: addrInput},
+	)
+	return detail{title: "Remote MCP access", headline: headline(t, health.Info, "off", ""), body: b.body, fixes: fixes}
+}
 
-	fixes = append(fixes, health.Fix{
-		Label: "Turn on HTTP server",
+func (m *Model) turnOnMCP() tea.Cmd {
+	if m.env.Dev {
+		return m.setFlash("Development builds don't install systemd services", flashError, 5*time.Second)
+	}
+	if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
+		sec, err := mcp.GenerateSecret()
+		if err == nil {
+			err = config.Set(m.env.Paths.ConfigFile(), "mcp.secret", sec)
+		}
+		if err != nil {
+			return m.setFlash("Couldn't generate a passphrase: "+err.Error(), flashError, 6*time.Second)
+		}
+		cfg, cerr := config.Load(m.env.Paths.ConfigFile())
+		m.env.Config, m.env.ConfigErr = cfg, cerr
+	}
+	return m.runFix(health.Fix{
+		Label: "Turn on",
 		Op:    "mcp.service-install",
 		Args:  map[string]string{"config": m.env.Paths.ConfigFile(), "caller": m.facts.User},
-		Done:  "Installed and started " + priv.MCPServiceUnit + " on " + mcp.ListenDisplay(addr),
+		Done:  "Remote MCP access is on (" + mcp.ListenDisplay(m.mcpListenAddr()) + ")",
 	})
-	return detail{title: "MCP HTTP server", headline: headline(t, health.Info, "off", ""), body: b.body, fixes: fixes}
+}
+
+func (m *Model) restartMCPService() tea.Cmd {
+	if m.admin == nil || !m.admin.Alive() {
+		return nil
+	}
+	admin := m.admin
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := admin.Call(ctx, "unit.restart", map[string]string{"unit": priv.MCPServiceUnit}, nil)
+		return fixDoneMsg{
+			fix: health.Fix{Label: "Restart", Op: "unit.restart", Done: "Restarted " + priv.MCPServiceUnit},
+			err: err,
+		}
+	}
 }
 
 func (m *Model) mcpPermSummary() string {
