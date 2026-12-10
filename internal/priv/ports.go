@@ -143,6 +143,13 @@ func AddMount(text, service, dir string) (string, bool, error) {
 		return t == "" || strings.HasPrefix(t, "#")
 	}
 
+	stripComment := func(s string) string {
+		if i := strings.IndexByte(s, '#'); i >= 0 {
+			s = s[:i]
+		}
+		return strings.TrimSpace(s)
+	}
+
 	// Find `services:` top-level block.
 	servicesIdx := -1
 	servicesIndent := 0
@@ -150,7 +157,7 @@ func AddMount(text, service, dir string) (string, bool, error) {
 		if isBlankOrComment(l) {
 			continue
 		}
-		if strings.TrimSpace(l) == "services:" {
+		if stripComment(l) == "services:" {
 			servicesIdx = i
 			servicesIndent = indentOf(l)
 			break
@@ -176,7 +183,7 @@ func AddMount(text, service, dir string) (string, bool, error) {
 			break
 		}
 		if svcIdx < 0 {
-			if strings.TrimSpace(lines[i]) == service+":" {
+			if stripComment(lines[i]) == service+":" {
 				svcIdx = i
 				svcIndent = ind
 			}
@@ -189,10 +196,11 @@ func AddMount(text, service, dir string) (string, bool, error) {
 		return text, false, fmt.Errorf("couldn't find service %q in the compose file", service)
 	}
 
-	// Scan the service block for `volumes:` and determine key indentation.
+	// Scan the service block for `volumes:` (or `volumes: []`) and determine key indentation.
 	keyIndent := -1
 	volIdx := -1
 	volIndent := -1
+	volEmptyInline := false
 	volEnd := svcEnd
 	for i := svcIdx + 1; i < svcEnd; i++ {
 		if isBlankOrComment(lines[i]) {
@@ -203,9 +211,11 @@ func AddMount(text, service, dir string) (string, bool, error) {
 			if keyIndent < 0 {
 				keyIndent = ind
 			}
-			if volIdx < 0 && ind == keyIndent && strings.TrimSpace(lines[i]) == "volumes:" {
+			keyLine := stripComment(lines[i])
+			if volIdx < 0 && ind == keyIndent && (keyLine == "volumes:" || keyLine == "volumes: []") {
 				volIdx = i
 				volIndent = ind
+				volEmptyInline = keyLine == "volumes: []"
 			} else if volIdx >= 0 && ind <= volIndent {
 				volEnd = i
 				break
@@ -218,6 +228,15 @@ func AddMount(text, service, dir string) (string, bool, error) {
 
 	mountSpec := dir + ":" + dir + ":ro"
 	if volIdx >= 0 {
+		if volEmptyInline {
+			lines[volIdx] = strings.Repeat(" ", volIndent) + "volumes:"
+			newLine := strings.Repeat(" ", volIndent+2) + "- " + mountSpec
+			out := make([]string, 0, len(lines)+1)
+			out = append(out, lines[:volIdx+1]...)
+			out = append(out, newLine)
+			out = append(out, lines[volIdx+1:]...)
+			return strings.Join(out, "\n"), true, nil
+		}
 		itemIndent := keyIndent + 2
 		insertAt := volIdx + 1
 		for i := volIdx + 1; i < volEnd; i++ {
@@ -301,8 +320,16 @@ func opComposeMount(ctx context.Context, args map[string]string) (any, error) {
 		}
 		return nil, fmt.Errorf("couldn't update compose file for %s", project)
 	}
+	docker, err := lookPath("docker")
+	if err != nil {
+		return nil, ErrNoDocker
+	}
 	if !changed {
-		return "already mounted", nil
+		// Already in compose.yaml; still recreate so the running container picks it up.
+		if out, err := exec.CommandContext(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("compose up failed: %s", lastLines(string(out), 2))
+		}
+		return "recreated", nil
 	}
 	info, err := os.Stat(file)
 	if err != nil {
@@ -318,10 +345,6 @@ func opComposeMount(ctx context.Context, args map[string]string) (any, error) {
 	}
 	if err := writeLike(file, []byte(text), info); err != nil {
 		return nil, err
-	}
-	docker, err := lookPath("docker")
-	if err != nil {
-		return nil, ErrNoDocker
 	}
 	if out, err := exec.CommandContext(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
 		_ = writeLike(file, old, info)

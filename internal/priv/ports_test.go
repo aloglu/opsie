@@ -77,7 +77,18 @@ func TestAddMount(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", out3, want3)
 	}
 
-	// 4. Rejects non-/run/ paths in opComposeMount.
+	// 4. Handles inline comments and `volumes: []`.
+	inlineVols := "services: # apps\n  cloudflared: # tunnel\n    image: cloudflare/cloudflared:latest\n    volumes: [] # none yet\n"
+	out4, changed4, err := AddMount(inlineVols, "cloudflared", "/run/opsie-mcp")
+	if err != nil || !changed4 {
+		t.Fatalf("AddMount with volumes: []: changed=%v err=%v", changed4, err)
+	}
+	want4 := "services: # apps\n  cloudflared: # tunnel\n    image: cloudflare/cloudflared:latest\n    volumes:\n      - /run/opsie-mcp:/run/opsie-mcp:ro\n"
+	if out4 != want4 {
+		t.Fatalf("got:\n%s\nwant:\n%s", out4, want4)
+	}
+
+	// 5. Rejects non-/run/ paths in opComposeMount.
 	for _, bad := range []string{"", "/", "/etc", "/home/debian", "/run", "/run/../etc"} {
 		if _, err := opComposeMount(t.Context(), map[string]string{"project": "cloudflared", "service": "cloudflared", "dir": bad}); err == nil {
 			t.Errorf("expected opComposeMount to reject %q", bad)

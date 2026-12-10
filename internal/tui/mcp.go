@@ -94,8 +94,12 @@ func (m *Model) mcpMissingMount() (priv.Tunnel, string, bool) {
 
 func tunnelHasMount(t priv.Tunnel, sockDir, sockPath string) bool {
 	for _, m := range t.Mounts {
+		src := filepath.Clean(m.Source)
 		dst := filepath.Clean(m.Destination)
-		if dst == sockPath || dst == sockDir || strings.HasPrefix(sockDir+"/", dst+"/") {
+		if (dst == sockPath && src == sockPath) || (dst == sockDir && src == sockDir) {
+			return true
+		}
+		if dst != "/" && strings.HasPrefix(sockDir+"/", dst+"/") && src == dst {
 			return true
 		}
 	}
@@ -166,7 +170,7 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 		var fixes []health.Fix
 		if tun, dir, missing := m.mcpMissingMount(); missing {
 			b.text(tun.Name+" doesn't have "+dir+" mounted.", t.warnText)
-			if tun.Project != "" && tun.Service != "" {
+			if tun.Project != "" && tun.Service != "" && strings.HasPrefix(dir, "/run/") && dir != "/run" {
 				fixes = append(fixes, health.Fix{
 					Label:   "Mount in cloudflared",
 					Op:      "compose.mount",
