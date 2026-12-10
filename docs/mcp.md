@@ -45,7 +45,7 @@ Installing the background service requires a release build of `opsie`.
 
 ### Cloudflare Tunnel (host `cloudflared`)
 
-1. In **Cloudflare Zero Trust → Networks → Tunnels**, open your tunnel and add a **Published application** (for example `mcp.example.com`).
+1. In **Cloudflare One → Networks → Connectors → Cloudflare Tunnels**, open your tunnel and add a **Published application** (for example `mcp.example.com`).
 2. Set **Service URL** to `http://127.0.0.1:7337` (do not add `/mcp` here).
 3. Do **not** protect this hostname with Cloudflare Access. `opsie` handles OAuth 2.1 directly, and a Cloudflare Access login page blocks MCP discovery.
 
@@ -65,7 +65,7 @@ When `cloudflared` runs inside a Docker bridge container, `127.0.0.1` points to 
      - /run/opsie-mcp:/run/opsie-mcp:ro
    ```
    Then recreate the `cloudflared` container (`docker compose up -d`).
-3. In **Cloudflare Zero Trust → Networks → Tunnels**, open your tunnel, add a **Published application** (for example `mcp.example.com`), and set **Service URL** to `unix:/run/opsie-mcp/mcp.sock`.
+3. In **Cloudflare One → Networks → Connectors → Cloudflare Tunnels**, open your tunnel, add a **Published application** (for example `mcp.example.com`), and set **Service URL** to `unix:/run/opsie-mcp/mcp.sock`.
 4. Do **not** protect this hostname with Cloudflare Access.
 
 ### Tailscale Serve
@@ -122,14 +122,14 @@ For **Local** and **Over SSH** stdio modes, `opsie mcp` uses `sudo -n opsie help
 
 ### Antigravity
 
-Open `~/.gemini/config/mcp_config.json` (or **Settings → Customizations → Open MCP Config**), add one of the entries below, and reload Antigravity:
+Edit `~/.gemini/config/mcp_config.json`, add one of the entries below, and reload Antigravity (you can inspect active servers under **Additional Options (...) → MCP Servers**):
 
 - **Remote HTTP (OAuth 2.1):**
   ```json
   {
     "mcpServers": {
       "opsie": {
-        "serverUrl": "https://mcp.example.com/mcp"
+        "url": "https://mcp.example.com/mcp"
       }
     }
   }
