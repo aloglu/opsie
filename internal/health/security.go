@@ -186,13 +186,18 @@ func InstallAllFix(f facts.Facts) []Fix {
 // RestartAt is when "Restart tonight" restarts the server.
 const RestartAt = "04:00"
 
-// RebootFixes are the ways to restart: now, tonight, or at a chosen time,
-// or cancelling a restart that's already set.
-func RebootFixes(f facts.Facts) []Fix {
+// PowerFixes are the ways to restart or shut down: now, or at a time, or
+// cancelling one that's already set.
+func PowerFixes(f facts.Facts) []Fix {
 	if !f.Scheduled.At.IsZero() {
+		cancel := "Cancel the restart"
+		if f.Scheduled.Mode == "poweroff" {
+			cancel = "Cancel the shutdown"
+		}
 		return []Fix{
-			{Label: "Cancel the restart", Op: "system.reboot-cancel", Done: "The restart is cancelled"},
+			{Label: cancel, Op: "system.reboot-cancel", Done: "The " + strings.TrimPrefix(cancel, "Cancel the ") + " is cancelled"},
 			RebootFix(),
+			PoweroffFix(),
 		}
 	}
 	later := "Restart at " + RestartAt
@@ -203,8 +208,16 @@ func RebootFixes(f facts.Facts) []Fix {
 		{Label: "Restart at another time", Op: "system.reboot-at", Done: "The server restarts at {at}", Danger: true,
 			Confirm: "Restart the server at {at}? New logins are refused for the five minutes before, and everyone connected then gets disconnected. You can cancel it until then.",
 			Input:   &Input{Prompt: "Time", Arg: "at", Placeholder: "04:00", Kind: "clock"}},
+		PoweroffFix(),
+		{Label: "Shut down at a time", Op: "system.poweroff-at", Done: "The server shuts down at {at}", Danger: true,
+			Confirm: "Shut the server down at {at}? New logins are refused for the five minutes before. " + offForGood + " You can cancel it until then.",
+			Input:   &Input{Prompt: "Time", Arg: "at", Placeholder: "23:00", Kind: "clock"}},
 	}
 }
+
+// offForGood is what's different about shutting down: nothing here can
+// turn it back on.
+const offForGood = "Every app stops, and on most servers you rent, only the provider's control panel can turn it back on."
 
 func RebootFix() Fix {
 	return Fix{
@@ -214,16 +227,46 @@ func RebootFix() Fix {
 	}
 }
 
+// PoweroffFix shuts the server down, after a countdown.
+func PoweroffFix() Fix {
+	return Fix{
+		Label: "Shut down", Op: "system.poweroff", Danger: true, Countdown: 10,
+		Confirm: "Shut the server down now? Every session, including this one, will disconnect. " + offForGood,
+		Done:    "Shutting down…",
+	}
+}
+
+// RestartAllFix restarts every service still running replaced code that
+// can be restarted safely.
+func RestartAllFix(f facts.Facts) []Fix {
+	n := 0
+	for _, st := range f.Stale {
+		if way := priv.StaleWay(st.Unit); way == "restart" || way == "reexec" {
+			n++
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	return []Fix{{Label: "Restart " + human.Plural(n, "service", "services"), Op: "restart.stale", Danger: true,
+		Confirm: "Restart " + human.Plural(n, "service", "services") + " now, one after another? Each is gone for a moment while it restarts. Your connection stays.",
+		Done:    "Restarted {restarted}"}}
+}
+
 // StaleFixes restart a service so it loads its updated libraries.
 func StaleFixes(unit string) []Fix {
-	switch unit {
-	case "systemd":
+	switch priv.StaleWay(unit) {
+	case "reexec":
 		return []Fix{{Label: "Reload systemd", Op: "systemd.reexec", Done: "systemd reloaded itself"}}
-	case "dbus.service", "dbus-broker.service", "systemd-logind.service":
+	case "reboot":
 		return nil // restarting these upsets everything; a reboot is the way
-	case "docker.service", "containerd.service":
+	case "alone":
 		return []Fix{{Label: "Restart " + strings.TrimSuffix(unit, ".service"), Op: "unit.restart", Args: map[string]string{"unit": unit}, Danger: true,
 			Confirm: "Restarting " + unit + " stops every container for a moment; ones set to restart come back on their own.",
+			Done:    "Restarted " + unit}}
+	case "link":
+		return []Fix{{Label: "Restart " + strings.TrimSuffix(unit, ".service"), Op: "unit.restart", Args: map[string]string{"unit": unit}, Danger: true,
+			Confirm: "Connections to the server can go through " + unit + ", maybe yours: restarting it can drop them for a moment. Restart it?",
 			Done:    "Restarted " + unit}}
 	}
 	return []Fix{{Label: "Restart " + strings.TrimSuffix(unit, ".service"), Op: "unit.restart", Args: map[string]string{"unit": unit}, Done: "Restarted " + unit}}
@@ -265,7 +308,7 @@ func updates(f facts.Facts, now time.Time) []Result {
 	}
 	if !a.AutoOn {
 		out = append(out, Result{ID: "updates:auto", Status: Warn, Title: "Automatic updates", Summary: "off",
-			Detail: []string{"Security updates only get installed when you do it. unattended-upgrades can install them every day on its own; it only installs security fixes from Debian and never restarts the server."},
+			Detail: []string{"Security fixes only install when you do it. Turned on, they install every day on their own, without restarting the server."},
 			Fixes:  AutoFixes(f)})
 	}
 	if n := len(f.Stale); n > 0 && f.StaleErr == "" {
@@ -296,10 +339,10 @@ func logins(f facts.Facts) []Result {
 		r.Fixes = []Fix{tab}
 		if PasswordsOn(f) && !f.Fail2ban.Running {
 			r.Status = Warn
-			r.Detail = append(r.Detail, "Password login is on and nothing slows the guessing down. Turn passwords off, or install fail2ban to ban addresses that keep failing.")
+			r.Detail = append(r.Detail, "Password login is on and nothing slows guessing. Turn passwords off, or install fail2ban.")
 			r.Fixes = append(append(PasswordFixes(f), Fail2banFixes(f)...), tab)
 		} else if PasswordsOn(f) {
-			r.Detail = append(r.Detail, "Password login is on, and fail2ban is banning addresses that keep failing. Turning password login off is still safer.")
+			r.Detail = append(r.Detail, "Password login is on; fail2ban bans guessers, but turning passwords off is safer.")
 			r.Fixes = append(PasswordFixes(f), tab)
 		} else {
 			r.Detail = append(r.Detail, "Password login is off, so guessing can't get in.")
@@ -390,13 +433,13 @@ func dockerPorts(f facts.Facts, ok []string) []Result {
 		r := Result{ID: "ports:" + c.Name, Status: Warn, Title: c.Name + " is open to the internet", Summary: strings.Join(names, ", ")}
 		r.Detail = append(r.Detail, c.Name+" publishes "+strings.Join(names, ", ")+" so anyone on the internet can connect.")
 		if f.Rules.Active {
-			r.Detail = append(r.Detail, "The firewall doesn't stop it: Docker adds its own rules ahead of ufw's, so ufw's list doesn't apply to container ports.")
+			r.Detail = append(r.Detail, "The firewall doesn't stop it: ufw doesn't filter the ports Docker publishes.")
 		}
 		if risky != "" {
 			r.Status = Crit
 			r.Detail = append(r.Detail, "That's "+risky+", which should only be reached from this server. Exposed databases are found and attacked within hours.")
 		}
-		r.Detail = append(r.Detail, "If only this server (or the tunnel) needs it, publish it on 127.0.0.1. If it's meant to be public, like a game server, say so and opsie stops warning.")
+		r.Detail = append(r.Detail, "If only this server or the tunnel needs it, publish it on 127.0.0.1. If it's meant to be public, add it to Public on purpose.")
 		for _, p := range open {
 			label := "Only this server"
 			if len(open) > 1 {
@@ -481,16 +524,16 @@ func dockerLogs(f facts.Facts) []Result {
 	// containers. Each step is offered once the one before is done.
 	switch {
 	case !limited && f.HaveLogDefault:
-		r.Detail = append(r.Detail, "Limiting logs makes Docker keep at most 30 MB per container, the newest lines. Docker can't change the containers there now, so it takes three steps: save the limit, restart Docker, then recreate each app's containers. This offers each step in turn.")
+		r.Detail = append(r.Detail, "Keeps at most 30 MB of logs per container, the newest. Three steps: save the limit, restart Docker, then recreate each app.")
 		r.Fixes = append(r.Fixes, Fix{Label: "Limit logs", Op: "docker.log-limit",
 			Done: "The limit is saved; Docker uses it once it restarts"})
 	case limited && f.LogDefault.Pending:
-		r.Detail = append(r.Detail, "The limit is saved, but Docker reads it only when it starts. Restarting Docker stops every container for a moment; ones set to restart come back on their own. After that, recreating each app gives its containers the limit.")
+		r.Detail = append(r.Detail, "Saved; Docker reads it when it starts. Restarting Docker stops every container for a moment. Then recreate each app.")
 		r.Fixes = append(r.Fixes, Fix{Label: "Restart Docker", Op: "unit.restart", Args: map[string]string{"unit": "docker.service"}, Danger: true,
 			Confirm: "Restart Docker now? Every container stops for a moment; ones set to restart come back on their own.",
 			Done:    "Docker restarted with the log limit"})
 	case limited && len(unlimited) > 0:
-		r.Detail = append(r.Detail, "Docker gives new containers the limit. The ones above were made before it and keep growing until they're recreated, which makes new containers from the same images and keeps their volumes.")
+		r.Detail = append(r.Detail, "New containers get the limit. Those above keep growing until they're recreated, which keeps their volumes.")
 		seen := map[string]bool{}
 		var loose []string
 		for _, c := range unlimited {

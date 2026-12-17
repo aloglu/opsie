@@ -53,8 +53,8 @@ func (m *Model) fine() []health.Result {
 
 func (m *Model) nowItems() []string {
 	var ids []string
-	for _, r := range m.alerts() {
-		ids = append(ids, r.ID)
+	if len(m.alerts()) > 0 {
+		ids = append(ids, "attention")
 	}
 	if m.haveSnap {
 		for _, r := range m.readings() {
@@ -107,7 +107,8 @@ func (m *Model) nowPage(w, h int) block {
 func (m *Model) nowAt(w int) block {
 	selected := m.selectedID()
 	blocks := []block{m.alertsBlock(w, selected), m.dayBlock(w, selected)}
-	notes, fine := m.notesSection(selected), m.fineSection(selected)
+	events, notes, fine := m.eventsSection(selected), m.notesSection(selected), m.fineSection(selected)
+	blocks = append(blocks, m.cardBlock(events(w-4), w, 0))
 	if w >= mediumFrom {
 		blocks = append(blocks, m.row(colGap, split(w, 2, colGap), notes, fine))
 	} else {
@@ -118,143 +119,117 @@ func (m *Model) nowAt(w int) block {
 
 // --- what needs you ---
 
-// alertOn is the alert the keys act on: the selected one, or the first
-// while something else is selected.
-func (m *Model) alertOn() (health.Result, bool) {
-	list := m.alerts()
-	if len(list) == 0 {
-		return health.Result{}, false
-	}
-	id := m.selectedID()
-	for _, r := range list {
+// isAlert reports whether id is one of the things that need you.
+func (m *Model) isAlert(id string) bool {
+	for _, r := range m.alerts() {
 		if r.ID == id {
-			return r, true
+			return true
 		}
 	}
-	return list[0], true
+	return false
 }
 
-func (m *Model) alertSelected() bool {
-	r, ok := m.alertOn()
-	return ok && m.tab == tabNow && r.ID == m.selectedID()
+// attentionWord says how many things need you.
+func attentionWord(n int) string {
+	words := []string{"", "One thing", "Two things", "Three things", "Four things", "Five things"}
+	if n < len(words) {
+		return words[n] + " need" + map[bool]string{true: "s", false: ""}[n == 1] + " you"
+	}
+	return fmt.Sprintf("%d things need you", n)
 }
 
-// alertActions are what can be done about the selected alert, the first on
-// Enter: its own fixes, its details, and putting it off.
-func (m *Model) alertActions() []button {
-	r, ok := m.alertOn()
-	if !ok {
-		return nil
-	}
-	details := button{label: "Details", key: "w", press: func(m *Model) tea.Cmd { return m.openItem(tabNow, r.ID) }}
-	var out []button
-	keys := letters(r.Fixes)
-	for i, f := range r.Fixes {
-		if strings.HasPrefix(f.Special, "tab:") {
-			continue // the tabs are right there
-		}
-		if keys[i] == "w" || keys[i] == "z" || keys[i] == "s" {
-			keys[i] = ""
-		}
-		out = append(out, button{label: f.Label, key: keys[i], danger: f.Danger, calm: len(out) == 0, press: func(m *Model) tea.Cmd {
-			m.lists[tabNow].pick(r.ID, m.items(tabNow))
-			return m.quickFix(f)
-		}})
-	}
-	if len(out) > 0 {
-		out[0].key = "⏎"
-		out = slices.Insert(out, 1, details)
-	} else {
-		details.key = "⏎"
-		out = append(out, details)
-	}
-	if r.Status == health.Warn {
-		at := min(2, len(out))
-		if m.narrow() {
-			at = 1 // a tap anywhere else on it is its details
-		}
-		out = slices.Insert(out, at, button{label: "Tomorrow", key: "z", press: func(m *Model) tea.Cmd { return m.setSnooze(r.ID, m.now.Add(snoozeFor)) }})
-	}
-	return out
-}
-
-// alertsBlock is a panel for the alert the keys act on, with its buttons,
-// and a line for each of the others.
+// alertsBlock is the banner that says what needs you. It's one item, like
+// every other: opening it lists them all, worst first.
 func (m *Model) alertsBlock(w int, selected string) block {
 	t := m.th
 	b := newBlock(w)
-	on, ok := m.alertOn()
-	if !ok {
+	list := m.alerts()
+	if len(list) == 0 {
 		return b
 	}
+	worst := list[0]
 	inner := w - 4
-	for _, r := range m.alerts() {
-		id := r.ID
-		top := len(b.lines)
-		style := lipgloss.NewStyle().Foreground(t.statusColor(r.Status))
-		open := func(m *Model) tea.Cmd { return m.openItem(tabNow, id) }
-		if r.ID != on.ID {
-			line, ok := spread(t.statusIcon(r.Status)+" "+t.bold.Render(r.Title), style.Render(r.Summary), inner)
-			if !ok {
-				line = fit(t.statusIcon(r.Status)+" "+t.bold.Render(r.Title)+"  "+style.Render(r.Summary), inner)
+	// The page's title already says how many; the banner says what they
+	// are: the worst first, then the rest as far as the line goes.
+	see := t.navText.Render("see them ›")
+	if len(list) == 1 {
+		see = t.navText.Render("see it ›")
+	}
+	title := t.statusIcon(worst.Status) + " " + t.bold.Render(worst.Title)
+	head, ok := spread(title, see, inner)
+	if !ok {
+		head, _ = spread(fit(title, inner-lipgloss.Width(see)-2), see, inner)
+	}
+	body := []string{"", head}
+	line := t.subtle.Render(worst.Summary)
+	if len(list) > 1 {
+		line = t.subtle.Render(list[1].Title)
+		for i, r := range list[2:] {
+			more := fmt.Sprintf(", and %d more", len(list)-2-i)
+			next := line + t.subtle.Render(", "+r.Title)
+			if lipgloss.Width(next)+lipgloss.Width(more) > inner-2 && i < len(list)-3 {
+				line += t.subtle.Render(more)
+				break
 			}
-			b.lines = append(b.lines, fit("  "+line, w))
-			b.hits = append(b.hits, hit{x: 0, y: top, w: w, h: 1, id: id, click: open})
-			continue
-		}
-		body := []string{""}
-		head, ok := spread(t.statusIcon(r.Status)+" "+t.bold.Render(r.Title), style.Render(r.Summary), inner)
-		body = append(body, head)
-		if !ok {
-			body = append(body, "  "+fit(style.Render(r.Summary), inner-2))
-		}
-		if len(r.Detail) > 0 {
-			most := 2
-			if m.narrow() {
-				most = 3
-			}
-			lines := wrap(r.Detail[0], inner-2)
-			if len(lines) > most {
-				lines = lines[:most]
-				lines[most-1] = fit(lines[most-1], inner-3) + "…"
-			}
-			for _, line := range lines {
-				body = append(body, "  "+t.subtle.Render(line))
-			}
-		}
-		body = append(body, "")
-		btns := m.alertActions()
-		focus := -1
-		if id == selected {
-			focus = 0
-		}
-		var btnLines []string
-		var spots []btnSpot
-		// As many as fit, the likeliest first; the rest are in its details.
-		for n := len(btns); n > 0 && btnLines == nil; n-- {
-			if m.narrow() && m.height >= tallFrom {
-				btnLines, spots = m.thumbButtons(btns[:n], inner-2, focus, 3)
-			} else {
-				btnLines, spots = m.buttonRow(btns[:n], inner-2, focus)
-			}
-		}
-		at := len(body)
-		for _, line := range btnLines {
-			body = append(body, "  "+line)
-		}
-		body = append(body, "")
-		b.lines = append(b.lines, t.panel(t.statusColor(r.Status), body, w)...)
-		b.hits = append(b.hits, hit{x: 0, y: top, w: w, h: len(body), id: id, click: open})
-		for i, sp := range spots {
-			b.hits = append(b.hits, hit{x: 4 + sp.x, y: top + at + sp.top, w: sp.w, h: sp.h, click: btns[i].press})
-		}
-		if id == selected {
-			b.focus = [2]int{top, top + len(body)}
+			line = next
 		}
 	}
-	// A line that's selected becomes the panel, so there's always one.
+	body = append(body, "  "+fit(line, inner-2), "")
+	if selected == "attention" {
+		// Selected, it has the selection's bar and band, in the color of
+		// the worst of them rather than the accent, so it still says how
+		// bad things are.
+		for _, line := range body {
+			b.lines = append(b.lines, t.solid(t.statusColor(worst.Status), fit("  "+fit(line, w-4)+"  ", w)))
+		}
+	} else {
+		b.lines = append(b.lines, t.panel(t.statusColor(worst.Status), body, w)...)
+	}
+	b.hits = append(b.hits, hit{x: 0, y: 0, w: w, h: len(body), id: "attention", click: func(m *Model) tea.Cmd { return m.openItem(tabNow, "attention") }})
+	if selected == "attention" {
+		b.focus = [2]int{0, len(body)}
+	}
 	b.lines = append(b.lines, strings.Repeat(" ", w))
 	return b
+}
+
+// attentionDetail is everything that needs you, worst first, each opening
+// its own details.
+func (m *Model) attentionDetail(b *detailBuilder) detail {
+	t := m.th
+	list := m.alerts()
+	d := detail{title: "Needs you", linksTitle: "Worst first"}
+	if len(list) == 0 {
+		b.text("Nothing needs you now.", t.subtle)
+		d.headline = headline(t, health.OK, "all clear", "")
+		d.body = b.body
+		return d
+	}
+	crit := 0
+	for _, r := range list {
+		if r.Status == health.Crit {
+			crit++
+		}
+	}
+	summary := human.Plural(len(list), "thing", "things")
+	if crit > 0 {
+		summary = human.Plural(crit, "problem", "problems")
+		if n := len(list) - crit; n > 0 {
+			summary += ", " + human.Plural(n, "warning", "warnings")
+		}
+	}
+	d.headline = headline(t, list[0].Status, statusWord(list[0].Status), summary)
+	b.text("Warnings can be put off until tomorrow; problems can't.", t.subtle)
+	d.body = b.body
+	for _, r := range list {
+		left := t.statusIcon(r.Status) + " " + t.bold.Render(r.Title)
+		line, ok := spread(left, lipgloss.NewStyle().Foreground(t.statusColor(r.Status)).Render(r.Summary), b.links())
+		if !ok {
+			line = fit(left, b.links())
+		}
+		d.links = append(d.links, link{key: "result:" + r.ID, line: line})
+	}
+	return d
 }
 
 // --- the last day ---
@@ -288,20 +263,20 @@ func (m *Model) readings() []reading {
 		return out
 	}
 	out := []reading{
-		{id: "cpu", name: "CPU", style: "cpu", now: fmt.Sprintf("%.0f%%", s.CPU), live: m.cpu, last: s.CPU, top: 100, warn: 80, crit: 95, c: t.cpu,
+		{id: "cpu", name: "CPU", style: "cpu", now: fmt.Sprintf("%.0f%%", s.CPU), live: m.cpu, last: s.CPU, top: 100, warn: 80, crit: 95, c: t.primary,
 			pick: func(h history.Sample) (float64, bool) { return h.CPU, true }},
 		{id: "mem", name: "Memory", style: "memory", now: fmt.Sprintf("%.0f%%", s.Mem.Percent), under: human.Bytes(s.Mem.Available) + " free", live: m.mem, last: s.Mem.Percent,
-			top: 100, warn: th.MemoryWarn, crit: th.MemoryCrit, c: t.mem,
+			top: 100, warn: th.MemoryWarn, crit: th.MemoryCrit, c: t.primary,
 			pick: func(h history.Sample) (float64, bool) { return h.Mem, true }},
 	}
 	if s.Net.Ready {
 		rate := s.Net.RxRate + s.Net.TxRate
-		out = append(out, reading{id: "net", name: "Network", style: "network", now: human.Rate(rate), live: sum(m.rx, m.tx), last: rate, c: t.rx,
+		out = append(out, reading{id: "net", name: "Network", style: "network", now: human.Rate(rate), live: sum(m.rx, m.tx), last: rate, c: t.primary,
 			pick: func(h history.Sample) (float64, bool) { return h.Rx + h.Tx, true }})
 	}
 	if s.IO.Ready && len(s.IO.Devices) > 0 {
 		rate := s.IO.ReadRate + s.IO.WriteRate
-		out = append(out, reading{id: "io", name: "Disks", style: "disk", now: human.Rate(rate), live: sum(m.rd, m.wr), last: rate, c: t.disk,
+		out = append(out, reading{id: "io", name: "Disks", style: "disk", now: human.Rate(rate), live: sum(m.rd, m.wr), last: rate, c: t.primary,
 			pick: func(h history.Sample) (float64, bool) {
 				if len(h.IO) != 2 {
 					return 0, false
@@ -341,8 +316,8 @@ func (m *Model) dayValues(r reading, n int) (values []float64, peak float64) {
 	return values, peak
 }
 
-// dayChart draws a reading's last day w cells wide: grey, or the color of
-// trouble where it ran high, with now in the accent color.
+// dayChart draws a reading's last day w cells wide, in the color of
+// trouble where it went past its warning.
 func (m *Model) dayChart(r reading, w, h int) (lines []string, peak float64) {
 	t := m.th
 	style := m.chartStyle(r.style)
@@ -355,14 +330,10 @@ func (m *Model) dayChart(r reading, w, h int) (lines []string, peak float64) {
 		top = max(peak, 1024)
 	}
 	return t.plotAt(style, values, w, h, top, func(col int, v float64) colorT {
-		c := r.c
 		if r.warn > 0 {
-			c = t.level(c, v, r.warn, r.crit)
+			return t.rangeColor(v, r.warn, r.crit)
 		}
-		if col == w-1 && sameColor(c, r.c) {
-			return t.accent
-		}
-		return c
+		return r.c
 	}), peak
 }
 
@@ -388,21 +359,6 @@ func (m *Model) dayBlock(w int, selected string) block {
 		title = "The last few minutes"
 	}
 	b := m.dayCharts(w, title, "", tabNow, m.readings())
-	if events := m.events(); len(events) > 0 {
-		labelW := dayLabelW(w)
-		top := len(b.lines)
-		label := "What happened"
-		if w < mediumFrom {
-			label = human.Plural(len(events), "event", "events")
-		}
-		mark := "  "
-		if selected == "events" {
-			mark = t.accentText.Render("▌") + " "
-			b.focus = [2]int{top - 1, top + 1}
-		}
-		b.lines = append(b.lines, mark+t.subtle.Render(fit(label, labelW-1))+" "+m.eventMarks(events, w-labelW-2, w >= mediumFrom))
-		b.hits = append(b.hits, hit{x: 0, y: top, w: w, h: 1, id: "events", click: func(m *Model) tea.Cmd { return m.openItem(tabNow, "events") }})
-	}
 	b.lines = append(b.lines, "")
 	return b
 }
@@ -421,7 +377,8 @@ func (m *Model) dayCharts(w int, title, badge string, tab tabID, list []reading)
 	if w < mediumFrom {
 		rows = 2
 	}
-	chartW := w - labelW - 2
+	// Each reading opens, so its first row ends in a ›.
+	chartW := w - labelW - 4
 	last := ""
 	for i, r := range list {
 		id := r.item
@@ -438,7 +395,7 @@ func (m *Model) dayCharts(w int, title, badge string, tab tabID, list []reading)
 		}
 		now := t.bold
 		if r.warn > 0 && r.last >= r.warn {
-			now = lipgloss.NewStyle().Foreground(t.level(r.c, r.last, r.warn, r.crit)).Bold(true)
+			now = lipgloss.NewStyle().Foreground(t.levelColor(r.last, r.warn, r.crit)).Bold(true)
 		}
 		labels := []string{t.subtle.Render(r.name), now.Render(r.now), t.dim.Render(under)}
 		top := len(b.lines)
@@ -451,7 +408,11 @@ func (m *Model) dayCharts(w int, title, badge string, tab tabID, list []reading)
 			if id == selected {
 				mark = t.accentText.Render("▌") + " "
 			}
-			b.lines = append(b.lines, mark+fit(label, labelW-1)+" "+chart[row])
+			end := "  "
+			if row == 0 && id != last {
+				end = " " + t.opens()
+			}
+			b.lines = append(b.lines, mark+fit(label, labelW-1)+" "+chart[row]+end)
 		}
 		h := hit{x: 0, y: top, w: w, h: rows, id: id, click: func(m *Model) tea.Cmd { return m.openItem(tab, id) }}
 		if id == last {
@@ -511,10 +472,8 @@ func (m *Model) dayAxis(w int) string {
 
 // event is something that happened in the last day.
 type event struct {
-	at   time.Time
-	text string
-	// short is the text under the charts, where there's little room.
-	short  string
+	at     time.Time
+	text   string
 	status health.Status
 }
 
@@ -542,11 +501,10 @@ func (m *Model) events() []event {
 		if !in(first) {
 			continue
 		}
-		e := event{at: first, text: "Backed up " + human.Plural(ok, "app", "apps"), short: "backups, " + human.Plural(ok, "app", "apps")}
+		e := event{at: first, text: "Backed up " + human.Plural(ok, "app", "apps")}
 		if failed > 0 {
 			e.status = health.Warn
-			e.short = human.Plural(failed, "backup", "backups") + " failed"
-			e.text = capitalize(e.short)
+			e.text = capitalize(human.Plural(failed, "backup", "backups") + " failed")
 			if ok > 0 {
 				e.text += ", " + fmt.Sprint(ok) + " worked"
 			}
@@ -558,10 +516,10 @@ func (m *Model) events() []event {
 			continue
 		}
 		text := describeAction(a.Entry)
-		e := event{at: a.Time, text: text, short: strings.ToLower(text[:min(1, len(text))]) + text[min(1, len(text)):]}
+		e := event{at: a.Time, text: text}
 		if a.Result == "failed" {
 			e.status = health.Warn
-			e.text, e.short = text+": failed", e.short+" failed"
+			e.text = text + ": failed"
 		}
 		out = append(out, e)
 	}
@@ -569,14 +527,14 @@ func (m *Model) events() []event {
 		if !in(h.At) || (h.Kind != "problem" && h.Kind != "recovered") {
 			continue
 		}
-		e := event{at: h.At, text: h.Line(), short: h.Title, status: h.Status}
+		e := event{at: h.At, text: h.Line(), status: h.Status}
 		if h.Kind == "recovered" {
-			e.text, e.short, e.status = h.Title+": fine again", h.Title+" fine again", health.OK
+			e.text, e.status = h.Title+": fine again", health.OK
 		}
 		out = append(out, e)
 	}
 	if at, d := m.busiest(since); d >= 5*time.Minute {
-		out = append(out, event{at: at, text: "The CPU was busy for " + human.Duration(d), short: "CPU busy for " + human.Duration(d), status: health.Warn})
+		out = append(out, event{at: at, text: "The CPU was busy for " + human.Duration(d), status: health.Warn})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
 	return out
@@ -605,49 +563,6 @@ func (m *Model) busiest(since time.Time) (at time.Time, d time.Duration) {
 		}
 	}
 	return at, d
-}
-
-// eventMarks puts a mark under the charts where each event was, with what
-// it was when there's room before the next one.
-func (m *Model) eventMarks(events []event, w int, named bool) string {
-	t := m.th
-	var b strings.Builder
-	x := 0
-	col := func(e event) int {
-		return min(max(int(float64(w)*(1-m.now.Sub(e.at).Hours()/24)), 0), w-1)
-	}
-	for i := 0; i < len(events); i++ {
-		e := events[i]
-		at := col(e)
-		if at < x {
-			continue // it's where the last one is
-		}
-		b.WriteString(strings.Repeat(" ", at-x))
-		c := t.accent
-		for j := i; j < len(events) && col(events[j]) == at; j++ {
-			// The worst of those in one place gives the color.
-			if events[j].status >= health.Warn {
-				c = t.statusColor(events[j].status)
-			}
-		}
-		b.WriteString(lipgloss.NewStyle().Foreground(c).Render("◆"))
-		x = at + 1
-		if !named {
-			continue
-		}
-		next := w + 1
-		for j := i + 1; j < len(events); j++ {
-			if c := col(events[j]); c > at {
-				next = c
-				break
-			}
-		}
-		if n := lipgloss.Width(e.short); x+1+n < next {
-			b.WriteString(" " + t.subtle.Render(e.short))
-			x += 1 + n
-		}
-	}
-	return fit(b.String(), w)
 }
 
 func (m *Model) eventsDetail(b *detailBuilder) detail {
@@ -701,6 +616,39 @@ func (m *Model) notesSection(selected string) func(inner int) cardSpec {
 	}
 }
 
+// eventsLines is how many of the last day's events the section shows,
+// newest first; the rest are a tap away.
+const eventsLines = 3
+
+// eventsSection is what happened in the last day, as one item that opens
+// all of it.
+func (m *Model) eventsSection(selected string) func(inner int) cardSpec {
+	return func(inner int) cardSpec {
+		t := m.th
+		s := section{title: "What happened"}
+		list := m.events()
+		if len(list) == 0 {
+			s.intro = []string{t.dim.Render("Nothing in the last 24 hours.")}
+			return m.sectionCard(tabNow, s, inner, selected)
+		}
+		s.badge = t.dim.Render(human.Plural(len(list), "event", "events"))
+		var lines []string
+		for i := len(list) - 1; i >= 0 && len(lines) < eventsLines; i-- {
+			e := list[i]
+			text := e.text
+			if e.status >= health.Warn {
+				text = lipgloss.NewStyle().Foreground(t.statusColor(e.status)).Render(text)
+			}
+			lines = append(lines, fit(t.dim.Render(e.at.Local().Format("Mon 15:04"))+"  "+text, inner))
+		}
+		if more := len(list) - len(lines); more > 0 {
+			lines = append(lines, fit(t.subtle.Render(fmt.Sprintf("and %d more", more)), inner))
+		}
+		s.entries = []entry{{id: "events", lines: lines}}
+		return m.sectionCard(tabNow, s, inner, selected)
+	}
+}
+
 // fineSection is what's all right, as one sentence that opens the list.
 func (m *Model) fineSection(selected string) func(inner int) cardSpec {
 	return func(inner int) cardSpec {
@@ -730,9 +678,9 @@ func (m *Model) fineDetail(b *detailBuilder) detail {
 	t := m.th
 	var links []link
 	for _, r := range m.fine() {
-		line, ok := spread(t.statusIcon(r.Status)+" "+r.Title, t.subtle.Render(r.Summary), b.inner)
+		line, ok := spread(t.statusIcon(r.Status)+" "+r.Title, t.subtle.Render(r.Summary), b.links())
 		if !ok {
-			line = fit(t.statusIcon(r.Status)+" "+r.Title+"  "+t.subtle.Render(r.Summary), b.inner)
+			line = fit(t.statusIcon(r.Status)+" "+r.Title+"  "+t.subtle.Render(r.Summary), b.links())
 		}
 		links = append(links, link{key: "result:" + r.ID, line: line})
 	}

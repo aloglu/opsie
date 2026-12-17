@@ -24,12 +24,12 @@ More ways to install, and how to remove it, are in **[docs](docs/installing.md)*
 - **Backups:** Docker apps backed up by hand or every night, encrypted, verified, restored in one step, and copied off the server over SSH or to S3-compatible storage. Moving to a new server is one screen on each side: back up everything, then restore everything.
 - **Services and processes:** restart a failed service, read its log, stop or slow down a runaway process.
 - **Storage:** every disk, what's using the space folder by folder, and what's safe to free.
-- **Network:** traffic charts, a speed test, and your Cloudflare Tunnel with every hostname it serves.
+- **Network:** traffic charts, every site with how fast it answers, the path a visit takes through your Cloudflare Tunnel, and a speed test.
 - **Security and updates:** who can log in, what's exposed to the internet, the firewall, and pending updates.
 - **AI agents:** how much Claude Code, Codex and Antigravity have been used on the server, and what OpenRouter or DeepSeek keys have spent.
 - **MCP server:** optional read-only-by-default AI agent access over OAuth 2.1 (Cloudflare Tunnel or Tailscale Serve) or local/SSH stdio.
 - **Background checks:** an optional service that watches while you're away and alerts through ntfy, Telegram or a webhook.
-- **Phone and desktop:** the layout follows the screen, nothing needs Ctrl or Alt, and everything can be tapped. Eleven themes, among them Dracula, Catppuccin, Nord, Gruvbox and Tokyo Night, and four ways to draw the charts.
+- **Phone and desktop:** the layout follows the screen, nothing needs Ctrl or Alt, and everything can be tapped. One theme of its own, dusk, with more as simple files you can write yourself, and four ways to draw the charts.
 
 ## Documentation
 

@@ -11,6 +11,7 @@ import (
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/health"
+	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
@@ -42,10 +43,17 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	f := facts.Gather(ctx, admin, err)
 	f.CheckOnline(ctx, env.Config)
 	m.Update(factsMsg(f))
+	m.Update(onlineMsg(f))
 	m.Update(m.readWatcher()())
 	m.width, m.height = width, height
 	m.hist = histState{}
-	if msg := m.loadHistory(); msg != nil {
+	// OPSIE_HISTORY draws another copy's history, such as the installed
+	// one's, so a development build can be seen with a week of it.
+	if dir := os.Getenv("OPSIE_HISTORY"); dir != "" {
+		s, err := history.Read(dir, time.Now().Add(-7*24*time.Hour))
+		apps, _ := history.ReadApps(dir, time.Now().Add(-24*time.Hour))
+		m.Update(histMsg{samples: s, apps: apps, err: err})
+	} else if msg := m.loadHistory(); msg != nil {
 		m.Update(msg())
 	}
 
@@ -85,7 +93,7 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	case "clean":
 		runAll(m.runFix(health.Fix{Special: "clean"}))
 	case "help":
-		m.help = true
+		m.openKeys()
 	case "detail":
 		if arg != "" {
 			m.openItem(tabNow, arg)
@@ -102,6 +110,23 @@ func Preview(env *app.Env, width, height int, screen string) string {
 		}
 		m.tab, _ = tabNamed(name)
 		runAll(m.tabPoll())
+		if m.tab == tabStorage {
+			// Measuring / asked for the biggest folders in it, in a command
+			// nothing here ran: ask again.
+			for path, e := range m.du {
+				if e.loading {
+					delete(m.du, path)
+				}
+			}
+			for range 3 {
+				runAll(m.storagePoll())
+				for path, e := range m.du {
+					if e.loading {
+						delete(m.du, path)
+					}
+				}
+			}
+		}
 		if arg != "" && strings.HasPrefix(arg, "unit:") {
 			runAll(m.pollServices())
 		}
@@ -130,7 +155,6 @@ func Preview(env *app.Env, width, height int, screen string) string {
 		case "logs":
 			run(func() tea.Cmd { return m.openLogs(arg) })
 		case "docker", "apps":
-			runAll(m.looked())
 			if arg != "" {
 				m.openItem(tabApps, arg)
 			}

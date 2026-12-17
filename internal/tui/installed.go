@@ -17,6 +17,7 @@ import (
 // place: the logo, where it went, and what to do next, including how to
 // fix PATH if the install directory isn't on it.
 func PrintInstalled(env *app.Env) error {
+	useThemes(env)
 	t := themeFor(env.Config)
 	exe, err := update.Executable()
 	if err != nil {
@@ -77,7 +78,10 @@ type Voice struct {
 }
 
 // NewVoice writes to the command's output in the configured theme.
-func NewVoice(env *app.Env) Voice { return Voice{t: themeFor(env.Config), out: env.Out} }
+func NewVoice(env *app.Env) Voice {
+	useThemes(env)
+	return Voice{t: themeFor(env.Config), out: env.Out}
+}
 
 // Say prints text, dropping colors when the output isn't a terminal.
 func (v Voice) Say(text string) { _, _ = lipgloss.Fprint(v.out, text) }

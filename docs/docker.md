@@ -1,6 +1,6 @@
 # Apps
 
-The **Apps** page groups containers by Compose project, with each one's status, health, CPU and memory, refreshed every few seconds. On a wide screen the selected app is shown in full beside the list, with its containers, its backups and the latest lines of its log. Open a container to see its image, ports, restart count and resource use, including how fast it's sending and receiving over the network (wide screens show that in the list too) and how big its log is, and to:
+The **Apps** page groups containers by Compose project, with each one's status, health, CPU and memory, refreshed every few seconds. Each app's details chart its CPU over the last day, recorded by the [background checks](background-checks.md), in the same units as the list: 100% is one core. Open a container to see its image, ports, restart count and resource use, including how fast it's sending and receiving over the network (wide screens show that in the list too) and how big its log is, and to:
 
 - read its **logs**, live, with errors and warnings picked out (scroll back, or `w` to stop wrapping)
 - open a **shell** inside it

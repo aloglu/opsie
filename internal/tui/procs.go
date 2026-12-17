@@ -104,6 +104,22 @@ func (m *Model) shownProcs() (shown []metrics.Proc, hidden int) {
 	return shown, hidden
 }
 
+// hiddenProcs are the processes shownProcs leaves out.
+func (m *Model) hiddenProcs() []metrics.Proc {
+	shown, _ := m.shownProcs()
+	in := map[int]bool{}
+	for _, p := range shown {
+		in[p.PID] = true
+	}
+	var out []metrics.Proc
+	for _, p := range m.procs.list {
+		if !p.Kernel && !in[p.PID] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (m *Model) proc(pid int) (metrics.Proc, bool) {
 	for _, p := range m.procs.list {
 		if p.PID == pid {
@@ -193,7 +209,12 @@ func (m *Model) procsSection(inner int) section {
 	case m.procs.all:
 		s.entries = append(s.entries, entry{id: "procs:all", lines: m.action("Show fewer", inner)})
 	case hidden > 0:
-		s.entries = append(s.entries, entry{id: "procs:all", lines: m.action(fmt.Sprintf("Show more of the other %d", hidden), inner)})
+		// What isn't shown still counts, so the list adds up.
+		var rest uint64
+		for _, p := range m.hiddenProcs() {
+			rest += p.RSS
+		}
+		s.entries = append(s.entries, entry{id: "procs:all", lines: m.action(fmt.Sprintf("Show more of the other %d, %s between them", hidden, human.Bytes(rest)), inner)})
 	}
 	return s
 }

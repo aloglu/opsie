@@ -15,7 +15,7 @@ opsie is a dashboard for your server that lives in the terminal. These pages go 
 - [Backups](backups.md): backing up Docker apps, encryption, restoring, copies off the server.
 - [System](services-and-processes.md): processes, services, timers and cron.
 - [Storage](storage.md): disks, what's using the space, and what's safe to free.
-- [Network](network.md): traffic, the speed test, and your Cloudflare Tunnel.
+- [Network](network.md): traffic, your sites and the path through your Cloudflare Tunnel, and the speed test.
 - [Security](security-and-updates.md): who can get in, what's exposed, and updates.
 - [AI agents](agents.md): Claude Code, Codex, Antigravity, OpenRouter and DeepSeek usage.
 
@@ -25,4 +25,4 @@ opsie is a dashboard for your server that lives in the terminal. These pages go 
 - [MCP server (AI agents)](mcp.md): read-only by default MCP access over Cloudflare Tunnel, Tailscale Serve, or stdio.
 - [Configuration](configuration.md): `config.toml`, every setting, and the themes.
 
-For developers: [Development](development.md).
+For developers: [Development](development.md) and [Design rules](design.md).

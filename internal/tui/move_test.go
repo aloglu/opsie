@@ -40,7 +40,7 @@ func TestRestoreAllScreen(t *testing.T) {
 	}
 	d := m.detailFor("restoreall", 60)
 	text := ansi.Strip(strings.Join(d.body, "\n"))
-	for _, want := range []string{"wiki", "notes", "from oldbox", "goes to " + tildePath(filepath.Join(m.appsDir(), "wiki")), "paste the secret key"} {
+	for _, want := range []string{"wiki", "notes", "from oldbox", "goes to " + tildePath(filepath.Join(m.appsDir(), "wiki")), "need a secret key"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("screen lacks %q:\n%s", want, text)
 		}
@@ -85,7 +85,7 @@ func TestSettingsTravel(t *testing.T) {
 	}
 	cfgFile := m.env.Paths.ConfigFile()
 	os.MkdirAll(filepath.Dir(cfgFile), 0o700)
-	os.WriteFile(cfgFile, []byte("theme = \"nord\"\n\n[notify]\nntfy_url = \"https://ntfy.sh/a-long-secret-topic\"\n"), 0o600)
+	os.WriteFile(cfgFile, []byte("check_seconds = 77\n\n[notify]\nntfy_url = \"https://ntfy.sh/a-long-secret-topic\"\n"), 0o600)
 	cfg := config.Backup{EncryptTo: public}
 	line, err := packSettings(context.Background(), cfg, cfgFile, dir)
 	if err != nil || !strings.Contains(line, "saved") {
@@ -115,7 +115,7 @@ func TestSettingsTravel(t *testing.T) {
 		t.Fatalf("restore: %+v", msg)
 	}
 	m.moveDone(msg)
-	if m.env.Config.Theme != "nord" || m.env.Config.Notify.NtfyURL != "https://ntfy.sh/a-long-secret-topic" {
+	if m.env.Config.CheckSeconds != 77 || m.env.Config.Notify.NtfyURL != "https://ntfy.sh/a-long-secret-topic" {
 		t.Errorf("settings not in use: %+v", m.env.Config.Notify)
 	}
 	if data, _ := os.ReadFile(cfgFile + ".before-restore"); string(data) != "theme = \"mono\"\n" {

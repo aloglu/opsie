@@ -26,17 +26,24 @@ type finder struct {
 type found struct {
 	group       int
 	name, about string
-	press       func(m *Model) tea.Cmd
-	score       int
+	// also is more it can be found by, that isn't shown.
+	also string
+	// needed is what needs doing, which Find shows before anything's
+	// typed.
+	needed bool
+	press  func(m *Model) tea.Cmd
+	score  int
 }
 
 const (
 	findDo = iota
+	findPages
 	findGo
+	findSettings
 	findChange
 )
 
-var findGroups = []string{"Do", "Go to", "Change"}
+var findGroups = []string{"Do", "Pages", "Go to", "Settings", "Change"}
 
 func (m *Model) openFind() tea.Cmd {
 	in := textinput.New()
@@ -44,7 +51,7 @@ func (m *Model) openFind() tea.Cmd {
 	in.Placeholder = "an app, a service, a setting, something to do"
 	in.CharLimit = 80
 	m.find = &finder{input: in}
-	m.modal, m.help, m.logs = nil, false, nil
+	m.modal, m.logs = nil, nil
 	cmds := []tea.Cmd{m.find.input.Focus(), m.pollDocker()}
 	if !m.svc.loaded {
 		cmds = append(cmds, m.pollServices())
@@ -105,11 +112,6 @@ func (m *Model) findKey(msg tea.KeyPressMsg) tea.Cmd {
 func goTo(tab tabID, id string) func(m *Model) tea.Cmd {
 	return func(m *Model) tea.Cmd {
 		cmd := m.switchTab(tab)
-		if m.paned() && !strings.HasPrefix(id, "ctr:") {
-			// Its details are beside the list already.
-			m.lists[tab].pick(id, m.items(tab))
-			return tea.Batch(cmd, m.looked())
-		}
 		return tea.Batch(cmd, m.openItem(tab, id))
 	}
 }
@@ -150,6 +152,7 @@ func (m *Model) known() []found {
 		for i, f := range r.Fixes {
 			if i == 0 && (f.Op != "" || f.Special == "unlock") {
 				add(findDo, f.Label, r.Title+", "+r.Summary, func(m *Model) tea.Cmd { return m.startFix("result:"+r.ID, r.Title, f) })
+				out[len(out)-1].needed = true
 			}
 		}
 	}
@@ -179,21 +182,37 @@ func (m *Model) known() []found {
 	}
 
 	for _, tb := range tabs {
-		add(findGo, tb.name, "page", func(m *Model) tea.Cmd { return m.switchTab(tb.id) })
+		add(findPages, tb.name, "", func(m *Model) tea.Cmd { return m.switchTab(tb.id) })
 	}
 	open := func(name, about string, tab tabID, id string) { add(findDo, name, about, goTo(tab, id)) }
-	open("Free up space", "what's safe to remove", tabStorage, "clean")
+	open("Free up space", "", tabStorage, "clean")
 	open("Run a speed test", "up to 750 MB of traffic", tabNetwork, "do:speedtest")
-	open("Clean up Docker", "images and build cache", tabApps, "prune")
-	open("Back up everything", "every app, in one go", tabSettings, "set:packall")
+	open("Clean up Docker", "", tabApps, "prune")
+	open("Back up everything", "", tabSettings, "set:packall")
 	open("Restore from backups", "asks first", tabSettings, "set:restoreall")
-	open("Send a test alert", "to where alerts go", tabSettings, "set:test")
+	open("Send a test alert", "", tabSettings, "set:test")
 	if m.facts.User != "" {
 		open("Add an SSH key", "for "+m.facts.User, tabSecurity, "do:keyadd:"+m.facts.User)
 	}
-	add(findDo, "Check again", "every check, now", func(m *Model) tea.Cmd { return m.refresh() })
-	add(findGo, "What happened", "the last 24 hours", goTo(tabNow, "events"))
-	add(findGo, "Actions taken", "everything done from opsie", goTo(tabSettings, "audit"))
+	add(findDo, "Check everything again", "", func(m *Model) tea.Cmd { return m.refresh() })
+	// The server itself. Restarting is there once, even when it's needed.
+	offered := false
+	for _, r := range m.alerts() {
+		offered = offered || (len(r.Fixes) > 0 && r.Fixes[0].Op == "system.reboot")
+	}
+	if !offered {
+		add(findDo, "Restart server", "asks first", func(m *Model) tea.Cmd { return m.startFix("power", "", health.RebootFix()) })
+	}
+	add(findDo, "Shut down server", "asks first", func(m *Model) tea.Cmd { return m.startFix("power", "", health.PoweroffFix()) })
+	open("Restart or shut down later", "", tabSystem, "power")
+	if m.facts.Time.Known {
+		open("Change time zone", m.facts.Time.Timezone, tabSystem, "clock")
+	}
+	if fixes := health.RestartAllFix(m.facts); len(fixes) > 0 {
+		add(findDo, fixes[0].Label, "waiting for a restart", func(m *Model) tea.Cmd { return m.startFix("stale:all", "", fixes[0]) })
+	}
+	add(findGo, "What happened", "last 24 hours", goTo(tabNow, "events"))
+	add(findGo, "Actions taken", "", goTo(tabSettings, "audit"))
 
 	for _, tn := range m.facts.Tunnels {
 		for _, r := range tn.Routes {
@@ -212,6 +231,20 @@ func (m *Model) known() []found {
 	for _, r := range m.results {
 		add(findGo, r.Title, "check, "+r.Summary, func(m *Model) tea.Cmd { return m.openItem(tabNow, r.ID) })
 	}
+	// The sections of the settings, each going to its first setting, as
+	// picking it beside them does.
+	for _, sec := range m.settingsSections(60) {
+		if len(sec.entries) == 0 {
+			continue
+		}
+		first := sec.entries[0].id
+		add(findSettings, sec.title, "", func(m *Model) tea.Cmd {
+			// The section itself, at its top, with nothing opened.
+			cmd := m.switchTab(tabSettings)
+			m.lists[tabSettings].pick(first, m.items(tabSettings))
+			return cmd
+		})
+	}
 	eff, _ := m.settingValues()
 	for _, g := range settingGroups {
 		for _, s := range g.settings {
@@ -225,7 +258,8 @@ func (m *Model) known() []found {
 			case s.secret:
 				v = maskSecrets(eff[s.key])
 			}
-			add(findChange, s.label, strings.ToLower(g.title[:1])+g.title[1:]+" setting, "+v, goTo(tabSettings, "set:"+s.key))
+			add(findChange, s.label, v, goTo(tabSettings, "set:"+s.key))
+			out[len(out)-1].also = strings.ToLower(g.title)
 		}
 	}
 	return out
@@ -239,10 +273,10 @@ const findMost = 7
 func (m *Model) search(query string) []found {
 	words := strings.Fields(strings.ToLower(query))
 	var out []found
-	for i, f := range m.known() {
-		name, about := strings.ToLower(f.name), strings.ToLower(f.about)
+	for _, f := range m.known() {
+		name, about := strings.ToLower(f.name), strings.ToLower(f.about+" "+f.also)
 		if len(words) == 0 {
-			if f.about != "page" && (f.group != findDo || i >= len(m.alerts())) {
+			if f.group != findPages && !f.needed {
 				continue
 			}
 			out = append(out, f)

@@ -61,7 +61,7 @@ func spending(in Spending) []Result {
 			continue
 		case s.Blocked || (s.HaveCredits && s.Bought > 0 && credits <= 0):
 			r.Status, r.Summary = Crit, "nothing left"
-			r.Detail = []string{"Requests with this key are refused until there's more to spend: the key's limit is used up, or the account is out of credits."}
+			r.Detail = []string{"Requests are refused until there's more to spend."}
 		case s.HaveLimit && low(s.Remaining, s.Limit):
 			r.Status, r.Summary = Warn, dollars(s.Remaining)+" left of "+dollars(s.Limit)
 			r.Detail = []string{fmt.Sprintf("Less than %s%% of this key's spending limit is left. Once it's used up, requests with the key are refused.", trimPct(in.LowPercent))}

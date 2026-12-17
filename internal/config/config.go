@@ -45,8 +45,32 @@ type Config struct {
 	badAt    string
 }
 
-// Themes are the color schemes opsie has.
-var Themes = []string{"opsie", "mono", "catppuccin", "cyberpunk", "dracula", "gruvbox", "nord", "ocean", "retro", "rose-pine", "tokyo-night"}
+// Themes are the themes opsie comes with. More can be added as files in
+// the themes folder beside config.toml: see ThemeNames.
+var Themes = []string{"dusk"}
+
+// oldThemes were the themes before the redesign. A config that names one
+// gets the default without a complaint: it was right when it was written.
+var oldThemes = []string{"opsie", "mono", "catppuccin", "cyberpunk", "dracula", "gruvbox", "nord", "ocean", "retro", "rose-pine", "tokyo-night"}
+
+// ThemeDir is the folder of a config file's own themes, one .toml file
+// each, named for the theme.
+func ThemeDir(configFile string) string {
+	return filepath.Join(filepath.Dir(configFile), "themes")
+}
+
+// ThemeNames are the themes opsie comes with, then the ones in dir.
+func ThemeNames(dir string) []string {
+	out := append([]string{}, Themes...)
+	files, _ := filepath.Glob(filepath.Join(dir, "*.toml"))
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".toml")
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
 
 // ChartStyles are the ways a chart can be drawn.
 var ChartStyles = []string{"bars", "braille", "line", "dense"}
@@ -63,6 +87,10 @@ type Charts struct {
 	Memory  string `toml:"memory"`
 	Network string `toml:"network"`
 	Disk    string `toml:"disk"`
+	// Levels colors a chart's columns by how high they went: a column
+	// past the warning line is the warning's color top to bottom, past the
+	// problem line the problem's. Off, every chart is the one color.
+	Levels bool `toml:"levels"`
 }
 
 // For is the style of a reading's chart: "cpu", "memory", "network" or
@@ -378,9 +406,9 @@ func Default() Config {
 		Sites:      Sites{Check: true, SlowSeconds: 5, VisitMinutes: 2, AlertAfterMinutes: 2},
 		Images:     Images{Check: true},
 		Agents:     Agents{Check: true, LowPercent: 10, LowBalance: 1},
-		Theme:      "opsie",
+		Theme:      "dusk",
 		Background: "auto",
-		Charts:     Charts{Style: "bars", CPU: "same", Memory: "same", Network: "same", Disk: "same"},
+		Charts:     Charts{Style: "bars", CPU: "same", Memory: "same", Network: "same", Disk: "same", Levels: true},
 		AppsDir:    "~/apps",
 		Backup:     Backup{Keep: 5, At: "03:30", Stop: true, EveryDays: 1},
 		MCP:        MCP{Listen: "127.0.0.1:7337"},
@@ -399,6 +427,12 @@ func Load(path string) (Config, error) {
 		return Default(), fmt.Errorf("%s: %w", path, err)
 	}
 	cfg.clamp()
+	if !slices.Contains(ThemeNames(ThemeDir(path)), cfg.Theme) {
+		if !slices.Contains(oldThemes, cfg.Theme) {
+			cfg.badTheme = cfg.Theme
+		}
+		cfg.Theme = Default().Theme
+	}
 	return cfg, nil
 }
 
@@ -423,9 +457,6 @@ func (c *Config) clamp() {
 	fix(&t.SwapWarn, dt.SwapWarn)
 	fix(&t.LoadWarn, dt.LoadWarn)
 	fix(&t.LoadCrit, dt.LoadCrit)
-	if !slices.Contains(Themes, c.Theme) {
-		c.badTheme, c.Theme = c.Theme, d.Theme
-	}
 	if !slices.Contains(Backgrounds, c.Background) {
 		c.Background = d.Background
 	}
@@ -483,7 +514,7 @@ func (c *Config) clamp() {
 func (c Config) Problems() []string {
 	var out []string
 	if c.badTheme != "" {
-		out = append(out, fmt.Sprintf("theme %q isn't one of %s", c.badTheme, strings.Join(Themes, ", ")))
+		out = append(out, fmt.Sprintf("theme %q isn't one opsie has, or a file in the themes folder beside config.toml", c.badTheme))
 	}
 	if c.badAt != "" {
 		out = append(out, fmt.Sprintf("backup at %q should be a time like \"03:30\"", c.badAt))

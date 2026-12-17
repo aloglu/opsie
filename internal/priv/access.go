@@ -87,6 +87,8 @@ var opAccess = map[string]Access{
 	"service.refresh":      AccessMutate,
 	"mcp.service-install":  AccessMutate,
 	"time.ntp-on":          AccessMutate,
+	"time.zone":            AccessMutate,
+	"restart.stale":        AccessMutate,
 
 	// Destructive / security-critical mutations
 	"docker.remove":      AccessDestructive,
@@ -96,6 +98,8 @@ var opAccess = map[string]Access{
 	"backup.discard":     AccessDestructive,
 	"system.reboot":      AccessDestructive,
 	"system.reboot-at":   AccessDestructive,
+	"system.poweroff":    AccessDestructive,
+	"system.poweroff-at": AccessDestructive,
 	"ssh.passwords":      AccessDestructive,
 	"ssh.rootlogin":      AccessDestructive,
 	"ssh.key-add":        AccessDestructive,

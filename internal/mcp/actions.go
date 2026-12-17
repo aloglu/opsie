@@ -66,7 +66,7 @@ func (s *Server) registerActionTools() {
 
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:        "maintenance_action",
-		Description: actionDesc("Run system maintenance actions.", "apt_update, apt_upgrade, apt_clean, apt_autoremove, journal_vacuum, ntp_on, systemd_reexec, reboot_cancel", "reboot, reboot_at"),
+		Description: actionDesc("Run system maintenance actions.", "apt_update, apt_upgrade, apt_clean, apt_autoremove, journal_vacuum, ntp_on, timezone, restart_stale, systemd_reexec, reboot_cancel", "reboot, reboot_at, poweroff, poweroff_at"),
 		Annotations: actionAnnotations("System Maintenance Action", dest),
 	}, s.toolMaintenanceAction)
 
@@ -231,8 +231,9 @@ func (s *Server) toolBackupAction(ctx context.Context, _ *sdk.CallToolRequest, a
 }
 
 type maintenanceActionArgs struct {
-	Action string `json:"action" jsonschema:"one of: apt_update, apt_upgrade, apt_clean, apt_autoremove, journal_vacuum, ntp_on, systemd_reexec, reboot_cancel, reboot, reboot_at"`
-	At     string `json:"at,omitempty" jsonschema:"HH:MM 24-hour time for reboot_at (e.g. 04:00)"`
+	Action string `json:"action" jsonschema:"one of: apt_update, apt_upgrade, apt_clean, apt_autoremove, journal_vacuum, ntp_on, timezone, restart_stale, systemd_reexec, reboot_cancel (also cancels a scheduled poweroff), reboot, reboot_at, poweroff, poweroff_at"`
+	At     string `json:"at,omitempty" jsonschema:"HH:MM 24-hour time for reboot_at and poweroff_at (e.g. 04:00)"`
+	Zone   string `json:"zone,omitempty" jsonschema:"IANA time zone for timezone (e.g. Europe/Istanbul)"`
 }
 
 func (s *Server) toolMaintenanceAction(ctx context.Context, _ *sdk.CallToolRequest, a maintenanceActionArgs) (*sdk.CallToolResult, any, error) {
@@ -270,6 +271,14 @@ func (s *Server) toolMaintenanceAction(ctx context.Context, _ *sdk.CallToolReque
 		return s.callAction(ctx, "system.reboot", nil)
 	case "reboot_at":
 		return s.callAction(ctx, "system.reboot-at", map[string]string{"at": a.At})
+	case "poweroff":
+		return s.callAction(ctx, "system.poweroff", nil)
+	case "poweroff_at":
+		return s.callAction(ctx, "system.poweroff-at", map[string]string{"at": a.At})
+	case "timezone":
+		return s.callAction(ctx, "time.zone", map[string]string{"zone": a.Zone})
+	case "restart_stale":
+		return s.callAction(ctx, "restart.stale", nil)
 	default:
 		return nil, nil, fmt.Errorf("unknown maintenance action %q", a.Action)
 	}

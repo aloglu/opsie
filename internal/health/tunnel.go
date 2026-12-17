@@ -77,7 +77,7 @@ func tunnels(f facts.Facts) []Result {
 
 // TunnelFixes are the actions for a tunnel connector.
 func TunnelFixes(t priv.Tunnel) []Fix {
-	open := Fix{Label: "Open tunnel", Special: "open:docker:tunnel:" + t.Name}
+	open := Fix{Label: "Open tunnel", Special: "open:network:tunnel:" + t.Name}
 	if t.Kind == "service" {
 		args := map[string]string{"unit": t.Name}
 		return []Fix{open, {Label: "Logs", Special: "logs", Args: args},
@@ -127,7 +127,7 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 			r.Detail = []string{s.URL + " doesn't work for visitors: " + s.Problem() + "."}
 		case !s.CertExpires.IsZero() && days < 14:
 			r.Status, r.Summary = Warn, "certificate expires in "+human.Plural(max(days, 0), "day", "days")
-			r.Detail = []string{"Visitors get a warning once it runs out. Cloudflare renews its own certificates, so this is usually a site that isn't behind it."}
+			r.Detail = []string{"Visitors get a warning once it runs out. Cloudflare renews its own, so this is usually a site not behind it."}
 		case s.Took > slow:
 			r.Status, r.Summary = Warn, "slow · "+human.Seconds(s.Took)
 			r.Detail = []string{fmt.Sprintf("It took %s to answer; more than %s counts as slow.", human.Seconds(s.Took), human.Seconds(slow))}
@@ -148,9 +148,9 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 
 func siteFixes(s sites.Result) []Fix {
 	if s.Route {
-		return []Fix{{Label: "Open in Apps", Special: "open:docker:route:" + strings.TrimPrefix(s.URL, "https://")}}
+		return []Fix{{Label: "Open in Network", Special: "open:network:route:" + strings.TrimPrefix(s.URL, "https://")}}
 	}
-	return []Fix{{Label: "Open in Apps", Special: "open:docker:site:" + s.URL}}
+	return []Fix{{Label: "Open in Network", Special: "open:network:site:" + s.URL}}
 }
 
 // images says which containers have a newer image waiting. It's news, not

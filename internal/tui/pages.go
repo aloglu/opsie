@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/human"
@@ -15,6 +17,18 @@ import (
 // about it and what goes at the far end.
 func (m *Model) pageTitle() (title, sub, right string) {
 	t := m.th
+	// Over a detail, Find or a log, what the page has to say would read as
+	// the heading of what's open, so it's only the page's name.
+	covered := m.modal != nil || m.find != nil || m.logs != nil
+	switch {
+	case covered && m.tab == tabNow:
+		if m.haveFacts && !m.facts.At.IsZero() {
+			right = t.dim.Render("checked " + human.Duration(max(m.now.Sub(m.facts.At), 0)) + " ago")
+		}
+		return tabs[m.tab].name, "", right
+	case covered:
+		return tabs[m.tab].name, "", ""
+	}
 	switch m.tab {
 	case tabNow:
 		if m.haveFacts && !m.facts.At.IsZero() {
@@ -179,7 +193,7 @@ func (m *Model) systemSections(inner int) []section {
 	if len(svc) > 0 && svc[0].title == "Failed" {
 		out, svc = append(out, svc[0]), svc[1:]
 	}
-	out = append(out, m.procsSection(inner))
+	out = append(out, m.memorySection(inner), m.procsSection(inner))
 	out = append(out, svc...)
 	return append(out, m.serverSection(inner))
 }
@@ -193,14 +207,24 @@ func (m *Model) serverSection(inner int) section {
 	}
 	snap := m.snap
 	kv := func(k, v string) {
-		s.intro = append(s.intro, m.itemRow(t.subtle.Render(k), v, inner)...)
+		s.outro = append(s.outro, m.fact(k, v, inner)...)
 	}
+	// The time opens the clock, and when it started, restarting and
+	// shutting it down.
 	clock := m.now.Format("Mon 2 Jan 15:04:05")
 	if tz := m.facts.Time.Timezone; m.haveFacts && tz != "" {
 		clock += " " + t.dim.Render(tz)
 	}
-	kv("Time", clock)
-	kv("Started", snap.Host.Boot.Format("2 Jan 15:04")+t.dim.Render(" · up "+human.Duration(snap.Host.Uptime)))
+	s.entries = append(s.entries, entry{id: "clock", lines: m.itemRow("Time", clock, inner)})
+	started := snap.Host.Boot.Format("2 Jan 15:04") + t.dim.Render(" · up "+human.Duration(snap.Host.Uptime))
+	if at := m.facts.Scheduled.At; !at.IsZero() {
+		what := "restarts "
+		if m.facts.Scheduled.Mode == "poweroff" {
+			what = "shuts down "
+		}
+		started += t.infoText.Render(" · " + what + at.Local().Format("15:04"))
+	}
+	s.entries = append(s.entries, entry{id: "power", lines: m.itemRow("Started", started, inner)})
 	kv("System", snap.Host.OS)
 	kv("Kernel", snap.Host.Kernel)
 	kv("Cores", fmt.Sprint(snap.Cores)+t.dim.Render(fmt.Sprintf(" · load %.2f %.2f %.2f", snap.Load[0], snap.Load[1], snap.Load[2])))
@@ -223,9 +247,9 @@ func (m *Model) flows(tab tabID) []reading {
 	t, s := m.th, m.snap
 	if tab == tabNetwork {
 		return []reading{
-			{item: "history:net", name: "In", style: "network", now: human.Rate(s.Net.RxRate), under: human.Bytes(s.Net.RxTotal) + " since boot", live: m.rx, last: s.Net.RxRate, c: t.rx,
+			{item: "history:net", name: "In", style: "network", now: human.Rate(s.Net.RxRate), under: human.Bytes(s.Net.RxTotal) + " since boot", live: m.rx, last: s.Net.RxRate, c: t.primary,
 				pick: func(h history.Sample) (float64, bool) { return h.Rx, true }},
-			{item: "history:net", name: "Out", style: "network", now: human.Rate(s.Net.TxRate), under: human.Bytes(s.Net.TxTotal) + " since boot", live: m.tx, last: s.Net.TxRate, c: t.rx,
+			{item: "history:net", name: "Out", style: "network", now: human.Rate(s.Net.TxRate), under: human.Bytes(s.Net.TxTotal) + " since boot", live: m.tx, last: s.Net.TxRate, c: t.secondary,
 				pick: func(h history.Sample) (float64, bool) { return h.Tx, true }},
 		}
 	}
@@ -238,8 +262,8 @@ func (m *Model) flows(tab tabID) []reading {
 		}
 	}
 	return []reading{
-		{item: "history:io", name: "Read", style: "disk", now: human.Rate(s.IO.ReadRate), under: human.Bytes(s.IO.ReadTotal) + " since boot", live: m.rd, last: s.IO.ReadRate, c: t.disk, pick: side(0)},
-		{item: "history:io", name: "Written", style: "disk", now: human.Rate(s.IO.WriteRate), under: human.Bytes(s.IO.WriteTotal) + " since boot", live: m.wr, last: s.IO.WriteRate, c: t.disk, pick: side(1)},
+		{item: "history:io", name: "Read", style: "disk", now: human.Rate(s.IO.ReadRate), under: human.Bytes(s.IO.ReadTotal) + " since boot", live: m.rd, last: s.IO.ReadRate, c: t.primary, pick: side(0)},
+		{item: "history:io", name: "Written", style: "disk", now: human.Rate(s.IO.WriteRate), under: human.Bytes(s.IO.WriteTotal) + " since boot", live: m.wr, last: s.IO.WriteRate, c: t.secondary, pick: side(1)},
 	}
 }
 
@@ -256,13 +280,7 @@ func (m *Model) networkPage(w int) block {
 
 // storagePage puts what the disks have been doing under what's on them.
 func (m *Model) storagePage(w int) block {
-	if !m.haveSnap || !m.snap.IO.Ready || len(m.snap.IO.Devices) == 0 {
-		return m.sectionsPage(tabStorage, w, "Activity")
-	}
-	m.grow = 0
-	b := m.dayCharts(w, "Activity", fmt.Sprintf("%s, %.0f%% busy", strings.Join(m.snap.IO.Devices, " "), m.snap.IO.Busy), tabStorage, m.flows(tabStorage))
-	b.lines = append(b.lines, "")
-	return vstack(w, m.sectionsPage(tabStorage, w, "Activity"), b)
+	return m.sectionsSpread(tabStorage, w, map[string]bool{"/": true, "Disk activity": true, "Used on /, eight days": true})
 }
 
 // --- Settings ---
@@ -275,7 +293,7 @@ func (m *Model) settingsPage(w int) block {
 		return m.sectionsPage(tabSettings, w, "")
 	}
 	t := m.th
-	const groupW = 24
+	const groupW = 26
 	selected := m.selectedID()
 	rest := w - groupW - 2
 	secs := m.settingsSections(rest - 4)
@@ -308,17 +326,6 @@ func (m *Model) settingsPage(w int) block {
 		return left
 	}
 	sec := secs[on]
-	for i, e := range sec.entries {
-		key := strings.TrimPrefix(strings.TrimPrefix(e.id, "my:"), "set:")
-		s, ok := settingFor(key)
-		if !ok {
-			continue
-		}
-		about, _, _ := strings.Cut(s.help, ". ")
-		about = strings.TrimSuffix(about, ".")
-		sec.entries[i].lines = append(e.lines, t.dim.Render(fit(about, rest-4)))
-	}
-	sec.outro = append(sec.outro, "", t.dim.Render(fit("Dim values are defaults. They're all in "+tildePath(m.env.Paths.ConfigFile()), rest-4)))
 	return hstack(2, left, m.cardBlock(m.sectionCard(tabSettings, sec, rest-4, selected), rest, 0))
 }
 
@@ -342,5 +349,73 @@ func (m *Model) moveGroup(dir int) {
 	}
 }
 
+// groupIDs are the items of the group of settings the selection is in.
+func (m *Model) groupIDs() []string {
+	selected := m.selectedID()
+	for _, s := range m.settingsSections(60) {
+		var ids []string
+		for _, e := range s.entries {
+			ids = append(ids, e.id)
+		}
+		if slices.Contains(ids, selected) {
+			return ids
+		}
+	}
+	return nil
+}
+
 // grouped reports whether the settings are a group at a time.
 func (m *Model) grouped() bool { return m.wide() && m.tab == tabSettings }
+
+// memorySection is where the memory goes, so it adds up: what processes
+// hold is only part of it.
+func (m *Model) memorySection(inner int) section {
+	t := m.th
+	s := section{title: "Memory"}
+	if !m.haveSnap {
+		s.intro = []string{t.dim.Render("Sampling…")}
+		return s
+	}
+	mem, th := m.snap.Mem, m.env.Config.Thresholds
+	s.badge = lipgloss.NewStyle().Foreground(t.levelColor(mem.Percent, th.MemoryWarn, th.MemoryCrit)).Render(human.Bytes(mem.Used)) + t.dim.Render(" of "+human.Bytes(mem.Total)+" in use")
+	lines := m.memParts(inner)
+	if len(lines) == 0 {
+		s.intro = []string{t.dim.Render("This system doesn't say where its memory goes.")}
+		return s
+	}
+	s.entries = []entry{{id: "result:memory", lines: lines, block: true}}
+	return s
+}
+
+// memParts is where the memory goes, as a bar and what each part is, with
+// the folders that are kept in memory: they count, and no process holds
+// them.
+func (m *Model) memParts(inner int) []string {
+	t := m.th
+	p := m.snap.MemParts
+	if p.Total == 0 || inner < 20 {
+		return nil
+	}
+	parts := []barPart{
+		{name: "processes", size: p.Programs, c: t.part(0)},
+		{name: "files in memory", size: p.Files, c: t.part(1)},
+		{name: "kernel", size: p.Kernel, c: t.part(2)},
+	}
+	if p.Other > 0 {
+		parts = append(parts, barPart{name: "other", size: p.Other, c: t.part(3)})
+	}
+	parts = append(parts,
+		barPart{name: "cache", size: p.Cache, c: t.muted, other: true, note: "(given back when needed)"},
+		barPart{name: "free", size: p.Free, free: true})
+	bar, legend := t.stackBar(parts, inner)
+	lines := append([]string{bar}, legend...)
+	if len(p.InMemory) > 0 {
+		var where []string
+		for _, f := range p.InMemory {
+			where = append(where, f.Mount+" "+human.Bytes(f.Used))
+		}
+		lines = append(lines, "")
+		lines = append(lines, wrap(t.subtle.Render("Files in memory are in ")+strings.Join(where, t.dim.Render(" · "))+t.subtle.Render(": they stay until they're deleted or the server restarts."), inner)...)
+	}
+	return lines
+}

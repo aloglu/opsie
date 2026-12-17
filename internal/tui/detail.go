@@ -91,6 +91,9 @@ type detailBuilder struct {
 	para  bool
 }
 
+// links is how wide a link's line is: the rest of the row is its ›.
+func (b *detailBuilder) links() int { return b.inner - 2 }
+
 func (b *detailBuilder) text(s string, style lipgloss.Style) {
 	if len(b.body) > 0 {
 		b.body = append(b.body, "")
@@ -121,6 +124,15 @@ func (b *detailBuilder) kv(k, v string) {
 }
 
 // row adds a line of its own, wrapped with a hanging indent.
+// line adds a line that's already laid out to the full width.
+func (b *detailBuilder) line(s string) {
+	if b.para {
+		b.body = append(b.body, "")
+		b.para = false
+	}
+	b.body = append(b.body, fit(s, b.inner))
+}
+
 func (b *detailBuilder) row(s string) {
 	if b.para {
 		b.body = append(b.body, "")
@@ -167,10 +179,16 @@ func (m *Model) detailFor(key string, inner int) detail {
 		return m.projectDetail(strings.TrimPrefix(key, "proj:"), b)
 	case key == "events":
 		return m.eventsDetail(b)
+	case key == "power" || key == "reboot":
+		return m.powerDetail(b)
+	case key == "clock":
+		return m.clockDetail(b)
+	case key == "stale:all":
+		return m.restartAllDetail(b)
+	case key == "attention":
+		return m.attentionDetail(b)
 	case key == "fine":
 		return m.fineDetail(b)
-	case strings.HasPrefix(key, "my:"):
-		return m.settingDetail(strings.TrimPrefix(key, "my:"), b)
 	case key == "prune" || strings.HasPrefix(key, "prune:"):
 		return m.pruneDetail(b)
 	case key == "history:net":
@@ -191,8 +209,12 @@ func (m *Model) detailFor(key string, inner int) detail {
 		return m.serviceDetail(strings.TrimPrefix(key, "service:"), b)
 	case strings.HasPrefix(key, "agent:"):
 		return m.agentDetail(strings.TrimPrefix(key, "agent:"), b)
+	case strings.HasPrefix(key, "tokens:"):
+		return m.agentDetail(strings.TrimPrefix(key, "tokens:"), b)
 	case strings.HasPrefix(key, "site:"):
 		return m.siteDetail(strings.TrimPrefix(key, "site:"), b)
+	case strings.HasPrefix(key, "my:"):
+		return m.settingDetail(strings.TrimPrefix(key, "my:"), b)
 	case strings.HasPrefix(key, "set:"):
 		return m.settingDetail(strings.TrimPrefix(key, "set:"), b)
 	case strings.HasPrefix(key, "tunnel:"):
@@ -234,16 +256,38 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 		if r.ID != id {
 			continue
 		}
+		// The restart and the clock open as themselves, wherever they're
+		// opened from, with what can be done about them.
+		if id == "reboot" || id == "clock" {
+			var d detail
+			if id == "clock" {
+				d = m.clockDetail(b)
+			} else {
+				d = m.powerDetail(b)
+			}
+			if m.snoozed(r) {
+				d.fixes = append(d.fixes, health.Fix{Label: "Show it again", Special: "unsnooze:" + r.ID})
+			} else if r.Status == health.Warn {
+				d.fixes = append(d.fixes, health.Fix{Label: "Tomorrow", Special: "snooze:" + r.ID})
+			}
+			return d
+		}
 		for _, p := range r.Detail {
 			b.text(p, lipgloss.NewStyle())
 		}
 		if r.ID == "watcher" {
 			m.historyLines(b)
 		}
-		if kind := historyKind("result:" + r.ID); kind != "" {
-			m.historyCharts(kind, b)
+		if r.ID == "memory" {
+			if lines := m.memParts(b.inner); len(lines) > 0 {
+				b.body = append(append(b.body, ""), lines...)
+				b.para = true
+			}
 		}
 		fixes := r.Fixes
+		if kind := historyKind("result:" + r.ID); kind != "" {
+			fixes = append(fixes[:len(fixes):len(fixes)], m.historyCharts(kind, b)...)
+		}
 		if m.snoozed(r) {
 			b.text("You put this off until "+m.snooze.until(r.ID).Local().Format("Mon 15:04")+". It comes back sooner if it turns into a problem.", m.th.subtle)
 			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Show it again", Special: "unsnooze:" + r.ID})
@@ -252,7 +296,7 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 		}
 		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: fixes}
 	}
-	b.text("This is fine now: the last check didn't find it anymore.", m.th.subtle)
+	b.text("Fine now.", m.th.subtle)
 	return detail{title: "All clear", headline: headline(m.th, health.OK, "ok", ""), body: b.body}
 }
 
@@ -276,6 +320,9 @@ func (m *Model) loadFor(k string) tea.Cmd {
 		return m.pollDocker()
 	case strings.HasPrefix(k, "unit:"), strings.HasPrefix(k, "timer:"), strings.HasPrefix(k, "cron:"):
 		return m.pollServices()
+	case k == "clock" || k == "result:clock":
+		// The time zones are read now, so typing one doesn't wait for them.
+		return func() tea.Msg { zones(); return nil }
 	case strings.HasPrefix(k, "du:"):
 		return m.loadDu(strings.TrimPrefix(k, "du:"))
 	case k == "clean" || strings.HasPrefix(k, "clean:"):
@@ -296,6 +343,10 @@ type button struct {
 	// calm is a button that asks first but isn't drawn as a danger.
 	calm  bool
 	press func(m *Model) tea.Cmd
+	// letter is what its letter does, when that's not the same as pressing
+	// it: an action that changes the server asks first when it's chosen
+	// with one key, wherever that key is pressed.
+	letter func(m *Model) tea.Cmd
 	// line is how it's drawn when it's a row of its own, not a button.
 	line string
 }
@@ -327,10 +378,15 @@ func (m *Model) buttonsOf(d *modal) []button {
 		content := m.detailFor(d.key, 40)
 		var out []button
 		keys := letters(content.fixes)
+		// Closing is the ✕ at the top, esc, or a tap beside the view, so
+		// every button does something.
 		for i, f := range content.fixes {
-			out = append(out, button{label: f.Label, key: keys[i], danger: f.Danger, calm: isUpdate(f), press: func(m *Model) tea.Cmd { return m.chooseFix(f) }})
+			b := button{label: f.Label, key: keys[i], danger: f.Danger, calm: isUpdate(f), press: func(m *Model) tea.Cmd { return m.chooseFix(f) }}
+			if asked := askFirst(f, content.title); asked.Danger != f.Danger {
+				b.letter = func(m *Model) tea.Cmd { return m.chooseFix(asked) }
+			}
+			out = append(out, b)
 		}
-		out = append(out, button{label: "Close", key: "esc", press: func(m *Model) tea.Cmd { m.closeModal(); return nil }})
 		for _, l := range content.links {
 			out = append(out, button{label: l.key, line: l.line, press: func(m *Model) tea.Cmd { return m.openLink(l.key) }})
 		}
@@ -404,6 +460,9 @@ func (m *Model) submitInput() tea.Cmd {
 	if _, problem := checkInput(d.fix.Input.Kind, value); problem != "" {
 		d.err = problem
 		return nil
+	}
+	if d.fix.Input.Kind == "timezone" {
+		value, _ = findZone(value, zones())
 	}
 	f := d.fix
 	args := map[string]string{}
@@ -480,6 +539,8 @@ func checkInput(kind, value string) (note, problem string) {
 		if u.Scheme == "http" {
 			return "Not encrypted: anyone along the way can read what's sent.", ""
 		}
+	case "timezone":
+		return checkZone(value)
 	case "clock":
 		if !priv.ValidClock(value) {
 			return "", "Use a time of day like 04:00 or 23:30."
@@ -602,6 +663,9 @@ func (m *Model) modalKey(key string) tea.Cmd {
 		for i, b := range btns {
 			if b.key == key {
 				d.focus = i
+				if b.letter != nil {
+					return b.letter(m)
+				}
 				return b.press(m)
 			}
 		}

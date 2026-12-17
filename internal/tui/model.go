@@ -75,7 +75,21 @@ type Model struct {
 	facts     facts.Facts
 	haveFacts bool
 	gathering bool
-	nextFacts time.Time
+	// checkingOnline is set while the second step of the checks runs.
+	checkingOnline bool
+	// oldFacts is set while what's shown is what the last launch found;
+	// oldFlash is the note that says so.
+	oldFacts bool
+	oldFlash int
+	// asked is what needed you when you asked for everything to be
+	// checked again, so the answer can say what changed; nil when the
+	// checks run on their own.
+	asked map[string]health.Result
+	// askedOnline is set once an online pass has started since you
+	// asked, so one already under way doesn't answer for it; onlineAgain
+	// starts another when one was under way.
+	askedOnline, onlineAgain bool
+	nextFacts                time.Time
 
 	admin    *priv.Client
 	adminErr error
@@ -101,18 +115,12 @@ type Model struct {
 	logs  *logView
 
 	modal *modal
-	// peek is the selected app's details, beside the list, and paneX where
-	// on the screen they start.
-	peek  peekState
-	paneX int
 	// find is the Find box, when it's open.
 	find *finder
 	// snooze is the warnings put off until later.
 	snooze snoozes
 	// steps is what an update is on right now.
-	steps      stepState
-	help       bool
-	helpScroll int
+	steps stepState
 
 	flash flash
 
@@ -131,6 +139,7 @@ type flashKind int
 const (
 	flashInfo flashKind = iota
 	flashOK
+	flashWarn
 	flashError
 )
 
@@ -148,6 +157,7 @@ func New(env *app.Env) *Model {
 		now:       time.Now(),
 		collector: metrics.NewCollector(),
 	}
+	useThemes(env)
 	m.applyTheme()
 	m.loadSnoozes()
 	for i := range m.lists {
@@ -170,7 +180,10 @@ type (
 	sampleMsg   metrics.Snapshot
 	factsDueMsg time.Time
 	factsMsg    facts.Facts
-	adminMsg    struct {
+	// onlineMsg is what the slower second step of the checks found: the
+	// images the containers run, newer ones out there, and the sites.
+	onlineMsg facts.Facts
+	adminMsg  struct {
 		client *priv.Client
 		err    error
 	}
@@ -200,6 +213,7 @@ type (
 
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(
+		m.loadLastSeen(),
 		tea.RequestBackgroundColor,
 		m.sampleNow(),
 		startAdmin(),
@@ -249,14 +263,33 @@ func (m *Model) gather() tea.Cmd {
 		return nil
 	}
 	m.gathering = true
-	admin, adminErr, cfg := m.admin, m.adminErr, m.env.Config
+	admin, adminErr := m.admin, m.adminErr
+	// What's on the server comes first, so the pages fill in at once; the
+	// images and the sites, which wait on Docker and the network, follow
+	// in a second step (checkOnline).
 	return tea.Batch(func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		f := facts.Gather(ctx, admin, adminErr)
-		f.CheckOnline(ctx, cfg)
-		return factsMsg(f)
+		return factsMsg(facts.DefaultGatherer.GatherDomains(ctx, admin, adminErr, "", facts.DomainAll&^facts.DomainImages))
 	}, m.readWatcher())
+}
+
+// checkOnline is the checks' second step: which images the containers
+// run and whether newer ones are out, and a visit to every site.
+func (m *Model) checkOnline() tea.Cmd {
+	if m.checkingOnline {
+		return nil
+	}
+	m.checkingOnline = true
+	admin, adminErr, cfg, tunnels := m.admin, m.adminErr, m.env.Config, m.facts.Tunnels
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		f := facts.DefaultGatherer.GatherDomains(ctx, admin, adminErr, "", facts.DomainImages)
+		f.Tunnels = tunnels
+		f.CheckOnline(ctx, cfg)
+		return onlineMsg(f)
+	}
 }
 
 func (m *Model) scheduleFacts() tea.Cmd {
@@ -281,6 +314,20 @@ func (m *Model) checkUpdate() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	model, cmd := m.update(msg)
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseMsg, tea.WindowSizeMsg:
+	default:
+		// Whatever came in may have changed what the page lists: the
+		// selection stays on the same item, not the same place.
+		if m.lists[m.tab].moved {
+			m.syncLists()
+		}
+	}
+	return model, cmd
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -324,7 +371,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.admin.Close()
 		}
 		m.admin, m.adminErr = msg.client, msg.err
-		if msg.err == nil && m.haveFacts {
+		if msg.err == nil && m.haveFacts && !m.oldFacts {
 			m.setFlash("Admin access unlocked", flashOK, 3*time.Second)
 		}
 		m.gathering = false
@@ -344,20 +391,57 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case factsMsg:
+		// The second step's findings stay until it brings new ones, so
+		// nothing goes missing in between.
+		was := m.facts
 		m.facts, m.haveFacts, m.gathering = facts.Facts(msg), true, false
+		m.facts.Images, m.facts.Sites, m.facts.ImageChecks = was.Images, was.Sites, was.ImageChecks
 		m.evaluate()
+		online := m.checkOnline()
+		if m.asked != nil {
+			if online != nil {
+				m.askedOnline = true
+			} else if !m.askedOnline {
+				m.onlineAgain = true
+			}
+		}
 		// The tabs that read files rather than poll keep up with the checks.
 		var again tea.Cmd
 		if m.tab == tabAgents || m.tab == tabNetwork || m.tab == tabNow {
 			again = m.tabPoll()
 		}
-		return m, tea.Batch(m.scheduleFacts(), again, m.spendPoll())
+		return m, tea.Batch(m.scheduleFacts(), again, m.spendPoll(), online)
+
+	case onlineMsg:
+		m.checkingOnline = false
+		f := facts.Facts(msg)
+		m.facts.Images, m.facts.Sites, m.facts.ImageChecks = f.Images, f.Sites, f.ImageChecks
+		m.freshFacts()
+		m.evaluate()
+		// A check you asked for says what it found once all of it is in:
+		// an online pass from before you asked goes again first.
+		var said tea.Cmd
+		switch {
+		case m.asked != nil && m.askedOnline:
+			said = m.sayChecked(m.asked)
+			m.asked, m.askedOnline = nil, false
+		case m.asked != nil && m.onlineAgain:
+			m.onlineAgain, m.askedOnline = false, true
+			said = m.checkOnline()
+		}
+		return m, tea.Batch(said, m.saveLastSeen())
 
 	case histMsg:
 		m.histUpdated(msg)
 		return m, nil
 	case duMsg:
 		m.duUpdated(msg)
+		if m.tab == tabStorage {
+			// Then inside the biggest folders it found, and inside the one
+			// folder that holds nearly all of one; what's measured
+			// already isn't measured again.
+			return m, m.storagePoll()
+		}
 		return m, nil
 	case cleanMsg:
 		m.cleanUpdated(msg)
@@ -385,10 +469,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case moveDoneMsg:
 		return m, m.moveDone(msg)
 	case dockerMsg:
-		return m, tea.Batch(m.dockerUpdated(msg), m.looked())
-
-	case peekMsg:
-		return m, m.peeked(msg)
+		return m, m.dockerUpdated(msg)
 
 	case dockerDueMsg:
 		if int(msg) == m.dock.gen && m.tab == tabApps {
@@ -546,6 +627,7 @@ func (m *Model) applyTheme() {
 		bg = nil // the settings know better than the terminal
 	}
 	m.th = themeNamed(m.env.Config.Theme, g).over(bg, g)
+	m.th.flat = !m.env.Config.Charts.Levels
 }
 
 // groundFor is g, unless the settings say which ground it is.
@@ -562,7 +644,9 @@ func groundFor(cfg config.Config, g ground) ground {
 // themeOn is the settings' theme for a ground.
 func themeOn(cfg config.Config, g ground) theme {
 	g = groundFor(cfg, g)
-	return themeNamed(cfg.Theme, g).over(nil, g)
+	t := themeNamed(cfg.Theme, g).over(nil, g)
+	t.flat = !cfg.Charts.Levels
+	return t
 }
 
 // themeFor is the theme for output that can't ask the terminal about its

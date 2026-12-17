@@ -35,6 +35,8 @@ type Snapshot struct {
 
 	Mem  Memory
 	Swap Memory
+	// MemParts is where Mem goes.
+	MemParts MemParts
 
 	Disks    []Disk
 	IO       DiskIO
@@ -148,6 +150,9 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 	if v, err := mem.VirtualMemoryWithContext(ctx); err == nil && v.Total > 0 {
 		used := v.Total - v.Available
 		s.Mem = Memory{Total: v.Total, Used: used, Available: v.Available, Percent: percent(used, v.Total)}
+	}
+	if p, ok := ReadMemParts(); ok {
+		s.MemParts = p
 	}
 	if sw, err := mem.SwapMemoryWithContext(ctx); err == nil {
 		s.Swap = Memory{Total: sw.Total, Used: sw.Used, Available: sw.Free, Percent: percent(sw.Used, sw.Total)}

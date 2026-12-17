@@ -1,11 +1,9 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -148,7 +146,7 @@ func (m *Model) appsPage(w int) block {
 	}
 	if len(m.facts.Containers) == 0 {
 		s := section{title: "Starting over", entries: []entry{{id: "restoreall", lines: m.action("Restore apps from backups", inner)}}}
-		s.outro = wrap(t.dim.Render("Nothing runs here yet. If this server takes over from another, its apps can be brought back from their backups."), inner)
+		s.outro = wrap(t.dim.Render("Nothing runs here yet. Apps can be restored from backups in Settings."), inner)
 		add(s)
 	}
 	add(m.dockerUse(inner))
@@ -273,231 +271,29 @@ func dfName(kind string) string {
 	return kind
 }
 
-// --- beside the list ---
-
-// peekState is the details beside the list: whose they are, and the last
-// lines of its log.
-type peekState struct {
-	modal *modal
-	// logs are the latest lines of logsFor.
-	logs    []peekLine
-	logsFor string
-	busy    bool
-}
-
-type peekLine struct {
-	who  string
-	line logLine
-}
-
-type peekMsg struct {
-	key   string
-	lines []peekLine
-}
-
-// pagePane draws the list with the selection's details beside it.
-func (m *Model) pagePane(w, h, top int) []string {
-	lw := min(max(w*45/100, 40), 66)
-	lines := m.page(lw, h, top)
-	d, live := m.modal, true
-	if d == nil {
-		live = false
-		if key := itemKey(m.tab, m.selectedID()); m.peek.modal == nil || m.peek.modal.key != key {
-			m.peek.modal = &modal{key: key}
-		}
-		d = m.peek.modal
-	}
-	m.paneX = railW + lw
-	m.hits = append(m.hits, hit{x: lw, y: top, w: w - lw, h: h, click: func(m *Model) tea.Cmd {
-		if m.modal == nil {
-			return m.openSelected()
-		}
-		return nil
-	}})
-	side := m.pane(d, w-lw, h, lw, top, false, live)
-	for i := range lines {
-		lines[i] += side[i]
-	}
-	return lines
-}
-
-// quickButtons are the actions shown on a view that's only looked at: the
-// likeliest ones, as many as fit in a row, and a way to the rest.
-func (m *Model) quickButtons(content detail, inner int) []button {
-	keys := letters(content.fixes)
-	var order []int
-	rank := func(f health.Fix) int {
-		label := strings.ToLower(f.Label)
-		if label == "update" && isUpdate(f) {
-			if len(m.newIn(f.Args["project"])) > 0 {
-				return 0
-			}
-			return 5
-		}
-		for i, want := range []string{"start", "restart", "logs", "backups"} {
-			if label == want || label == want+" all" {
-				return i + 1
-			}
-		}
-		if f.Danger {
-			return 7
-		}
-		return 6
-	}
-	for i := range content.fixes {
-		order = append(order, i)
-	}
-	sort.SliceStable(order, func(a, b int) bool { return rank(content.fixes[order[a]]) < rank(content.fixes[order[b]]) })
-	var out []button
-	used := 0
-	more := button{label: "More", key: "m", press: func(m *Model) tea.Cmd { return m.openSelected() }}
-	for n, i := range order {
-		f := content.fixes[i]
-		b := button{label: f.Label, key: keys[i], danger: f.Danger, calm: isUpdate(f), press: func(m *Model) tea.Cmd { return m.quickFix(f) }}
-		width := lipgloss.Width(m.th.pill(b.label, b.key, false, false)) + btnGap
-		left := lipgloss.Width(m.th.pill(more.label, more.key, false, false))
-		if n == len(order)-1 {
-			left = 0
-		}
-		if used+width+left > inner || len(out) == 4 {
-			return append(out, more)
-		}
-		used += width
-		out = append(out, b)
-	}
-	return out
-}
-
-// quickKey does what a letter means for the selection, without opening it
-// first.
-func (m *Model) quickKey(key string) (tea.Cmd, bool) {
-	if m.tab == tabNow && m.alertSelected() {
-		for _, a := range m.alertActions() {
-			if a.key == key {
-				return a.press(m), true
-			}
-		}
-		return nil, false
-	}
-	id := m.selectedID()
-	if m.tab != tabApps || id == "" {
-		return nil, false
-	}
-	if key == "m" {
-		return m.openSelected(), true
-	}
-	fixes := m.detailFor(itemKey(m.tab, id), 40).fixes
-	for i, k := range letters(fixes) {
-		if k == key {
-			return m.quickFix(fixes[i]), true
-		}
-	}
-	return nil, false
-}
-
-// quickFix chooses an action from the page. A single key is easier to hit
-// by accident than a button in a view that had to be opened, so anything
-// that changes the server asks first.
-func (m *Model) quickFix(f health.Fix) tea.Cmd {
-	id := m.selectedID()
-	_, name, _ := strings.Cut(id, ":")
-	if m.tab == tabNow {
-		name = ""
-	}
-	return m.startFix(itemKey(m.tab, id), tildePath(name), f)
-}
-
 // startFix goes straight to an action of a detail view, asking first if
 // it changes the server. name is what it's done to, for the question.
 func (m *Model) startFix(key, name string, f health.Fix) tea.Cmd {
 	m.modal = &modal{key: key, direct: true}
-	if f.Op != "" && !f.Danger && f.Input == nil {
-		f.Danger = true
-		if f.Confirm == "" {
-			f.Confirm = f.Label
-			if name != "" && !strings.Contains(strings.ToLower(f.Label), strings.ToLower(name)) {
-				f.Confirm = strings.TrimSuffix(f.Label, " all") + " " + name
-			}
-			f.Confirm += "?"
-		}
-	}
-	return m.chooseFix(f)
+	return m.chooseFix(askFirst(f, name))
 }
 
-// looked reads what the details beside the list need, when the selection
-// moves.
-func (m *Model) looked() tea.Cmd {
-	if !m.paned() || m.admin == nil || !m.admin.Alive() {
-		return nil
+// askFirst is f made to ask before it goes ahead, when it changes the
+// server and would otherwise just do it. name is what it's done to, for
+// the question.
+func askFirst(f health.Fix, name string) health.Fix {
+	if f.Op == "" || f.Danger || f.Input != nil {
+		return f
 	}
-	name, ok := strings.CutPrefix(m.selectedID(), "proj:")
-	cmds := []tea.Cmd{m.peekLogs()}
-	if ok {
-		if _, known := m.dock.preflight[name]; !known {
-			cmds = append(cmds, m.preflight(name))
+	f.Danger = true
+	if f.Confirm == "" {
+		f.Confirm = f.Label
+		if name != "" && !strings.Contains(strings.ToLower(f.Label), strings.ToLower(name)) {
+			f.Confirm = strings.TrimSuffix(f.Label, " all") + " " + name
 		}
-		if m.bk.at.IsZero() {
-			cmds = append(cmds, m.loadBackups(false))
-		}
+		f.Confirm += "?"
 	}
-	return tea.Batch(cmds...)
-}
-
-// peekMost is how many containers' logs are read for the few lines beside
-// the list.
-const peekMost = 6
-
-func (m *Model) peekLogs() tea.Cmd {
-	if m.peek.busy {
-		return nil // the answer asks again if the selection moved on
-	}
-	key := m.selectedID()
-	kind, name, _ := strings.Cut(key, ":")
-	type one struct{ who, container string }
-	var from []one
-	for _, c := range m.facts.Containers {
-		mine := (kind == "proj" && c.Project == name) || (kind == "ctr" && c.Name == name)
-		if !mine || c.State != "running" || len(from) == peekMost {
-			continue
-		}
-		who := c.Service
-		if who == "" {
-			who = c.Name
-		}
-		from = append(from, one{who, c.Name})
-	}
-	if len(from) == 0 {
-		return nil
-	}
-	m.peek.busy = true
-	admin := m.admin
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		msg := peekMsg{key: key}
-		for _, o := range from {
-			var text string
-			if admin.Call(ctx, "docker.logs", map[string]string{"container": o.container, "tail": "8"}, &text) != nil {
-				continue
-			}
-			for _, l := range parseLogs(text) {
-				msg.lines = append(msg.lines, peekLine{who: o.who, line: l})
-			}
-		}
-		sort.SliceStable(msg.lines, func(i, j int) bool { return msg.lines[i].line.at.After(msg.lines[j].line.at) })
-		if len(msg.lines) > 10 {
-			msg.lines = msg.lines[:10]
-		}
-		return msg
-	}
-}
-
-func (m *Model) peeked(msg peekMsg) tea.Cmd {
-	m.peek.busy, m.peek.logs, m.peek.logsFor = false, msg.lines, msg.key
-	if m.paned() && msg.key != m.selectedID() {
-		return m.peekLogs()
-	}
-	return nil
+	return f
 }
 
 // --- in the details ---
@@ -535,8 +331,7 @@ func (m *Model) containerLinks(p project, inner int) []link {
 	return out
 }
 
-// appExtras is what comes after an app's containers: its backups, and
-// beside the list the latest lines of its log.
+// appExtras is what comes after an app's containers: its backups.
 func (m *Model) appExtras(name string, inner int) []string {
 	t := m.th
 	var out []string
@@ -547,29 +342,6 @@ func (m *Model) appExtras(name string, inner int) []string {
 		if len(list) > 1 {
 			out = append(out, fit(t.dim.Render(fmt.Sprintf("  %d kept, the oldest from %s", len(list), list[len(list)-1].Created.Local().Format("2 Jan"))), inner))
 		}
-	}
-	if m.peek.logsFor != "proj:"+name || len(m.peek.logs) == 0 || !m.paned() {
-		return out
-	}
-	if len(out) > 0 {
-		out = append(out, "")
-	}
-	out = append(out, t.heading("Latest log lines", "", inner, false))
-	many := false
-	whoW := 0
-	for _, l := range m.peek.logs {
-		many = many || l.who != m.peek.logs[0].who
-		whoW = max(whoW, min(lipgloss.Width(l.who), 12))
-	}
-	for _, l := range m.peek.logs {
-		head := ""
-		if !l.line.at.IsZero() {
-			head = t.dim.Render(l.line.at.Local().Format("15:04:05")) + " "
-		}
-		if many {
-			head += t.subtle.Render(fit(l.who, whoW)) + " "
-		}
-		out = append(out, fit(head+m.logStyle(l.line.text).Render(l.line.text), inner))
 	}
 	return out
 }

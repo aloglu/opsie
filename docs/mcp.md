@@ -169,7 +169,7 @@ To enable actions, toggle them in **Settings → MCP server** (which automatical
 listen = "127.0.0.1:7337"
 secret = "amber-creek-fossil-orbit-velvet-cedar"
 allow_mutate = false       # routine fixes: restart containers/services, backups, apt updates, block IPs
-allow_destructive = false  # high-risk: reboot, SSH/sudo/firewall changes, restore/delete backups, prune
+allow_destructive = false  # high-risk: reboot, shut down, SSH/sudo/firewall changes, restore/delete backups, prune
 ```
 
 For stdio or foreground runs, you can also pass `--allow-mutate` or `--allow-destructive` on the command line.

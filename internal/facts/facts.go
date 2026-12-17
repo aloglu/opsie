@@ -226,7 +226,11 @@ const (
 	DomainSecurity
 	DomainUpdates
 	DomainTunnel
-	DomainAll = DomainSystem | DomainDocker | DomainSecurity | DomainUpdates | DomainTunnel
+	// DomainImages is which image each container runs, for looking up
+	// newer ones. It's the slowest part, and nothing else needs it, so
+	// the dashboard gathers it after the rest.
+	DomainImages
+	DomainAll = DomainSystem | DomainDocker | DomainSecurity | DomainUpdates | DomainTunnel | DomainImages
 )
 
 // GatherFor gathers on behalf of an account, for the background service,
@@ -300,8 +304,10 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 					f.DockerErr, f.NoDocker = "", true
 				}
 			})
-			do(func() { g.cachedCall(ctx, admin, "docker.images", &f.Images) })
 			do(func() { f.HaveLogDefault = call("docker.logdefault", &f.LogDefault) == "" })
+		}
+		if want(DomainImages) {
+			do(func() { g.cachedCall(ctx, admin, "docker.images", &f.Images) })
 		}
 		if want(DomainUpdates) {
 			do(func() { f.AptErr = call("apt.status", &f.Apt) })

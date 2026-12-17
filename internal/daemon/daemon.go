@@ -97,6 +97,7 @@ func Run(ctx context.Context, opt Options) error {
 	collector := metrics.NewCollector()
 	collector.Collect(ctx) // the first reading gives rates something to compare
 	rec := &history.Recorder{Dir: opt.StateDir}
+	apps := &history.AppRecorder{Dir: opt.StateDir}
 	logf("opsie %s watching, state in %s", opt.Version, opt.StateDir)
 	nb := &nightly{opt: opt, call: priv.Local{}.Call, logf: logf}
 	var wg sync.WaitGroup
@@ -123,6 +124,9 @@ func Run(ctx context.Context, opt Options) error {
 		results, snap, f := check(ctx, collector, cfg, opt.User, ReadBackups(opt.StateDir), sp.read(ctx, cfg.Agents, now))
 		if err := rec.Add(history.FromSnapshot(snap)); err != nil {
 			logf("couldn't record the history: %v", err)
+		}
+		if err := apps.Add(now, appUse(f.Containers)); err != nil {
+			logf("couldn't record each app's CPU: %v", err)
 		}
 
 		prev := state.Clone()
@@ -210,6 +214,27 @@ func check(ctx context.Context, c *metrics.Collector, cfg config.Config, user st
 	f.CheckOnline(ctx, cfg)
 	return health.Evaluate(health.Readings{Snap: snap, HaveSnap: true, Facts: f, HaveFacts: true, Thresholds: cfg.Thresholds, Sites: cfg.Sites, PublicPorts: cfg.Docker.PublicPorts,
 		Nightly: health.Nightly{Apps: cfg.Backup.Nightly, At: cfg.Backup.At, Every: cfg.Backup.EveryDays, Runs: runs, Running: true}, HaveNightly: true, Spending: spend}), snap, f
+}
+
+// appUse is the CPU time each running container has used, by ID, with the
+// app it's part of: its Compose project, or itself.
+func appUse(list []priv.Container) map[string]history.Use {
+	out := map[string]history.Use{}
+	for _, c := range list {
+		if c.State != "running" || c.ID == "" {
+			continue
+		}
+		usec, ok := metrics.ContainerCPU(c.ID)
+		if !ok {
+			continue
+		}
+		app := c.Project
+		if app == "" {
+			app = c.Name
+		}
+		out[c.ID] = history.Use{App: app, Usec: usec}
+	}
+	return out
 }
 
 func loadState(path string) *watch.State {

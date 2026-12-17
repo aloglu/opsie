@@ -11,8 +11,8 @@ import (
 )
 
 func TestChartStyles(t *testing.T) {
-	th := themeNamed("opsie", groundDark)
-	one := func(float64) colorT { return th.cpu }
+	th := themeNamed("dusk", groundDark)
+	one := func(float64) colorT { return th.primary }
 	var busy []float64
 	for i := 0; i < 200; i++ {
 		busy = append(busy, float64(i%50)*2)
@@ -48,7 +48,7 @@ func TestChartStyles(t *testing.T) {
 		if v >= 80 {
 			return th.danger
 		}
-		return th.cpu
+		return th.primary
 	}
 	for _, style := range config.ChartStyles {
 		rows := strings.Join(th.plot(style, []float64{10, 10, 10, 10, 95, 95, 10, 10}, 8, 4, 100, hot), "\n")

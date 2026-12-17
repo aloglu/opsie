@@ -144,3 +144,19 @@ func TestVisitEvery(t *testing.T) {
 		t.Errorf("not revisited after Every: %+v", r)
 	}
 }
+
+// What an earlier run found is reused until its time is up, so a launch
+// doesn't visit every site again.
+func TestRememberedVisitsAreReused(t *testing.T) {
+	url := "http://127.0.0.1:1/remembered"
+	Remember([]Result{{URL: url, At: time.Now().Add(-time.Minute), Status: 200}})
+	got := Check(context.Background(), []Target{{URL: url}}, Options{Every: 5 * time.Minute})
+	if len(got) != 1 || got[0].Status != 200 || got[0].Err != "" {
+		t.Fatalf("visited again: %+v", got)
+	}
+	// Once its time is up, it's visited again (and here, can't be reached).
+	got = Check(context.Background(), []Target{{URL: url}}, Options{Every: 30 * time.Second})
+	if len(got) != 1 || got[0].Err == "" {
+		t.Fatalf("not visited again: %+v", got)
+	}
+}

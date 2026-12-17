@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"time"
 
@@ -15,14 +16,12 @@ import (
 // Layout breakpoints, in columns. Below mediumFrom everything is one
 // column and the tabs are at the bottom, within reach of a thumb: that's
 // what a phone in portrait gets. From wideFrom the tabs are a rail down
-// the left side, and an item's details open beside the page instead of
-// over it.
+// the left side. An item's details take the page's place at every size.
 const (
 	minWidth   = 30
 	minHeight  = 10
 	wideFrom   = 110
 	mediumFrom = 72
-	headerRows = 2
 	// railW is how wide the rail is, with the gap after it.
 	railW = 22
 	// tallFrom is how tall a phone's screen has to be for the tabs and
@@ -57,14 +56,24 @@ func (m *Model) contentW() int {
 func (m *Model) footerRows() int {
 	switch {
 	case m.narrow() && m.height >= tallFrom:
-		return 4 // a rule, then the tabs with room around them
+		return 3 // a rule, then the tabs with room around them
 	case m.narrow():
 		return 2
 	}
 	return 1
 }
 
-func (m *Model) bodyHeight() int { return m.height - headerRows - m.footerRows() }
+func (m *Model) bodyHeight() int { return m.height - m.headerRows() - m.footerRows() }
+
+// headerRows is the page's name and, below it, the tabs where they're
+// across the top, or room to breathe beside the rail. A phone has its
+// tabs at the bottom, so its header is the one row.
+func (m *Model) headerRows() int {
+	if m.narrow() {
+		return 1
+	}
+	return 2
+}
 
 func (m *Model) render() string {
 	m.hits = m.hits[:0]
@@ -97,49 +106,33 @@ func (m *Model) render() string {
 	return strings.Join(lines, "\n")
 }
 
-// body is everything between the header and the footer: the page, and
-// whatever is open beside it or over it.
+// body is everything between the header and the footer: the page, or
+// what's open in its place.
 func (m *Model) body(w, h int) []string {
-	m.paneX = 0
 	switch {
-	case m.help:
-		return m.helpBody(w, h)
 	case m.logs != nil:
-		return m.logsBody(w, h, headerRows)
+		return m.logsBody(w, h, m.headerRows())
 	case m.find != nil:
-		return m.findBody(m.behind(w, h), w, h, headerRows)
-	case m.modal != nil && m.narrow():
-		return m.fullPanel(w, h, headerRows)
-	case m.paned():
-		return m.pagePane(w, h, headerRows)
-	case m.modal != nil && m.wide() && m.tab != tabNow && m.tab != tabSettings:
-		return m.drawer(w, h, headerRows)
+		return m.findBody(m.behind(w, h), w, h, m.headerRows())
 	case m.modal != nil:
-		return m.popup(m.behind(w, h), w, h, headerRows)
+		// Details take the page's place at every size, the same way
+		// whatever they're about: nothing is half covered, and nothing
+		// opens on one side here and the other there.
+		return m.fullPanel(w, h, m.headerRows())
 	}
-	return m.page(w, h, headerRows)
+	return m.page(w, h, m.headerRows())
 }
 
-// behind draws the page for something to float over. It can't be tapped.
+// behind draws what's under Find: the details when they're open, or else
+// the page. It can't be tapped.
 func (m *Model) behind(w, h int) []string {
 	mark := len(m.hits)
-	var bg []string
-	if m.paned() {
-		keep := m.modal
-		m.modal = nil
-		bg = m.pagePane(w, h, headerRows)
-		m.modal = keep
-	} else {
-		bg = m.page(w, h, headerRows)
+	bg := m.page(w, h, m.headerRows())
+	if m.modal != nil {
+		bg = m.fullPanel(w, h, m.headerRows())
 	}
 	m.hits = m.hits[:mark]
 	return bg
-}
-
-// paned reports whether the page has its selection's details beside it
-// all the time.
-func (m *Model) paned() bool {
-	return m.wide() && m.tab == tabApps && len(m.facts.Containers) > 0
 }
 
 // page renders the current tab's content, scrolled to keep the selection
@@ -157,6 +150,9 @@ func (m *Model) page(w, h, top int) []string {
 			return m.networkPage(w)
 		case tabSettings:
 			return m.settingsPage(w)
+		case tabAgents:
+			// Its tables want the whole width.
+			return m.sectionsSpread(tabAgents, w, map[string]bool{"Plan limits used, and when it starts over": true, "Tokens, seven days": true, "Money": true})
 		}
 		return m.sectionsPage(m.tab, w, "")
 	}
@@ -263,44 +259,9 @@ func (m *Model) header(w int) []string {
 	case m.wide():
 		return []string{line, strings.Repeat(" ", w)}
 	case m.narrow():
-		return []string{line, m.phoneMenu(w, 1)}
+		return []string{line}
 	}
 	return []string{line, m.tabBar(w, 1)}
-}
-
-// phoneMenu is what the keys are for, as words to tap, on a phone.
-func (m *Model) phoneMenu(w, y int) string {
-	t := m.th
-	line, x := " ", 1
-	for i, h := range m.menuHints() {
-		cell := lipgloss.Width(h.label)
-		if i > 0 {
-			if x+3+cell > w-1 {
-				break
-			}
-			line += "   "
-			x += 3
-		}
-		style := t.navText
-		if h.key == "," && m.tab == tabSettings {
-			style = t.tab
-		}
-		m.hits = append(m.hits, hit{x: x - 1, y: y, w: cell + 2, h: 1, click: h.press})
-		line += style.Render(h.label)
-		x += cell
-	}
-	return fit(line, w)
-}
-
-// menuHints are what can be done from any page.
-func (m *Model) menuHints() []hint {
-	return []hint{
-		{key: "/", label: "Find", press: func(m *Model) tea.Cmd { return m.openFind() }},
-		{key: ",", label: "Settings", press: func(m *Model) tea.Cmd { return m.switchTab(tabSettings) }},
-		{key: "F5", label: "Check", press: func(m *Model) tea.Cmd { return m.refresh() }},
-		{key: "?", label: "Help", press: func(m *Model) tea.Cmd { m.help = true; return nil }},
-		{key: "q", label: "Quit", press: func(m *Model) tea.Cmd { return m.quit() }},
-	}
 }
 
 // rail is the tabs down the left side of a wide screen, each with its
@@ -357,7 +318,7 @@ func (m *Model) rail(h int) []string {
 		reading := func(label string, pct, warn, crit float64) string {
 			style := t.bold
 			if pct >= warn {
-				style = lipgloss.NewStyle().Foreground(t.level(t.text, pct, warn, crit)).Bold(true)
+				style = lipgloss.NewStyle().Foreground(t.levelColor(pct, warn, crit)).Bold(true)
 			}
 			line, _ := spread(" "+t.subtle.Render(label), style.Render(fmt.Sprintf("%.0f%%", pct))+" ", bandW)
 			return line
@@ -473,9 +434,10 @@ func (m *Model) phoneBar(w int) []string {
 	rows := m.footerRows() - 1
 	top := m.height - rows
 	rule := t.borderText.Render(strings.Repeat("─", w))
-	if f, ok := m.flashLine(w, top-1); ok {
+	f, flashing := m.flashLine(w, top-1)
+	if flashing {
 		rule = f
-	} else if m.updateVersion != "" && m.modal == nil && m.logs == nil && !m.help {
+	} else if m.updateVersion != "" && m.modal == nil && m.logs == nil {
 		note := " ↑ " + m.updateVersion + " "
 		rule = t.borderText.Render(strings.Repeat("─", max(w-lipgloss.Width(note)-2, 0))) + t.infoText.Render(note) + t.borderText.Render("──")
 	}
@@ -485,27 +447,54 @@ func (m *Model) phoneBar(w int) []string {
 		press func(m *Model) tea.Cmd
 	}
 	var cells []cell
-	if m.help || m.modal != nil || m.logs != nil || m.find != nil {
+	if m.modal != nil || m.logs != nil || m.find != nil {
 		for _, h := range m.hints() {
 			if h.press != nil {
 				cells = append(cells, cell{text: t.navText.Render(h.label), press: h.press})
 			}
 		}
 	} else {
+		// The pages, Settings and Find, as in the rail. The names are
+		// as long as there's room for, with at least a space between.
+		type tabCell struct {
+			names []string // longest first
+			on    bool
+			st    health.Status
+			press func(m *Model) tea.Cmd
+		}
+		var list []tabCell
 		for _, tb := range tabs {
-			if tb.id == tabSettings {
-				continue // it's at the top
+			id := tb.id
+			names := []string{tb.short}
+			switch tb.id {
+			case tabSettings:
+				names = []string{"Settings", "Set"}
+			case tabSystem:
+				names = []string{"System", "Sys"}
 			}
+			list = append(list, tabCell{names: names, on: id == m.tab, st: m.tabStatus(id), press: func(m *Model) tea.Cmd { return m.switchTab(id) }})
+		}
+		list = append(list, tabCell{names: []string{"Find"}, press: func(m *Model) tea.Cmd { return m.openFind() }})
+		pick := func(c tabCell, short int) string { return c.names[min(short, len(c.names)-1)] }
+		short := 0
+		for ; short < 2; short++ {
+			used := 0
+			for _, c := range list {
+				used += lipgloss.Width(pick(c, short))
+			}
+			if used+len(list)-1 <= w {
+				break
+			}
+		}
+		for _, c := range list {
 			style := t.subtle
-			if st := m.tabStatus(tb.id); st >= health.Warn {
-				style = lipgloss.NewStyle().Foreground(t.statusColor(st)).Bold(true)
+			if c.st >= health.Warn {
+				style = lipgloss.NewStyle().Foreground(t.statusColor(c.st)).Bold(true)
 			}
-			on := tb.id == m.tab
-			if on {
+			if c.on {
 				style = t.tab.Underline(t.tint == nil)
 			}
-			id := tb.id
-			cells = append(cells, cell{text: style.Render(tb.short), on: on, press: func(m *Model) tea.Cmd { return m.switchTab(id) }})
+			cells = append(cells, cell{text: style.Render(pick(c, short)), on: c.on, press: c.press})
 		}
 	}
 	used := 0
@@ -527,30 +516,66 @@ func (m *Model) phoneBar(w int) []string {
 		}
 		extra = (w - used - 2*pad*len(cells)) / 2
 	}
-	blank, names := strings.Repeat(" ", extra), strings.Repeat(" ", extra)
+	// With no room to pad them, the names still have a space between.
+	gap := 0
+	if pad == 0 && used+len(cells)-1 <= w {
+		gap = 1
+		extra = (w - used - len(cells) + 1) / 2
+	}
+	names := strings.Repeat(" ", extra)
 	x := extra
-	for _, c := range cells {
+	// The page you're on has a block behind its name, a cell wider on
+	// each side; with the room, half a row above and below, which is
+	// about as much as a cell is wide, so it looks the same all round.
+	from, to := -1, -1
+	for i, c := range cells {
 		cw := lipgloss.Width(c.text) + 2*pad
-		side := strings.Repeat(" ", pad)
-		name, space := side+c.text+side, strings.Repeat(" ", cw)
-		if c.on && t.tint != nil {
-			name, space = on(t.tint, name), on(t.tint, space)
+		if i < len(cells)-1 && gap > 0 {
+			cw++
 		}
-		names += name
-		blank += space
-		m.hits = append(m.hits, hit{x: x, y: top, w: cw, h: rows, click: c.press})
+		side := strings.Repeat(" ", pad)
+		name := side + c.text + side
+		if c.on {
+			from, to = x+pad, x+pad+lipgloss.Width(c.text)
+			// With no space beside it, on either side, it's the name alone.
+			if (pad > 0 || gap > 0) && from > 0 && to < w {
+				from, to = from-1, to+1
+			}
+		}
+		names += fit(name, cw)
+		// The row above is the block's top half, so it's part of the
+		// target, unless a message is there.
+		y, h := top, rows
+		if rows >= 2 && !flashing {
+			y, h = top-1, rows+1
+		}
+		m.hits = append(m.hits, hit{x: x, y: y, w: cw, h: h, click: c.press})
 		x += cw
 	}
-	out := []string{rule}
-	for i := 0; i < rows; i++ {
-		if i == rows/2 {
-			out = append(out, fit(names, w))
-		} else {
-			out = append(out, fit(blank, w))
-		}
+	names = fit(names, w)
+	blank := strings.Repeat(" ", w)
+	if from >= 0 && t.tint != nil {
+		names = ansi.Cut(names, 0, from) + on(t.tint, ansi.Cut(names, from, to)) + ansi.Cut(names, to, w)
 	}
-	return out
+	half := func(line, edge string) string {
+		if from < 0 || t.tint == nil {
+			return line
+		}
+		return ansi.Cut(line, 0, from) + lipgloss.NewStyle().Foreground(t.tint).Render(strings.Repeat(edge, to-from)) + ansi.Cut(line, to, w)
+	}
+	if rows < 2 {
+		return []string{rule, names}
+	}
+	if flashing {
+		// The message has the top half's row, so the block is the one
+		// row, the same above and below.
+		return []string{rule, names, blank}
+	}
+	return []string{half(rule, "▄"), names, half(blank, "▀")}
 }
+
+// everywhere are the keys that do the same on every page.
+var everywhere = map[string]bool{"/": true, "F5": true, "?": true, "q": true}
 
 type hint struct {
 	key, label string
@@ -559,8 +584,6 @@ type hint struct {
 
 func (m *Model) hints() []hint {
 	switch {
-	case m.help:
-		return []hint{{key: "esc", label: "close", press: func(m *Model) tea.Cmd { m.help = false; return nil }}, {key: "↑↓", label: "scroll"}}
 	case m.logs != nil:
 		return m.logsHints()
 	case m.find != nil:
@@ -580,22 +603,12 @@ func (m *Model) hints() []hint {
 		return []hint{{key: "⏎", label: "press"}, back}
 	}
 	var out []hint
-	switch {
-	case m.tab == tabNow && m.alertSelected():
-		for _, a := range m.alertActions() {
-			out = append(out, hint{key: a.key, label: strings.ToLower(a.label[:1]) + a.label[1:], press: a.press})
-		}
-		out = append(out, hint{key: "↑↓", label: "select"})
-	case m.paned():
-		out = append(out, hint{key: "↑↓", label: "choose an app"}, hint{key: "→", label: "go into it", press: func(m *Model) tea.Cmd { return m.openSelected() }})
-	default:
-		out = append(out, hint{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openSelected() }}, hint{key: m.selectKeys(), label: "select"})
-	}
+	out = append(out, hint{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openSelected() }}, hint{key: m.selectKeys(), label: "select"})
 	out = append(out, m.pageHints()...)
 	return append(out,
 		hint{key: "/", label: "find", press: func(m *Model) tea.Cmd { return m.openFind() }},
 		hint{key: "F5", label: "check again", press: func(m *Model) tea.Cmd { return m.refresh() }},
-		hint{key: "?", label: "help", press: func(m *Model) tea.Cmd { m.help = true; return nil }},
+		hint{key: "?", label: "keys", press: func(m *Model) tea.Cmd { return m.openKeys() }},
 		hint{key: "q", label: "quit", press: func(m *Model) tea.Cmd { return m.quit() }},
 	)
 }
@@ -629,9 +642,15 @@ func (m *Model) pageHints() []hint {
 			return []hint{{key: "a", label: "add a key", press: open(id)}}
 		}
 	case tabSettings:
-		if has("set:test") {
-			return []hint{{key: "t", label: "test alert", press: open("set:test")}}
+		var out []hint
+		if m.grouped() {
+			// A group at a time, with the groups beside it.
+			out = append(out, hint{key: "←→", label: "section", press: func(m *Model) tea.Cmd { m.moveGroup(1); return nil }})
 		}
+		if has("set:test") {
+			out = append(out, hint{key: "t", label: "test alert", press: open("set:test")})
+		}
+		return out
 	}
 	return nil
 }
@@ -647,6 +666,8 @@ func (m *Model) flashLine(w, y int) (string, bool) {
 	switch f.kind {
 	case flashOK:
 		icon, style = "✓", t.okText
+	case flashWarn:
+		icon, style = "▲", t.warnText
 	case flashError:
 		icon, style = "✗", t.dangerText
 	}
@@ -661,7 +682,7 @@ func (m *Model) footer(w int) string {
 		return line
 	}
 	right := ""
-	if m.updateVersion != "" && m.modal == nil && !m.help && m.logs == nil {
+	if m.updateVersion != "" && m.modal == nil && m.logs == nil {
 		right = t.infoText.Render("↑ "+m.updateVersion) + " "
 	}
 	if m.wide() {
@@ -674,7 +695,36 @@ func (m *Model) footer(w int) string {
 		x = 1
 		b.WriteString(" ")
 	}
-	for i, h := range m.hints() {
+	list := m.hints()
+	// When they don't all fit, the ones that are the same everywhere give
+	// way, all but ? keys, which lists them all.
+	width := func(l []hint) int {
+		n := 0
+		for i, h := range l {
+			n += lipgloss.Width(h.key) + 1 + lipgloss.Width(h.label)
+			if i > 0 {
+				n += 3
+			}
+		}
+		return n
+	}
+	for x+width(list) > room-1 && len(list) > 1 {
+		drop := len(list) - 1
+		for i := len(list) - 1; i >= 0; i-- {
+			if everywhere[list[i].key] && list[i].key != "?" {
+				drop = i
+				break
+			}
+		}
+		if list[drop].key == "?" {
+			drop--
+		}
+		if drop < 0 {
+			break
+		}
+		list = append(list[:drop:drop], list[drop+1:]...)
+	}
+	for i, h := range list {
 		text := t.key.Render(h.key) + " " + t.subtle.Render(h.label)
 		cell := lipgloss.Width(text)
 		gap := 0
@@ -697,89 +747,4 @@ func (m *Model) footer(w int) string {
 		line = fit(b.String(), w)
 	}
 	return line
-}
-
-// --- help ---
-
-func (m *Model) helpBody(w, h int) []string {
-	t := m.th
-	cw := min(w, 64)
-	inner := cw - 4
-	keyW := 10
-	section := func(body []string, title string, rows [][2]string) []string {
-		if len(body) > 0 {
-			body = append(body, "")
-		}
-		body = append(body, t.bold.Render(title))
-		for _, r := range rows {
-			for i, line := range wrap(r[1], inner-keyW) {
-				k := ""
-				if i == 0 {
-					k = r[0]
-				}
-				body = append(body, t.key.Render(fit(k, keyW))+t.subtle.Render(line))
-			}
-		}
-		return body
-	}
-	para := func(body []string, title, text string) []string {
-		body = append(body, "", t.bold.Render(title))
-		for _, line := range wrap(text, inner) {
-			body = append(body, t.subtle.Render(line))
-		}
-		return body
-	}
-	var body []string
-	body = section(body, "Everywhere", [][2]string{
-		{"1–7  ,", "switch pages; a comma is Settings"},
-		{"/", "find anything, and do it from there"},
-		{"tab", "next page (shift+tab: previous)"},
-		{"↑ ↓  j k", "move through the page; on wide screens, down a column and on to the next"},
-		{"← →  h l", "move to the column beside, on wide screens"},
-		{"g  G", "first or last item (or home, end)"},
-		{"⏎", "open the selected item"},
-		{"PgUp PgDn", "scroll the page (or b, f, space, or swipe)"},
-		{"F5", "check everything again now (or r, where it isn't restart)"},
-		{"?", "show this help"},
-		{"q", "quit"},
-	})
-	body = section(body, "On a page", [][2]string{
-		{"⏎ w z", "on Now: do the first thing a warning offers, see its details, or put it off until tomorrow. Problems can't be put off"},
-		{"letters", "on Apps: do what the buttons beside the list say. Anything that changes an app asks first"},
-		{"s", "on System: sort by CPU or memory"},
-		{"c", "on Storage: free up space"},
-		{"t", "on Network: speed test; on Settings: test alert"},
-		{"a", "on Security: add an SSH key"},
-	})
-	body = para(body, "In a detail view", "Each button has its letter. The arrows choose one too: ←→ along a row, ↑↓ to the row above or below; with one row of buttons, ↑↓ scroll. ⏎ or space presses the chosen one, PgUp PgDn scroll, esc (or q) goes back. Anything disruptive asks first with Cancel chosen, and the letters don't work there. Everything is written to the audit log.")
-	body = para(body, "Typing a value", "Some actions ask for something first, like a key or a port. Type or paste it; opsie checks it as you go. ⏎ goes ahead, tab or ↑↓ moves to Cancel, esc cancels.")
-	body = section(body, "In the log viewer", [][2]string{
-		{"↑ ↓  j k", "scroll a line; scrolling up stops following"},
-		{"PgUp PgDn", "scroll a page (or b, f, space)"},
-		{"g  home", "jump to the oldest lines"},
-		{"G  end", "jump to the newest lines and follow them live"},
-		{"w", "wrap long lines or not"},
-		{"r", "read the log again"},
-		{"esc  q", "back"},
-	})
-	body = para(body, "Touch", "Tap a line to open it, tap buttons, tabs and the hints at the bottom, and swipe to scroll.")
-	body = append(body, "", t.dim.Render(fmt.Sprintf("opsie %s · audit log: %s", m.env.Version, tildePath(m.env.Paths.AuditLog()))))
-	card := t.frame("Help", "", body, cw)
-	lines := card.lines
-	if len(lines) > h {
-		// Short screens scroll the help instead of cutting it off.
-		m.helpScroll = min(max(m.helpScroll, 0), len(lines)-h)
-		lines = lines[m.helpScroll : m.helpScroll+h]
-	} else {
-		m.helpScroll = 0
-	}
-	out := make([]string, 0, h)
-	pad := strings.Repeat(" ", (w-cw)/2)
-	for _, line := range lines {
-		out = append(out, fit(pad+line, w))
-	}
-	for len(out) < h {
-		out = append(out, strings.Repeat(" ", w))
-	}
-	return out[:h]
 }

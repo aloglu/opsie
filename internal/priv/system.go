@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -269,6 +270,39 @@ func opRebootAt(ctx context.Context, args map[string]string) (any, error) {
 	return nil, run(ctx, "shutdown", "--reboot", at, "opsie: scheduled restart")
 }
 
+// opPoweroffAt has systemd shut the server down at the next given time of
+// day, the same way as a restart at a time.
+func opPoweroffAt(ctx context.Context, args map[string]string) (any, error) {
+	at := args["at"]
+	if !ValidClock(at) {
+		return nil, fmt.Errorf("%q isn't a time like 23:00", at)
+	}
+	return nil, run(ctx, "shutdown", "--poweroff", at, "opsie: scheduled shutdown")
+}
+
+// opRebootCancel cancels a restart or a shutdown that's set for later.
 func opRebootCancel(ctx context.Context, _ map[string]string) (any, error) {
-	return nil, run(ctx, "shutdown", "-c", "opsie: scheduled restart cancelled")
+	return nil, run(ctx, "shutdown", "-c", "opsie: cancelled")
+}
+
+// Zones are the time zones this system knows, like Europe/Istanbul.
+func Zones(ctx context.Context) ([]string, error) {
+	out, err := output(ctx, "timedatectl", "list-timezones")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
+// opTimezone sets the system's time zone to one it knows.
+func opTimezone(ctx context.Context, args map[string]string) (any, error) {
+	zone := args["zone"]
+	zones, err := Zones(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(zones, zone) {
+		return nil, fmt.Errorf("%q isn't a time zone this system knows", zone)
+	}
+	return nil, run(ctx, "timedatectl", "set-timezone", zone)
 }

@@ -64,11 +64,13 @@ func TestRebootFixIsGuarded(t *testing.T) {
 	f := baseFacts()
 	f.RebootRequired = true
 	r, ok := find(eval(f, metrics.Snapshot{}), "reboot")
-	if !ok || r.Status != Warn || len(r.Fixes) != 3 {
+	if !ok || r.Status != Warn || len(r.Fixes) != 5 {
 		t.Fatalf("reboot result: %+v", r)
 	}
-	if fix := r.Fixes[0]; !fix.Danger || fix.Countdown == 0 || fix.Confirm == "" {
-		t.Fatalf("rebooting must confirm and count down: %+v", fix)
+	for _, fix := range r.Fixes {
+		if (fix.Op == "system.reboot" || fix.Op == "system.poweroff") && fix.Countdown == 0 {
+			t.Fatalf("restarting and shutting down now must count down: %+v", fix)
+		}
 	}
 	for _, fix := range r.Fixes {
 		if !fix.Danger || fix.Confirm == "" {
@@ -334,7 +336,7 @@ func TestSitesCheck(t *testing.T) {
 	if len(rs) != 2 || rs[0].Status != Crit || rs[0].ID != "site:https://a.example.com" || rs[1].Status != Warn || !strings.Contains(rs[1].Summary, "slow") {
 		t.Fatalf("problems: %+v", rs)
 	}
-	if rs[0].Fixes[0].Special != "open:docker:route:a.example.com" {
+	if rs[0].Fixes[0].Special != "open:network:route:a.example.com" {
 		t.Errorf("fix %+v", rs[0].Fixes)
 	}
 	f.Sites[1].Took, f.Sites[1].BadSince, f.Sites[1].CertExpires = time.Second, time.Time{}, time.Now().Add(3*24*time.Hour)

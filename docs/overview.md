@@ -1,12 +1,10 @@
 # Now
 
-opsie opens on **Now**, whose title says how many things need you. They come first, the worst at the top, with a mark that says how bad it is: ✗ for a problem, ▲ for a warning. The selected one is opened up, with what it means and buttons for what you can do about it:
+opsie opens on **Now**. When something needs you, the title says how many things do, and a banner below it, in the color of the worst, names them: the worst first, then the rest. It's one item like any other: open it for **Needs you**, the list of all of them, problems before warnings, each with a mark that says how bad it is: ✗ for a problem, ▲ for a warning. Open one for what it means and what you can do about it, like **Restart** for a failed service or **Install 2 updates**; anything that changes the server asks first. Going back goes to the list, and from there to Now. When you've dealt with one, it's gone from the list at the next check.
 
-- `⏎` does the first thing it offers, like **Restart** for a failed service or **Install 2 updates**. Anything that changes the server asks first.
-- `w` shows its details, with everything else you can do about it.
-- `z`, **Tomorrow**, puts a warning off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
+**Tomorrow** (`z`, in a warning's details) puts it off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
 
-Below that is **The last 24 hours**: CPU, memory, network and disks on one scale of time, each with its reading now and its highest. The line under them marks **What happened**: restarts, warnings, backups and the busiest stretch; open it for the list. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Open a chart for its **last 24 hours and 7 days**, with the low, average and high; a disk that creeps up slowly gets a zoomed scale so the climb shows.
+Below that is **The last 24 hours**: CPU, memory, network and disks on one scale of time, each with its reading now and its highest. Under them, **What happened** lists the latest of the last day's restarts, warnings, backups and the busiest stretch, with when; open it for all of them. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Open a chart for its **last hour, 24 hours and 7 days**, each with its scale, its times, its average, and its highest with when it was; a disk that creeps up slowly gets a zoomed scale so the climb shows. CPU also lists its **busiest** stretches of the week: the longest it spent at 80% or more. With no history yet, a chart shows what opsie has seen since it opened and offers **Turn on background checks**.
 
 **Worth knowing** is news that needs nothing from you, like a newer image or who can log in. **Fine** names the checks that found nothing; open it for what each one saw.
 
@@ -34,4 +32,4 @@ Below that is **The last 24 hours**: CPU, memory, network and disks on one scale
 | Background checks | whether the background service is on and checking, and whether alerts get through |
 | New images | containers whose image tag now points at a newer image (news, never an alert) |
 
-Open any line to see what it means and what you can do about it: restart a failed service or clear its failure, restart or start a container, turn on time sync, or restart the server, now or at a quiet time like 04:00 (either asks first, and a scheduled restart can be cancelled until it happens).
+Open any line to see what it means and what you can do about it: restart a failed service or clear its failure, restart or start a container, turn on time sync, or restart or shut down the server, now or at a time like 04:00 (each asks first, and one that's set can be cancelled until it happens).

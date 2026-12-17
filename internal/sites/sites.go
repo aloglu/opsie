@@ -117,6 +117,23 @@ var cache = struct {
 	results map[string]Result
 }{results: map[string]Result{}}
 
+// Remember takes in what an earlier run's visits found, so a site visited
+// recently isn't visited again until its time is up. What's known already
+// wins.
+func Remember(results []Result) {
+	cache.Lock()
+	defer cache.Unlock()
+	for _, r := range results {
+		if r.URL == "" || r.At.IsZero() {
+			continue
+		}
+		if have, ok := cache.results[r.URL]; ok && !have.At.Before(r.At) {
+			continue
+		}
+		cache.results[r.URL] = r
+	}
+}
+
 // Options say how often sites are visited and what counts as slow.
 type Options struct {
 	// Every is how long a visit's result is reused while the site is fine.

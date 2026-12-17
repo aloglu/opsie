@@ -57,26 +57,26 @@ func Targets(n config.Notify) []string {
 
 func watcher(w Watcher, now time.Time) Result {
 	r := Result{ID: "watcher", Title: "Background checks"}
-	what := "Background checks run the same checks as this dashboard every few seconds even when it's closed, keep a history, and send you an alert when something goes wrong and again when it's fixed."
+	what := "They run the dashboard's checks while it's closed, keep a history, and alert you when something breaks and when it's fixed."
 	targets := Targets(w.Notify)
 	alerts := "Alerts go to " + strings.Join(targets, " and ") + "."
 	if len(targets) == 0 {
-		alerts = "No alerts are set up yet. Add an ntfy topic, a Telegram bot or a webhook in Settings, and the checks pick it up on their own."
+		alerts = "No alerts are set up. Add an ntfy topic, Telegram bot or webhook in Settings."
 	}
 	running := w.Running(now)
 	switch {
 	case w.Dev && !running:
 		r.Status, r.Summary = Info, "off"
-		r.Detail = []string{what, "This is a development build, so they aren't installed as a service. Run them in another terminal with: make daemon"}
+		r.Detail = []string{what, "A development build doesn't install them. Run: make daemon"}
 		return r
 	case !w.Installed && !w.Dev:
 		r.Status, r.Summary = Info, "off"
-		r.Detail = []string{what, "They run as a system service from their own copy of opsie that only root can change, and update along with opsie.", alerts}
+		r.Detail = []string{what, "They run as a system service that only root can change, and update with opsie.", alerts}
 		r.Fixes = []Fix{{Label: "Turn on", Op: "service.install", Args: map[string]string{"config": w.ConfigPath}, Done: "Background checks are on"}}
 		return r
 	case !running:
 		r.Status, r.Summary = Warn, "not running"
-		r.Detail = []string{"The background checks are installed but haven't checked in lately, so nothing is watching while the dashboard is closed. Their log says why."}
+		r.Detail = []string{"They haven't checked in lately, so nothing watches while the dashboard is closed. Their log says why."}
 		if !w.Dev {
 			r.Fixes = []Fix{
 				{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": "opsie.service"}, Done: "Restarted the background checks"},

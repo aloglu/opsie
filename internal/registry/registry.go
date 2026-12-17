@@ -91,6 +91,24 @@ type cached struct {
 
 const errEvery = 2 * time.Minute
 
+// Remember takes in what an earlier run found, so a tag it asked about
+// within Every isn't asked about again. Answers that were errors are left
+// out: those are asked again anyway. What's known already wins.
+func Remember(checks []Check) {
+	cache.Lock()
+	defer cache.Unlock()
+	for _, c := range checks {
+		ref, err := Parse(c.Ref)
+		if err != nil || c.Err != "" || c.Remote == "" || c.At.IsZero() {
+			continue
+		}
+		if have, ok := cache.digests[ref.String()]; ok && !have.at.Before(c.At) {
+			continue
+		}
+		cache.digests[ref.String()] = cached{digest: c.Remote, at: c.At}
+	}
+}
+
 // Checks asks about every image the containers use, each tag at most
 // once per Every. Images built here are left out.
 func Checks(ctx context.Context, images []priv.ImageInfo) []Check {

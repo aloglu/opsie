@@ -188,10 +188,7 @@ func admin(f facts.Facts) []Result {
 	}
 	r := Result{ID: "admin", Status: Warn, Title: "Admin access", Summary: "locked"}
 	if f.Admin.NeedsPassword {
-		r.Detail = []string{
-			"Some checks and every action need root. opsie gets it through sudo, and sudo wants your password.",
-			"Unlocking asks for it once; sudo remembers it for a few minutes, and opsie keeps its admin helper running until you quit.",
-		}
+		r.Detail = []string{"Some checks and every action need root, through sudo. Unlocking asks for your password once, until you quit."}
 		r.Fixes = []Fix{{Label: "Unlock", Special: "unlock"}}
 	} else {
 		r.Summary = "unavailable"
@@ -270,7 +267,7 @@ func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 		if d.InodePercent >= 90 && r.Status < Warn {
 			r.Status = Warn
 			r.Summary = fmt.Sprintf("%.0f%% of inodes", d.InodePercent)
-			r.Detail = append(r.Detail, "Almost every inode is used, so no new files can be made even though there's space. Usually that's millions of tiny files somewhere.")
+			r.Detail = append(r.Detail, "No inodes are left, so no new files can be made despite the space. Usually millions of tiny files.")
 		}
 		out = append(out, r)
 	}
@@ -364,7 +361,7 @@ func containers(f facts.Facts) []Result {
 				Detail: append([]string{"Docker couldn't stop or remove this container cleanly."}, about...)})
 		case c.State == "running" && c.Restarts >= restartWarn:
 			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: fmt.Sprintf("restarted %d times", c.Restarts),
-				Detail: append([]string{fmt.Sprintf("Docker has restarted this container %d times since it was created, so it's crashing now and then even though it's up at the moment. The count resets when you restart it yourself.", c.Restarts)}, about...),
+				Detail: append([]string{fmt.Sprintf("Docker has restarted it %d times since it was made, so it crashes now and then. Restarting it yourself resets the count.", c.Restarts)}, about...),
 				Fixes:  []Fix{logs, restart}})
 		}
 	}
@@ -383,18 +380,23 @@ func containers(f facts.Facts) []Result {
 }
 
 func reboot(f facts.Facts) Result {
-	if at := f.Scheduled.At; !at.IsZero() && f.Scheduled.Mode != "poweroff" {
-		r := Result{ID: "reboot", Status: Info, Title: "Restart", Summary: "set for " + at.Local().Format("15:04"),
-			Detail: []string{"The server restarts at " + at.Local().Format("15:04 on Mon 2 Jan") + ". New logins are refused for the five minutes before."},
-			Fixes:  RebootFixes(f)}
+	if at := f.Scheduled.At; !at.IsZero() {
+		when := at.Local().Format("15:04")
 		if at.Sub(f.At) > 24*time.Hour {
-			r.Summary = "set for " + at.Local().Format("Mon 15:04")
+			when = at.Local().Format("Mon 15:04")
+		}
+		r := Result{ID: "reboot", Status: Info, Title: "Restart", Summary: "set for " + when,
+			Detail: []string{"The server restarts at " + at.Local().Format("15:04 on Mon 2 Jan") + ". New logins are refused for the five minutes before."},
+			Fixes:  PowerFixes(f)}
+		if f.Scheduled.Mode == "poweroff" {
+			r.Summary = "shuts down at " + when
+			r.Detail = []string{"The server shuts down at " + at.Local().Format("15:04 on Mon 2 Jan") + ". New logins are refused for the five minutes before. " + offForGood}
 		}
 		return r
 	}
 	if !f.RebootRequired {
 		return Result{ID: "reboot", Status: OK, Title: "Restart", Summary: "not needed",
-			Detail: []string{"No installed update is waiting for a restart."}}
+			Detail: []string{"No installed update is waiting for a restart."}, Fixes: PowerFixes(f)}
 	}
 	detail := []string{"Updates were installed that only take effect after a restart, usually a new kernel or system library."}
 	if len(f.RebootPackages) > 0 {
@@ -407,7 +409,7 @@ func reboot(f facts.Facts) Result {
 	}
 	return Result{
 		ID: "reboot", Status: Warn, Title: "Restart", Summary: summary, Detail: detail,
-		Fixes: RebootFixes(f),
+		Fixes: PowerFixes(f),
 	}
 }
 
@@ -483,7 +485,7 @@ func firewall(f facts.Facts) Result {
 		return Result{ID: "firewall", Status: Unknown, Title: "Firewall", Summary: f.FirewallErr, Detail: []string{"The firewall couldn't be checked: " + f.FirewallErr + "."}}
 	case fw.Tool == "":
 		return Result{ID: "firewall", Status: Warn, Title: "Firewall", Summary: "none",
-			Detail: []string{"Neither ufw nor nftables is installed, so every listening port is reachable from the internet unless your provider filters it."}, Fixes: FirewallFixes(f)}
+			Detail: []string{"No firewall: every listening port can be reached from the internet."}, Fixes: FirewallFixes(f)}
 	case !fw.Active:
 		return Result{ID: "firewall", Status: Warn, Title: "Firewall", Summary: fw.Tool + " is off",
 			Detail: []string{fw.Tool + " is installed but not active, so every listening port is reachable from the internet."}, Fixes: FirewallFixes(f)}
@@ -508,7 +510,7 @@ func clock(f facts.Facts) Result {
 		r.Fixes = []Fix{{Label: "Turn on time sync", Op: "time.ntp-on", Done: "Time sync is on"}}
 	case !t.Synced:
 		r.Status, r.Summary = Warn, "not synced"
-		r.Detail = []string{"Time sync is on but hasn't reached a time server yet. If this lasts, check that outgoing NTP (UDP 123) isn't blocked."}
+		r.Detail = []string{"Time sync hasn't reached a time server yet. If this lasts, check outgoing NTP (UDP 123) isn't blocked."}
 	default:
 		r.Detail = []string{"The clock is synchronized with network time. Timezone: " + t.Timezone + "."}
 	}
@@ -519,7 +521,7 @@ func sudo(f facts.Facts) Result {
 	if f.PasswordlessSudo {
 		return Result{ID: "sudo", Status: Info, Title: "Passwordless sudo", Summary: "on",
 			Detail: []string{
-				"Your account can run anything as root without a password. That's convenient, but anyone who gets into this account gets root too.",
+				"Your account can run anything as root without a password, so anyone who gets into it gets root.",
 				"opsie works either way: without it, it asks for your password once when you open it.",
 			}, Fixes: SudoFixes(f)}
 	}

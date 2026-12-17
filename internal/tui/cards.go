@@ -59,10 +59,13 @@ type cardSpec struct {
 	// focused is a card that is itself the selection: its border and
 	// title are drawn in the selection's color.
 	focused bool
+	// opens are the body lines that open something, -1 for the card as
+	// a whole: see theme.card.
+	opens []int
 }
 
 func (m *Model) cardBlock(s cardSpec, w, minBody int) block {
-	b := m.th.card(s.title, s.badge, s.body, w, minBody, s.selected, s.selEnd, s.focused)
+	b := m.th.card(s.title, s.badge, s.body, w, minBody, s.selected, s.selEnd, s.focused, s.opens)
 	if s.open != "" {
 		id, tab := s.open, s.openTab
 		h := hit{x: 0, y: 0, w: w, h: b.height(), click: func(m *Model) tea.Cmd { return m.openItem(tab, id) }}

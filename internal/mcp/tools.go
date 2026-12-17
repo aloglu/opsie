@@ -248,7 +248,7 @@ type dockerStatusArgs struct {
 }
 
 func (s *Server) toolDockerStatus(ctx context.Context, _ *sdk.CallToolRequest, args dockerStatusArgs) (*sdk.CallToolResult, any, error) {
-	f := s.gatherer.GatherDomains(ctx, s.admin, s.adminErr, s.user, facts.DomainDocker)
+	f := s.gatherer.GatherDomains(ctx, s.admin, s.adminErr, s.user, facts.DomainDocker|facts.DomainImages)
 	out := map[string]any{
 		"admin_available": f.Admin.Available,
 		"no_docker":       f.NoDocker,

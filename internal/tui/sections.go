@@ -99,6 +99,50 @@ func (m *Model) sectionsPage(tab tabID, w int, skip string) block {
 	return masonry(m, w, builds)
 }
 
+// sectionsSpread is sectionsPage with the sections titled in full across
+// the whole width, and the ones between them in columns, in their order.
+func (m *Model) sectionsSpread(tab tabID, w int, full map[string]bool) block {
+	if columnsFor(w) == 1 {
+		return m.sectionsPage(tab, w, "")
+	}
+	byWidth := map[int][]section{}
+	get := func(inner int) []section {
+		if s, ok := byWidth[inner]; ok {
+			return s
+		}
+		s := m.sectionsFor(tab, inner)
+		byWidth[inner] = s
+		return s
+	}
+	base := get(w - 4)
+	selected := m.selectedID()
+	var out []block
+	var run []func(inner int) cardSpec
+	flush := func() {
+		if len(run) > 0 {
+			out = append(out, masonry(m, w, run))
+			run = nil
+		}
+	}
+	for i, sec := range base {
+		build := func(inner int) cardSpec {
+			secs := get(inner)
+			if i >= len(secs) {
+				return cardSpec{selected: -1, focus: noFocus()}
+			}
+			return m.sectionCard(tab, secs[i], inner, selected)
+		}
+		if full[sec.title] {
+			flush()
+			out = append(out, m.cardBlock(build(w-4), w, 0))
+			continue
+		}
+		run = append(run, build)
+	}
+	flush()
+	return vstack(w, out...)
+}
+
 // colGap is the space between columns.
 const colGap = 3
 
@@ -143,6 +187,11 @@ func (m *Model) sectionCard(tab tabID, s section, inner int, selected string) ca
 	for _, e := range s.entries {
 		start := len(c.body)
 		c.body = append(c.body, e.lines...)
+		if e.block {
+			c.opens = append(c.opens, -1)
+		} else {
+			c.opens = append(c.opens, start)
+		}
 		switch {
 		case e.id != selected:
 		case e.block:
@@ -185,7 +234,14 @@ func (m *Model) itemRow(left, right string, inner int) []string {
 	return []string{fit(left, inner), "  " + fit(right, inner-2)}
 }
 
-// action is a row that does something rather than shows something.
+// action is a row that does something rather than shows something. Like
+// every row that opens, the card ends it in a ›.
 func (m *Model) action(label string, inner int) []string {
-	return []string{fit(m.th.navText.Render(label+" ›"), inner)}
+	return []string{fit(m.th.navText.Render(label), inner)}
+}
+
+// fact is a row that only tells: its label dim and its value grey, so it
+// stands back from the rows that open.
+func (m *Model) fact(label, value string, inner int) []string {
+	return m.itemRow(m.th.dim.Render(label), m.th.subtle.Render(value), inner)
 }

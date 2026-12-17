@@ -179,7 +179,7 @@ func (m *Model) packAllDetail(b *detailBuilder) detail {
 			apps = append(apps, p.name)
 		}
 	}
-	b.text("Backs up every app, one after the other, so all of them can be brought back on another server: before moving to a new one, or just to have it all somewhere else.", plain)
+	b.text("Backs up every app, so all of them can be brought back on another server.", plain)
 	if len(apps) == 0 {
 		b.text("There are no apps running here to back up.", t.subtle)
 		return detail{title: "Back up everything", body: b.body}
@@ -193,19 +193,19 @@ func (m *Model) packAllDetail(b *detailBuilder) detail {
 		b.kv("Copies to", strings.Join(offsite.Where(cfg), ", "))
 	} else {
 		b.kv("Copies to", "only this server")
-		b.text("With nowhere to copy them, the backups stay on this server, and you carry them over yourself. Set a place under Off-server copies and they're sent there as they're made.", t.warnText)
+		b.text("With nowhere to copy them, the backups stay here. Set Off-server copies to send them as they're made.", t.warnText)
 	}
 	if cfg.EncryptTo != "" {
 		b.kv("Encrypted", "yes · "+shortKey(cfg.EncryptTo))
-		b.text("opsie's own settings go along too, encrypted like the rest: alerts, thresholds, and where the copies go.", t.subtle)
+		b.text("opsie's settings go along too, encrypted.", t.subtle)
 	} else {
 		b.kv("Encrypted", "no")
-		b.text("opsie's own settings hold tokens and keys, so they only go along encrypted. Turn on Encryption first to take them with you; otherwise you set opsie up again on the other server.", t.warnText)
+		b.text("opsie's settings hold tokens, so they only go along encrypted. Turn on Encryption to take them.", t.warnText)
 	}
 	m.reportLines("packall", b)
-	stop := "Each app stops while it's copied and starts again after, so databases are saved whole."
+	stop := "Each app stops while it's copied, so databases are saved whole."
 	if !cfg.Stop {
-		stop = "The apps keep running while they're copied, as your settings say; a database that's writing may need repairing after a restore."
+		stop = "Apps keep running while they're copied; a busy database may need repair after a restore."
 	}
 	fixes := []health.Fix{{Label: "Back up " + human.Plural(len(apps), "app", "apps"), Special: "move:pack", Danger: true,
 		Confirm: "Back up " + human.Plural(len(apps), "app", "apps") + " now, one after the other? " + stop}}
@@ -217,7 +217,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 	t := m.th
 	plain := lipgloss.NewStyle()
 	cfg := m.env.Config.Backup
-	b.text("Brings every app back from its newest backup: on a new server, or after losing what was here. An app that's already here is left alone.", plain)
+	b.text("Brings every app back from its newest backup. Apps already here are left alone.", plain)
 	if m.bk.err != "" {
 		b.text(m.bk.err, t.warnText)
 		return detail{title: "Restore from backups", body: b.body}
@@ -233,7 +233,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 	b.kv("Backups in", tildePath(m.backupDir()))
 	found := m.newestBackups()
 	if len(found) == 0 {
-		b.text("There are no backups in that folder yet. Fetch them from where they were copied, or put them there yourself.", t.subtle)
+		b.text("No backups in that folder yet.", t.subtle)
 	}
 	for _, bk := range found {
 		what := m.backupWhen(bk.Created) + " · " + human.Bytes(bk.Size)
@@ -267,11 +267,11 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		case m.facts.NoDocker:
 			b.text("Docker isn't installed on this server. Install it first; the apps can't start without it.", t.warnText)
 		default:
-			b.text("The tunnel, if one of these is cloudflared, is restored but not started: while it still runs on the old server, starting it here would send visitors to both. Start it from Apps when you're ready to switch.", t.subtle)
+			b.text("A cloudflared tunnel is restored but not started, so visitors don't reach both servers. Start it from Apps when you switch.", t.subtle)
 			restore := health.Fix{Label: "Restore " + human.Plural(len(todo), "app", "apps"), Special: "move:restore", Danger: true,
 				Confirm: "Restore " + human.Plural(len(todo), "app", "apps") + " from their newest backups and start them? Apps already here aren't touched."}
 			if needKey {
-				b.text("Some of these are encrypted with a key that isn't on this server, so restoring asks you to paste the secret key, once.", t.subtle)
+				b.text("Some need a secret key that isn't here; restoring asks for it once.", t.subtle)
 				restore.Input = &health.Input{Prompt: "Secret key", Arg: "identity", Kind: "agekey", Secret: true, Placeholder: "AGE-SECRET-KEY-1…"}
 			}
 			fixes = append(fixes, restore)
@@ -281,7 +281,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		fixes = append(fixes, health.Fix{Label: "Fetch from " + offsite.SourceName(cfg, src), Special: "move:fetch:" + src})
 	}
 	if len(offsite.Sources(cfg)) == 0 {
-		b.text("To fetch backups from S3 or over SSH, say where they are under Off-server copies in Settings. Over SSH opsie uses your own key, and only connects to a machine you've connected to before.", t.subtle)
+		b.text("To fetch backups from S3 or over SSH, set Off-server copies in Settings.", t.subtle)
 	}
 	if file := m.settingsCopy(); file != "" {
 		b.kv("opsie's settings", "a copy from "+settingsWhen(file))
@@ -307,12 +307,12 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		fixes = append(fixes, back)
 	}
 	if m.moving().key != "" {
-		b.text("The secret key you pasted isn't kept on this server. Keep it here and restores, and checks of the scheduled backups, work on their own.", t.subtle)
+		b.text("The secret key you pasted isn't kept. Keep it here so restores work on their own.", t.subtle)
 		fixes = append(fixes, health.Fix{Label: "Keep the key on this server", Special: "move:keepkey"})
 	}
 	m.reportLines("restoreall", b)
 	if m.moving().screen == "restoreall" && len(m.moving().report) > 0 {
-		b.text("Not brought over by a restore: folders an app mounts from outside its own, Docker itself, the firewall, SSH settings and system services. Images an app builds are built again from its folder, and one tagged latest may be newer than the old server ran.", t.dim)
+		b.text("Not brought over: folders mounted from outside an app, Docker, the firewall, SSH settings and services. Images tagged latest may be newer.", t.dim)
 	}
 	word := human.Plural(len(todo), "app", "apps") + " to restore"
 	if len(todo) == 0 {

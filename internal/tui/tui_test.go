@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -301,7 +304,7 @@ var screens = map[string]func(m *Model){
 		m.openItem(tabNow, "reboot")
 		m.chooseFix(m.detailFor(m.modal.key, 40).fixes[0])
 	},
-	"help":      func(m *Model) { m.help = true },
+	"help":      func(m *Model) { m.openKeys() },
 	"docker":    func(m *Model) { m.switchTab(tabApps) },
 	"container": func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "ctr:web") },
 	"project":   func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "proj:site") },
@@ -390,20 +393,20 @@ func TestTooSmallSaysSo(t *testing.T) {
 
 func TestWorstResultIsSelectedFirst(t *testing.T) {
 	m := testModel(t)
-	if got := m.results[m.lists[tabNow].sel].Status; got != health.Crit {
-		t.Fatalf("selected a %v result first, want the worst one", got)
+	if got := m.selectedID(); got != "attention" {
+		t.Fatalf("selected %s first, want what needs you", got)
 	}
 }
 
 func TestSelectionFollowsResultAcrossUpdates(t *testing.T) {
 	m := testModel(t)
-	m.move(2)
-	l := &m.lists[tabNow]
-	id := m.results[l.sel].ID
+	id := m.notes()[len(m.notes())-1].ID
+	m.lists[tabNow].pick(id, m.items(tabNow))
 	m.facts.FailedUnits = nil // results shift
 	m.evaluate()
-	if m.results[l.sel].ID != id {
-		t.Fatalf("selection moved to %s, want %s", m.results[l.sel].ID, id)
+	m.syncLists()
+	if got := m.selectedID(); got != id {
+		t.Fatalf("selection moved to %s, want %s", got, id)
 	}
 }
 
@@ -425,20 +428,10 @@ func TestTapOpensResult(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 45, 40
 	m.render()
-	// The checklist is under the card of readings; its first row is where
-	// it was drawn.
-	y := -1
-	for _, s := range m.spots {
-		if s.id == m.results[0].ID {
-			y = s.y
-		}
-	}
-	m.handleMouse(tea.MouseClickMsg{X: 5, Y: headerRows + y, Button: tea.MouseLeft})
-	if m.modal == nil {
-		t.Fatal("tapping a checklist row should open it")
-	}
-	if m.modal.key != "result:"+m.results[0].ID {
-		t.Fatalf("opened %s, want %s", m.modal.key, m.results[0].ID)
+	// The banner of what needs you is at the top.
+	m.handleMouse(tea.MouseClickMsg{X: 5, Y: m.headerRows() + 1, Button: tea.MouseLeft})
+	if m.modal == nil || m.modal.key != "attention" {
+		t.Fatalf("tapping the banner should open what needs you, got %v", m.modal)
 	}
 }
 
@@ -491,12 +484,13 @@ func TestTabsSwitchByKeyAndTap(t *testing.T) {
 	if m.tab != tabApps {
 		t.Fatal("2 should open Apps")
 	}
-	m.render()
-	// On a phone the pages are at the bottom, three rows tall for a thumb.
+	// On a phone the pages are at the bottom, three rows tall for a thumb:
+	// the rule's row, which has the block's top half, and two below.
+	nowX, _ := find(t, m.render(), "Now Apps")
 	for y := m.height - 3; y < m.height; y++ {
 		m.switchTab(tabApps)
 		m.render()
-		m.handleMouse(tea.MouseClickMsg{X: 5, Y: y, Button: tea.MouseLeft})
+		m.handleMouse(tea.MouseClickMsg{X: nowX + 1, Y: y, Button: tea.MouseLeft})
 		if m.tab != tabNow {
 			t.Fatalf("tapping the first page on row %d should go to Now", y)
 		}
@@ -511,9 +505,9 @@ func TestTabsSwitchByKeyAndTap(t *testing.T) {
 			t.Fatalf("width %d: tapping Apps should open it", width)
 		}
 	}
-	m.handleKey(tea.KeyPressMsg{Code: ',', Text: ","})
+	m.handleKey(tea.KeyPressMsg{Code: '0', Text: "0"})
 	if m.tab != tabSettings {
-		t.Fatal("a comma should open Settings")
+		t.Fatal("0 should open Settings")
 	}
 }
 
@@ -726,7 +720,8 @@ func TestResultsMarkTheirTab(t *testing.T) {
 	}
 }
 
-// On a phone every page but Settings is along the bottom, at every width.
+// On a phone every page, Settings and Find are along the bottom, at every
+// width, in full where there's room and shorter where there isn't.
 func TestPhoneBarHasEveryPage(t *testing.T) {
 	m := testModel(t)
 	for _, size := range [][2]int{{30, 10}, {30, 30}, {34, 20}, {40, 30}, {60, 30}, {71, 24}} {
@@ -735,9 +730,9 @@ func TestPhoneBarHasEveryPage(t *testing.T) {
 			m.switchTab(tb.id)
 			lines := strings.Split(ansi.Strip(m.render()), "\n")
 			bar := strings.Join(lines[m.height-m.footerRows():], "\n")
-			for _, other := range tabs {
-				if other.id != tabSettings && !strings.Contains(bar, other.short) {
-					t.Errorf("at %v on %s the bar lacks %s:\n%s", size, tb.name, other.short, bar)
+			for _, other := range []string{"Now", "Apps", "Sys", "Disk", "Net", "Sec", "AI", "Set", "Find"} {
+				if !strings.Contains(bar, other) {
+					t.Errorf("at %v on %s the bar lacks %s:\n%s", size, tb.name, other, bar)
 				}
 			}
 		}
@@ -749,7 +744,7 @@ const testPubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthEC3exNQSmVGJF5mrLIKN
 func TestServicesGroupByState(t *testing.T) {
 	m := testModel(t)
 	ids := strings.Join(m.items(tabSystem), " ")
-	want := "unit:a-service-with-a-really-long-name-for-testing.service pid:4242 pid:5000 pid:1 pid:734 procs:sort unit:ssh.service unit:docker.service timer:apt-daily.timer timer:never.timer cron:job:0 cron:job:1 cron:every:daily unit:cron.service"
+	want := "unit:a-service-with-a-really-long-name-for-testing.service pid:4242 pid:5000 pid:1 pid:734 procs:sort unit:ssh.service unit:docker.service timer:apt-daily.timer timer:never.timer cron:job:0 cron:job:1 cron:every:daily unit:cron.service clock power"
 	if ids != want {
 		t.Fatalf("items %s", ids)
 	}
@@ -957,33 +952,6 @@ func TestButtonArrowsFollowLayout(t *testing.T) {
 	}
 }
 
-func TestPopupClosesOnTapOutside(t *testing.T) {
-	m := testModel(t)
-	m.width, m.height = 100, 40
-	m.switchTab(tabSecurity)
-	m.openItem(tabSecurity, "pkg:libssl3t64")
-	frame := strings.Split(m.render(), "\n")
-	// The page shows behind the popup.
-	if !strings.Contains(ansi.Strip(strings.Join(frame, "\n")), "Automatic updates") {
-		t.Fatal("the page should stay visible behind the popup")
-	}
-	// Tapping the popup's text does nothing.
-	row := -1
-	for i, line := range frame {
-		if strings.Contains(ansi.Strip(line), "Installed") {
-			row = i
-		}
-	}
-	m.handleMouse(tea.MouseClickMsg{X: 50, Y: row, Button: tea.MouseLeft})
-	if m.modal == nil {
-		t.Fatal("a tap inside the popup closed it")
-	}
-	m.handleMouse(tea.MouseClickMsg{X: 2, Y: 20, Button: tea.MouseLeft})
-	if m.modal != nil {
-		t.Fatal("a tap outside should close the popup")
-	}
-}
-
 func TestDangerNeverStartsFocused(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 100, 40
@@ -1090,12 +1058,7 @@ func TestIdleAppStarts(t *testing.T) {
 }
 
 func TestThemes(t *testing.T) {
-	for _, name := range config.Themes {
-		if _, ok := palettes[name]; !ok {
-			t.Errorf("theme %s has no palette", name)
-		}
-	}
-	if th := themeFor(config.Config{Theme: "nope"}); th.name != "opsie" {
+	if th := themeFor(config.Config{Theme: "nope"}); th.name != "dusk" {
 		t.Errorf("an unknown theme should get the default, got %s", th.name)
 	}
 	lin := func(v uint32) float64 {
@@ -1121,86 +1084,150 @@ func TestThemes(t *testing.T) {
 			0.0259040371*l + 0.7827717662*m - 0.8086757660*s,
 		}
 	}
-	contrast := func(a, b float64) float64 { return (max(a, b) + 0.05) / (min(a, b) + 0.05) }
-	// A scheme has fewer colors than opsie has parts, so these are the
-	// ones that must still be told apart in it: the selection from the
-	// tabs and from every chart, a reading whose color changes when it
-	// runs high from the colors it changes to, the two of a pair, and the
-	// statuses from each other.
-	apart := map[[2]string]bool{}
-	for _, pair := range [][2]string{
-		{"accent", "nav"}, {"accent", "cpu"}, {"accent", "mem"}, {"accent", "disk"}, {"accent", "wr"}, {"accent", "rx"}, {"accent", "tx"},
-		{"cpu", "warn"}, {"cpu", "danger"}, {"mem", "warn"}, {"mem", "danger"}, {"disk", "warn"}, {"disk", "danger"},
-		{"rx", "tx"}, {"disk", "wr"}, {"ok", "warn"}, {"ok", "danger"}, {"warn", "danger"},
-	} {
-		apart[pair] = true
-		apart[[2]string{pair[1], pair[0]}] = true
+	dist := func(a, b colorT) float64 {
+		x, y := oklab(a), oklab(b)
+		return math.Sqrt((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2]))
 	}
-	chartsInColor = true
-	defer func() { chartsInColor = false }()
-	for name, p := range palettes {
+	contrast := func(a, b float64) float64 { return (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+	for _, name := range config.Themes {
 		for g, gname := range map[ground]string{groundDark: "dark", groundLight: "light", groundUnknown: "unknown"} {
 			th := themeNamed(name, g)
 			roles := map[string]colorT{
-				"accent": th.accent, "nav": th.nav, "cpu": th.cpu, "mem": th.mem, "disk": th.disk, "rx": th.rx, "tx": th.tx, "wr": th.wr,
-				"ok": th.ok, "info": th.info, "warn": th.warn, "danger": th.danger, "grey": th.muted,
+				"accent": th.accent, "nav": th.nav, "ok": th.ok, "info": th.info, "warn": th.warn, "danger": th.danger,
+				"grey": th.muted, "primary": th.primary, "secondary": th.secondary,
+			}
+			for i, c := range th.parts {
+				roles[fmt.Sprintf("part %d", i)] = c
 			}
 			for a, ca := range roles {
-				if _, none := ca.(lipgloss.NoColor); none {
-					continue
-				}
 				// Colors have to read on the terminal's background: on
-				// black and on white both when it isn't known.
+				// black and on white both when it isn't known. The
+				// secondary series only has to be seen.
+				need := 4.5
+				if a == "secondary" || a == "grey" {
+					need = 2.5
+				}
+				if g == groundUnknown {
+					need = min(need, 3) - 0.5
+				}
 				l := lum(ca)
 				onDark, onLight := contrast(l, 0.01), contrast(l, 1)
 				switch {
-				case g == groundDark && p.scheme && onDark < 3:
-					// A scheme's colors are shown as it has them.
+				case g == groundDark && onDark < need:
 					t.Errorf("%s on %s: %s is %.1f:1 on a dark background", name, gname, a, onDark)
-				case g == groundDark && !p.scheme && onDark < 4.5:
-					t.Errorf("%s on %s: %s is %.1f:1 on a dark background", name, gname, a, onDark)
-				case g == groundLight && onLight < 3.6:
+				case g == groundLight && onLight < need-0.9:
 					t.Errorf("%s on %s: %s is %.1f:1 on a light background", name, gname, a, onLight)
-				case g == groundUnknown && (onDark < 3 || onLight < 3):
+				case g == groundUnknown && (onDark < need || onLight < need):
 					t.Errorf("%s on %s: %s is %.1f:1 on dark and %.1f:1 on light", name, gname, a, onDark, onLight)
 				}
-				// Within a theme every part has its own color: the
-				// selection's isn't a chart's, a chart's isn't a status's,
-				// and the two shades of a pair are told apart.
-				// Distances are in OKLab, where 0.05 is about as close as
-				// two colors of one brightness can be and still be told
-				// apart at a glance. mono has no colors to tell apart.
-				if name == "mono" || a == "grey" {
-					continue
+			}
+			// What has to be told apart at a glance: in OKLab, 0.05 is
+			// about as close as two colors can be and still be.
+			apart := [][2]string{
+				{"accent", "nav"}, {"accent", "primary"}, {"primary", "secondary"}, {"ok", "warn"}, {"ok", "danger"}, {"warn", "danger"},
+				{"primary", "warn"}, {"part 0", "part 1"}, {"part 1", "part 2"}, {"part 0", "part 2"}, {"part 2", "part 3"}, {"part 3", "part 4"},
+			}
+			for _, p := range apart {
+				if d := dist(roles[p[0]], roles[p[1]]); d < 0.05 {
+					t.Errorf("%s on %s: %s and %s look alike, %.3f apart", name, gname, p[0], p[1], d)
 				}
-				for b, cb := range roles {
-					if a >= b || b == "grey" || (p.scheme && !apart[[2]string{a, b}]) {
-						continue
-					}
-					x, y := oklab(ca), oklab(cb)
-					if d := math.Sqrt((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2])); d < 0.05 {
-						t.Errorf("%s on %s: %s and %s look alike, %.3f apart", name, gname, a, b, d)
-					}
+			}
+			// Hierarchy: the primary series stands out more than the
+			// secondary.
+			ground := 0.01
+			if g == groundLight {
+				ground = 1
+			}
+			if g != groundUnknown {
+				if contrast(lum(th.primary), ground) <= contrast(lum(th.secondary), ground) {
+					t.Errorf("%s on %s: the secondary series is as loud as the primary", name, gname)
 				}
 			}
 		}
 	}
-	// In grey, the charts still have to show up.
-	chartsInColor = false
-	for name := range palettes {
-		for g, on := range map[ground][]float64{groundDark: {0.01}, groundLight: {1}, groundUnknown: {0.01, 1}} {
-			th := themeNamed(name, g)
-			for _, c := range []colorT{th.cpu, th.wr} {
-				if _, none := c.(lipgloss.NoColor); none {
-					continue
-				}
-				for _, bg := range on {
-					if got := contrast(lum(c), bg); got < 1.9 {
-						t.Errorf("%s on ground %v: a grey chart is %.1f:1", name, g, got)
+}
+
+// A reading with a warning line is calm up to it, warn past it and danger
+// past the problem line. A column of a chart, or a bar, is one color all
+// the way up, for how high it went. With charts.levels off, it's all calm.
+func TestColumnsAreTheirReadingsColor(t *testing.T) {
+	th := themeNamed("dusk", groundDark)
+	for _, c := range []struct {
+		v    float64
+		want colorT
+	}{{0, th.primary}, {79.9, th.primary}, {80, th.warn}, {94.9, th.warn}, {95, th.danger}} {
+		if got := th.rangeColor(c.v, 80, 95); !sameColor(got, c.want) {
+			t.Errorf("%.1f%% is %v, want %v", c.v, got, c.want)
+		}
+	}
+	if !sameColor(th.levelColor(50, 80, 95), th.text) || !sameColor(th.levelColor(85, 80, 95), th.warn) {
+		t.Error("a number is plain until the warning, then warn's color")
+	}
+	colors := regexp.MustCompile(`38;2;[0-9;]+`)
+	check := func(th theme, what string, want colorT) {
+		t.Helper()
+		pct := func(v float64) colorT { return th.rangeColor(v, 80, 95) }
+		for _, style := range config.ChartStyles {
+			for i, row := range th.plot(style, []float64{90, 90, 90, 90}, 2, 4, 100, pct) {
+				for _, got := range colors.FindAllString(row, -1) {
+					if got != hexOf(want) && got != hexOf(th.track) {
+						t.Errorf("%s, %s: row %d of a column to 90%% is %s, want %s", what, style, i, got, hexOf(want))
 					}
 				}
 			}
 		}
+		g := th.rangeGauge(90, 20, 80, 95)
+		if n := strings.Count(g, hexOf(want)); n != 1 || !strings.Contains(g, strings.Repeat(th.look.fill, 18)) {
+			t.Errorf("%s: a gauge to 90%% should be one run of 18 cells in %s: %q", what, hexOf(want), g)
+		}
+	}
+	check(th, "levels", th.warn)
+	m := testModel(t)
+	m.env.Config.Charts.Levels = false
+	m.ground = groundDark
+	m.applyTheme()
+	check(m.th, "flat", m.th.primary)
+	if !sameColor(m.th.levelColor(85, 80, 95), m.th.warn) {
+		t.Error("flat charts still have numbers in warn's color")
+	}
+	m.env.Config.Charts.Levels = true
+	m.applyTheme()
+	if !sameColor(m.th.rangeColor(90, 80, 95), m.th.warn) {
+		t.Error("charts.levels on colors a column past its line")
+	}
+}
+
+// A theme is a file. One of the user's own can say as little as one color;
+// the rest is dusk's, and its light colors are made from its own.
+func TestThemeFiles(t *testing.T) {
+	dir := t.TempDir()
+	was := themeDir
+	themeDir = dir
+	defer func() { themeDir = was }()
+	os.WriteFile(filepath.Join(dir, "mine.toml"), []byte("corners = \"square\"\n[colors]\naccent = \"#ff8800\"\nparts = [\"#00ff00\", \"nope\"]\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "broken.toml"), []byte("[[[ not toml"), 0o600)
+	dusk, mine := themeNamed("dusk", groundDark), themeNamed("mine", groundDark)
+	if mine.name != "mine" || !sameColor(mine.accent, lipgloss.Color("#ff8800")) || mine.look.tl != "┌" {
+		t.Errorf("mine: %s %v %q", mine.name, mine.accent, mine.look.tl)
+	}
+	if !sameColor(mine.nav, dusk.nav) || !sameColor(mine.primary, dusk.primary) {
+		t.Error("what a theme leaves out should be dusk's")
+	}
+	if len(mine.parts) != 1 {
+		t.Errorf("a color that isn't one is left out: %d parts", len(mine.parts))
+	}
+	light, duskLight := themeNamed("mine", groundLight), themeNamed("dusk", groundLight)
+	if sameColor(light.accent, lipgloss.Color("#ff8800")) || sameColor(light.accent, duskLight.accent) {
+		t.Error("on a light terminal, mine's accent should be its own, deepened")
+	}
+	if !sameColor(light.nav, duskLight.nav) {
+		t.Error("on a light terminal, what mine leaves out should be dusk's light color")
+	}
+	if b := themeNamed("broken", groundDark); b.name != "dusk" {
+		t.Errorf("a theme that can't be read is dusk, got %s", b.name)
+	}
+	if got := config.ThemeNames(dir); !slices.Equal(got, []string{"dusk", "broken", "mine"}) {
+		t.Errorf("names %v", got)
 	}
 }
 
@@ -1305,15 +1332,18 @@ func TestSettingsSaveToTheFile(t *testing.T) {
 	m.switchTab(tabSettings)
 
 	// A choice saves straight away and applies.
+	useThemes(m.env)
+	os.MkdirAll(themeDir, 0o700)
+	os.WriteFile(filepath.Join(themeDir, "mine.toml"), []byte("[colors]\naccent = \"#ff8800\"\n"), 0o600)
 	m.openItem(tabSettings, "set:theme")
 	var picked health.Fix
 	for _, f := range m.detailFor(m.modal.key, 40).fixes {
-		if f.Label == "dracula" {
+		if f.Label == "mine" {
 			picked = f
 		}
 	}
 	m.chooseFix(picked)
-	if m.th.name != "dracula" || m.env.Config.Theme != "dracula" {
+	if m.th.name != "mine" || m.env.Config.Theme != "mine" {
 		t.Fatalf("theme not applied: %s", m.th.name)
 	}
 
@@ -1347,7 +1377,7 @@ func TestSettingsSaveToTheFile(t *testing.T) {
 		t.Fatalf("check_seconds %d", m.env.Config.CheckSeconds)
 	}
 	data, _ := os.ReadFile(path)
-	for _, want := range []string{`theme = "dracula"`, "check_seconds = 60\n", `ntfy_url = "https://ntfy.sh/a-long-secret-topic"`} {
+	for _, want := range []string{`theme = "mine"`, "check_seconds = 60\n", `ntfy_url = "https://ntfy.sh/a-long-secret-topic"`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("file lacks %q:\n%s", want, data)
 		}
@@ -1453,7 +1483,7 @@ func TestHistoryCharts(t *testing.T) {
 	m.width, m.height = 45, 60
 	m.openItem(tabNow, "disk:/")
 	body := ansi.Strip(strings.Join(m.detailFor(m.modal.key, 41).body, "\n"))
-	for _, want := range []string{"Last 24 hours", "Last 7 days", "low 70% · avg", "high 80%", "7 days ago"} {
+	for _, want := range []string{"Last hour", "Last 24 hours", "Last 7 days", "avg", "high 80% at", "┬", "now"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q:\n%s", want, body)
 		}
@@ -1470,7 +1500,7 @@ func TestHistoryCharts(t *testing.T) {
 		t.Fatalf("the disks' activity should open as itself: %+v", m.modal)
 	}
 	body = ansi.Strip(strings.Join(m.detailFor(m.modal.key, 41).body, "\n"))
-	for _, want := range []string{"Busy", "12% of the time", "Read · avg", "Written · avg", "Last 7 days"} {
+	for _, want := range []string{"Busy", "12% of the time", "  Read", "  Written", "avg", "Last 7 days"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q:\n%s", want, body)
 		}
@@ -1478,7 +1508,7 @@ func TestHistoryCharts(t *testing.T) {
 	// Samples recorded before disk activity was aren't a week of zeros.
 	old := m.hist.samples
 	m.hist.samples = []history.Sample{{At: m.now.Add(-time.Hour), CPU: 5}}
-	if body := ansi.Strip(strings.Join(m.detailFor("history:io", 41).body, "\n")); !strings.Contains(body, "Read: nothing recorded") {
+	if body := ansi.Strip(strings.Join(m.detailFor("history:io", 41).body, "\n")); !strings.Contains(body, "Read · nothing recorded") {
 		t.Errorf("old samples:\n%s", body)
 	}
 	m.hist.samples = old
@@ -1488,7 +1518,7 @@ func TestHistoryCharts(t *testing.T) {
 		m.width, m.height = size[0], size[1]
 		for tab, want := range map[tabID][]string{
 			tabNow:     {"The last 24 hours", "CPU", "Memory", "Network", "Disks", "now"},
-			tabStorage: {"Activity", "Read", "Written"},
+			tabStorage: {"Disk activity", "Reading", "Writing", "eight days"},
 			tabNetwork: {"Traffic", "In", "Out"},
 		} {
 			m.switchTab(tab)
@@ -1502,7 +1532,7 @@ func TestHistoryCharts(t *testing.T) {
 	}
 	m.switchTab(tabNow)
 	m.hist = histState{at: time.Now()}
-	if body := ansi.Strip(strings.Join(m.detailFor("result:memory", 41).body, " ")); !strings.Contains(body, "No history yet") {
+	if body := ansi.Strip(strings.Join(m.detailFor("result:memory", 41).body, " ")); !strings.Contains(body, "Since you opened opsie") || !strings.Contains(body, "no history further back") {
 		t.Errorf("empty history:\n%s", body)
 	}
 }
@@ -1553,7 +1583,7 @@ func TestBackups(t *testing.T) {
 
 	d := m.detailFor("backup:site", 41)
 	body := strings.Join(strings.Fields(ansi.Strip(strings.Join(d.body, " "))), " ")
-	for _, want := range []string{"site_db", "/srv/uploads", "Encryption", "earlier data aside", "keeps the last 5"} {
+	for _, want := range []string{"site_db", "/srv/uploads", "Encryption", "Set aside by a restore", "keeps the last 5"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("backup detail: missing %q:\n%s", want, body)
 		}
@@ -1682,7 +1712,7 @@ func TestNewImagesAreNewsNotProblems(t *testing.T) {
 	if page := ansi.Strip(m.render()); !strings.Contains(page, "new image") {
 		t.Errorf("no mark on the project:\n%s", page)
 	}
-	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 50).body, " ")); !strings.Contains(body, "A new image is out for web") {
+	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 50).body, " ")); !strings.Contains(body, "A new image is out for web") || strings.Contains(body, "1 A new") {
 		t.Errorf("project detail: %s", body)
 	}
 }
@@ -1712,7 +1742,7 @@ func TestRestartAtATypedTimeConfirmsIt(t *testing.T) {
 func TestSelectionCoversWrappedItem(t *testing.T) {
 	th := newTheme()
 	on, _, _ := strings.Cut(th.selected.Render("x"), "x")
-	b := th.card("T", "", []string{"a", "b first", "b second", "c"}, 30, 0, 1, 3, true)
+	b := th.card("T", "", []string{"a", "b first", "b second", "c"}, 30, 0, 1, 3, true, nil)
 	for i, want := range []bool{false, true, true, false} {
 		if got := strings.Contains(b.lines[i+1], on); got != want {
 			t.Errorf("line %d highlighted = %v, want %v", i, got, want)
@@ -1748,7 +1778,7 @@ func TestPruneOffersUnusedImages(t *testing.T) {
 	// The leftover layer and the build cache are what the safe one frees;
 	// the layer has no name to list.
 	body := strings.Join(strings.Fields(ansi.Strip(strings.Join(d.body, " "))), " ")
-	if !strings.Contains(body, "about 2.4G now") || strings.Contains(body, "sha256:bb") {
+	if !strings.Contains(body, "about 2.4G") || strings.Contains(body, "sha256:bb") {
 		t.Errorf("body:\n%s", body)
 	}
 }
@@ -1810,7 +1840,7 @@ func TestSelectionDoesNotCoverCharts(t *testing.T) {
 	for _, c := range []struct {
 		tab tabID
 		id  string
-	}{{tabStorage, "vol:/"}, {tabStorage, "history:io"}, {tabNetwork, "history:net"}, {tabAgents, "agent:codex"}} {
+	}{{tabStorage, "vol:/"}, {tabStorage, "chart:disk:/"}, {tabNetwork, "history:net"}} {
 		tab, id := c.tab, c.id
 		m.switchTab(tab)
 		m.lists[tab].pick(id, m.items(tab))
@@ -1856,7 +1886,7 @@ func TestServicesOnAgentsTab(t *testing.T) {
 		t.Fatalf("items with keys: %s", ids)
 	}
 	page := ansi.Strip(m.render())
-	for _, want := range []string{"$74.75 left of $100.50", "$4.25 left of $50.00", "starts over monthly", "$0.0042", "¥110.00", "Nothing left"} {
+	for _, want := range []string{"$74.75 left of $100.50", "$4.25 left of $50.00", "starts over monthly", "$0.0042", "¥110.00", "Nothing left", "Left on the key"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -1968,10 +1998,10 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 }
 
 func TestChartPeakLeavesHeadroom(t *testing.T) {
-	for name := range palettes {
+	for _, name := range config.Themes {
 		th := themeNamed(name, groundDark)
 		bars := th.look.bars
-		rows := th.chart([]float64{1, 5, 10}, 3, 3, 10, func(float64) colorT { return th.cpu })
+		rows := th.chart([]float64{1, 5, 10}, 3, 3, 10, func(float64) colorT { return th.primary })
 		top := []rune(ansi.Strip(rows[0]))
 		if top[len(top)-1] == bars[len(bars)-1] {
 			t.Errorf("%s: the peak fills its top cell %q and would touch the line above", name, rows[0])

@@ -8,6 +8,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/aloglu/opsie/internal/human"
 )
 
 type colorT = color.Color
@@ -164,19 +166,31 @@ func split(w, n, gap int) []int {
 // less than w; rows selected up to selEnd get the selection band, unless
 // selected is -1. Rows are padded to minBody. A focused card is the
 // selection itself: it's marked all the way down, and nothing in it is
-// covered.
-func (t theme) card(title, badge string, body []string, w, minBody, selected, selEnd int, focused bool) block {
+// covered. The rows in opens, which open something, end in a › in the
+// margin; -1 is the heading, for a card that opens as a whole.
+func (t theme) card(title, badge string, body []string, w, minBody, selected, selEnd int, focused bool, opens []int) block {
 	inner := w - 4
 	b := newBlock(w)
 	if inner < 1 {
 		return b
 	}
-	b.lines = append(b.lines, t.heading(title, badge, w, focused))
+	marked := map[int]bool{}
+	for _, i := range opens {
+		marked[i] = true
+	}
+	if marked[-1] {
+		b.lines = append(b.lines, t.heading(title, badge, w-2, focused)+" "+t.opens())
+	} else {
+		b.lines = append(b.lines, t.heading(title, badge, w, focused))
+	}
 	for len(body) < minBody {
 		body = append(body, "")
 	}
 	for i, line := range body {
 		row := "  " + fit(line, inner) + "  "
+		if marked[i] {
+			row = "  " + fit(line, inner) + " " + t.opens()
+		}
 		switch {
 		case selected >= 0 && i >= selected && i < max(selEnd, selected+1):
 			row = t.highlight(row)
@@ -188,6 +202,10 @@ func (t theme) card(title, badge string, body []string, w, minBody, selected, se
 	b.lines = append(b.lines, strings.Repeat(" ", w))
 	return b
 }
+
+// opens is the mark at the end of a line that opens something: a page
+// row, a link in a detail, a reading on Now.
+func (t theme) opens() string { return t.subtle.Render("›") }
 
 // heading is a title, a rule, and badge at the far end.
 func (t theme) heading(title, badge string, w int, focused bool) string {
@@ -252,6 +270,11 @@ func (t theme) chart(values []float64, w, h int, top float64, colorOf func(v flo
 
 // chartAt is chart with colors that can depend on the column too.
 func (t theme) chartAt(values []float64, w, h int, top float64, colorOf func(col int, v float64) color.Color) []string {
+	return t.bars(values, w, h, top, colorOf)
+}
+
+// bars draws chartAt's bars.
+func (t theme) bars(values []float64, w, h int, top float64, colorOf func(col int, v float64) color.Color) []string {
 	if w <= 0 || h <= 0 {
 		return nil
 	}
@@ -296,6 +319,7 @@ func (t theme) chartAt(values []float64, w, h int, top float64, colorOf func(col
 					parts = 1
 				}
 				cell := min(max(parts-level*steps, 0), steps)
+				// A column is one color, for how high it went.
 				r, c = bars[cell], colorOf(col, v)
 				if cell == 0 && level == 0 {
 					r, c = floor, t.track
@@ -322,6 +346,21 @@ func sameColor(a, b color.Color) bool {
 	return ar == br && ag == bg && ab == bb && aa == ba
 }
 
+// rangeGauge is gauge in the color of how far it goes, all the way along:
+// see rangeColor.
+func (t theme) rangeGauge(pct float64, w int, warn, crit float64) string {
+	if w <= 0 {
+		return ""
+	}
+	pct = math.Min(math.Max(pct, 0), 100)
+	filled := int(math.Round(pct / 100 * float64(w)))
+	if pct > 0 && filled == 0 {
+		filled = 1
+	}
+	fill := lipgloss.NewStyle().Foreground(t.rangeColor(pct, warn, crit)).Render(strings.Repeat(t.look.fill, filled))
+	return fill + lipgloss.NewStyle().Foreground(t.track).Render(strings.Repeat(t.look.rest, w-filled))
+}
+
 // gauge draws a horizontal bar w cells wide filled to pct.
 func (t theme) gauge(pct float64, w int, c color.Color) string {
 	if w <= 0 {
@@ -335,11 +374,12 @@ func (t theme) gauge(pct float64, w int, c color.Color) string {
 		lipgloss.NewStyle().Foreground(t.track).Render(strings.Repeat(t.look.rest, w-filled))
 }
 
-// pill renders a button, with the letter that presses it after its label.
+// pill renders a button, with the letter that presses it before its
+// label, where menus and the help show keys too.
 func (t theme) pill(label, key string, focused, danger bool) string {
 	text := label
 	if key != "" {
-		text += " " + key
+		text = key + " " + label
 	}
 	switch {
 	case focused && danger:
@@ -353,7 +393,7 @@ func (t theme) pill(label, key string, focused, danger bool) string {
 		label = t.dangerText.Render(label)
 	}
 	if key != "" {
-		label += " " + t.key.Render(key)
+		label = t.key.Render(key) + " " + label
 	}
 	return on(t.raised, " "+label+" ")
 }
@@ -390,4 +430,68 @@ func (t theme) panel(bar color.Color, body []string, w int) []string {
 		out[i] = on(t.surface, edge+" "+fit(line, w-4)+"  ")
 	}
 	return out
+}
+
+// barPart is one part of a whole in a stackBar.
+type barPart struct {
+	name string
+	size uint64
+	c    colorT
+	// other is what's left of the whole that isn't named, and free is the
+	// room that's not used: both quieter than the parts.
+	other, free bool
+	// note is said after the size in the legend.
+	note string
+}
+
+// stackBar is a whole as one bar inner wide, each part with its share of
+// it in its own color, and the legend that names them: on one line when
+// it fits, or as many as it takes. Parts are solid, what isn't named is
+// shaded and what's free is the bar's track, so the eye goes to the parts
+// first.
+func (t theme) stackBar(parts []barPart, inner int) (bar string, legend []string) {
+	var whole uint64
+	for _, p := range parts {
+		whole += p.size
+	}
+	if whole == 0 || inner < len(parts) {
+		return "", nil
+	}
+	left := inner
+	var items []string
+	for i, p := range parts {
+		n := int(float64(p.size) / float64(whole) * float64(inner))
+		if i == len(parts)-1 {
+			n = left
+		}
+		n = min(max(n, 1), left-(len(parts)-1-i))
+		left -= n
+		glyph, c, swatch := "█", p.c, "■"
+		switch {
+		case p.free:
+			glyph, c, swatch = t.look.rest, t.track, "□"
+		case p.other:
+			glyph, swatch = "▒", "▒"
+		}
+		style := lipgloss.NewStyle().Foreground(c)
+		bar += style.Render(strings.Repeat(glyph, n))
+		item := style.Render(swatch) + " " + t.subtle.Render(p.name+" ") + human.Bytes(p.size)
+		if p.note != "" {
+			item += t.dim.Render(" " + p.note)
+		}
+		items = append(items, item)
+	}
+	line := ""
+	for _, it := range items {
+		switch {
+		case line == "":
+			line = it
+		case lipgloss.Width(line)+3+lipgloss.Width(it) <= inner:
+			line += "   " + it
+		default:
+			legend = append(legend, line)
+			line = it
+		}
+	}
+	return bar, append(legend, line)
 }

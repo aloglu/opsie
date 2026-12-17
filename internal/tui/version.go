@@ -45,16 +45,16 @@ func (m *Model) versionDetail(b *detailBuilder) detail {
 	switch {
 	case m.env.Dev:
 		d.headline = headline(t, health.Info, "dev build", "")
-		b.text("This opsie was built from a checkout. It keeps its files apart from an installed opsie and never updates itself.", plain)
+		b.text("Built from a checkout, so it never updates itself.", plain)
 	case newer:
 		d.headline = headline(t, health.Info, latest+" is out", "")
-		b.text("Updating downloads the new version from GitHub, checks it against its published checksum, and starts it in place of this one.", plain)
+		b.text("Downloads it from GitHub, checks its checksum, and starts it in place of this one.", plain)
 		d.fixes = append(d.fixes, health.Fix{Label: "Update opsie", Special: "update"})
 	case latest != "":
 		d.headline = headline(t, health.OK, "newest version", "")
-		b.text("opsie asks GitHub once a day whether a newer version is out, and says so here and in the corner of the screen when one is.", plain)
+		b.text("opsie asks GitHub once a day.", plain)
 	default:
-		b.text("opsie asks GitHub once a day whether a newer version is out, and says so here and in the corner of the screen when one is.", plain)
+		b.text("opsie asks GitHub once a day.", plain)
 	}
 	b.kv("Running", m.env.Version)
 	if latest != "" {

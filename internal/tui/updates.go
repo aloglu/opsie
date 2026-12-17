@@ -96,10 +96,18 @@ func (m *Model) restartSection(inner int) section {
 	switch {
 	case !f.Scheduled.At.IsZero():
 		n++
-		s.entries = append(s.entries, entry{id: "reboot", lines: m.itemRow(t.statusIcon(health.Info)+" "+t.bold.Render("Server"), t.infoText.Render("restarts at "+f.Scheduled.At.Local().Format("15:04")), inner)})
+		what := "restarts at "
+		if f.Scheduled.Mode == "poweroff" {
+			what = "shuts down at "
+		}
+		s.entries = append(s.entries, entry{id: "reboot", lines: m.itemRow(t.statusIcon(health.Info)+" "+t.bold.Render("Server"), t.infoText.Render(what+f.Scheduled.At.Local().Format("15:04")), inner)})
 	case f.RebootRequired:
 		n++
 		s.entries = append(s.entries, entry{id: "reboot", lines: m.itemRow(t.statusIcon(health.Warn)+" "+t.bold.Render("Server"), t.warnText.Render(rebootWhy(f.RebootPackages)), inner)})
+	}
+	// With a few that can be, one action restarts them all.
+	if fixes := health.RestartAllFix(f); len(fixes) > 0 && len(f.Stale) > 1 {
+		s.entries = append(s.entries, entry{id: "stale:all", lines: m.action(fixes[0].Label, inner)})
 	}
 	for _, st := range f.Stale {
 		right := t.subtle.Render(human.Plural(len(st.Libs), "library", "libraries"))
@@ -134,7 +142,7 @@ func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 	switch kind {
 	case "apt":
 		if arg == "lists" {
-			b.text("apt keeps lists of the newest packages, and only knows about an update after downloading them again.", plain)
+			b.text("apt only knows of updates after refreshing its lists.", plain)
 			if !f.Apt.ListsAt.IsZero() {
 				b.kv("Checked", f.Apt.ListsAt.Local().Format("Mon 2 Jan 15:04")+" · "+human.Duration(m.now.Sub(f.Apt.ListsAt))+" ago")
 			}
@@ -147,7 +155,7 @@ func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 		for _, p := range f.Apt.Packages {
 			names = append(names, p.Name)
 		}
-		b.text("Installs every update with apt-get upgrade, keeping your changes to config files. Packages are never removed.", plain)
+		b.text("Installs every update with apt-get upgrade. Your config changes are kept; nothing is removed.", plain)
 		b.text(strings.Join(names, ", "), t.subtle)
 		if f.Apt.Free > 0 {
 			b.kv("Free", human.Bytes(f.Apt.Free)+" for downloads")
@@ -179,39 +187,24 @@ func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 		st, word := health.Warn, "off"
 		if a.AutoOn {
 			st, word = health.OK, "on"
-			b.text("unattended-upgrades installs security updates from Debian every day. It never restarts the server; restarts it needs show up here.", plain)
+			b.text("Security updates install every day on their own, without restarting the server.", plain)
 			if !a.AutoAt.IsZero() {
 				b.kv("Last ran", a.AutoAt.Local().Format("Mon 2 Jan 15:04"))
 			}
 		} else {
-			b.text("Security fixes only get installed when you do it. unattended-upgrades can install them every day on its own, only from Debian's security updates, and never restarts the server.", plain)
+			b.text("Security fixes only install when you do it. Turned on, they install every day on their own, without restarting the server.", plain)
 			if !a.AutoInstalled {
 				b.text("It isn't installed yet; turning it on installs it.", t.subtle)
 			}
 		}
 		return detail{title: "Automatic updates", headline: headline(t, st, word, ""), body: b.body, fixes: health.AutoFixes(f)}, true
 
-	case "reboot":
-		if !f.Scheduled.At.IsZero() {
-			b.text("The server restarts at "+f.Scheduled.At.Local().Format("15:04 on Mon 2 Jan")+", in "+human.Duration(f.Scheduled.At.Sub(m.now))+". New logins are refused for the five minutes before.", plain)
-			return detail{title: "Restart server", headline: headline(t, health.Info, "set", f.Scheduled.At.Local().Format("15:04")), body: b.body, fixes: health.RebootFixes(f)}, true
-		}
-		if !f.RebootRequired {
-			break
-		}
-		b.text("Updates were installed that only take effect after a restart.", plain)
-		if len(f.RebootPackages) > 0 {
-			b.kv("Waiting", strings.Join(f.RebootPackages, ", "))
-		}
-		b.text("Restarting disconnects everyone, including this session. Containers set to restart come back on their own.", t.subtle)
-		return detail{title: "Restart server", headline: headline(t, health.Warn, "needed", rebootWhy(f.RebootPackages)), body: b.body, fixes: health.RebootFixes(f)}, true
-
 	case "stale":
 		for _, st := range f.Stale {
 			if st.Unit != arg {
 				continue
 			}
-			b.text("This still runs code from before an update replaced it, so it doesn't have the update's fixes yet. Restarting it loads the new version.", plain)
+			b.text("This still runs code an update replaced. Restarting it loads the new version.", plain)
 			for i, lib := range st.Libs {
 				label := ""
 				if i == 0 {

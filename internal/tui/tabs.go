@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -22,7 +23,7 @@ const (
 	tabCount
 )
 
-// tabs are the pages, in the order of their keys: 1 to 7, and then a comma
+// tabs are the pages, in the order of their keys: 1 to 7, and then 0
 // for Settings, which isn't a page you watch. short is the name where the
 // full ones don't fit.
 var tabs = []struct {
@@ -36,7 +37,7 @@ var tabs = []struct {
 	{tabNetwork, "5", "Network", "Net"},
 	{tabSecurity, "6", "Security", "Sec"},
 	{tabAgents, "7", "Agents", "AI"},
-	{tabSettings, ",", "Settings", "Set"},
+	{tabSettings, "0", "Settings", "Set"},
 }
 
 // tabNamed finds a tab by the name a fix uses for it: the tab's own, or
@@ -121,15 +122,31 @@ func (m *Model) syncLists() {
 }
 
 func (m *Model) move(delta int) {
+	if m.grouped() {
+		// Settings a group at a time: up and down stay in the group, and
+		// stop at its ends; ← → go to the next one. On a phone, where
+		// they're one list, they run on from one to the next.
+		ids := m.groupIDs()
+		at := slices.Index(ids, m.selectedID())
+		if at < 0 || len(ids) == 0 {
+			return
+		}
+		at = min(max(at+max(min(delta, len(ids)), -len(ids)), 0), len(ids)-1)
+		m.lists[m.tab].pick(ids[at], m.items(m.tab))
+		return
+	}
 	m.lists[m.tab].move(delta, m.items(m.tab))
 }
 
 // itemKey is what an item's detail view is called.
 func itemKey(tab tabID, id string) string {
+	if mount, ok := strings.CutPrefix(id, "chart:disk:"); ok {
+		return "vol:" + mount
+	}
 	if chart, ok := strings.CutPrefix(id, "chart:"); ok {
 		return map[string]string{"cpu": "result:load", "mem": "result:memory", "net": "history:net", "io": "history:io"}[chart]
 	}
-	if (tab == tabNow || id == "admin") && !strings.HasPrefix(id, "history:") && id != "events" && id != "fine" {
+	if (tab == tabNow || id == "admin") && !strings.HasPrefix(id, "history:") && id != "events" && id != "fine" && id != "attention" {
 		return "result:" + id
 	}
 	return id
@@ -155,6 +172,12 @@ func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 	}
 	key := itemKey(tab, id)
 	m.modal = &modal{key: key}
+	if tab == tabNow && m.isAlert(id) {
+		// Something that needs you is in the list of them, and going back
+		// from it goes there.
+		m.lists[tab].pick("attention", m.items(tab))
+		m.modal.prev = &modal{key: "attention"}
+	}
 	// Rows that only do one thing, like "Add a key", go straight to it.
 	if strings.HasPrefix(id, "do:") {
 		if fixes := m.detailFor(key, 40).fixes; len(fixes) == 1 {
@@ -184,11 +207,16 @@ func (m *Model) openSelected() tea.Cmd {
 }
 
 func (m *Model) switchTab(tab tabID) tea.Cmd {
+	if tab != m.tab {
+		// Every page starts at its top, whatever was selected on it
+		// before: the same place each time you come to it.
+		m.lists[tab] = list{}
+	}
 	m.tab = tab
-	m.modal, m.logs, m.help, m.find = nil, nil, false, nil
+	m.modal, m.logs, m.find = nil, nil, nil
 	m.lists[tab].follow = true
 	m.lists[tab].sync(m.items(tab))
-	return tea.Batch(m.tabPoll(), m.looked())
+	return m.tabPoll()
 }
 
 // tabStatus is the worst thing the checks found on a tab, so trouble shows
@@ -222,7 +250,7 @@ func resultTab(id string) tabID {
 		return tabApps
 	case "tunnel", "site", "sites":
 		return tabNetwork
-	case "unit", "units", "load", "memory", "swap", "clock":
+	case "unit", "units", "load", "memory", "swap", "clock", "power":
 		return tabSystem
 	case "disk":
 		return tabStorage
@@ -257,7 +285,7 @@ func (m *Model) spot() *hit {
 // order it reads.
 func (m *Model) moveAlong(dir int) {
 	if m.grouped() {
-		m.move(dir) // out of one group and into the next
+		m.move(dir)
 		return
 	}
 	cur := m.spot()
@@ -266,43 +294,58 @@ func (m *Model) moveAlong(dir int) {
 		m.move(dir)
 		return
 	}
-	// ahead is how far s is from cur going in dir; it's negative for items
-	// level with cur or behind it.
-	ahead := func(s hit) int {
-		if dir > 0 {
-			return s.y - (cur.y + cur.h)
-		}
-		return cur.y - (s.y + s.h)
+	order := readingOrder(m.spots)
+	at := slices.IndexFunc(order, func(s hit) bool { return s.id == cur.id && s.y == cur.y })
+	// The ends are ends: nothing loops round to the other one.
+	if next := at + dir; at >= 0 && next >= 0 && next < len(order) {
+		m.lists[m.tab].pick(order[next].id, m.items(m.tab))
 	}
-	side := func(s hit) int { return dir * (s.x - cur.x) }
-	abs := func(n int) int { return max(n, -n) }
+}
 
-	// First the nearest item ahead in this column: any that's above or
-	// below this one, so a card across the whole page counts too.
-	best, found := hit{}, false
-	for _, s := range m.spots {
-		over := s.x < cur.x+cur.w && cur.x < s.x+s.w
-		if !over || ahead(s) < 0 {
+// readingOrder is the items as they're read: rows across the page in
+// turn, and between them the columns, left to right, each top to bottom.
+// ↓ goes down a column and on to the top of the next, then to the row
+// below; ↑ goes back the same way.
+func readingOrder(spots []hit) []hit {
+	var starts []int
+	for _, s := range spots {
+		if !slices.Contains(starts, s.x) {
+			starts = append(starts, s.x)
+		}
+	}
+	// A row across the page reaches over more than one column.
+	across := func(s hit) bool {
+		n := 0
+		for _, x := range starts {
+			if x >= s.x && x < s.x+s.w {
+				n++
+			}
+		}
+		return n > 1
+	}
+	byY := slices.Clone(spots)
+	slices.SortStableFunc(byY, func(a, b hit) int { return a.y - b.y })
+	var out, band []hit
+	flush := func() {
+		slices.SortStableFunc(band, func(a, b hit) int {
+			if a.x != b.x {
+				return a.x - b.x
+			}
+			return a.y - b.y
+		})
+		out = append(out, band...)
+		band = band[:0]
+	}
+	for _, s := range byY {
+		if across(s) {
+			flush()
+			out = append(out, s)
 			continue
 		}
-		if !found || ahead(s) < ahead(best) || (ahead(s) == ahead(best) && abs(s.x-cur.x) < abs(best.x-cur.x)) {
-			best, found = s, true
-		}
+		band = append(band, s)
 	}
-	if !found {
-		// Then the nearest column on that side, from its near end.
-		for _, s := range m.spots {
-			if side(s) <= 0 {
-				continue
-			}
-			if !found || side(s) < side(best) || (side(s) == side(best) && dir*(s.y-best.y) < 0) {
-				best, found = s, true
-			}
-		}
-	}
-	if found {
-		m.lists[m.tab].pick(best.id, m.items(m.tab))
-	}
+	flush()
+	return out
 }
 
 // moveAcross selects the nearest item in the column to the left (dir -1)

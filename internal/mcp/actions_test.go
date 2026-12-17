@@ -70,6 +70,8 @@ func TestActionToolsGatedByPolicy(t *testing.T) {
 		{"docker_action", map[string]any{"action": "remove", "container": "web"}},
 		{"docker_action", map[string]any{"action": "prune"}},
 		{"maintenance_action", map[string]any{"action": "reboot"}},
+		{"maintenance_action", map[string]any{"action": "poweroff"}},
+		{"maintenance_action", map[string]any{"action": "poweroff_at", "at": "23:00"}},
 		{"security_action", map[string]any{"action": "ufw_disable"}},
 		{"backup_action", map[string]any{"action": "delete", "file": "/tmp/a.tar.gz"}},
 	} {

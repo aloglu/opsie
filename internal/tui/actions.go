@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +66,8 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.setSnooze(strings.TrimPrefix(f.Special, "snooze:"), m.now.Add(snoozeFor))
 	case strings.HasPrefix(f.Special, "unsnooze:"):
 		return m.setSnooze(strings.TrimPrefix(f.Special, "unsnooze:"), time.Time{})
+	case f.Special == "quit":
+		return m.quit()
 	case f.Special == "motd:on" || f.Special == "motd:off":
 		return m.loginSummary(f.Special == "motd:on")
 	case f.Special == "config:set" || f.Special == "config:unset" || f.Special == "config:add" || f.Special == "config:remove" || f.Special == "config:name":
@@ -163,8 +167,25 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 		}
 		return m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second)
 	}
-	done := msg.fix.Done
+	done, kind := msg.fix.Done, flashOK
 	switch msg.fix.Op {
+	case "restart.stale":
+		// Says which, and what couldn't be, in the colour of how it went.
+		var r priv.StaleRestart
+		if json.Unmarshal(msg.out, &r) == nil {
+			var names []string
+			for _, u := range r.Restarted {
+				names = append(names, strings.TrimSuffix(u, ".service"))
+			}
+			done = "Restarted " + human.Plural(len(names), "service", "services")
+			if len(names) > 0 && len(names) <= 3 {
+				done = "Restarted " + strings.Join(names, ", ")
+			}
+			if len(r.Failed) > 0 {
+				done += "; couldn't restart " + strings.Join(r.Failed, "; ")
+				kind = flashWarn
+			}
+		}
 	case "docker.prune", "journal.vacuum", "apt.clean", "apt.autoremove":
 		m.forgetDisk()
 	case "backup.verify":
@@ -206,7 +227,7 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 	m.modal = nil
 	m.gathering = false
 	facts.Invalidate()
-	return tea.Batch(m.setFlash(done, flashOK, 5*time.Second), m.gather(), m.tabPoll(), copyCmd)
+	return tea.Batch(m.setFlash(done, kind, 5*time.Second), m.gather(), m.tabPoll(), copyCmd)
 }
 
 // shell opens an interactive shell in a container, handing the terminal
@@ -231,9 +252,9 @@ func (m *Model) tabPoll() tea.Cmd {
 	case tabNow:
 		return m.loadHistory()
 	case tabApps:
-		return m.pollDocker()
+		return tea.Batch(m.pollDocker(), m.loadHistory())
 	case tabSystem:
-		return tea.Batch(m.pollProcs(), m.pollServices())
+		return tea.Batch(m.pollProcs(), m.pollServices(), m.loadHistory())
 	case tabStorage:
 		return m.storagePoll()
 	case tabNetwork:
@@ -250,5 +271,62 @@ func (m *Model) tabPoll() tea.Cmd {
 // refresh checks everything again now.
 func (m *Model) refresh() tea.Cmd {
 	m.gathering = false
-	return tea.Batch(m.gather(), m.tabPoll(), m.setFlash("Checking…", flashInfo, 2*time.Second))
+	m.asked = map[string]health.Result{}
+	m.askedOnline, m.onlineAgain = false, false
+	for _, r := range m.alerts() {
+		m.asked[r.ID] = r
+	}
+	// It says so until the checks are back, and then what they found.
+	return tea.Batch(m.gather(), m.tabPoll(), m.setFlash("Checking everything again…", flashInfo, time.Minute))
+}
+
+// sayChecked is what a check you asked for found: what's fine now, what's
+// new, or that nothing changed, in the color of the worst of it.
+func (m *Model) sayChecked(before map[string]health.Result) tea.Cmd {
+	after := m.alerts()
+	var fixed, fresh []string
+	now := map[string]bool{}
+	for _, r := range after {
+		now[r.ID] = true
+		if _, was := before[r.ID]; !was {
+			fresh = append(fresh, r.Title)
+		}
+	}
+	for id, r := range before {
+		if !now[id] {
+			fixed = append(fixed, r.Title)
+		}
+	}
+	slices.Sort(fixed)
+	names := func(list []string) string {
+		if len(list) == 1 {
+			return list[0]
+		}
+		return fmt.Sprintf("%s and %d more", list[0], len(list)-1)
+	}
+	var parts []string
+	if len(fixed) > 0 {
+		parts = append(parts, names(fixed)+" fine now")
+	}
+	if len(fresh) > 0 {
+		parts = append(parts, "new: "+names(fresh))
+	}
+	need := attentionWord(len(after))
+	need = strings.ToLower(need[:1]) + need[1:]
+	switch {
+	case len(after) == 0:
+		parts = append(parts, "all clear")
+	case len(fixed) == 0 && len(fresh) == 0:
+		parts = append(parts, "nothing changed, "+need)
+	default:
+		parts = append(parts, need)
+	}
+	kind := flashOK
+	if len(after) > 0 {
+		kind = flashWarn
+		if after[0].Status >= health.Crit {
+			kind = flashError
+		}
+	}
+	return m.setFlash("Checked everything: "+strings.Join(parts, "; "), kind, 8*time.Second)
 }

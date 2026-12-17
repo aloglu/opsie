@@ -40,137 +40,88 @@ type settingGroup struct {
 }
 
 var settingGroups = []settingGroup{
-	{"Look", []setting{
-		{key: "theme", label: "Theme", kind: "choice", options: config.Themes,
-			help: "opsie's look. Each theme has its own colors and its own shapes: opsie's own, blue and violet on rounded cards (opsie), no color but the statuses (mono), or one of nine well-known color schemes. The schemes are made for dark terminals; on a light one their colors are deepened so they still read. `opsie themes` shows them all. Text and the background are always your terminal's own."},
-		{key: "background", label: "Background", kind: "choice", options: config.Backgrounds,
-			help: "Colors are mixed for the terminal's background: light and clear on a dark one, deep on a light one. auto asks the terminal which it has; if yours doesn't answer and the colors look washed out, say dark or light here."},
-	}},
-	{"Charts", []setting{
-		{key: "charts.style", label: "Chart style", kind: "choice", options: config.ChartStyles,
-			help: "How the charts are drawn: solid bars (bars), a fine dotted line (braille), a drawn line (line), or bars at twice the detail, two readings to a column (dense). A chart one row tall is always bars."},
-		{key: "charts.cpu", label: "CPU chart", kind: "choice", options: config.ChartChoices,
-			help: "The CPU chart's own style, or the same as the rest."},
-		{key: "charts.memory", label: "Memory chart", kind: "choice", options: config.ChartChoices,
-			help: "The memory and swap charts' own style, or the same as the rest."},
-		{key: "charts.network", label: "Network chart", kind: "choice", options: config.ChartChoices,
-			help: "The network charts' own style, or the same as the rest."},
-		{key: "charts.disk", label: "Disk chart", kind: "choice", options: config.ChartChoices,
-			help: "The style of the charts of what the disks read and write and how full they are, or the same as the rest."},
+	// Customize is how opsie looks: its theme and its charts.
+	{"Customize", []setting{
+		{key: "theme", label: "Theme", kind: "choice", options: config.Themes, help: "dusk is opsie's own. For your own, copy a theme into the themes folder beside config.toml and change it. `opsie themes` lists them."},
+		{key: "background", label: "Background", kind: "choice", options: config.Backgrounds, help: "auto asks the terminal. If the colors look washed out, choose dark or light."},
+		{key: "charts.style", label: "Chart style", kind: "choice", options: config.ChartStyles, help: "bars, braille (a dotted line), line, or dense (bars at twice the detail)."},
+		{key: "charts.cpu", label: "CPU chart", kind: "choice", options: config.ChartChoices},
+		{key: "charts.memory", label: "Memory chart", kind: "choice", options: config.ChartChoices, help: "Swap too."},
+		{key: "charts.network", label: "Network chart", kind: "choice", options: config.ChartChoices},
+		{key: "charts.disk", label: "Disk chart", kind: "choice", options: config.ChartChoices, help: "Disk activity and how full the disks are."},
+		{key: "charts.levels", label: "Warning colors", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "On, a column past its warning line takes the warning's color, and past the problem line the problem's."},
 	}},
 	{"Alerts", []setting{
-		{key: "notify.ntfy_url", label: "ntfy topic", kind: "url", optional: true, placeholder: "https://ntfy.sh/a-long-secret-name",
-			help: "Alerts go to this ntfy topic. Anyone who knows the address can read it, so make the name long and random. Subscribe to the same topic in the ntfy app."},
-		{key: "notify.ntfy_token", label: "ntfy token", kind: "text", secret: true, optional: true, placeholder: "tk_…",
-			help: "Only needed for an ntfy server that requires logging in."},
-		{key: "notify.telegram_token", label: "Telegram bot", kind: "text", secret: true, optional: true, placeholder: "123456:ABC-DEF…",
-			help: "A bot token from @BotFather. The bot posts alerts in the chat below; send it a message first so it's allowed to."},
-		{key: "notify.telegram_chat", label: "Telegram chat", kind: "chat", optional: true, placeholder: "123456789",
-			help: "The chat the bot posts in: your own chat's number, a group's (starting with -100), or @channel."},
-		{key: "notify.webhook_url", label: "Webhook", kind: "url", optional: true, placeholder: "https://example.com/hook",
-			help: "Gets a JSON POST for every alert, with title, text, lines and level."},
-		{key: "notify.level", label: "Send", kind: "choice", options: []string{"warn", "crit"},
-			help: "warn sends warnings and problems; crit sends problems only."},
-		{key: "notify.logins", label: "SSH logins", kind: "choice", options: []string{"new", "all", "off"},
-			help: "new alerts when someone logs in from an address the background checks haven't seen in the last three months; all alerts on every login (quiet hours hold those back); off sends none."},
-		{key: "notify.weekly", label: "Weekly summary", kind: "weekly", optional: true, placeholder: "sun 18:00",
-			help: "Sends a summary of the week at this time, like \"sun 18:00\": uptime, problems that came and went, how busy the server was, disk use and backups. Clear it to stop."},
-		{key: "notify.quiet_hours", label: "Quiet hours", kind: "hours", optional: true, placeholder: "23:00-08:00",
-			help: "During these hours only problems are sent; warnings wait until they're over. Times are the server's."},
-		{key: "notify.repeat_hours", label: "Remind after", kind: "number:0:720",
-			help: "Hours before a problem that's still there is sent again. 0 never reminds."},
+		{key: "notify.ntfy_url", label: "ntfy topic", kind: "url", optional: true, placeholder: "https://ntfy.sh/a-long-secret-name", help: "Anyone with the address can read it: make the name long and random."},
+		{key: "notify.ntfy_token", label: "ntfy token", kind: "text", secret: true, optional: true, placeholder: "tk_…", help: "Only for an ntfy server that needs a login."},
+		{key: "notify.telegram_token", label: "Telegram bot", kind: "text", secret: true, optional: true, placeholder: "123456:ABC-DEF…", help: "From @BotFather. Message the bot once so it can post to you."},
+		{key: "notify.telegram_chat", label: "Telegram chat", kind: "chat", optional: true, placeholder: "123456789", help: "Your chat's number, a group's (-100…), or @channel."},
+		{key: "notify.webhook_url", label: "Webhook", kind: "url", optional: true, placeholder: "https://example.com/hook", help: "Gets a JSON POST for every alert."},
+		{key: "notify.level", label: "Send", kind: "choice", options: []string{"warn", "crit"}, help: "warn: warnings and problems. crit: problems only."},
+		{key: "notify.logins", label: "SSH logins", kind: "choice", options: []string{"new", "all", "off"}, help: "new: from an address not seen in three months. all: every login. off: none."},
+		{key: "notify.weekly", label: "Weekly summary", kind: "weekly", optional: true, placeholder: "sun 18:00", help: "When to send the week's summary, like sun 18:00. Clear it to stop."},
+		{key: "notify.quiet_hours", label: "Quiet hours", kind: "hours", optional: true, placeholder: "23:00-08:00", help: "Only problems are sent in these hours, server time."},
+		{key: "notify.repeat_hours", label: "Remind after", kind: "number:0:720", help: "Hours before a problem that's still there is sent again. 0 never."},
 	}},
 	{"Checks", []setting{
-		{key: "check_seconds", label: "Check every", kind: "number:5:3600", integer: true,
-			help: "Seconds between health checks, here and in the background checks."},
-		{key: "refresh_seconds", label: "Live stats every", kind: "number:0.5:60",
-			help: "Seconds between updates of CPU, memory and network on the dashboard."},
-		{key: "thresholds.disk_warn", label: "Disk warning", kind: "number:1:100", help: "Percent of a disk used before it's a warning."},
-		{key: "thresholds.disk_crit", label: "Disk problem", kind: "number:1:100", help: "Percent of a disk used before it's a problem."},
-		{key: "thresholds.memory_warn", label: "Memory warning", kind: "number:1:100", help: "Percent of memory in use before it's a warning."},
-		{key: "thresholds.memory_crit", label: "Memory problem", kind: "number:1:100", help: "Percent of memory in use before it's a problem."},
-		{key: "thresholds.swap_warn", label: "Swap warning", kind: "number:1:100", help: "Percent of swap in use before it's a warning."},
-		{key: "thresholds.load_warn", label: "Load warning", kind: "number:0.1:100", help: "Load per CPU core before it's a warning. 1 means every core is busy."},
-		{key: "thresholds.load_crit", label: "Load problem", kind: "number:0.1:100", help: "Load per CPU core before it's a problem."},
+		{key: "check_seconds", label: "Check every", kind: "number:5:3600", integer: true, help: "Seconds. The background checks use it too."},
+		{key: "refresh_seconds", label: "Live stats every", kind: "number:0.5:60", help: "Seconds, for CPU, memory and network."},
+		{key: "thresholds.disk_warn", label: "Disk warning", kind: "number:1:100", help: "Percent used."},
+		{key: "thresholds.disk_crit", label: "Disk problem", kind: "number:1:100", help: "Percent used."},
+		{key: "thresholds.memory_warn", label: "Memory warning", kind: "number:1:100", help: "Percent in use."},
+		{key: "thresholds.memory_crit", label: "Memory problem", kind: "number:1:100", help: "Percent in use."},
+		{key: "thresholds.swap_warn", label: "Swap warning", kind: "number:1:100", help: "Percent in use."},
+		{key: "thresholds.load_warn", label: "Load warning", kind: "number:0.1:100", help: "Load per core. 1 means every core is busy."},
+		{key: "thresholds.load_crit", label: "Load problem", kind: "number:0.1:100", help: "Load per core."},
 	}},
 	{"Sites", []setting{
-		{key: "sites.check", label: "Check sites", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Visits every tunnel hostname and the extra sites, like a visitor would, and warns when one doesn't answer or is slow."},
-		{key: "sites.extra", label: "Extra sites", kind: "urls", optional: true, placeholder: "https://example.com, https://status.example.com",
-			help: "More addresses to check, separated by commas: sites that aren't behind this server's tunnel, or a page deeper in one that is."},
-		{key: "sites.visit_minutes", label: "Visit every", kind: "number:1:60", integer: true,
-			help: "Minutes between visits to each site while it's fine. A site that's failing or slow is visited every minute instead, until it answers again."},
-		{key: "sites.slow_seconds", label: "Slow after", kind: "number:0.5:60",
-			help: "Seconds a site may take to answer before it's a warning."},
-		{key: "sites.alert_after_minutes", label: "Alert after", kind: "number:0:30", integer: true,
-			help: "Minutes a site must stay down or slow before it counts as a problem and sends an alert. A bad visit is often a blip, like a container restarting, so a failing site is visited again every minute until it answers. Higher means fewer alerts about blips, but you hear about real outages later. 0 alerts on the first bad visit."},
+		{key: "sites.check", label: "Check sites", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Visits every tunnel hostname and extra site, and warns when one is down or slow."},
+		{key: "sites.extra", label: "Extra sites", kind: "urls", optional: true, placeholder: "https://example.com, https://status.example.com", help: "More addresses to check, separated by commas."},
+		{key: "sites.visit_minutes", label: "Visit every", kind: "number:1:60", integer: true, help: "Minutes, while a site is fine. A failing one is visited every minute."},
+		{key: "sites.slow_seconds", label: "Slow after", kind: "number:0.5:60", help: "Seconds to answer before it's a warning."},
+		{key: "sites.alert_after_minutes", label: "Alert after", kind: "number:0:30", integer: true, help: "Minutes a site must stay down or slow before an alert. 0 alerts at once."},
 	}},
 	{"Images", []setting{
-		{key: "images.check", label: "Look for new images", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Every six hours, asks Docker Hub, GitHub and the other registries your images come from whether their tags point at a newer image. It only reads, never downloads, and skips images built here."},
+		{key: "images.check", label: "Look for new images", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Every six hours, asks the registries whether your images have newer versions. Never downloads."},
 	}},
 	{"MCP server", []setting{
-		{key: "mcp.listen", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337",
-			help: "Where `opsie mcp --http` listens. Accepts loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, recommended for Dockerized cloudflared), or a private interface IP:port. Public IPs and 0.0.0.0 are refused."},
-		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Lets connected AI agents run routine fixes: restart containers or services, run backups, vacuum logs, install apt updates, or block an attacking IP. Off by default (read-only)."},
-		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Lets connected AI agents run high-risk actions: reboot the server, change SSH/sudo/firewall settings, remove or prune containers, or restore/delete backups. Off by default."},
+		{key: "mcp.listen", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337", help: "Loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, best for cloudflared in Docker), or a private IP:port."},
+		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents restart containers and services, run backups, install updates and block addresses."},
+		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents reboot, change SSH, sudo and firewall settings, remove containers, and restore or delete backups."},
 		{key: "mcp.secret", label: "OAuth passphrase", kind: "text", secret: true, optional: true, hidden: true},
 	}},
 	{"Agents", []setting{
-		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Claude Code doesn't write its plan's limits to disk, so Agents can only show them by asking Anthropic. When this is on, opsie reads the login Claude Code keeps in ~/.claude and asks api.anthropic.com with it, at most every five minutes while Agents is open. The login is only read: never changed, stored or sent anywhere else. Codex's limits need nothing; it writes them down itself."},
-		{key: "agents.openrouter_key", label: "OpenRouter keys", kind: "list", secret: true, optional: true, placeholder: "sk-or-v1-…",
-			help: "One or more OpenRouter API keys. For each, Agents shows what the key has spent today, this week and this month, its spending limit if it has one, and its free-model requests. opsie asks openrouter.ai, at most every five minutes; the keys are sent nowhere else. A management key also shows the account's credits. A key can be given a name from its line on Agents, or written here as name=key."},
-		{key: "agents.deepseek_key", label: "DeepSeek key", kind: "text", secret: true, optional: true, placeholder: "sk-…",
-			help: "A DeepSeek API key. With it Agents shows the account's balance. opsie asks api.deepseek.com, at most every five minutes; the key is sent nowhere else."},
-		{key: "agents.check", label: "Watch spending", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Keeps asking the services with a key what's left, so the checklist warns when a key's limit, the account's credits or its balance run low, and says when a key is refused or has nothing left. The background checks ask every fifteen minutes and send an alert. When this is off, the services are only asked while Agents is open."},
-		{key: "agents.low_percent", label: "Spending low at", kind: "number:0:100",
-			help: "Percent of a key's spending limit, or of the account's credits, that can be left before it's a warning. 0 only warns once nothing is left."},
-		{key: "agents.low_balance", label: "Balance low at", kind: "number:0:100000",
-			help: "For an account that only shows a balance, like DeepSeek: the balance, in the account's currency, under which it's a warning. 0 only warns once requests are refused."},
+		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Reads Claude Code's login in ~/.claude to ask Anthropic for the plan's limits, at most every five minutes. The login is never changed, stored or sent elsewhere."},
+		{key: "agents.openrouter_key", label: "OpenRouter keys", kind: "list", secret: true, optional: true, placeholder: "sk-or-v1-…", help: "Shows each key's spending and limit; a management key also shows credits. Name one as name=key. Sent only to openrouter.ai."},
+		{key: "agents.deepseek_key", label: "DeepSeek key", kind: "text", secret: true, optional: true, placeholder: "sk-…", help: "Shows the balance. Sent only to api.deepseek.com."},
+		{key: "agents.check", label: "Watch spending", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Checks every fifteen minutes in the background and alerts when spending runs low. Off, only while Agents is open."},
+		{key: "agents.low_percent", label: "Spending low at", kind: "number:0:100", help: "Percent of a limit or of credits left before a warning."},
+		{key: "agents.low_balance", label: "Balance low at", kind: "number:0:100000", help: "For accounts with only a balance, like DeepSeek. 0 warns only once requests are refused."},
 	}},
 	{"Apps", []setting{
-		{key: "apps_dir", label: "Apps folder", kind: "text", placeholder: "~/apps",
-			help: "Where your apps' folders are, each with a compose file. Apps lists the ones that aren't running. ~ is your home."},
+		{key: "apps_dir", label: "Apps folder", kind: "text", placeholder: "~/apps", help: "One folder per app, each with a compose file."},
 	}},
 	{"Docker", []setting{
-		{key: "docker.public_ports", label: "Public on purpose", kind: "list", optional: true, placeholder: "game-server:27015/udp",
-			help: "Container ports that are meant to be reachable from the internet, so opsie doesn't warn about them. Each is container:port/protocol, separated by commas."},
+		{key: "docker.public_ports", label: "Public on purpose", kind: "list", optional: true, placeholder: "game-server:27015/udp", help: "Ports opsie won't warn about, as container:port/protocol."},
 	}},
 	{"Backups", []setting{
-		{key: "backup.dir", label: "Backup folder", kind: "text", optional: true, placeholder: "~/opsie-backups",
-			help: "Where app backups are saved: a folder in your home, or under /mnt, /media, /srv or /var/backups, like another disk. Backups belong to you, so you can copy them off the server. ~ is your home."},
-		{key: "backup.keep", label: "Keep", kind: "number:1:100", integer: true,
-			help: "How many backups of each app are kept. Making one more deletes the oldest."},
-		{key: "backup.nightly", label: "Scheduled apps", kind: "list", optional: true, placeholder: "sync, wiki",
-			help: "Apps the background checks back up on their own, by project name, separated by commas. Each app's Backups screen can switch it on too. With none listed, nothing is backed up unless you do it yourself with Back up now."},
-		{key: "backup.every_days", label: "Days between", kind: "number:1:30", integer: true,
-			help: "Days between scheduled backups: 1 is every night, 7 once a week. Fewer backups means less space taken, here and off the server."},
-		{key: "backup.at", label: "Scheduled at", kind: "clock",
-			help: "When the scheduled backups run, in the server's time. If the server is off then, they still run if it's back within two hours."},
-		{key: "backup.stop", label: "Stop apps while copying", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Scheduled backups stop each app for the moment it's copied, so databases are saved whole. Turn it off only for apps that can't have any downtime."},
+		{key: "backup.dir", label: "Backup folder", kind: "text", optional: true, placeholder: "~/opsie-backups", help: "In your home, or under /mnt, /media, /srv or /var/backups."},
+		{key: "backup.keep", label: "Keep", kind: "number:1:100", integer: true, help: "Per app. A new one deletes the oldest."},
+		{key: "backup.nightly", label: "Scheduled apps", kind: "list", optional: true, placeholder: "sync, wiki", help: "Apps backed up on schedule, by project name."},
+		{key: "backup.every_days", label: "Days between", kind: "number:1:30", integer: true, help: "1 is nightly, 7 weekly."},
+		{key: "backup.at", label: "Scheduled at", kind: "clock", help: "Server time. If the server was off, they run when it's back within two hours."},
+		{key: "backup.stop", label: "Stop apps while copying", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "So databases are saved whole. Off only for apps that can't stop."},
 		{key: "backup.encrypt_to", label: "Encryption key", kind: "agepub", optional: true, hidden: true},
 	}},
 	{"Off-server copies", []setting{
-		{key: "backup.keep_remote", label: "Keep off the server", kind: "number:0:1000", integer: true,
-			help: "How many copies of each app's backups stay off the server. After a new copy arrives, opsie deletes the older ones there, over SSH or from the bucket, so the space they take stops growing. 0 keeps every copy and deletes nothing, which is how it has always been. Only files opsie put there are ever deleted."},
-		{key: "backup.ssh", label: "Copy over SSH to", kind: "sshdest", optional: true, placeholder: "backup@nas.example:/srv/backups/harbor",
-			help: "Each backup is also copied here with scp, using your SSH key: another server, or a computer at home. Connect to it once yourself first so its host key is known; opsie won't trust a host it hasn't seen. Give each server a folder of its own. Old copies there stay unless Keep off the server is set."},
-		{key: "backup.ssh_port", label: "SSH port", kind: "number:1:65535", integer: true, optional: true, placeholder: "22",
-			help: "Only if the other machine's SSH isn't on port 22."},
-		{key: "backup.s3.endpoint", label: "S3 or R2 endpoint", kind: "url", optional: true, placeholder: "https://s3.eu-central-003.backblazeb2.com",
-			help: "Each backup is also uploaded to this S3-compatible storage: Backblaze B2, Cloudflare R2 (https://ACCOUNT.r2.cloudflarestorage.com), AWS, Wasabi or MinIO. Old copies stay there unless Keep off the server is set, or the bucket has an expiry rule."},
-		{key: "backup.s3.region", label: "S3 region", kind: "text", optional: true, placeholder: "us-east-1",
-			help: "The bucket's region, like eu-central-003 for B2, or auto for R2."},
+		{key: "backup.keep_remote", label: "Keep off the server", kind: "number:0:1000", integer: true, help: "Per app; older ones are deleted. 0 keeps every copy. Only files opsie put there are deleted."},
+		{key: "backup.ssh", label: "Copy over SSH to", kind: "sshdest", optional: true, placeholder: "backup@nas.example:/srv/backups/harbor", help: "Each backup is copied here with scp and your SSH key. Connect once yourself first so the host is known."},
+		{key: "backup.ssh_port", label: "SSH port", kind: "number:1:65535", integer: true, optional: true, placeholder: "22", help: "Only if it isn't 22."},
+		{key: "backup.s3.endpoint", label: "S3 or R2 endpoint", kind: "url", optional: true, placeholder: "https://s3.eu-central-003.backblazeb2.com", help: "S3-compatible: B2, R2, AWS, Wasabi or MinIO."},
+		{key: "backup.s3.region", label: "S3 region", kind: "text", optional: true, placeholder: "us-east-1", help: "Like eu-central-003 for B2, or auto for R2."},
 		{key: "backup.s3.bucket", label: "S3 bucket", kind: "text", optional: true, placeholder: "my-backups"},
-		{key: "backup.s3.prefix", label: "S3 folder", kind: "text", optional: true, placeholder: "harbor",
-			help: "A folder in the bucket for this server's backups. Give each server its own, so one never clears another's copies."},
-		{key: "backup.s3.key_id", label: "S3 key ID", kind: "text", optional: true,
-			help: "An access key that can write to the bucket. Writing alone is safest, since a stolen key then can't read or delete your backups. Keep off the server also needs it to list and delete, and fetching backups onto a new server needs it to list and read."},
+		{key: "backup.s3.prefix", label: "S3 folder", kind: "text", optional: true, placeholder: "harbor", help: "One per server, so they don't clear each other's copies."},
+		{key: "backup.s3.key_id", label: "S3 key ID", kind: "text", optional: true, help: "Write-only is safest. Keep off the server also needs list and delete; restoring on a new server, list and read."},
 		{key: "backup.s3.secret", label: "S3 secret", kind: "text", secret: true, optional: true},
 	}},
 }
@@ -278,7 +229,9 @@ func (m *Model) settingsSections(inner int) []section {
 	t := m.th
 	eff, file := m.settingValues()
 	var out []section
-	yours := section{title: "Yours"}
+	// Changed from default is every setting that isn't its default, each also in its
+	// own section: what you're likely back for.
+	changed := section{title: "Changed from default"}
 	for _, g := range settingGroups {
 		sec := section{title: g.title}
 		if g.title == "MCP server" {
@@ -314,7 +267,7 @@ func (m *Model) settingsSections(inner int) []section {
 				if inner >= 40 {
 					label += t.dim.Render(" · " + g.title)
 				}
-				yours.entries = append(yours.entries, entry{id: "my:" + s.key, lines: m.itemRow(label, right, inner)})
+				changed.entries = append(changed.entries, entry{id: "my:" + s.key, lines: m.itemRow(label, right, inner)})
 			}
 			if s.key == "mcp.listen" && mcpServiceInstalled() {
 				secRight := t.subtle.Render(m.mcpSecretWord())
@@ -340,6 +293,8 @@ func (m *Model) settingsSections(inner int) []section {
 	}
 	out = append(out, section{title: "opsie", entries: []entry{
 		{id: "set:version", lines: m.itemRow("Version", m.versionWord(), inner)},
+		{id: "set:keys", lines: m.itemRow("Keys", t.subtle.Render("? anywhere"), inner)},
+		{id: "set:quit", lines: m.action("Quit opsie", inner)},
 	}})
 	bg := section{title: "Background"}
 	if m.haveWatcher {
@@ -360,15 +315,14 @@ func (m *Model) settingsSections(inner int) []section {
 	}
 	bg.entries = append(bg.entries, entry{id: "audit", lines: m.itemRow("Actions taken", t.subtle.Render(m.lastAction()), inner)})
 	out = append(out, bg)
+	if len(changed.entries) > 0 {
+		out = append(out, changed)
+	}
 	// The sections are in the order of their names, so one is found
 	// without knowing what's in it.
 	slices.SortStableFunc(out, func(a, b section) int {
 		return strings.Compare(strings.ToLower(a.title), strings.ToLower(b.title))
 	})
-	if len(yours.entries) > 0 {
-		// What you changed comes first: it's what you're likely back for.
-		out = append([]section{yours}, out...)
-	}
 	return out
 }
 
@@ -377,7 +331,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	plain := lipgloss.NewStyle()
 	switch key {
 	case "test":
-		b.text("Sends a test message to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+", so you can see alerts arrive.", plain)
+		b.text("Sends a test message to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+".", plain)
 		return detail{title: "Test alert", body: b.body, fixes: []health.Fix{{Label: "Send a test alert", Special: "notify:test"}}}
 	case "encryption":
 		return m.encryptionDetail(b)
@@ -386,10 +340,15 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	case "restoreall":
 		return m.restoreAllDetail(b)
 	case "weekly-now":
-		b.text("Sends the weekly summary to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+" now, so you can see what it looks like. It's built from what the background checks recorded.", plain)
+		b.text("Sends this week's summary to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+" now.", plain)
 		return detail{title: "Weekly summary", body: b.body, fixes: []health.Fix{{Label: "Send it now", Special: "notify:weekly"}}}
 	case "version":
 		return m.versionDetail(b)
+	case "keys":
+		return m.keysDetail(b)
+	case "quit":
+		b.text("The background checks, when they're on, keep running.", plain)
+		return detail{title: "Quit opsie", body: b.body, fixes: []health.Fix{{Label: "Quit", Special: "quit"}}}
 	case "mcp-secret":
 		return m.mcpSecretDetail(b)
 	case "mcp-service":
@@ -400,7 +359,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 			return detail{title: "Summary at login", headline: headline(t, health.OK, "on", ""), body: b.body,
 				fixes: []health.Fix{{Label: "Hide summary at login", Special: "motd:off"}}}
 		}
-		b.text("opsie can print a short summary each time you log in over SSH: how the server is and what needs attention, from the background checks.", plain)
+		b.text("A short summary of the server each time you log in over SSH.", plain)
 		return detail{title: "Summary at login", headline: headline(t, health.Info, "off", ""), body: b.body,
 			fixes: []health.Fix{{Label: "Show summary at login", Special: "motd:on"}}}
 	}
@@ -412,7 +371,9 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	eff, file := m.settingValues()
 	cur := formatValue(eff[s.key])
 	_, set := file[s.key]
-	b.text(s.help, plain)
+	if s.help != "" {
+		b.text(s.help, plain)
+	}
 	shown := cur
 	switch {
 	case cur == "":
@@ -440,7 +401,11 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	}
 	var fixes []health.Fix
 	if s.kind == "choice" {
-		for _, o := range s.options {
+		options := s.options
+		if s.key == "theme" {
+			options = config.ThemeNames(themeDir) // with the user's own
+		}
+		for _, o := range options {
 			label := o
 			if o == cur {
 				label = "✓ " + o
@@ -579,4 +544,76 @@ func (m *Model) lastAction() string {
 		return "none yet"
 	}
 	return "last " + human.Duration(m.now.Sub(info.ModTime())) + " ago"
+}
+
+// openKeys opens the keys, over whatever is open: going back goes there.
+func (m *Model) openKeys() tea.Cmd {
+	m.find, m.logs = nil, nil
+	m.modal = &modal{key: "set:keys", prev: m.modal}
+	return nil
+}
+
+// keysDetail is every key opsie knows, a section for each place they work,
+// the way any details are: it's opened with ? and from Settings.
+func (m *Model) keysDetail(b *detailBuilder) detail {
+	t := m.th
+	keyW := min(12, b.inner/3)
+	group := func(title string, rows [][2]string) {
+		b.row(t.bold.Render(title))
+		for _, r := range rows {
+			for i, line := range wrap(r[1], b.inner-keyW) {
+				k := ""
+				if i == 0 {
+					k = r[0]
+				}
+				b.body = append(b.body, t.key.Render(fit(k, keyW))+line)
+			}
+		}
+		b.para = true
+	}
+	intro := "The line at the bottom shows the keys that work where you are."
+	if m.narrow() {
+		intro = "Everything can be tapped; with a keyboard, these keys work too."
+	}
+	b.text(intro, t.subtle)
+	group("Everywhere", [][2]string{
+		{"1–7  0", "go to a page; 0 is Settings"},
+		{"/", "find anything, and do it from there"},
+		{"tab", "next page; shift+tab, the one before"},
+		{"F5", "check everything again, then say what changed (r too, where it isn't restart)"},
+		{"?", "these keys"},
+		{"q", "quit"},
+	})
+	group("On a page", [][2]string{
+		{"↑ ↓  j k", "move through the items; on a wide screen, down a column and on to the next, but in Settings only within the section"},
+		{"← →  h l", "to the column beside, on a wide screen; on Settings, to the next or previous section"},
+		{"g  G", "first or last item (home, end)"},
+		{"⏎", "open the selected item"},
+		{"PgUp PgDn", "scroll (b, f, space, or swipe)"},
+		{"s", "System: sort by CPU or by memory"},
+		{"c", "Storage: free up space"},
+		{"t", "Network: speed test; Settings: send a test alert"},
+		{"a", "Security: add an SSH key"},
+	})
+	group("In details", [][2]string{
+		{"a letter", "choose the action with that letter; one that changes the server asks first"},
+		{"← →  ↑ ↓", "choose along a row, or the row above or below; with one row, ↑ ↓ scroll"},
+		{"⏎  space", "press the chosen action"},
+		{"PgUp PgDn", "scroll"},
+		{"esc  q  ✕", "back to where you opened them"},
+	})
+	group("Typing a value", [][2]string{
+		{"⏎", "go ahead; opsie checks what you type as you go"},
+		{"tab  ↑ ↓", "between the field and Cancel"},
+		{"esc", "cancel"},
+	})
+	group("In logs", [][2]string{
+		{"↑ ↓  j k", "scroll a line; scrolling up stops following"},
+		{"PgUp PgDn", "scroll a page (b, f, space)"},
+		{"g  G", "the oldest lines, or the newest and follow them"},
+		{"w", "wrap long lines or not"},
+		{"r", "read the log again"},
+		{"esc  q", "back"},
+	})
+	return detail{title: "Keys", body: b.body}
 }

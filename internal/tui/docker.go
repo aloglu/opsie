@@ -167,7 +167,7 @@ func room(p priv.Preflight, build bool) (blocked, warn string) {
 	free, images := human.Bytes(p.Free), human.Bytes(p.Images)
 	switch {
 	case p.Free < p.Images+gib:
-		blocked = fmt.Sprintf("Only %s is free where Docker keeps images, and this project's images take %s. New versions need about that much again until the old ones are cleaned up. Free some space first, for example with Clean up on Apps.", free, images)
+		blocked = fmt.Sprintf("Only %s is free where Docker keeps images, and this project's images take %s; updating needs about that much again. Free some space first.", free, images)
 	case p.Free < 2*p.Images+2*gib:
 		warn = fmt.Sprintf("Space is tight: %s free, and this project's images take %s.", free, images)
 	}
@@ -208,14 +208,6 @@ func (m *Model) projects() []project {
 		}
 		return out[i].name < out[j].name
 	})
-	return out
-}
-
-func (m *Model) tunnelSections(inner int) []section {
-	var out []section
-	for _, tn := range m.facts.Tunnels {
-		out = append(out, m.tunnelSection(tn, inner))
-	}
 	return out
 }
 
@@ -313,6 +305,9 @@ func (m *Model) containerDetail(name string, b *detailBuilder) detail {
 	if n, ok := m.newImage(c.Name); ok {
 		b.text("A newer "+n.Ref+" is out. Update on its app installs it.", t.infoText)
 	}
+	if c.Project == "" {
+		m.appCPU(c.Name, b)
+	}
 	lvl, _ := m.containerLook(c)
 	fixes := containerFixes(c)
 	return detail{title: c.Name, headline: headline(t, lvl, word, summary), body: b.body, fixes: fixes}
@@ -363,10 +358,10 @@ func (m *Model) containerInfo(c priv.Container, b *detailBuilder) (word, summary
 		// Bars for what's a share of something: of all the cores, and of
 		// the memory it may use.
 		cores := float64(max(m.snap.Cores, 1))
-		b.share("CPU", st.CPU/cores, t.level(t.cpu, st.CPU/cores, 80, 95), fmt.Sprintf("%.1f%%", st.CPU)+t.dim.Render(" of "+human.Plural(m.snap.Cores, "core", "cores")))
+		b.shareRange("CPU", st.CPU/cores, 80, 95, fmt.Sprintf("%.1f%%", st.CPU)+t.dim.Render(" of "+human.Plural(m.snap.Cores, "core", "cores")))
 		if st.MemLimit > 0 {
 			th := m.env.Config.Thresholds
-			b.share("Memory", st.MemPct, t.level(t.mem, st.MemPct, th.MemoryWarn, th.MemoryCrit), human.Bytes(st.MemUsed)+t.dim.Render(" of "+human.Bytes(st.MemLimit)))
+			b.shareRange("Memory", st.MemPct, th.MemoryWarn, th.MemoryCrit, human.Bytes(st.MemUsed)+t.dim.Render(" of "+human.Bytes(st.MemLimit)))
 		} else {
 			b.kv("Memory", human.Bytes(st.MemUsed))
 		}
@@ -446,7 +441,11 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 	}
 	m.publicAt(m.routesTo(name, ""), b)
 	if list := m.newIn(name); len(list) > 0 {
-		b.text(human.Plural(len(list), "A new image is", "New images are")+" out for "+strings.Join(list, ", ")+". Update installs "+map[bool]string{true: "it", false: "them"}[len(list) == 1]+".", t.infoText)
+		news, it := "New images are", "them"
+		if len(list) == 1 {
+			news, it = "A new image is", "it"
+		}
+		b.text(news+" out for "+strings.Join(list, ", ")+". Update installs "+it+".", t.infoText)
 		b.para = true
 	}
 	if first.ConfigFiles != "" {
@@ -461,8 +460,10 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 	if p.single() {
 		b.para = true
 		word, summary = m.containerInfo(first, b)
-	} else {
-		links = m.containerLinks(p, b.inner)
+	}
+	m.appCPU(name, b)
+	if !p.single() {
+		links = m.containerLinks(p, b.links())
 	}
 	after := m.appExtras(name, b.inner)
 
@@ -486,7 +487,7 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 	}
 
 	if first.ConfigFiles == "" {
-		b.text("This project wasn't started from a compose file opsie can find, so it can't pull or rebuild it.", t.subtle)
+		b.text("opsie can't find this project's compose file, so it can't update it.", t.subtle)
 	} else {
 		pf := m.dock.preflight[name]
 		switch {
@@ -612,27 +613,27 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 		}
 	}
 
-	b.text("Clean up removes leftover image layers and the build cache: about "+human.Bytes(leftover+cache)+" now. Nothing can use those again, so it's always safe.", plain)
+	b.text("Removes leftover image layers and the build cache, about "+human.Bytes(leftover+cache)+". Always safe.", plain)
 	fixes := []health.Fix{{Label: "Clean up", Op: "docker.prune", Args: map[string]string{"mode": "safe"}, Done: "Cleaned up"}}
 	if len(named) > 0 {
-		b.text(fmt.Sprintf("Most of the space is in %s no container uses, about %s: older versions left behind by updates, and images of things that aren't set up anymore.", human.Plural(len(named), "image", "images"), human.Bytes(unused)), plain)
+		b.text(fmt.Sprintf("%s no container uses take about %s: old versions, and things no longer set up.", human.Plural(len(named), "image", "images"), human.Bytes(unused)), plain)
 		for _, img := range m.dock.unused {
 			if img.Ref == "" {
 				continue
 			}
 			b.row(t.subtle.Render(fmt.Sprintf("%6s", human.Bytes(img.Size))) + "  " + img.Ref)
 		}
-		b.text("Removing them costs nothing until one is needed again: then it's downloaded again, or built again if it was built on this server.", t.subtle)
+		b.text("One that's needed again is downloaded or built again.", t.subtle)
 		confirm := fmt.Sprintf("Remove these %s? ", human.Plural(len(named), "image", "images")) + strings.Join(named, ", ") + ". One that's needed later is downloaded again; one that was built on this server has to be built again."
 		fixes = append(fixes, health.Fix{Label: "Remove unused images", Op: "docker.prune", Args: map[string]string{"mode": "unused"}, Danger: true, Confirm: confirm, Done: "Cleaned up"})
 	}
-	deep := "Deep clean also removes stopped containers and unused networks, and then every image that leaves unused."
+	deep := "Deep clean also removes stopped containers, unused networks and every unused image."
 	deepConfirm := "Remove every unused image, the whole build cache, unused networks and every stopped container?"
 	if len(stopped) > 0 {
 		deep += " Right now the stopped containers are " + strings.Join(stopped, ", ") + "."
 		deepConfirm = "Remove every unused image, the whole build cache, unused networks and these stopped containers: " + strings.Join(stopped, ", ") + "?"
 	}
-	b.text(deep+" Volumes, where containers keep their data, are never touched.", plain)
+	b.text(deep+" Volumes are never touched.", plain)
 	fixes = append(fixes, health.Fix{Label: "Deep clean", Op: "docker.prune", Args: map[string]string{"mode": "all"}, Danger: true, Confirm: deepConfirm, Done: "Cleaned up"})
 	return detail{title: "Docker disk space", body: b.body, fixes: fixes}
 }

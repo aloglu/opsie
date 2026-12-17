@@ -141,8 +141,7 @@ func (m *Model) servicesSections(inner int) []section {
 		out = append(out, sec)
 	}
 	if len(stopped) > 0 {
-		out = append(out, section{title: "Enabled, not running", badge: t.subtle.Render(strconv.Itoa(len(stopped))), entries: stopped,
-			outro: wrap(t.dim.Render("These start at boot or when something asks for them, and usually finish on their own."), inner)})
+		out = append(out, section{title: "Enabled, not running", badge: t.subtle.Render(strconv.Itoa(len(stopped))), entries: stopped})
 	}
 	return out
 }

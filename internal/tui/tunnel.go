@@ -100,62 +100,6 @@ func tunnelLook(t priv.Tunnel) (health.Status, string) {
 	return health.OK, "connected"
 }
 
-func (m *Model) tunnelSection(tn priv.Tunnel, inner int) section {
-	t := m.th
-	st, word := tunnelLook(tn)
-	title := "Tunnel"
-	if len(m.facts.Tunnels) > 1 {
-		title = "Tunnel " + tn.Name
-	}
-	s := section{title: title}
-	style := lipgloss.NewStyle().Foreground(t.statusColor(st))
-	right := ""
-	if st == health.OK {
-		right = human.Plural(tn.Ready, "connection", "connections")
-		s.badge = t.okText.Render(word)
-	} else {
-		s.badge = style.Render(word)
-	}
-	if tn.Drops > 0 && inner >= 40 {
-		right += " · " + human.Plural(tn.Drops, "drop", "drops") + " in 24h"
-	}
-	s.entries = append(s.entries, entry{id: "tunnel:" + tn.Name, lines: m.itemRow(t.statusIcon(st)+" "+style.Bold(true).Render(capitalize(word)), t.subtle.Render(right), inner)})
-	if !tn.Remote {
-		s.outro = wrap(t.dim.Render("Its hostnames are set in a local config file, which opsie doesn't read."), inner)
-		return s
-	}
-	for _, r := range tn.Routes {
-		icon := t.navText.Render("↗")
-		right := t.dim.Render(r.Service)
-		if c, ok := m.routeContainer(r); ok {
-			name := c.Project
-			if name == "" {
-				name = c.Name
-			}
-			right = t.subtle.Render(name)
-			if c.State != "running" {
-				icon, right = t.statusIcon(health.Crit), t.dangerText.Render(name+" stopped")
-			}
-		}
-		if o, ok := m.originError(tn, r.Host); ok && health.OriginDown(o, m.facts.Sites) {
-			icon, right = t.statusIcon(health.Warn), t.warnText.Render("down")
-		}
-		if site, ok := m.site("https://" + r.Host + r.Path); ok {
-			switch {
-			case !site.Up():
-				icon, right = t.statusIcon(health.Crit), t.dangerText.Render("down")
-			case inner >= 40:
-				right += t.dim.Render(" · " + human.Seconds(site.Took))
-			}
-		}
-		s.entries = append(s.entries, entry{id: routeID(r), lines: m.itemRow(icon+" "+r.Host+r.Path, right, inner)})
-	}
-	if len(tn.Routes) == 0 {
-		s.outro = []string{t.dim.Render("No public hostnames yet.")}
-	}
-	return s
-}
-
 func capitalize(s string) string {
 	if s == "" {
 		return s
@@ -398,7 +342,7 @@ func (m *Model) appDetail(dir string, b *detailBuilder) detail {
 			b.text("This app is running now; it's on Apps.", t.subtle)
 			return detail{title: a.name, headline: headline(t, health.OK, "running", ""), body: b.body, fixes: []health.Fix{folderFix(a.dir)}}
 		}
-		b.text("Nothing from this app is running. Starting it runs docker compose up in its folder, which downloads or builds its images first if it needs to.", lipgloss.NewStyle())
+		b.text("Not running. Starting it runs docker compose up in its folder.", lipgloss.NewStyle())
 		return detail{title: a.name, headline: headline(t, health.Info, "not started", ""), body: b.body, fixes: []health.Fix{
 			{Label: "Start", Op: "compose.up", Args: map[string]string{"dir": a.dir}, Done: "Started " + a.name},
 			folderFix(a.dir),
@@ -467,25 +411,6 @@ func (m *Model) extraSites() []sites.Result {
 	return out
 }
 
-func (m *Model) sitesSection(list []sites.Result, inner int) section {
-	t := m.th
-	s := section{title: "Sites"}
-	down := 0
-	for _, r := range list {
-		icon, right := t.okText.Render("●"), t.subtle.Render(fmt.Sprintf("%d · %s", r.Status, human.Seconds(r.Took)))
-		if !r.Up() {
-			icon, right = t.statusIcon(health.Crit), t.dangerText.Render("down")
-			down++
-		}
-		s.entries = append(s.entries, entry{id: "site:" + r.URL, lines: m.itemRow(icon+" "+r.Host, right, inner)})
-	}
-	s.badge = t.okText.Render("all up")
-	if down > 0 {
-		s.badge = t.dangerText.Render(fmt.Sprintf("%d down", down))
-	}
-	return s
-}
-
 func (m *Model) siteDetail(url string, b *detailBuilder) detail {
 	t := m.th
 	s, ok := m.site(url)
@@ -500,7 +425,7 @@ func (m *Model) siteDetail(url string, b *detailBuilder) detail {
 		st, word = health.Crit, "down"
 		b.text("Visitors can't use it right now. opsie checks again every "+human.Duration(sites.Recheck)+".", t.dangerText)
 	}
-	b.text("You added this one in Settings. opsie visits it like a browser would and only looks at whether it answers.", t.subtle)
+	b.text("Added in Settings.", t.subtle)
 	return detail{title: s.Host, headline: headline(t, st, word, ""), body: b.body,
 		fixes: []health.Fix{{Label: "Check again", Special: "sites:recheck"}}}
 }

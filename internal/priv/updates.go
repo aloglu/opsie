@@ -261,6 +261,70 @@ func deletedLibs(maps string) []string {
 	return libs
 }
 
+// StaleWay is how a service still running replaced code is brought up to
+// date: "reexec" for systemd itself, "restart" for most, "alone" for
+// Docker, whose restart stops every container, so it's only ever done on
+// its own, "link" for what connections to the server go through, which
+// could be yours, also done on its own, and "reboot" for the few whose
+// restart upsets the whole system.
+func StaleWay(unit string) string {
+	name := strings.TrimSuffix(unit, ".service")
+	base, _, _ := strings.Cut(name, "@")
+	switch base {
+	case "cloudflared", "tailscaled", "NetworkManager", "systemd-networkd", "networking", "wg-quick", "openvpn", "openvpn-client", "openvpn-server", "zerotier-one", "netbird", "nebula":
+		return "link"
+	}
+	switch unit {
+	case "systemd":
+		return "reexec"
+	case "dbus.service", "dbus-broker.service", "systemd-logind.service":
+		return "reboot"
+	case "docker.service", "containerd.service":
+		return "alone"
+	}
+	return "restart"
+}
+
+// StaleRestart is what restarting everything waiting for it did.
+type StaleRestart struct {
+	Restarted []string `json:"restarted"`
+	// Left are those that aren't restarted along with the rest.
+	Left []string `json:"left,omitempty"`
+	// Failed says why each that couldn't be restarted wasn't.
+	Failed []string `json:"failed,omitempty"`
+}
+
+// opRestartStale restarts every service still running replaced code that
+// can be restarted safely, one after another.
+func opRestartStale(ctx context.Context, _ map[string]string) (any, error) {
+	got, err := opStale(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := StaleRestart{Restarted: []string{}}
+	for _, st := range got.([]Stale) {
+		var err error
+		switch StaleWay(st.Unit) {
+		case "reexec":
+			err = run(ctx, "systemctl", "daemon-reexec")
+		case "restart":
+			if !ValidUnit(st.Unit) {
+				continue
+			}
+			err = run(ctx, "systemctl", "restart", "--", st.Unit)
+		default:
+			out.Left = append(out.Left, st.Unit)
+			continue
+		}
+		if err != nil {
+			out.Failed = append(out.Failed, st.Unit+": "+err.Error())
+			continue
+		}
+		out.Restarted = append(out.Restarted, st.Unit)
+	}
+	return out, nil
+}
+
 func opReexecSystemd(ctx context.Context, _ map[string]string) (any, error) {
 	return nil, run(ctx, "systemctl", "daemon-reexec")
 }

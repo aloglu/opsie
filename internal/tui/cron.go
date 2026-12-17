@@ -105,7 +105,7 @@ func (m *Model) cronSection(inner int) (section, bool) {
 	}
 	switch {
 	case !c.tab.Installed:
-		sec.outro = wrap(t.dim.Render("Cron isn't installed, so none of these run. Packages leave these files anyway; most of them do the same work with a systemd timer."), inner)
+		sec.outro = wrap(t.dim.Render("Cron isn't installed, so none of these run."), inner)
 	case off:
 		sec.outro = wrap(t.warnText.Render("Cron is installed but isn't running, so none of these run."), inner)
 	}

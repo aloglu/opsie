@@ -75,6 +75,7 @@ func RunUpdate(env *app.Env, fromApp bool) error {
 	if !env.IsTerminal {
 		return runUpdatePlain(env, env.Out, target)
 	}
+	useThemes(env)
 	u := &updater{
 		env: env, th: themeFor(env.Config), target: target, fromApp: fromApp, width: 80,
 		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)),

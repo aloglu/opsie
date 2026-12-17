@@ -224,27 +224,27 @@ func (m *Model) encryptionDetail(b *detailBuilder) detail {
 	to := m.env.Config.Backup.EncryptTo
 	_, pub, haveFile := m.keyFile()
 	if to == "" {
-		b.text("Backups hold everything your apps keep: databases, uploads, settings and any passwords in them. Encrypted, a backup can only be opened with its secret key, so a copy that ends up somewhere else, like cloud storage, is safe.", plain)
-		b.text("opsie uses age, a widely used encryption tool. Make a key here, or use the public key of one you already have.", t.subtle)
+		b.text("Backups hold your apps' data, passwords included. Encrypted, only the secret key opens them, so copies kept elsewhere are safe.", plain)
+		b.text("With age. Make a key here, or use your own public key.", t.subtle)
 		return detail{title: "Backup encryption", headline: headline(t, health.Info, "off", "backups aren't encrypted"), body: b.body, fixes: []health.Fix{
 			{Label: "Make a key", Special: "backupkey:new"},
 			{Label: "Use my own key", Special: "config:set", Args: map[string]string{"key": "backup.encrypt_to"},
 				Input: &health.Input{Prompt: "Public key", Arg: "value", Kind: "agepub", Placeholder: "age1…"}},
 		}}
 	}
-	b.text("New backups are encrypted. Only the secret key opens them: without it, they can't be restored, by you or anyone.", plain)
+	b.text("New backups are encrypted. Without the secret key, nobody can restore them, you included.", plain)
 	b.kv("Public key", shortKey(to))
 	var fixes []health.Fix
 	switch {
 	case haveFile && slices.Contains(pub, to):
 		b.kv("Secret key", "on this server, in "+tildePath(m.env.Paths.BackupKey()))
-		b.text("Restores here use it on their own. Keep a copy somewhere else too, like a password manager: if this server is lost, the backups you copied off it need it. Once you have, you can remove it from the server; restores then ask you to paste it.", t.subtle)
+		b.text("Restores here use it on their own. Keep a copy elsewhere too, like a password manager: copies off the server need it. Then you can remove it from here, and restores ask for it.", t.subtle)
 		fixes = append(fixes, health.Fix{Label: "Show the secret key", Special: "backupkey:show"},
 			health.Fix{Label: "Remove the key from this server", Special: "backupkey:remove", Danger: true,
 				Confirm: "Remove the secret key from this server? Only do this if you've saved it somewhere else: without it, encrypted backups can't be restored. Restores will ask you to paste it."})
 	case haveFile:
 		b.kv("Secret key", "not on this server")
-		b.text("The key file here has other keys, not this one. Restoring a backup made with this key asks you to paste its secret key.", t.warnText)
+		b.text("The key file here doesn't have this key, so restoring asks you to paste it.", t.warnText)
 	default:
 		b.kv("Secret key", "not on this server")
 		b.text("Restoring an encrypted backup asks you to paste its secret key.", t.subtle)
@@ -264,7 +264,7 @@ func (m *Model) backupKeyDetail(b *detailBuilder) detail {
 		b.text("There's no secret key on this server.", t.subtle)
 		return detail{title: "Secret key", body: b.body}
 	}
-	b.text("Anyone with this key can open your backups, and without it nobody can. Save it in a password manager, or copy the file "+tildePath(m.env.Paths.BackupKey())+" off the server.", t.warnText)
+	b.text("Anyone with this key can open your backups; without it, nobody can. Save it in a password manager, or copy "+tildePath(m.env.Paths.BackupKey())+" off the server.", t.warnText)
 	var keys []string
 	for _, line := range strings.Split(secret, "\n") {
 		if strings.HasPrefix(line, "AGE-SECRET-KEY-") {
@@ -344,7 +344,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 			}
 		}
 	}
-	b.text("A backup is one file with the app's folder and its Docker volumes: everything it keeps.", plain)
+	b.text("One file: the app's folder and its volumes.", plain)
 	if folder != "" {
 		b.kv("Folder", tildePath(folder))
 	}
@@ -354,7 +354,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		b.kv("Volumes", "none")
 	}
 	if len(skipped) > 0 {
-		b.text("Not in backups: "+strings.Join(skipped, ", ")+", mounted from outside the app's folder. Back those up yourself if they hold data.", t.warnText)
+		b.text("Not backed up, mounted from outside the app's folder: "+strings.Join(skipped, ", ")+".", t.warnText)
 	}
 	enc := "off" + t.dim.Render(" · turn it on in Settings")
 	if to := m.env.Config.Backup.EncryptTo; to != "" {
@@ -385,7 +385,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 	if offsite.Configured(cfg) {
 		b.kv("Copies to", strings.Join(offsite.Where(cfg), ", "))
 		if cfg.EncryptTo == "" {
-			b.text("Copies leave the server unencrypted. Turn on encryption in Settings so whoever holds them can't read your data.", t.warnText)
+			b.text("Copies leave the server unencrypted. Turn on Encryption in Settings.", t.warnText)
 		}
 		if cost := offServerCost(cfg, per, slices.Contains(cfg.Nightly, project)); cost != "" {
 			b.text(cost, t.subtle)
@@ -410,7 +410,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		}
 		b.kv("Scheduled", word)
 		if !m.watcher.Running(m.now) {
-			b.text("Scheduled backups are run by the background checks, which aren't running.", t.warnText)
+			b.text("The background checks aren't running, so scheduled backups don't either.", t.warnText)
 		}
 		nightly = health.Fix{Label: "Stop scheduled backups", Special: "config:remove", Args: map[string]string{"key": "backup.nightly", "value": project},
 			Done: project + " isn't backed up on a schedule anymore"}
@@ -427,7 +427,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 				health.Fix{Label: "Back up now", Op: "backup.create", Args: args("1"), Danger: true, Done: "Backed up " + project,
 					Confirm: "Stop " + project + " while it's copied, then start it again? Stopping first means databases are saved whole. It's usually down for under a minute; a big app takes longer."},
 				health.Fix{Label: "Back up without stopping", Op: "backup.create", Args: args(""), Done: "Backed up " + project})
-			b.text("Without stopping, a database that's writing while it's copied may need repairing after a restore.", t.dim)
+			b.text("Without stopping, a busy database may need repair after a restore.", t.dim)
 		} else {
 			fixes = append(fixes, health.Fix{Label: "Back up now", Op: "backup.create", Args: args(""), Done: "Backed up " + project})
 		}
@@ -466,7 +466,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 			if a.Project != project {
 				continue
 			}
-			b.text("A restore "+human.Duration(m.now.Sub(a.At))+" ago set the app's earlier data aside ("+human.Bytes(a.Size)+"), in case you want it back:", t.subtle)
+			b.text("Set aside by a restore "+human.Duration(m.now.Sub(a.At))+" ago ("+human.Bytes(a.Size)+"):", t.subtle)
 			for _, p := range a.Paths {
 				b.row("  " + tildePath(p))
 			}

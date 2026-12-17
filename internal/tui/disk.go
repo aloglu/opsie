@@ -149,7 +149,7 @@ func (m *Model) duDetail(path string, b *detailBuilder) detail {
 	}
 	switch {
 	case !ok || e.loading:
-		b.text("Measuring every folder… This reads the whole disk at low priority, so it can take a minute on a big one.", t.dim)
+		b.text("Measuring every folder… this can take a minute.", t.dim)
 		return detail{title: title, headline: headline(t, health.Info, "measuring", ""), body: b.body, fixes: append(fixes, m.upFix(path)...)}
 	case e.err != "":
 		b.text(e.err, t.dangerText)
@@ -221,7 +221,7 @@ func (m *Model) cleanDetail(b *detailBuilder) detail {
 		b.text("Looking for what can go…", t.dim)
 		return detail{title: "Free up space", body: b.body}
 	}
-	b.text("Only things that are safe to remove: nothing here is your data, and each one asks first if it can't be undone.", plain)
+	b.text("Only what's safe to remove: none of it is your data.", plain)
 	var fixes []health.Fix
 	var total uint64
 
@@ -258,7 +258,7 @@ func (m *Model) cleanDetail(b *detailBuilder) detail {
 		fixes = append(fixes, health.Fix{Label: "Docker clean-up", Special: "open:prune"})
 	}
 	if len(fixes) == 0 {
-		b.text("There's nothing worth removing right now. To see what takes up the space, look at what's using it.", t.subtle)
+		b.text("Nothing worth removing now.", t.subtle)
 	} else if total > 0 {
 		b.text("About "+human.Bytes(total)+" can go, not counting Docker.", t.subtle)
 	}

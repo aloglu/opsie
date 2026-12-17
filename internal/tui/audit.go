@@ -39,10 +39,10 @@ func (m *Model) auditDetail(b *detailBuilder) detail {
 	t := m.th
 	list := m.auditList()
 	if len(list) == 0 {
-		b.text("Nothing yet. Every change opsie makes to the server is listed here once it's made.", t.subtle)
+		b.text("Nothing yet.", t.subtle)
 		return detail{title: "Actions taken", body: b.body}
 	}
-	b.text("Every change opsie made to the server from this dashboard, newest first. It's all in "+tildePath(m.env.Paths.AuditLog())+".", t.subtle)
+	b.text("Newest first. Also in "+tildePath(m.env.Paths.AuditLog())+".", t.subtle)
 	b.para = true
 	failed := 0
 	for _, e := range list {

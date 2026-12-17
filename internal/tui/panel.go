@@ -14,9 +14,12 @@ import (
 	"github.com/aloglu/opsie/internal/human"
 )
 
-// A detail view is drawn in one of four places: on all of a phone's
-// screen, in a popup over the page, in a drawer beside the item it's
-// about on a wide screen, and on Apps always beside the list.
+// A detail view is one thing drawn the same way wherever it is: its title
+// with a ✕ that closes it, what it's about in a line, the actions, then
+// the rest, which scrolls. It's on all of a phone's screen, with the
+// actions at the bottom where a thumb is; in a popup in the middle of a
+// medium screen; and on the right of a wide one, where Apps always has
+// its selected app.
 
 // --- letters ---
 
@@ -25,8 +28,12 @@ import (
 var usual = map[string]string{
 	"logs": "l", "restart": "r", "restart all": "r", "update": "u", "stop": "s", "stop all": "s",
 	"start": "a", "start all": "a", "shell": "e", "remove": "x", "delete": "x",
-	"backups": "b", "back up now": "b", "folder": "o", "tomorrow": "z",
+	"backups": "b", "back up now": "b", "folder": "o", "tomorrow": "z", "details": "w",
 }
+
+// kept are letters only their usual action gets, so they mean the same
+// thing on every page and in every detail view.
+const kept = "wz"
 
 // taken are the letters that move around in a detail view, and the m of
 // More.
@@ -55,7 +62,7 @@ func letters(fixes []health.Fix) []string {
 			try = append(try, []rune(word)[0])
 		}
 		for _, r := range append(try, []rune(name)...) {
-			if k := string(r); r < unicode.MaxASCII && unicode.IsLetter(r) && !used[k] {
+			if k := string(r); r < unicode.MaxASCII && unicode.IsLetter(r) && !used[k] && !strings.Contains(kept, k) {
 				out[i], used[k] = k, true
 				break
 			}
@@ -70,14 +77,11 @@ func letters(fixes []health.Fix) []string {
 type place struct {
 	// inner and h are the room it has.
 	inner, h int
-	// onTop puts the buttons above the text, where they stay put as the
-	// selection beside them changes; otherwise they're under it.
+	// onTop puts the buttons above the text, where the eye starts on a
+	// big screen; otherwise they're at the bottom, where a thumb is.
 	onTop bool
 	// thumbs makes the buttons big enough for one.
 	thumbs bool
-	// live is false for a view that's only looked at: nothing in it is
-	// chosen yet.
-	live bool
 }
 
 // panel lays a detail view out in at most p.h lines. Its hits are relative
@@ -87,9 +91,14 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 	inner := p.inner
 	content := m.detailFor(d.key, inner)
 
-	var text []string
+	// The line that says what it's about stays at the top, over the
+	// buttons when they're there.
+	var head, text []string
 	if content.headline != "" {
-		text = append(text, fit(content.headline, inner), "")
+		head = []string{fit(content.headline, inner), ""}
+	}
+	if !p.onTop {
+		text, head = head, nil
 	}
 	if d.stage == stageConfirm {
 		// What's about to happen is what matters now.
@@ -135,7 +144,7 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 	}
 
 	btns := m.buttonsOf(d)
-	if p.live {
+	{
 		if d.stage == stageView && (!d.drawn || d.shown != stageView) {
 			// Arriving at the actions, start on a harmless one, so a quick
 			// Enter can't head for anything drastic.
@@ -159,9 +168,11 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 		text = append(text, t.heading(content.linksTitle, "", inner, false))
 		linkAt = len(text)
 		for i, l := range content.links {
-			line := fit(l.line, inner)
-			if p.live && d.focus == n+i {
-				line = t.highlight(fit(" "+ansi.Cut(line, 0, inner-1), inner))
+			line := fit(l.line, inner-2) + " " + t.opens()
+			if d.focus == n+i {
+				// The band goes behind the row as it is, so nothing at its
+				// end is pushed off.
+				line = t.highlight(line)
 			}
 			text = append(text, line)
 		}
@@ -171,16 +182,11 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 		text = append(append(text, ""), content.after...)
 	}
 
-	// On a view that's only looked at, the buttons that fit in a row are
-	// there with their letters, and the rest behind the last of them.
 	shown := btns[:n]
 	focus := d.focus
-	if !p.live {
-		shown, focus = m.quickButtons(content, inner), -1
-	}
 	var btnLines []string
 	var spots []btnSpot
-	menuTop, head := 0, 0
+	menuTop, menuHead := 0, 0
 	if len(shown) > 0 {
 		if p.thumbs {
 			btnLines, spots = m.thumbButtons(shown, inner, focus, p.h/2)
@@ -189,15 +195,18 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 			btnLines, spots = m.buttonRow(shown, inner, focus)
 		}
 		if btnLines == nil {
-			btnLines, spots, menuTop = m.buttonMenu(shown, inner, max(p.h/2, 3), focus)
-			head = 1
+			btnLines, spots, menuTop = m.buttonMenu(shown, inner, max(p.h/2, 3), focus, p.thumbs)
+			menuHead = 1
 		}
+	}
+	if menuHead > 0 && len(head) == 2 {
+		head = head[:1] // the menu's rule is enough between them
 	}
 	rows := 0
 	for _, sp := range spots {
 		rows = max(rows, sp.y+1)
 	}
-	if p.live {
+	{
 		d.spots = append([]btnSpot{}, spots...)
 		// The links are rows above the buttons, or below them.
 		if p.onTop {
@@ -213,13 +222,13 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 	}
 
 	// The text scrolls; the buttons stay put.
-	room := p.h - len(btnLines)
+	room := p.h - len(btnLines) - len(head)
 	if len(btnLines) > 0 {
 		room--
 	}
 	room = max(room, 1)
 	maxScroll := max(len(text)-room, 0)
-	if p.live && d.focus >= n && d.focus != d.was {
+	if d.focus >= n && d.focus != d.was {
 		row := linkAt + d.focus - n
 		d.scroll = min(max(d.scroll, row-room+2), row)
 	}
@@ -229,15 +238,22 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 	if d.scroll < maxScroll {
 		visible[len(visible)-1] = t.dim.Render("↓ more")
 	}
-	textTop, btnTop := 0, len(visible)
+	if p.thumbs && !p.onTop && len(btnLines) > 0 {
+		// On a phone the buttons are at the bottom, where the thumb is.
+		for len(visible) < room {
+			visible = append(visible, "")
+		}
+	}
+	textTop, btnTop := len(head), len(head)+len(visible)
 	if len(btnLines) > 0 {
 		btnTop++
 	}
+	body = append(body, head...)
 	switch {
 	case len(btnLines) == 0:
-		body = visible
+		body = append(body, visible...)
 	case p.onTop:
-		btnTop, textTop = 0, len(btnLines)+1
+		btnTop, textTop = len(head), len(head)+len(btnLines)+1
 		body = append(append(append(body, btnLines...), ""), visible...)
 	default:
 		body = append(append(append(body, visible...), ""), btnLines...)
@@ -252,9 +268,9 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 	for i, sp := range spots {
 		// Menu rows scrolled out of sight can't be tapped.
 		row := sp.top
-		if head > 0 {
-			row = sp.y - menuTop + head
-			if row < head || row >= len(btnLines) {
+		if menuHead > 0 {
+			row = (sp.y-menuTop)*max(sp.h, 1) + menuHead
+			if row < menuHead || row >= len(btnLines) {
 				continue
 			}
 		}
@@ -323,31 +339,39 @@ func blankLines(w, h int) []string {
 	return out
 }
 
-// fullPanel is a detail view on all of the screen.
+// readW is the widest a detail view's text gets.
+const readW = 100
+
+// fullPanel is a detail view in the page's place.
 func (m *Model) fullPanel(w, h, top int) []string {
 	const pad = 1
-	title, body, hits := m.panel(m.modal, place{inner: w - 2*pad, h: h - 1, thumbs: h >= tallFrom-6, live: true})
+	// Lines longer than this are hard to read, so a wide screen keeps its
+	// text to the left, under the title.
+	inner := min(w-2*pad, readW)
+	phone := m.narrow()
+	title, body, hits := m.panel(m.modal, place{inner: inner, h: h - 1, thumbs: phone && h >= tallFrom-6, onTop: !phone})
 	out := blankLines(w, h)
-	out[0] = " " + m.th.heading(title, "", w-2, true) + " "
+	// The title gives way to the ✕, which has to be there to be tapped.
+	out[0] = fit(" "+m.th.heading(ansi.Truncate(title, inner-6, "…"), m.th.subtle.Render("✕"), inner, true), w)
 	for i, line := range body {
 		if i+1 < h {
-			out[i+1] = " " + fit(line, w-2) + " "
+			out[i+1] = fit(" "+fit(line, inner), w)
 		}
 	}
+	m.hits = append(m.hits, m.closeHit(pad+inner-2, top))
 	m.hits = append(m.hits, shift(hits, pad, top+1)...)
 	return out
 }
 
-// popup draws the detail view over bg, the page behind it, which is
-// dimmed so the popup stands out. Tapping outside the popup closes it.
-func (m *Model) popup(bg []string, w, h, top int) []string {
-	cw := min(w-2, 78)
-	title, body, hits := m.panel(m.modal, place{inner: cw - 4, h: h - 2, live: true})
-	return m.float(bg, m.th.frame(title, "", body, cw), hits, w, h, top, func(m *Model) tea.Cmd { return m.modalKey("esc") })
+// closeHit is the ✕ of a detail view, three cells wide from x so a thumb
+// finds it.
+func (m *Model) closeHit(x, y int) hit {
+	return hit{x: x, y: y, w: 3, h: 1, click: func(m *Model) tea.Cmd { return m.modalKey("esc") }}
 }
 
 // float draws box in the middle of a dimmed page, with hits that are
-// relative to what's inside it. A tap beside it calls leave.
+// relative to what's inside it. A tap beside it calls leave. Only Find
+// floats: it's a question asked over the page, not a place to go.
 func (m *Model) float(bg []string, box block, hits []hit, w, h, top int, leave func(m *Model) tea.Cmd) []string {
 	t := m.th
 	cw := box.w
@@ -374,73 +398,6 @@ func (m *Model) float(bg []string, box block, hits []hit, w, h, top int, leave f
 	m.hits = append(m.hits, hit{x: 0, y: top, w: w, h: h, click: leave},
 		hit{x: x0, y: top + y0, w: cw, h: len(box.lines), click: func(*Model) tea.Cmd { return nil }})
 	m.hits = append(m.hits, shift(hits, x0+2, top+y0+1)...)
-	return out
-}
-
-// paneMin is the least room a detail view beside the page needs.
-const paneMin = 40
-
-// drawer draws the detail view beside the item it's about, over the other
-// side of the page. The rest of the page can still be tapped.
-func (m *Model) drawer(w, h, top int) []string {
-	mark := len(m.hits)
-	bg := m.page(w, h, top)
-	// The side with more room beside the item; the right for one as wide
-	// as the page.
-	x, pw := w/2, w-w/2
-	if s := m.spot(); s != nil {
-		after, before := w-(s.x+s.w), s.x-1
-		switch {
-		case after >= before && after >= paneMin:
-			x, pw = w-after, after
-		case before > after && before >= paneMin:
-			x, pw = 0, before
-		}
-	}
-	if pw < paneMin {
-		m.hits = m.hits[:mark]
-		return m.popup(bg, w, h, top)
-	}
-	// What the drawer covers can't be tapped.
-	m.hits = append(m.hits, hit{x: x, y: top, w: pw, h: h, click: func(*Model) tea.Cmd { return nil }})
-	lines := m.pane(m.modal, pw, h, x, top, x == 0, true)
-	for i := range bg {
-		bg[i] = fit(ansi.Cut(bg[i], 0, x)+lines[i]+ansi.Cut(bg[i], x+pw, w), w)
-	}
-	return bg
-}
-
-// pane is a detail view in a column of its own, pw wide, with a line
-// between it and the page: on its right when it's on the left side.
-func (m *Model) pane(d *modal, pw, h, x, top int, left, live bool) []string {
-	t := m.th
-	inner := pw - 4
-	title, body, hits := m.panel(d, place{inner: inner, h: h - 2, onTop: true, live: live})
-	edge := t.borderText.Render("│")
-	if live {
-		edge = t.accentText.Render("│")
-	}
-	out := make([]string, h)
-	for i := range out {
-		line := ""
-		switch {
-		case i == 0:
-			line = t.bold.Render(title)
-		case i >= 2 && i-2 < len(body):
-			line = body[i-2]
-		}
-		line = fit(line, inner)
-		if left {
-			out[i] = " " + line + "  " + edge
-		} else {
-			out[i] = " " + edge + " " + line + " "
-		}
-	}
-	dx := 3
-	if left {
-		dx = 1
-	}
-	m.hits = append(m.hits, shift(hits, x+dx, top+2)...)
 	return out
 }
 
@@ -544,8 +501,14 @@ func (m *Model) thumbButtons(btns []button, inner, focus, maxRows int) (lines []
 // chosen one gets the selection band across its cell. At most maxRows of
 // it show at once, the ones around the chosen button; top is the first
 // row showing.
-func (m *Model) buttonMenu(btns []button, inner, maxRows, focus int) (lines []string, spots []btnSpot, top int) {
+func (m *Model) buttonMenu(btns []button, inner, maxRows, focus int, spaced bool) (lines []string, spots []btnSpot, top int) {
 	t := m.th
+	// On a phone, a line under each row makes it a bigger target, when
+	// there's room for them all that way.
+	step := 1
+	if spaced && len(btns)*2 <= maxRows {
+		step = 2
+	}
 	const keyW, cellGap = 4, 2
 	longest := 0
 	for _, b := range btns {
@@ -561,8 +524,12 @@ func (m *Model) buttonMenu(btns []button, inner, maxRows, focus int) (lines []st
 	}
 	cellW := (inner - cellGap*(cols-1)) / cols
 	rows := (len(btns) + cols - 1) / cols
+	if step == 2 {
+		cols = 1
+		cellW, rows = inner, len(btns)
+	}
 	for i := range btns {
-		spots = append(spots, btnSpot{x: (i % cols) * (cellW + cellGap), y: i / cols, w: cellW, h: 1})
+		spots = append(spots, btnSpot{x: (i % cols) * (cellW + cellGap), y: i / cols, w: cellW, h: step})
 	}
 	if rows > maxRows {
 		top = min(max(focus/cols-maxRows/2, 0), rows-maxRows)
@@ -601,6 +568,9 @@ func (m *Model) buttonMenu(btns []button, inner, maxRows, focus int) (lines []st
 			}
 		}
 		lines = append(lines, line)
+		if step == 2 && r < top+shown-1 {
+			lines = append(lines, "")
+		}
 	}
 	return lines, spots, top
 }

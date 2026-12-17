@@ -92,7 +92,7 @@ func (t theme) plotAt(style string, values []float64, w, h int, top float64, col
 		cell, rest = func(x, y int) rune { return dots[y][x] }, '⣀'
 	case "line":
 		ls := runes.ThinLineStyle
-		if t.look.tl == lookRound.tl {
+		if t.look.tl == corners["round"][0] {
 			ls = runes.ArcLineStyle
 		}
 		sl := streamlinechart.New(w, h, streamlinechart.WithXYSteps(0, 0), streamlinechart.WithYRange(0, top), streamlinechart.WithStyles(ls, lipgloss.NewStyle()))
@@ -133,6 +133,7 @@ func (t theme) plotAt(style string, values []float64, w, h int, top float64, col
 			if r == 0 || r == '⠀' {
 				r = ' '
 			}
+			// A column is one color, for how high it went, as the bars are.
 			c := colorOf(x, peak[x])
 			if r == ' ' && y == h-1 && (!have[x] || style == "dense") {
 				// The same faint floor the bars stand on.

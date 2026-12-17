@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"embed"
 	"fmt"
 	"image/color"
 	"math"
+	"path/filepath"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/BurntSushi/toml"
 
 	"github.com/aloglu/opsie/internal/health"
 )
@@ -16,18 +19,19 @@ import (
 // opsie never paints the background.
 //
 // A color means one thing: accent is the selection, nav is what you can
-// press (tabs, keys, links), and each reading has its chart color. The
-// readings that come in twos, in and out, read and written, are two
-// shades of one color.
+// press (tabs, keys, links), the statuses say how things are, and the
+// chart colors say how much matters: see rangeColor. Themes are data, in
+// themes/*.toml and the themes folder beside config.toml.
 type theme struct {
 	name string
 	look look
 
 	text, muted, faint, border color.Color
 	accent, accent2, nav       color.Color
-	cpu, mem, disk, rx, tx     color.Color
-	// wr is what's written to the disks; what's read is in disk's color.
-	wr                            color.Color
+	// primary is the reading that matters most in a chart, secondary the
+	// one beside it, and parts tell the parts of a whole apart.
+	primary, secondary            color.Color
+	parts                         []color.Color
 	ok, info, warn, danger, track color.Color
 
 	bold, subtle, dim, accentText lipgloss.Style
@@ -44,13 +48,12 @@ type theme struct {
 	// background: behind the selected row, a panel and a button. They're
 	// nil when the background isn't known.
 	tint, surface, raised color.Color
+	// bg is the terminal's background, when it's known, and ink the text
+	// that goes on a color.
+	bg, ink color.Color
+	// flat charts are one color, whatever their readings: see rangeColor.
+	flat bool
 }
-
-// chartsInColor draws every reading's chart and bars in its own color, as
-// the palettes have them. When it's off they're all grey, so that color
-// on the dashboard always means something: amber and red for trouble, the
-// accent for now and for the selection.
-var chartsInColor = false
 
 // look is the shapes a theme draws with: its borders, bars and charts.
 type look struct {
@@ -62,12 +65,20 @@ type look struct {
 	bars []rune
 }
 
-var (
-	blockBars = []rune(" ▁▂▃▄▅▆▇█")
+var blockBars = []rune(" ▁▂▃▄▅▆▇█")
 
-	lookRound  = look{"╭", "╮", "╰", "╯", "─", "│", "━", "─", blockBars}
-	lookSquare = look{"┌", "┐", "└", "┘", "─", "│", "█", "░", blockBars}
-	lookDouble = look{"╔", "╗", "╚", "╝", "═", "║", "▰", "▱", blockBars}
+// corners and barShapes are what a theme file can choose from.
+var (
+	corners = map[string][6]string{
+		"round":  {"╭", "╮", "╰", "╯", "─", "│"},
+		"square": {"┌", "┐", "└", "┘", "─", "│"},
+		"double": {"╔", "╗", "╚", "╝", "═", "║"},
+	}
+	barShapes = map[string][2]string{
+		"thin":  {"━", "─"},
+		"solid": {"█", "░"},
+		"block": {"▰", "▱"},
+	}
 )
 
 // ground is what the colors are drawn on: a dark terminal, a light one, or
@@ -80,273 +91,219 @@ const (
 	groundLight
 )
 
-// tone is how colors are mixed for a ground: how light and how strong a
-// color is before its own ink has a say, how far it may be moved from
-// there (lo to hi, where it still reads), what text goes on top of it,
-// and how light the greys are. On a dark terminal colors are bright; on
-// a light one they're deep. When the ground isn't known they sit in the
-// narrow middle that reads on both.
-//
-// lift is how much of an ink's own lightness the ground has room for,
-// and soft is where the quieter of two shades goes: towards the ground.
+// tone is how colors are fitted to a ground: how far their lightness may
+// go (lo to hi, where they still read), what text goes on a color, and
+// how light the greys and borders are.
 type tone struct {
-	l, c, lo, hi float64
-	lift, soft   float64
+	lo, hi       float64
+	soft         float64
 	ink          string
 	grey, border float64
 }
 
 var tones = map[ground]tone{
-	groundDark:    {l: 0.72, c: 0.19, lo: 0.62, hi: 0.90, lift: 1, soft: -0.13, ink: "#101010", grey: 0.68, border: 0.46},
-	groundLight:   {l: 0.50, c: 0.19, lo: 0.36, hi: 0.60, lift: 0.6, soft: 0.12, ink: "#ffffff", grey: 0.50, border: 0.72},
-	groundUnknown: {l: 0.60, c: 0.17, lo: 0.52, hi: 0.64, lift: 0.3, soft: -0.08, ink: "#111111", grey: 0.60, border: 0.60},
+	groundDark:    {lo: 0.62, hi: 0.90, soft: -0.13, ink: "#101010", grey: 0.68, border: 0.46},
+	groundLight:   {lo: 0.36, hi: 0.60, soft: 0.12, ink: "#ffffff", grey: 0.50, border: 0.72},
+	groundUnknown: {lo: 0.52, hi: 0.64, soft: -0.08, ink: "#111111", grey: 0.60, border: 0.60},
 }
 
-// ink is one color of a palette, before it's mixed for a ground. Most are
-// a hue on the OKLCH color wheel, with how light and how strong they are
-// next to the others: colors that all have one lightness and one
-// strength look made by a machine, so the ones that lead are lifted and
-// the ones that only inform are quiet. Some are a color scheme's own
-// color, given exactly. The rest are the terminal's own text color, or a
-// grey.
+// ink is a theme's color as the file writes it, and what it is in OKLCH.
 type ink struct {
-	kind inkKind
-	// h is the hue, in degrees; up how much lighter than the tone it is,
-	// and c how strong, 1 being the tone's.
-	h, up, c float64
+	hex          string
+	l, chroma, h float64
 	// quiet is the second of two shades of one hue.
 	quiet bool
-	// hex is a scheme's color as it's written, and l and chroma what it
-	// is in OKLCH, along with h.
-	hex       string
-	l, chroma float64
+	c     float64
 }
 
-type inkKind int
-
-const (
-	inkHue inkKind = iota
-	// inkBare is no color at all: the terminal's own text.
-	inkBare
-	// inkGrey is the theme's grey.
-	inkGrey
-	// inkExact is a color scheme's own color. It's shown as it is on a
-	// dark terminal, which is what the schemes are made for, and moved
-	// to where it reads on any other.
-	inkExact
-)
-
-func hue(h float64) ink { return ink{h: h, c: 1} }
-
-// lift makes an ink lighter than the rest, as yellows, greens and cyans
-// are in the rainbow; without it a yellow is a brown.
-func (i ink) lift(by float64) ink { i.up = by; return i }
-
-// strength is how strong an ink is next to the rest.
-func (i ink) strength(c float64) ink { i.c = c; return i }
-
-// soft is the quieter shade of an ink, for the second of a pair.
-func (i ink) soft() ink { i.quiet = true; i.c *= 0.8; return i }
-
-// exact is a color scheme's own color, written as #rrggbb.
 func exact(hex string) ink {
 	l, c, h := toOKLCH(hex)
-	return ink{kind: inkExact, hex: hex, l: l, chroma: c, h: h, c: 1}
+	return ink{hex: hex, l: l, chroma: c, h: h, c: 1}
 }
 
-var (
-	bare = ink{kind: inkBare}
-	grey = ink{kind: inkGrey}
-)
-
-// palette is a theme's inks; they become colors at the tone of the
-// ground.
-type palette struct {
-	// accent is the selection and, blended into accent2, the wordmark.
-	accent, accent2 ink
-	// nav is the tabs, key hints and links.
-	nav ink
-	// The charts and bars. In and out are two shades of one hue, and so
-	// are read (disk) and written (wr).
-	cpu, mem, disk, wr, rx, tx ink
-	ok, info, warn, danger     ink
-	// tint is the hue of the greys, or -1 for none, and tintC how strong
-	// it is when that's more than a trace.
-	tint, tintC float64
-	look        look
-	// scheme palettes are someone else's colors, and there are fewer of
-	// them than opsie has parts, so some parts share one.
-	scheme bool
+// themeFile is a theme as it's written: see themes/dusk.toml.
+type themeFile struct {
+	Name    string      `toml:"name"`
+	Corners string      `toml:"corners"`
+	Bars    string      `toml:"bars"`
+	Colors  themeColors `toml:"colors"`
+	// Light is for light terminals; what it leaves out is made from
+	// Colors.
+	Light themeColors `toml:"light"`
 }
 
-var palettes = map[string]palette{
-	// A city at night: blue, violet and cyan lead, pink, teal and orange
-	// are the lights. The statuses are the usual four, with info a quiet
-	// steel so it doesn't pass for the selection. Rounded.
-	"opsie": {
-		accent: hue(262), accent2: hue(325),
-		nav: hue(300).lift(0.03).strength(0.9),
-		cpu: hue(216).lift(0.08), mem: hue(350).lift(0.02),
-		disk: hue(172).lift(0.06), wr: hue(172).lift(0.06).soft(),
-		rx: hue(55).lift(0.06), tx: hue(55).lift(0.06).soft(),
-		ok: hue(142).lift(0.08), info: hue(240).strength(0.45),
-		warn: hue(92).lift(0.12), danger: hue(22),
-		tint: 265, look: lookRound,
-	},
-	// No color but the statuses, and those quiet: everything else is the
-	// terminal's own text. Out and written are the readings that can't be
-	// told from their pair by place, so they're grey next to the other's
-	// plain text.
-	"mono": {
-		accent: bare, accent2: grey, nav: bare,
-		cpu: bare, mem: bare, disk: bare, wr: grey, rx: bare, tx: grey,
-		ok: hue(150).strength(0.5), info: hue(245).strength(0.5),
-		warn: hue(85).lift(0.06).strength(0.5), danger: hue(25).strength(0.5),
-		tint: -1, look: lookSquare,
-	},
-
-	// The color schemes below are other people's, each with the shapes
-	// its look asks for. Their colors are as the schemes have them, in
-	// opsie's parts: the selection never shares a color with a chart, and
-	// a reading whose color changes when it runs high never shares one
-	// with a warning. The network, whose color never changes, does where
-	// a scheme runs out of hues.
-	"catppuccin": {
-		accent: exact("#cba6f7"), accent2: exact("#f5c2e7"), nav: exact("#89dceb"),
-		cpu: exact("#89b4fa"), mem: exact("#fab387"),
-		disk: exact("#94e2d5"), wr: exact("#94e2d5").soft(),
-		rx: exact("#f5c2e7"), tx: exact("#f5c2e7").soft(),
-		ok: exact("#a6e3a1"), info: exact("#9399b2"), warn: exact("#f9e2af"), danger: exact("#f38ba8"),
-		tint: 267, look: lookRound, scheme: true,
-	},
-	"cyberpunk": {
-		accent: exact("#00ffff"), accent2: exact("#ff00ff"), nav: exact("#ff00ff"),
-		cpu: exact("#ffff00"), mem: exact("#ff00ff"),
-		disk: exact("#00ff88"), wr: exact("#00ff88").soft(),
-		rx: exact("#ffaa00"), tx: exact("#ffaa00").soft(),
-		ok: exact("#00ff88"), info: grey, warn: exact("#ffaa00"), danger: exact("#ff0044"),
-		tint: 285, tintC: 0.05, look: lookDouble, scheme: true,
-	},
-	"dracula": {
-		accent: exact("#bd93f9"), accent2: exact("#ff79c6"), nav: exact("#ff79c6"),
-		cpu: exact("#8be9fd"), mem: exact("#ffb86c"),
-		disk: exact("#50fa7b"), wr: exact("#50fa7b").soft(),
-		rx: exact("#f1fa8c"), tx: exact("#f1fa8c").soft(),
-		ok: exact("#50fa7b"), info: exact("#6272a4"), warn: exact("#f1fa8c"), danger: exact("#ff5555"),
-		tint: 265, tintC: 0.04, look: lookRound, scheme: true,
-	},
-	"gruvbox": {
-		accent: exact("#fe8019"), accent2: exact("#fabd2f"), nav: exact("#d3869b"),
-		cpu: exact("#83a598"), mem: exact("#8ec07c"),
-		disk: exact("#b8bb26"), wr: exact("#b8bb26").soft(),
-		rx: exact("#fabd2f"), tx: exact("#fabd2f").soft(),
-		ok: exact("#b8bb26"), info: exact("#928374"), warn: exact("#fabd2f"), danger: exact("#fb4934"),
-		tint: 70, tintC: 0.03, look: lookSquare, scheme: true,
-	},
-	"nord": {
-		accent: exact("#88c0d0"), accent2: exact("#5e81ac"), nav: exact("#b48ead"),
-		cpu: exact("#81a1c1"), mem: exact("#d08770"),
-		disk: exact("#a3be8c"), wr: exact("#a3be8c").soft(),
-		rx: exact("#ebcb8b"), tx: exact("#ebcb8b").soft(),
-		ok: exact("#a3be8c"), info: exact("#5e81ac"), warn: exact("#ebcb8b"), danger: exact("#bf616a"),
-		tint: 255, tintC: 0.03, look: lookSquare, scheme: true,
-	},
-	"ocean": {
-		accent: exact("#55efc4"), accent2: exact("#48dbfb"), nav: exact("#48dbfb"),
-		cpu: exact("#0abde3"), mem: exact("#c8d6e5"),
-		disk: exact("#00d2d3"), wr: exact("#00d2d3").soft(),
-		rx: exact("#feca57"), tx: exact("#feca57").soft(),
-		ok: exact("#00d2d3"), info: exact("#8395a7"), warn: exact("#feca57"), danger: exact("#ff6b6b"),
-		tint: 240, tintC: 0.04, look: lookRound, scheme: true,
-	},
-	// An amber screen, so the selection is what it was on one: the text
-	// and the background swapped.
-	"retro": {
-		accent: bare, accent2: bare, nav: exact("#ffcc00"),
-		cpu: exact("#ffb000"), mem: exact("#cc8800"),
-		disk: exact("#33ff00"), wr: exact("#33ff00").soft(),
-		rx: exact("#ff6600"), tx: exact("#ff6600").soft(),
-		ok: exact("#33ff00"), info: grey, warn: exact("#ff6600"), danger: exact("#ff0033"),
-		tint: 85, tintC: 0.08, look: lookDouble, scheme: true,
-	},
-	"rose-pine": {
-		accent: exact("#ebbcba"), accent2: exact("#c4a7e7"), nav: exact("#c4a7e7"),
-		cpu: exact("#9ccfd8"), mem: exact("#c4a7e7"),
-		disk: exact("#31748f"), wr: exact("#31748f").soft(),
-		rx: exact("#f6c177"), tx: exact("#f6c177").soft(),
-		ok: exact("#31748f"), info: exact("#908caa"), warn: exact("#f6c177"), danger: exact("#eb6f92"),
-		tint: 290, tintC: 0.03, look: lookRound, scheme: true,
-	},
-	"tokyo-night": {
-		accent: exact("#7aa2f7"), accent2: exact("#bb9af7"), nav: exact("#bb9af7"),
-		cpu: exact("#7dcfff"), mem: exact("#ff9e64"),
-		disk: exact("#73daca"), wr: exact("#73daca").soft(),
-		rx: exact("#e0af68"), tx: exact("#e0af68").soft(),
-		ok: exact("#9ece6a"), info: exact("#737aa2"), warn: exact("#e0af68"), danger: exact("#f7768e"),
-		tint: 265, tintC: 0.04, look: lookRound, scheme: true,
-	},
+type themeColors struct {
+	Accent, Accent2, Nav, Grey string
+	OK                         string `toml:"ok"`
+	Info, Warn, Danger         string
+	Primary, Secondary         string
+	Parts                      []string
 }
 
-func newTheme() theme { return themeNamed("opsie", groundUnknown) }
+// over fills what c leaves out from d.
+func (c themeColors) over(d themeColors) themeColors {
+	pick := func(a, b string) string {
+		if validHex(a) {
+			return a
+		}
+		return b
+	}
+	list := func(a, b []string) []string {
+		var out []string
+		for _, h := range a {
+			if validHex(h) {
+				out = append(out, h)
+			}
+		}
+		if len(out) == 0 {
+			return b
+		}
+		return out
+	}
+	return themeColors{
+		Accent: pick(c.Accent, d.Accent), Accent2: pick(c.Accent2, d.Accent2), Nav: pick(c.Nav, d.Nav), Grey: pick(c.Grey, d.Grey),
+		OK: pick(c.OK, d.OK), Info: pick(c.Info, d.Info), Warn: pick(c.Warn, d.Warn), Danger: pick(c.Danger, d.Danger),
+		Primary: pick(c.Primary, d.Primary), Secondary: pick(c.Secondary, d.Secondary),
+		Parts: list(c.Parts, d.Parts),
+	}
+}
 
-// themeNamed builds one of config.Themes for a ground; unknown names get
-// the default.
+func validHex(s string) bool {
+	if len(s) != 7 || s[0] != '#' {
+		return false
+	}
+	for _, r := range s[1:] {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return false
+		}
+	}
+	return true
+}
+
+//go:embed themes/*.toml
+var builtinThemes embed.FS
+
+// themeDir is where the themes of one's own are; set from the config
+// file's place when opsie starts.
+var themeDir string
+
+// readTheme is the theme called name: one opsie comes with, or a file in
+// themeDir. Anything it leaves out, or a theme that can't be read, is
+// dusk's.
+func readTheme(name string) themeFile {
+	var base themeFile
+	data, _ := builtinThemes.ReadFile("themes/dusk.toml")
+	toml.Decode(string(data), &base)
+	if name == "dusk" || name == "" {
+		return base
+	}
+	var f themeFile
+	if data, err := builtinThemes.ReadFile("themes/" + name + ".toml"); err == nil {
+		toml.Decode(string(data), &f)
+	} else if themeDir == "" || strings.ContainsAny(name, `/\`) {
+		return base
+	} else if _, err := toml.DecodeFile(filepath.Join(themeDir, name+".toml"), &f); err != nil {
+		return base
+	}
+	f.Name = name
+	if _, ok := corners[f.Corners]; !ok {
+		f.Corners = base.Corners
+	}
+	if _, ok := barShapes[f.Bars]; !ok {
+		f.Bars = base.Bars
+	}
+	// A light color the theme leaves out is made from its own dark one, or
+	// is dusk's when it left that out too.
+	f.Light = f.Light.over(base.Light.unless(f.Colors))
+	f.Colors = f.Colors.over(base.Colors)
+	return f
+}
+
+// unless is c without what o sets.
+func (c themeColors) unless(o themeColors) themeColors {
+	drop := func(a, b string) string {
+		if validHex(b) {
+			return ""
+		}
+		return a
+	}
+	if len(o.Parts) > 0 {
+		c.Parts = nil
+	}
+	return themeColors{
+		Accent: drop(c.Accent, o.Accent), Accent2: drop(c.Accent2, o.Accent2), Nav: drop(c.Nav, o.Nav), Grey: drop(c.Grey, o.Grey),
+		OK: drop(c.OK, o.OK), Info: drop(c.Info, o.Info), Warn: drop(c.Warn, o.Warn), Danger: drop(c.Danger, o.Danger),
+		Primary: drop(c.Primary, o.Primary), Secondary: drop(c.Secondary, o.Secondary),
+		Parts: c.Parts,
+	}
+}
+
+func newTheme() theme { return themeNamed("dusk", groundUnknown) }
+
+// themeNamed builds a theme for a ground. On a dark one its colors are
+// as written. On a light one they're its [light] colors, and the rest are
+// made from the dark ones, deepened until they read. When the ground
+// isn't known, they're moved to the middle, where they read on both.
 func themeNamed(name string, g ground) theme {
-	p, ok := palettes[name]
-	if !ok {
-		name, p = "opsie", palettes["opsie"]
-	}
+	f := readTheme(name)
 	tn := tones[g]
-	shade := func(l float64) color.Color {
-		if p.tint < 0 {
-			return lipgloss.Color(oklch(l, 0, 0))
+	col := func(dark, light string) color.Color {
+		switch {
+		case g == groundLight && validHex(light):
+			return lipgloss.Color(light)
+		case g == groundDark:
+			return lipgloss.Color(dark)
 		}
-		return lipgloss.Color(oklch(l, max(p.tintC, 0.02), p.tint))
+		return lipgloss.Color(exact(dark).on(g, tn))
 	}
-	muted := shade(tn.grey)
-	col := func(i ink) color.Color {
-		switch i.kind {
-		case inkBare:
-			return lipgloss.NoColor{}
-		case inkGrey:
-			return muted
-		case inkExact:
-			return lipgloss.Color(i.on(g, tn))
+	one := func(pick func(themeColors) string) color.Color { return col(pick(f.Colors), pick(f.Light)) }
+	many := func(pick func(themeColors) []string) []color.Color {
+		dark, light := pick(f.Colors), pick(f.Light)
+		if g != groundLight || len(light) == 0 {
+			light = nil
 		}
-		l := tn.l + i.up*tn.lift
-		if i.quiet {
-			l += tn.soft
+		out := make([]color.Color, 0, len(dark))
+		if light != nil {
+			for _, h := range light {
+				out = append(out, lipgloss.Color(h))
+			}
+			return out
 		}
-		return lipgloss.Color(oklch(min(max(l, tn.lo), tn.hi), tn.c*i.c, i.h))
+		for _, h := range dark {
+			out = append(out, col(h, ""))
+		}
+		return out
 	}
+	return f.build(f.Name, tn, one, many)
+}
+
+// build makes the theme from its colors, as one and many give them.
+func (f themeFile) build(name string, tn tone, one func(func(themeColors) string) color.Color, many func(func(themeColors) []string) []color.Color) theme {
+	c := corners[f.Corners]
+	b := barShapes[f.Bars]
+	// The greys keep the theme's grey's hue and strength, at the ground's
+	// lightness.
+	gi := exact(one2hex(one(func(c themeColors) string { return c.Grey })))
+	shade := func(l float64) color.Color { return lipgloss.Color(oklch(l, min(gi.chroma, 0.04), gi.h)) }
 	t := theme{
-		name:    name,
-		look:    p.look,
-		text:    lipgloss.NoColor{},
-		muted:   muted,
-		faint:   muted,
-		border:  shade(tn.border),
-		track:   shade(tn.border),
-		accent:  col(p.accent),
-		accent2: col(p.accent2),
-		nav:     col(p.nav),
-		cpu:     col(p.cpu),
-		mem:     col(p.mem),
-		disk:    col(p.disk),
-		rx:      col(p.rx),
-		tx:      col(p.tx),
-		wr:      col(p.wr),
-		ok:      col(p.ok),
-		info:    col(p.info),
-		warn:    col(p.warn),
-		danger:  col(p.danger),
+		name:      name,
+		look:      look{c[0], c[1], c[2], c[3], c[4], c[5], b[0], b[1], blockBars},
+		text:      lipgloss.NoColor{},
+		muted:     one(func(c themeColors) string { return c.Grey }),
+		border:    shade(tn.border),
+		track:     shade(tn.border),
+		accent:    one(func(c themeColors) string { return c.Accent }),
+		accent2:   one(func(c themeColors) string { return c.Accent2 }),
+		nav:       one(func(c themeColors) string { return c.Nav }),
+		ok:        one(func(c themeColors) string { return c.OK }),
+		info:      one(func(c themeColors) string { return c.Info }),
+		warn:      one(func(c themeColors) string { return c.Warn }),
+		danger:    one(func(c themeColors) string { return c.Danger }),
+		primary:   one(func(c themeColors) string { return c.Primary }),
+		secondary: one(func(c themeColors) string { return c.Secondary }),
+		parts:     many(func(c themeColors) []string { return c.Parts }),
 	}
-	if !chartsInColor {
-		// In and read lead; out and written are a shade quieter.
-		lead, quiet := shade(tn.grey), shade((tn.grey+tn.border)/2)
-		t.cpu, t.mem, t.disk, t.rx = lead, lead, lead, lead
-		t.wr, t.tx = quiet, quiet
-	}
+	t.faint = t.muted
 	fg := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 	t.bold = lipgloss.NewStyle().Bold(true)
 	t.subtle = fg(t.muted)
@@ -362,17 +319,55 @@ func themeNamed(name string, g ground) theme {
 	t.key = fg(t.nav).Bold(true)
 	t.backdrop = fg(t.border).Faint(true)
 	on := lipgloss.Color(tn.ink)
+	t.ink = on
 	t.button = lipgloss.NewStyle().Foreground(on).Background(t.muted).Padding(0, 1)
 	t.buttonDanger = lipgloss.NewStyle().Foreground(on).Background(t.danger).Bold(true).Padding(0, 1)
-	if p.accent.kind == inkBare {
-		// The terminal's own colors, swapped.
-		t.buttonFocus = lipgloss.NewStyle().Reverse(true).Bold(true).Padding(0, 1)
-		t.selected = lipgloss.NewStyle().Reverse(true)
-	} else {
-		t.buttonFocus = lipgloss.NewStyle().Foreground(on).Background(t.accent).Bold(true).Padding(0, 1)
-		t.selected = lipgloss.NewStyle().Foreground(on).Background(t.accent)
-	}
+	t.buttonFocus = lipgloss.NewStyle().Foreground(on).Background(t.accent).Bold(true).Padding(0, 1)
+	t.selected = lipgloss.NewStyle().Foreground(on).Background(t.muted)
 	return t
+}
+
+// one2hex is a color as #rrggbb.
+func one2hex(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
+}
+
+// part is the color of the i-th part of a whole.
+func (t theme) part(i int) color.Color {
+	if len(t.parts) == 0 {
+		return t.primary
+	}
+	return t.parts[i%len(t.parts)]
+}
+
+// rangeColor is the color of a reading at pct, where it warns at warn and
+// is in trouble at crit: the theme's primary color up to the warning, warn
+// past it and danger past the problem line. A chart's column or a bar is
+// one color, for how high it went, so the times something went past its
+// line stand out whole; flat (the charts.levels setting off) has them all
+// the primary color. It's the same for every reading on every page.
+func (t theme) rangeColor(pct, warn, crit float64) color.Color {
+	switch {
+	case t.flat:
+	case crit > 0 && pct >= crit:
+		return t.danger
+	case warn > 0 && pct >= warn:
+		return t.warn
+	}
+	return t.primary
+}
+
+// levelColor is the color of a reading's number: the terminal's own text
+// until it passes the warning, then warn's, then danger's.
+func (t theme) levelColor(pct, warn, crit float64) color.Color {
+	switch {
+	case crit > 0 && pct >= crit:
+		return t.danger
+	case warn > 0 && pct >= warn:
+		return t.warn
+	}
+	return t.text
 }
 
 // over gives the theme its shades of the terminal's background. bg is what
@@ -391,11 +386,12 @@ func (t theme) over(bg color.Color, g ground) theme {
 			bg = lipgloss.Color("#ffffff")
 		}
 	}
-	lean := t.accent
-	if _, none := lean.(lipgloss.NoColor); none {
-		lean = far
-	}
-	t.tint = blend(bg, lean, 0.16)
+	t.bg = bg
+	// The selection is a lift of the ground itself, neither a color nor a
+	// shade of one, with the accent's bar at its edge: it reads in any
+	// terminal, rounded to 256 colors or not, and leaves the colors for
+	// what they mean.
+	t.tint = blend(bg, far, 0.13)
 	t.surface = blend(bg, far, 0.07)
 	t.raised = blend(bg, far, 0.17)
 	t.button = lipgloss.NewStyle().Background(t.raised).Padding(0, 1)
@@ -539,18 +535,6 @@ func (t theme) statusColor(s health.Status) color.Color {
 	return t.ok
 }
 
-// level is the color of a percentage: the reading's own, base, until it
-// passes warn or crit.
-func (t theme) level(base color.Color, pct, warn, crit float64) color.Color {
-	switch {
-	case pct >= crit:
-		return t.danger
-	case pct >= warn:
-		return t.warn
-	}
-	return base
-}
-
 // gradient colors each character of s along accent → accent2.
 func (t theme) gradient(s string, bold bool) string {
 	if _, none := t.accent.(lipgloss.NoColor); none {
@@ -603,4 +587,121 @@ func (t theme) bigWordmark() []string {
 		out[i] = t.gradient(line, false)
 	}
 	return out
+}
+
+// solid is row on c itself: the banner, selected, in the color of how bad
+// things are. Text that reads on c keeps its color; text that wouldn't is
+// given whichever of the theme's ink and the ground's own text reads best
+// on c, so a warn-colored name on warn doesn't vanish and the rest stays
+// as it was.
+func (t theme) solid(c color.Color, row string) string {
+	plain := t.plainText()
+	bgSeq := sgrColor(48, c)
+	fgSeq := func(fg color.Color) string { return sgrColor(38, t.readable(fg, c)) }
+	start := "\x1b[" + bgSeq + ";" + fgSeq(plain) + "m"
+	var b strings.Builder
+	b.WriteString(start)
+	for len(row) > 0 {
+		at := strings.Index(row, "\x1b[")
+		if at < 0 {
+			b.WriteString(row)
+			break
+		}
+		b.WriteString(row[:at])
+		row = row[at+2:]
+		end := strings.IndexByte(row, 'm')
+		if end < 0 {
+			break
+		}
+		params := strings.Split(row[:end], ";")
+		row = row[end+1:]
+		var out []string
+		for i := 0; i < len(params); i++ {
+			switch p := params[i]; {
+			case p == "" || p == "0":
+				out = append(out, "0", bgSeq, fgSeq(plain))
+			case p == "39":
+				out = append(out, fgSeq(plain))
+			case (p == "38" || p == "48") && i+4 < len(params) && params[i+1] == "2":
+				var rgb [3]uint8
+				for k := range rgb {
+					fmt.Sscan(params[i+2+k], &rgb[k])
+				}
+				if p == "38" {
+					out = append(out, fgSeq(color.RGBA{R: rgb[0], G: rgb[1], B: rgb[2], A: 255}))
+				}
+				i += 4
+			case p == "49":
+			default:
+				out = append(out, p)
+			}
+		}
+		b.WriteString("\x1b[" + strings.Join(out, ";") + "m")
+	}
+	b.WriteString("\x1b[m")
+	return b.String()
+}
+
+// plainText is the color of text that has none of its own: the ground's,
+// or ink when the ground isn't known.
+func (t theme) plainText() color.Color {
+	switch {
+	case t.bg == nil:
+		return t.ink
+	case luminance(t.bg) > 0.5:
+		return lipgloss.Color("#1a1c22")
+	}
+	return lipgloss.Color("#ffffff")
+}
+
+// readable is fg if it reads on c, or else the one of the theme's ink, the
+// ground's own text and the ground itself that reads best on it, or black
+// or white if none of those do.
+func (t theme) readable(fg, c color.Color) color.Color {
+	if contrast(fg, c) >= minContrast {
+		return fg
+	}
+	best := t.ink
+	if alt := t.plainText(); contrast(alt, c) > contrast(best, c) {
+		best = alt
+	}
+	if t.bg != nil && contrast(t.bg, c) > contrast(best, c) {
+		best = t.bg
+	}
+	// When none of the theme's own read, black or white will.
+	for _, far := range []color.Color{color.Black, color.White} {
+		if contrast(best, c) < minContrast && contrast(far, c) > contrast(best, c) {
+			best = far
+		}
+	}
+	return best
+}
+
+// minContrast is how far apart text and what it's on must be to read.
+const minContrast = 4.5
+
+func sgrColor(kind int, c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("%d;2;%d;%d;%d", kind, r>>8, g>>8, b>>8)
+}
+
+// luminance is c's relative luminance, and contrast the ratio between two.
+func luminance(c color.Color) float64 {
+	r, g, b, _ := c.RGBA()
+	lin := func(v uint32) float64 {
+		x := float64(v>>8) / 255
+		if x <= 0.03928 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
+}
+
+func contrast(a, b color.Color) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
 }

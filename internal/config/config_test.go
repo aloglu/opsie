@@ -71,7 +71,7 @@ func TestThemeAndApps(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An old appearance line is ignored.
-	if cfg.Theme != "opsie" {
+	if cfg.Theme != "dusk" {
 		t.Errorf("bad theme kept: %q", cfg.Theme)
 	}
 	if p := cfg.Problems(); len(p) != 1 || !strings.Contains(p[0], "neon") {
@@ -79,6 +79,18 @@ func TestThemeAndApps(t *testing.T) {
 	}
 	if got := cfg.Apps("/home/me"); got != "/home/me/srv" {
 		t.Error(got)
+	}
+	// A theme from before the redesign is quietly the default; one in the
+	// themes folder is kept.
+	os.WriteFile(path, []byte("theme = \"dracula\"\n"), 0o600)
+	if cfg, _ := Load(path); cfg.Theme != "dusk" || len(cfg.Problems()) != 0 {
+		t.Errorf("an old theme: %q, %v", cfg.Theme, cfg.Problems())
+	}
+	os.MkdirAll(ThemeDir(path), 0o700)
+	os.WriteFile(filepath.Join(ThemeDir(path), "mine.toml"), nil, 0o600)
+	os.WriteFile(path, []byte("theme = \"mine\"\n"), 0o600)
+	if cfg, _ := Load(path); cfg.Theme != "mine" {
+		t.Errorf("a theme of one's own: %q", cfg.Theme)
 	}
 	for in, want := range map[string]string{"~": "/home/me", "apps": "/home/me/apps", "/srv/apps/": "/srv/apps"} {
 		if got := (Config{AppsDir: in}).Apps("/home/me"); got != want {

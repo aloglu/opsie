@@ -143,7 +143,8 @@ func (m *Model) sessionsSection(inner int) section {
 			right = t.infoText.Render("you") + t.dim.Render(" · ") + right
 		}
 		if ss.ID == "" {
-			s.intro = append(s.intro, m.itemRow("● "+left, right, inner)...)
+			// A session that can't be opened is only a fact.
+			s.intro = append(s.intro, m.fact("● "+ss.User+" "+orDash(ss.From), human.Duration(m.now.Sub(ss.Started)), inner)...)
 			continue
 		}
 		s.entries = append(s.entries, entry{id: "sess:" + ss.ID, lines: m.itemRow("● "+left, right, inner)})
@@ -167,14 +168,14 @@ func (m *Model) loginsSection(inner int) section {
 	}
 	for i := len(list) - 1; i >= 0 && i >= len(list)-5; i-- {
 		l := list[i]
-		left := t.bold.Render(l.User) + " " + t.subtle.Render(l.From)
+		left := l.User + " " + l.From
 		if k := daemon.KeyName(f, l); k != "" && inner >= 50 {
-			left += t.dim.Render(" · " + k)
+			left += " · " + k
 		}
-		s.intro = append(s.intro, m.itemRow(left, t.dim.Render(human.Duration(m.now.Sub(l.At))+" ago"), inner)...)
+		s.intro = append(s.intro, m.fact(left, human.Duration(m.now.Sub(l.At))+" ago", inner)...)
 	}
-	alerts := map[string]string{"new": "Background checks alert you when someone logs in from an address they haven't seen.",
-		"all": "Background checks alert you about every login.", "off": "Login alerts are off."}[m.env.Config.Notify.Logins]
+	alerts := map[string]string{"new": "Alerts for logins from new addresses.",
+		"all": "Alerts for every login.", "off": "Login alerts are off."}[m.env.Config.Notify.Logins]
 	s.outro = wrap(t.dim.Render(alerts), inner)
 	return s
 }
@@ -319,17 +320,17 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			st, word := health.OK, "off"
 			if on {
 				st, word = health.Warn, "on"
-				b.text("Anyone on the internet can try passwords over SSH, and bots do, all day. With an SSH key you don't need them.", plain)
+				b.text("Bots try passwords over SSH all day. With an SSH key you don't need them.", plain)
 				if health.MyKeys(f) == 0 {
 					b.text("You don't have a key yet, so turning passwords off would lock you out. Add one in SSH keys first.", t.warnText)
 				}
 			} else {
-				b.text("Only SSH keys can log in. Password guessing can't get in, however long it goes on.", plain)
+				b.text("Only SSH keys can log in.", plain)
 			}
 			b.kv("Password", f.SSHD["passwordauthentication"])
 			b.kv("Keyboard", f.SSHD["kbdinteractiveauthentication"])
 			b.kv("Your keys", strconv.Itoa(health.MyKeys(f)))
-			b.text("opsie writes its SSH settings to /etc/ssh/sshd_config.d/0-opsie.conf, checks them with sshd -t before reloading, and puts the old file back if anything fails.", t.subtle)
+			b.text("Checked with sshd -t before reloading, and undone if anything fails.", t.subtle)
 			return detail{title: "Password login", headline: headline(t, st, word, ""), body: b.body, fixes: health.PasswordFixes(f)}, true
 		}
 		v := f.SSHD["permitrootlogin"]
@@ -354,12 +355,12 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 		st, word := health.OK, "asks for a password"
 		if f.PasswordlessSudo {
 			st, word = health.Info, "no password"
-			b.text(f.User+" can run anything as root without a password. That's convenient, but anyone who gets into this account gets root too.", plain)
+			b.text(f.User+" can run anything as root without a password, so anyone who gets into this account gets root.", plain)
 			if !f.Sudo.HasPassword {
 				b.text(f.User+" has no password, so sudo couldn't ask for one. Set one with passwd first.", t.warnText)
 			}
 		} else {
-			b.text("sudo asks for "+f.User+"'s password, so a stolen SSH key alone doesn't give root. opsie asks for it once when it starts.", plain)
+			b.text("sudo asks for "+f.User+"'s password, so a stolen SSH key alone doesn't give root.", plain)
 		}
 		for _, src := range f.Sudo.Sources {
 			b.kv("Allowed by", src)
@@ -406,7 +407,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 		sub, rest, _ := strings.Cut(arg, ":")
 		switch sub {
 		case "keyadd":
-			b.text("Paste a public key: one line starting with ssh-ed25519, ssh-rsa or ecdsa-sha2-, from a .pub file. On your computer, `cat ~/.ssh/id_ed25519.pub` prints it.", plain)
+			b.text("Paste a public key: the line in a .pub file. `cat ~/.ssh/id_ed25519.pub` prints yours.", plain)
 			b.text("Termius: Keychain › your key › Export to host, or copy its public key.", t.subtle)
 			return detail{title: "Add an SSH key", body: b.body, fixes: []health.Fix{{
 				Label: "Add key", Op: "ssh.key-add", Args: map[string]string{"user": rest}, Done: "Key added",
@@ -414,13 +415,13 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			}}}, true
 		case "fw":
 			if rest == "allow" {
-				b.text("Let connections in on a port, from anywhere. Leave off the protocol to allow both tcp and udp.", plain)
+				b.text("Without a protocol, both tcp and udp.", plain)
 				return detail{title: "Allow a port", body: b.body, fixes: []health.Fix{{
 					Label: "Allow", Op: "ufw.allow", Done: "Allowed",
 					Input: &health.Input{Prompt: "Port", Arg: "port", Placeholder: "443/tcp", Kind: "port"},
 				}}}, true
 			}
-			b.text("Block every connection from an address or range, ahead of any other rule.", plain)
+			b.text("An address or range, ahead of every other rule.", plain)
 			if f.Session.IP != "" {
 				b.kv("You're at", f.Session.IP)
 			}
@@ -459,16 +460,15 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 		switch {
 		case !r.Installed:
 			st, word = health.Warn, "not installed"
-			b.text("There's no firewall, so every listening port can be reached from the internet unless your provider filters traffic.", plain)
+			b.text("No firewall: every listening port can be reached from the internet.", plain)
 		case !r.Active:
 			st, word = health.Warn, "off"
-			b.text("ufw is installed but off, so every listening port can be reached from the internet.", plain)
+			b.text("ufw is off: every listening port can be reached from the internet.", plain)
 		default:
-			b.text("ufw blocks connections that no rule allows.", plain)
 			b.kv("Policy", r.Default)
 			b.kv("Rules", strconv.Itoa(len(r.Rules)))
 		}
-		b.text("Docker publishes ports with its own firewall rules, ahead of ufw's, so ufw doesn't filter container ports.", t.subtle)
+		b.text("ufw doesn't filter the ports Docker publishes.", t.subtle)
 		return detail{title: "Firewall", headline: headline(t, st, word, ""), body: b.body, fixes: health.FirewallFixes(f)}, true
 
 	case "rule":
@@ -500,7 +500,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			case !l.Public:
 				b.text("It only listens on this server's own addresses, so nothing outside can reach it.", plain)
 			case l.Docker:
-				b.text("Docker publishes this port with its own firewall rules, so ufw doesn't filter it: it's open to the internet. To keep it private, publish it on 127.0.0.1 in the compose file (\"127.0.0.1:8080:80\").", plain)
+				b.text("Docker publishes it past ufw, so it's open to the internet. To keep it private, publish it on 127.0.0.1 (\"127.0.0.1:8080:80\").", plain)
 			case word == "blocked":
 				b.text("It listens on every address, but the firewall blocks it, so it can't be reached from outside.", plain)
 				fixes = []health.Fix{{Label: "Allow through firewall", Op: "ufw.allow", Args: map[string]string{"port": strconv.Itoa(l.Port), "proto": l.Proto},
@@ -525,7 +525,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			case !f.Rules.Active:
 				b.text("Turn on the firewall to block addresses.", t.subtle)
 			default:
-				b.text("Blocking adds a firewall rule that drops everything from this address. Bots switch addresses often, so fail2ban, which does this automatically, works better over time.", t.subtle)
+				b.text("Bots switch addresses often; fail2ban blocks them for you.", t.subtle)
 			}
 			return detail{title: c.IP, headline: headline(t, health.Info, "failed logins", ""), body: b.body, fixes: fixes}, true
 		}
@@ -536,7 +536,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 		switch {
 		case f2b.Running:
 			st, word = health.OK, "running"
-			b.text("fail2ban bans addresses that keep failing to log in, for a while, through the firewall.", plain)
+			b.text("Bans addresses that keep failing to log in.", plain)
 			for _, j := range f2b.Jails {
 				b.kv(j.Name, fmt.Sprintf("%d banned now, %d in total", len(j.Banned), j.Total))
 			}
@@ -544,7 +544,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			st, word = health.Warn, "stopped"
 			b.text("fail2ban is installed but not running.", plain)
 		default:
-			b.text("fail2ban watches the SSH log and bans addresses that keep failing to log in. With password login off it mostly keeps the log quiet; with passwords on, it's what stops guessing.", plain)
+			b.text("Bans addresses that keep failing to log in over SSH. With passwords on, it's what stops guessing.", plain)
 		}
 		return detail{title: "fail2ban", headline: headline(t, st, word, ""), body: b.body, fixes: health.Fail2banFixes(f)}, true
 	}

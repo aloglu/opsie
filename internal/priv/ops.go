@@ -68,6 +68,9 @@ var ops = map[string]func(ctx context.Context, args map[string]string) (any, err
 	"backup.discard":       opBackupDiscard,
 	"system.reboot-at":     opRebootAt,
 	"system.reboot-cancel": opRebootCancel,
+	"system.poweroff-at":   opPoweroffAt,
+	"time.zone":            opTimezone,
+	"restart.stale":        opRestartStale,
 	"apt.clean":            opAptClean,
 	"apt.autoremove":       opAutoremove,
 	"docker.prune":         opPrune,
@@ -100,6 +103,9 @@ var ops = map[string]func(ctx context.Context, args map[string]string) (any, err
 	"service.remove":       opServiceRemove,
 	"mcp.service-install":  opMCPServiceInstall,
 	"mcp.service-remove":   opMCPServiceRemove,
+	"system.poweroff": func(ctx context.Context, _ map[string]string) (any, error) {
+		return nil, run(ctx, "systemctl", "poweroff")
+	},
 	"system.reboot": func(ctx context.Context, _ map[string]string) (any, error) {
 		return nil, run(ctx, "systemctl", "reboot")
 	},

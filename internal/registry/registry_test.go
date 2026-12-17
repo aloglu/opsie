@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aloglu/opsie/internal/priv"
 )
@@ -73,5 +74,24 @@ func TestChecksFollowTheTokenDance(t *testing.T) {
 	}
 	if len(got) != 2 || !by["a"].Newer || by["b"].Newer || by["a"].Remote != "sha256:new" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// What an earlier run heard from a registry is reused until Every is up,
+// and whether it's newer is worked out again from the digests here now.
+func TestRememberedAnswersAreReused(t *testing.T) {
+	ref := "registry.example.invalid/team/app:1"
+	Remember([]Check{{Ref: ref, At: time.Now().Add(-time.Minute), Remote: "sha256:new"}})
+	got := Checks(context.Background(), []priv.ImageInfo{{Container: "app", Ref: ref, Digests: []string{"registry.example.invalid/team/app@sha256:old"}}})
+	if len(got) != 1 || got[0].Err != "" || !got[0].Newer || got[0].Remote != "sha256:new" {
+		t.Fatalf("asked again or misread: %+v", got)
+	}
+	// An answer that was an error isn't remembered.
+	Remember([]Check{{Ref: "registry.example.invalid/team/other:1", At: time.Now(), Err: "no answer"}})
+	cache.Lock()
+	_, kept := cache.digests["registry.example.invalid/team/other:1"]
+	cache.Unlock()
+	if kept {
+		t.Fatal("remembered an error")
 	}
 }

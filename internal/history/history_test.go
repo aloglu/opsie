@@ -69,3 +69,47 @@ func TestFromSnapshot(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 }
+
+func TestAppRecorder(t *testing.T) {
+	dir := t.TempDir()
+	r := &AppRecorder{Dir: dir}
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	minute := uint64(time.Minute.Microseconds())
+	// Two days of readings every 30 seconds: web uses a whole core, in two
+	// containers of half a core each; db a tenth of one.
+	for i := 0; i < 2*24*60*2; i++ {
+		at := start.Add(time.Duration(i) * 30 * time.Second)
+		n := uint64(i)
+		used := map[string]Use{
+			"w1": {App: "web", Usec: n * minute / 4},
+			"w2": {App: "web", Usec: n * minute / 4},
+			"d1": {App: "db", Usec: n * minute / 20},
+		}
+		if i == 100 {
+			// db started again: its time counts from zero.
+			used["d1"] = Use{App: "db", Usec: 0}
+		}
+		if err := r.Add(at, used); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := start.Add(2 * 24 * time.Hour)
+	all, err := ReadApps(dir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldest := end.Sub(all[0].At); oldest > AppsKeep+25*time.Hour || oldest < AppsKeep {
+		t.Errorf("oldest minute is %v old", oldest)
+	}
+	last := all[len(all)-1]
+	if last.CPU["web"] != 100 || last.CPU["db"] != 10 {
+		t.Errorf("last minute %v, want web 100 and db 10", last.CPU)
+	}
+	web := AppSamples(all, "web")
+	if len(web) != len(all) || web[0].CPU != 100 {
+		t.Errorf("web's samples: %d of %d, first %v", len(web), len(all), web[0].CPU)
+	}
+	if len(AppSamples(all, "gone")) != 0 {
+		t.Error("an app that never ran has no samples")
+	}
+}

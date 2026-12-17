@@ -23,17 +23,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if key == "ctrl+c" {
 		return m.quit()
 	}
-	if m.help {
-		switch key {
-		case "up", "k":
-			m.helpScroll--
-		case "down", "j":
-			m.helpScroll++
-		default:
-			m.help, m.helpScroll = false, 0
-		}
-		return nil
-	}
 	if m.find != nil {
 		return m.findKey(msg)
 	}
@@ -52,9 +41,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	// What the selection offers comes before what a letter does elsewhere.
 	if len(key) == 1 {
-		if cmd, ok := m.quickKey(key); ok {
-			return cmd
-		}
 		for _, h := range m.pageHints() {
 			if h.key == key {
 				return h.press(m)
@@ -62,12 +48,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	l := &m.lists[m.tab]
-	was := m.selectedID()
 	switch key {
 	case "q":
 		return m.quit()
 	case "?":
-		m.help = true
+		return m.openKeys()
 	case "/":
 		return m.openFind()
 	case "up", "k":
@@ -84,16 +69,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "pgdown", "f", "space":
 		l.scroll += page
 	case "enter":
-		if m.tab == tabNow && m.alertSelected() {
-			return m.alertActions()[0].press(m)
-		}
 		return m.openSelected()
 	case "left", "h":
 		m.moveAcross(-1)
 	case "right", "l":
-		if m.paned() {
-			return m.openSelected()
-		}
 		m.moveAcross(1)
 	case "r":
 		return m.refresh()
@@ -108,9 +87,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 	}
-	if m.selectedID() != was {
-		return m.looked()
-	}
 	return nil
 }
 
@@ -119,10 +95,6 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
 		if msg.Button != tea.MouseLeft {
-			return nil
-		}
-		if m.help {
-			m.help = false
 			return nil
 		}
 		for i := len(m.hits) - 1; i >= 0; i-- {
@@ -141,14 +113,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 		switch {
-		case m.help:
-			m.helpScroll += delta
 		case m.find != nil:
 			m.findMove(delta / 2)
 		case m.modal != nil:
 			m.modal.scroll += delta
-		case m.paneX > 0 && mouse.X >= m.paneX && m.peek.modal != nil:
-			m.peek.modal.scroll += delta
 		case m.logs != nil:
 			key := "down"
 			if delta < 0 {
