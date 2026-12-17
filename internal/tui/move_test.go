@@ -71,9 +71,9 @@ func TestRestoreAllScreen(t *testing.T) {
 			t.Error("offers to restore apps that are here")
 		}
 	}
-	// The Docker tab leads here when nothing runs.
-	if ids := m.dockerItems(); len(ids) == 0 || ids[len(ids)-1] != "restoreall" {
-		t.Errorf("docker items %v", ids)
+	// Apps leads here when nothing runs.
+	if ids := m.appItems(); !strings.Contains(strings.Join(ids, " "), "restoreall") {
+		t.Errorf("apps %v", ids)
 	}
 }
 

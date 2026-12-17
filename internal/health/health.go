@@ -377,8 +377,8 @@ func containers(f facts.Facts) []Result {
 		status = Info
 	}
 	out = append(out, Result{ID: "docker", Status: status, Title: "Containers", Summary: summary,
-		Detail: []string{fmt.Sprintf("%s in total. Containers that exited cleanly, like one-off setup jobs, aren't problems. The Docker tab has the details.", human.Plural(len(f.Containers), "container", "containers"))},
-		Fixes:  []Fix{{Label: "Open Docker tab", Special: "tab:docker"}}})
+		Detail: []string{fmt.Sprintf("%s in total. Containers that exited cleanly, like one-off setup jobs, aren't problems. Apps has the details.", human.Plural(len(f.Containers), "container", "containers"))},
+		Fixes:  []Fix{{Label: "Open Apps", Special: "tab:docker"}}})
 	return out
 }
 
@@ -425,7 +425,7 @@ func sshLogin(f facts.Facts) []Result {
 	if passwords {
 		why := "Anyone can try guessing passwords over SSH. With a key set up, there's no need for them."
 		if MyKeys(f) == 0 {
-			why += " Add an SSH key for " + f.User + " first (on the Security tab), then passwords can be turned off without locking you out."
+			why += " Add an SSH key for " + f.User + " first (on the Security page), then passwords can be turned off without locking you out."
 		}
 		out = append(out, Result{ID: "ssh:passwords", Status: Warn, Title: "SSH allows passwords", Summary: "on",
 			Detail: append([]string{why}, detail...), Fixes: PasswordFixes(f)})

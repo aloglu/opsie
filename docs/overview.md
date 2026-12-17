@@ -1,6 +1,16 @@
-# The Overview and the Health checklist
+# Now
 
-The **Health** checklist puts problems first:
+opsie opens on **Now**, whose title says how many things need you. They come first, the worst at the top, with a mark that says how bad it is: ✗ for a problem, ▲ for a warning. The selected one is opened up, with what it means and buttons for what you can do about it:
+
+- `⏎` does the first thing it offers, like **Restart** for a failed service or **Install 2 updates**. Anything that changes the server asks first.
+- `w` shows its details, with everything else you can do about it.
+- `z`, **Tomorrow**, puts a warning off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
+
+Below that is **The last 24 hours**: CPU, memory, network and disks on one scale of time, each with its reading now and its highest. The line under them marks **What happened**: restarts, warnings, backups and the busiest stretch; open it for the list. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Open a chart for its **last 24 hours and 7 days**, with the low, average and high; a disk that creeps up slowly gets a zoomed scale so the climb shows.
+
+**Worth knowing** is news that needs nothing from you, like a newer image or who can log in. **Fine** names the checks that found nothing; open it for what each one saw.
+
+## The checks
 
 | Check | Looks at |
 |---|---|
@@ -23,7 +33,5 @@ The **Health** checklist puts problems first:
 | Sites | whether each public hostname, and any extra site, answers visitors quickly and with a valid certificate |
 | Background checks | whether the background service is on and checking, and whether alerts get through |
 | New images | containers whose image tag now points at a newer image (news, never an alert) |
-
-Above it are live cards for CPU, memory, network and disks with charts: in one row where the screen is wide enough for four, two by two where it isn't, and always first on the page. Beside or under the checklist is a system card with the time, uptime, OS, kernel and who's logged in. The **Network** and **Disks** cards each chart two rates on one scale, as wide as the card: in (↓) and out (↑), and read (R) and written (W). Over the charts are the totals since boot and the rates right now, and the Disks card has how busy the busiest disk is in its corner. How full each disk is belongs to the **Storage** tab. On a small screen the cards become one, **Now**: a line each for CPU, memory, swap, the main disk (another disk appears only once it's filling up), and each direction of the network and the disks' activity, all drawn the same way: a small chart of the last while and the reading now. With background checks on, opening CPU, memory, swap, network, the disks' activity or a disk also shows the **last 24 hours and 7 days**, with the low, average and high; a disk that creeps up slowly gets a zoomed scale so the climb shows.
 
 Open any line to see what it means and what you can do about it: restart a failed service or clear its failure, restart or start a container, turn on time sync, or restart the server, now or at a quiet time like 04:00 (either asks first, and a scheduled restart can be cancelled until it happens).

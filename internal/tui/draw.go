@@ -3,6 +3,7 @@ package tui
 import (
 	"image/color"
 	"math"
+	"regexp"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -38,13 +39,36 @@ func spread(left, right string, w int) (string, bool) {
 	return left + strings.Repeat(" ", w-lw-rw) + right, true
 }
 
-// wrap word-wraps s to w cells.
+// wrap word-wraps s to w cells. A style that runs over the end of a line
+// is ended there and taken up again on the next, so each line stands on
+// its own.
 func wrap(s string, w int) []string {
 	if w <= 0 {
 		return nil
 	}
-	return strings.Split(ansi.Wrap(s, w, ""), "\n")
+	lines := strings.Split(ansi.Wrap(s, w, ""), "\n")
+	if !strings.Contains(s, "\x1b[") {
+		return lines
+	}
+	style := ""
+	for i, line := range lines {
+		start := style
+		for _, code := range sgrRe.FindAllString(line, -1) {
+			if code == "\x1b[m" || code == "\x1b[0m" {
+				style = ""
+			} else {
+				style += code
+			}
+		}
+		if style != "" {
+			line += "\x1b[m"
+		}
+		lines[i] = start + line
+	}
+	return lines
 }
+
+var sgrRe = regexp.MustCompile("\x1b\\[[0-9;:]*m")
 
 // block is a rendered rectangle of lines with the clickable regions inside
 // it, in coordinates relative to its top-left corner.
@@ -134,28 +158,66 @@ func split(w, n, gap int) []int {
 	return widths
 }
 
-// card draws a box w cells wide with title and badge in its top border.
-// body lines are fitted to the inner width; rows selected up to selEnd get
-// the selection band, from one border to the other, unless selected is
-// -1. Rows are padded to minBody. A focused card is the selection itself:
-// its border and title take the selection's color, and nothing inside it
-// is covered.
+// card draws a part of a page: a heading with a rule to the edge and badge
+// at the end of it, then body, two cells in, then an empty row. There's no
+// frame around it. body lines are fitted to the inner width, which is four
+// less than w; rows selected up to selEnd get the selection band, unless
+// selected is -1. Rows are padded to minBody. A focused card is the
+// selection itself: it's marked all the way down, and nothing in it is
+// covered.
 func (t theme) card(title, badge string, body []string, w, minBody, selected, selEnd int, focused bool) block {
-	return t.cardBand(title, badge, body, w, minBody, selected, selEnd, 0, focused)
-}
-
-// cardBand is card with a band that stops band cells into the row, when
-// band isn't 0, so a bar drawn after it keeps its colors.
-func (t theme) cardBand(title, badge string, body []string, w, minBody, selected, selEnd, band int, focused bool) block {
 	inner := w - 4
 	b := newBlock(w)
 	if inner < 1 {
 		return b
 	}
-	edge, name := t.borderText, t.bold
-	if focused {
-		edge, name = t.accentText, t.accentText.Bold(true)
+	b.lines = append(b.lines, t.heading(title, badge, w, focused))
+	for len(body) < minBody {
+		body = append(body, "")
 	}
+	for i, line := range body {
+		row := "  " + fit(line, inner) + "  "
+		switch {
+		case selected >= 0 && i >= selected && i < max(selEnd, selected+1):
+			row = t.highlight(row)
+		case focused:
+			row = t.accentText.Render("▌") + ansi.Cut(row, 1, w)
+		}
+		b.lines = append(b.lines, row)
+	}
+	b.lines = append(b.lines, strings.Repeat(" ", w))
+	return b
+}
+
+// heading is a title, a rule, and badge at the far end.
+func (t theme) heading(title, badge string, w int, focused bool) string {
+	name := t.bold.Render(title)
+	if focused {
+		name = t.accentText.Bold(true).Render(title)
+	}
+	if badge != "" {
+		badge = " " + badge
+	}
+	fill := w - lipgloss.Width(name) - 1 - lipgloss.Width(badge)
+	if fill < 1 {
+		badge = ""
+		fill = w - lipgloss.Width(name) - 1
+	}
+	if fill < 1 {
+		return fit(name, w)
+	}
+	return name + " " + t.borderText.Render(strings.Repeat("─", fill)) + badge
+}
+
+// frame draws a box around body, for what floats over a page: popups,
+// Find and the help. Its border and title take the selection's color.
+func (t theme) frame(title, badge string, body []string, w int) block {
+	inner := w - 4
+	b := newBlock(w)
+	if inner < 1 {
+		return b
+	}
+	edge, name := t.accentText, t.accentText.Bold(true)
 
 	// ╭─ Title ──────── badge ─╮
 	titleText := " " + name.Render(title) + " "
@@ -173,23 +235,9 @@ func (t theme) cardBand(title, badge string, body []string, w, minBody, selected
 		fill = 1
 	}
 	lk := t.look
-	top := edge.Render(lk.tl+lk.h) + titleText + edge.Render(strings.Repeat(lk.h, fill)) + badgeText + edge.Render(lk.h+lk.tr)
-	b.lines = append(b.lines, top)
-
-	for len(body) < minBody {
-		body = append(body, "")
-	}
-	for i, line := range body {
-		line = fit(line, inner)
-		row := " " + line + " "
-		if i >= selected && i < max(selEnd, selected+1) && selected >= 0 {
-			if band > 0 && band < inner {
-				row = t.highlight(" "+ansi.Cut(line, 0, band)) + ansi.Cut(line, band, inner) + " "
-			} else {
-				row = t.highlight(row)
-			}
-		}
-		b.lines = append(b.lines, edge.Render(lk.v)+row+edge.Render(lk.v))
+	b.lines = append(b.lines, edge.Render(lk.tl+lk.h)+titleText+edge.Render(strings.Repeat(lk.h, fill))+badgeText+edge.Render(lk.h+lk.tr))
+	for _, line := range body {
+		b.lines = append(b.lines, edge.Render(lk.v)+" "+fit(line, inner)+" "+edge.Render(lk.v))
 	}
 	b.lines = append(b.lines, edge.Render(lk.bl+strings.Repeat(lk.h, w-2)+lk.br))
 	return b
@@ -199,6 +247,11 @@ func (t theme) cardBand(title, badge string, body []string, w, minBody, selected
 // top. colorOf picks each bar's color from its value. Columns without data
 // show a faint baseline.
 func (t theme) chart(values []float64, w, h int, top float64, colorOf func(v float64) color.Color) []string {
+	return t.chartAt(values, w, h, top, func(_ int, v float64) color.Color { return colorOf(v) })
+}
+
+// chartAt is chart with colors that can depend on the column too.
+func (t theme) chartAt(values []float64, w, h int, top float64, colorOf func(col int, v float64) color.Color) []string {
 	if w <= 0 || h <= 0 {
 		return nil
 	}
@@ -243,7 +296,7 @@ func (t theme) chart(values []float64, w, h int, top float64, colorOf func(v flo
 					parts = 1
 				}
 				cell := min(max(parts-level*steps, 0), steps)
-				r, c = bars[cell], colorOf(v)
+				r, c = bars[cell], colorOf(col, v)
 				if cell == 0 && level == 0 {
 					r, c = floor, t.track
 				}
@@ -282,20 +335,59 @@ func (t theme) gauge(pct float64, w int, c color.Color) string {
 		lipgloss.NewStyle().Foreground(t.track).Render(strings.Repeat(t.look.rest, w-filled))
 }
 
-// pill renders a button.
-func (t theme) pill(label string, focused, danger bool) string {
+// pill renders a button, with the letter that presses it after its label.
+func (t theme) pill(label, key string, focused, danger bool) string {
+	text := label
+	if key != "" {
+		text += " " + key
+	}
 	switch {
 	case focused && danger:
-		return t.buttonDanger.Render(label)
+		return t.buttonDanger.Render(text)
 	case focused:
-		return t.buttonFocus.Render(label)
+		return t.buttonFocus.Render(text)
+	case t.raised == nil:
+		return t.button.Render(text)
 	}
-	return t.button.Render(label)
+	if danger {
+		label = t.dangerText.Render(label)
+	}
+	if key != "" {
+		label += " " + t.key.Render(key)
+	}
+	return on(t.raised, " "+label+" ")
 }
 
-// highlight marks the selected row with a band of the accent color. The
-// row's own colors are dropped, since they're as bright as the band; the
-// status marks keep their shapes.
+// highlight marks the selected row: a bar at its left edge, and a band a
+// shade away from the background that the row's own colors still read on.
+// When the background isn't known there's no such shade, so the band is
+// the accent color and the row's colors are dropped.
 func (t theme) highlight(row string) string {
-	return t.selected.Render(ansi.Strip(row))
+	if t.tint == nil {
+		return t.selected.Render(ansi.Strip(row))
+	}
+	if strings.HasPrefix(ansi.Strip(row), " ") {
+		row = t.accentText.Render("▌") + ansi.Cut(row, 1, lipgloss.Width(row))
+	}
+	return on(t.tint, row)
+}
+
+// on draws s on a background, under the colors it already has.
+func on(bg color.Color, s string) string {
+	if bg == nil {
+		return s
+	}
+	start, _, _ := strings.Cut(lipgloss.NewStyle().Background(bg).Render("x"), "x")
+	return start + strings.ReplaceAll(s, "\x1b[m", "\x1b[m"+start) + "\x1b[m"
+}
+
+// panel is body on a shade of its own with a bar down its left edge, for
+// what needs attention. It's as wide as w; body has four cells less.
+func (t theme) panel(bar color.Color, body []string, w int) []string {
+	edge := lipgloss.NewStyle().Foreground(bar).Render("▌")
+	out := make([]string, len(body))
+	for i, line := range body {
+		out[i] = on(t.surface, edge+" "+fit(line, w-4)+"  ")
+	}
+	return out
 }

@@ -28,9 +28,6 @@ func (m *Model) storageSections(inner int) []section {
 		return []section{{title: "Storage", intro: []string{t.dim.Render("Measuring…")}}}
 	}
 	var out []section
-	if len(m.snap.IO.Devices) > 0 {
-		out = append(out, m.activitySection(inner))
-	}
 	for _, d := range m.snap.Disks {
 		out = append(out, m.diskSection(d, inner))
 	}
@@ -40,6 +37,9 @@ func (m *Model) storageSections(inner int) []section {
 	out = append(out, m.foldersSection(inner), m.cleanSection(inner))
 	if !m.facts.NoDocker && len(m.dock.df) > 0 {
 		out = append(out, m.dockerDiskSection(inner))
+	}
+	if len(m.snap.IO.Devices) > 0 {
+		out = append(out, m.activitySection(inner))
 	}
 	return out
 }
@@ -77,68 +77,9 @@ func (m *Model) diskSection(d metrics.Disk, inner int) section {
 }
 
 // activitySection is what the disks are reading and writing, as an item.
-// storagePage draws it, as a pair of cards.
+// storagePage draws it, as charts of the last day.
 func (m *Model) activitySection(int) section {
 	return section{title: "Activity", entries: []entry{{id: "history:io"}}}
-}
-
-// storagePage puts what the disks are reading and writing above the rest,
-// a card each.
-func (m *Model) storagePage(w int) block {
-	if !m.haveSnap || len(m.snap.IO.Devices) == 0 {
-		return m.sectionsPage(tabStorage, w, 0)
-	}
-	t := m.th
-	io := m.snap.IO
-	top := m.pair(w,
-		m.rateCard(tabStorage, "history:io", io.Ready, "Read", t.disk, m.rd, io.ReadRate, io.ReadTotal, strings.Join(io.Devices, " ")),
-		m.rateCard(tabStorage, "history:io", io.Ready, "Write", t.wr, m.wr, io.WriteRate, io.WriteTotal, fmt.Sprintf("%.0f%% busy", io.Busy)))
-	// The cards stand in for the Activity section, which is first.
-	return vstack(w, top, m.sectionsPage(tabStorage, w, 1))
-}
-
-// rateCard is one side of a pair of rates as a card, read or written, in
-// or out: its chart on its own scale, with the peak that scale comes from
-// above it. It opens id on tab, and is lit when that's the selection.
-func (m *Model) rateCard(tab tabID, id string, ready bool, title string, c colorT, past series, rate float64, total uint64, note string) func(inner int) cardSpec {
-	return func(inner int) cardSpec {
-		t := m.th
-		s := cardSpec{title: title, selected: -1, focus: noFocus(), open: id, openTab: tab}
-		if !ready {
-			s.body = []string{t.dim.Render("Measuring…")}
-			return s
-		}
-		s.badge = lipgloss.NewStyle().Foreground(c).Bold(true).Render(human.Rate(rate))
-		style := m.chartStyle("disk")
-		if tab == tabNetwork {
-			style = m.chartStyle("network")
-		}
-		peak := 0.0
-		for _, v := range past[max(len(past)-inner*perColumn(style), 0):] {
-			peak = max(peak, v)
-		}
-		// The peak stays where there isn't room for everything: it's what
-		// says how tall the chart is.
-		about := "peak " + human.Rate(peak)
-		line, ok := spread(t.dim.Render("since boot "+human.Bytes(total)+" · "+about), t.dim.Render(note), inner)
-		if !ok {
-			line, ok = spread(t.dim.Render(about), t.dim.Render(note), inner)
-		}
-		if !ok {
-			line = t.dim.Render(fit(about, inner))
-		}
-		if inner < 20 {
-			// Too narrow for every title to have its rate beside it, so
-			// it goes on the line over the chart instead, on both of a pair.
-			line, s.badge = fit(s.badge, inner), ""
-		}
-		s.body = append([]string{line}, t.plot(style, past, inner, 4+m.grow+m.pad, max(peak, 1024), func(float64) colorT { return c })...)
-		if ids, l := m.items(tab), &m.lists[tab]; l.sel < len(ids) && ids[l.sel] == id {
-			s.focused = true
-			s.focus = [2]int{0, len(s.body) + 1}
-		}
-		return s
-	}
 }
 
 // foldersSection is the biggest folders of the main disk, each with a
@@ -170,8 +111,7 @@ func (m *Model) foldersSection(inner int) section {
 			break
 		}
 		shown++
-		line, band := m.shareRow(tildePath(c.Path), c.Size, u.Size, inner)
-		s.entries = append(s.entries, entry{id: "du:" + c.Path, lines: []string{line}, band: band})
+		s.entries = append(s.entries, entry{id: "du:" + c.Path, lines: []string{m.shareRow(tildePath(c.Path), c.Size, u.Size, inner)}})
 	}
 	if shown == 0 {
 		s.intro = []string{t.dim.Render("Nothing over a megabyte.")}
@@ -246,9 +186,8 @@ func (m *Model) dockerDiskSection(inner int) section {
 }
 
 // shareRow draws something's size as its share of a whole: its name, the
-// size, the percentage, and a bar that long. band is where the bar
-// starts, so a selection can stop short of it.
-func (m *Model) shareRow(name string, size, whole uint64, inner int) (line string, band int) {
+// size, the percentage, and a bar that long.
+func (m *Model) shareRow(name string, size, whole uint64, inner int) string {
 	t := m.th
 	pct := 0.0
 	if whole > 0 {
@@ -263,11 +202,10 @@ func (m *Model) shareRow(name string, size, whole uint64, inner int) (line strin
 	nameW := inner - len(nums) - 1 - barW
 	if nameW < 8 {
 		// No room for a bar: the numbers have to do.
-		line, _ = spread(name, t.subtle.Render(strings.TrimSpace(nums)), inner)
-		return line, 0
+		line, _ := spread(name, t.subtle.Render(strings.TrimSpace(nums)), inner)
+		return line
 	}
-	band = nameW + len(nums)
-	return fit(name, nameW) + t.subtle.Render(nums) + " " + t.gauge(pct, barW, t.disk), band
+	return fit(name, nameW) + t.subtle.Render(nums) + " " + t.gauge(pct, barW, t.disk)
 }
 
 // share adds a line to a popup that draws an amount as its share of a

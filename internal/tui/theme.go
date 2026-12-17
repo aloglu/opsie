@@ -37,10 +37,20 @@ type theme struct {
 	dangerText, borderText, key lipgloss.Style
 	button, buttonFocus         lipgloss.Style
 	buttonDanger                lipgloss.Style
-	// selected is the band across the selected row; backdrop is the page
-	// behind a popup.
+	// selected is the band across the selected row when the background
+	// isn't known; backdrop is the page behind a popup.
 	selected, backdrop lipgloss.Style
+	// tint, surface and raised are shades a step away from the terminal's
+	// background: behind the selected row, a panel and a button. They're
+	// nil when the background isn't known.
+	tint, surface, raised color.Color
 }
+
+// chartsInColor draws every reading's chart and bars in its own color, as
+// the palettes have them. When it's off they're all grey, so that color
+// on the dashboard always means something: amber and red for trouble, the
+// accent for now and for the selection.
+var chartsInColor = false
 
 // look is the shapes a theme draws with: its borders, bars and charts.
 type look struct {
@@ -331,6 +341,12 @@ func themeNamed(name string, g ground) theme {
 		warn:    col(p.warn),
 		danger:  col(p.danger),
 	}
+	if !chartsInColor {
+		// In and read lead; out and written are a shade quieter.
+		lead, quiet := shade(tn.grey), shade((tn.grey+tn.border)/2)
+		t.cpu, t.mem, t.disk, t.rx = lead, lead, lead, lead
+		t.wr, t.tx = quiet, quiet
+	}
 	fg := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 	t.bold = lipgloss.NewStyle().Bold(true)
 	t.subtle = fg(t.muted)
@@ -356,6 +372,34 @@ func themeNamed(name string, g ground) theme {
 		t.buttonFocus = lipgloss.NewStyle().Foreground(on).Background(t.accent).Bold(true).Padding(0, 1)
 		t.selected = lipgloss.NewStyle().Foreground(on).Background(t.accent)
 	}
+	return t
+}
+
+// over gives the theme its shades of the terminal's background. bg is what
+// the terminal says it is, or nil for what's usual on the ground.
+func (t theme) over(bg color.Color, g ground) theme {
+	if g == groundUnknown {
+		return t
+	}
+	far := lipgloss.Color("#ffffff")
+	if g == groundLight {
+		far = lipgloss.Color("#1a1c22")
+	}
+	if bg == nil {
+		bg = lipgloss.Color("#15171c")
+		if g == groundLight {
+			bg = lipgloss.Color("#ffffff")
+		}
+	}
+	lean := t.accent
+	if _, none := lean.(lipgloss.NoColor); none {
+		lean = far
+	}
+	t.tint = blend(bg, lean, 0.16)
+	t.surface = blend(bg, far, 0.07)
+	t.raised = blend(bg, far, 0.17)
+	t.button = lipgloss.NewStyle().Background(t.raised).Padding(0, 1)
+	t.buttonDanger = t.buttonDanger.Bold(true)
 	return t
 }
 

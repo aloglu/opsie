@@ -4,8 +4,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// A section is a card of selectable rows, the building block of the
-// Security and Updates tabs.
+// A section is a card of selectable rows, the building block of most
+// pages.
 type section struct {
 	title, badge string
 	// intro and outro are text above and below the rows that can't be
@@ -21,23 +21,18 @@ type entry struct {
 	id    string
 	lines []string
 	// block entries are the card's whole subject: a chart, a disk, an
-	// agent. Selecting one lights the card's border rather than covering
+	// agent. Selecting one marks the card's edge rather than covering
 	// what it shows with the band.
 	block bool
-	// band is how far into the row the band goes, for a row that ends in
-	// a bar; 0 is all the way.
-	band int
 }
 
 // sectionsFor builds a tab's sections for an inner card width.
 func (m *Model) sectionsFor(tab tabID, inner int) []section {
 	switch tab {
 	case tabSecurity:
-		return m.securitySections(inner)
-	case tabUpdates:
-		return m.updatesSections(inner)
-	case tabServices:
-		return m.servicesSections(inner)
+		return append(m.updatesSections(inner), m.securitySections(inner)...)
+	case tabSystem:
+		return m.systemSections(inner)
 	case tabSettings:
 		return m.settingsSections(inner)
 	case tabStorage:
@@ -60,13 +55,13 @@ func (m *Model) sectionItems(tab tabID) []string {
 	return ids
 }
 
-// sectionsPage lays a tab's sections out as cards, leaving out the first
-// skip of them for a page that draws those itself.
-func (m *Model) sectionsPage(tab tabID, w, skip int) block {
+// sectionsPage lays a tab's sections out as cards, leaving out the
+// one called skip for a page that draws it itself.
+func (m *Model) sectionsPage(tab tabID, w int, skip string) block {
 	// Cache sections by column inner width so sectionsFor runs at most
 	// once per distinct column width (1-2 times) instead of 2+S times.
 	n := columnsFor(w)
-	widths := split(w, n, 1)
+	widths := split(w, n, colGap)
 	byWidth := map[int][]section{}
 	get := func(inner int) []section {
 		if s, ok := byWidth[inner]; ok {
@@ -90,7 +85,7 @@ func (m *Model) sectionsPage(tab tabID, w, skip int) block {
 	}
 	var builds []func(inner int) cardSpec
 	for i := range base {
-		if i < skip {
+		if skip != "" && base[i].title == skip {
 			continue
 		}
 		builds = append(builds, func(inner int) cardSpec {
@@ -104,26 +99,14 @@ func (m *Model) sectionsPage(tab tabID, w, skip int) block {
 	return masonry(m, w, builds)
 }
 
-// pair is a tab's two charts above everything else: side by side, or one
-// over the other on a screen too narrow for that. They're there at every
-// width.
-func (m *Model) pair(w int, a, b func(inner int) cardSpec) block {
-	m.grow = 0
-	if w < pairFrom {
-		return vstack(w, m.cardBlock(a(w-4), w, 0), m.cardBlock(b(w-4), w, 0))
-	}
-	return m.row(1, split(w, 2, 1), a, b)
-}
-
-// pairFrom is the narrowest a screen can be and still fit two charts
-// side by side.
-const pairFrom = 34
+// colGap is the space between columns.
+const colGap = 3
 
 func columnsFor(w int) int {
 	switch {
 	case w >= 170:
 		return 3
-	case w >= wideFrom:
+	case w >= wideFrom-railW-2:
 		return 2
 	}
 	return 1
@@ -133,7 +116,7 @@ func columnsFor(w int) int {
 // shortest so far.
 func masonry(m *Model, w int, builds []func(inner int) cardSpec) block {
 	n := columnsFor(w)
-	widths := split(w, n, 1)
+	widths := split(w, n, colGap)
 	cols := make([][]block, n)
 	heights := make([]int, n)
 	for _, build := range builds {
@@ -151,7 +134,7 @@ func masonry(m *Model, w int, builds []func(inner int) cardSpec) block {
 	for i := range cols {
 		stacks[i] = vstack(widths[i], cols[i]...)
 	}
-	return hstack(1, stacks...)
+	return hstack(colGap, stacks...)
 }
 
 func (m *Model) sectionCard(tab tabID, s section, inner int, selected string) cardSpec {
@@ -166,7 +149,7 @@ func (m *Model) sectionCard(tab tabID, s section, inner int, selected string) ca
 			c.focused = true
 			c.focus = [2]int{0, len(c.body)}
 		default:
-			c.selected, c.selEnd, c.band = start, len(c.body), e.band
+			c.selected, c.selEnd = start, len(c.body)
 			c.focus = [2]int{start, len(c.body)}
 		}
 		id := e.id

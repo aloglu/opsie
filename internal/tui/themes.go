@@ -24,7 +24,7 @@ func askGround() ground {
 	return groundLight
 }
 
-// PrintThemes shows a sample of each theme, for picking one: a card in
+// PrintThemes shows a sample of each theme, for picking one: a box in
 // its shapes, with a bar and a chart in each reading's color.
 func PrintThemes(env *app.Env) error {
 	g := askGround()
@@ -46,17 +46,17 @@ func PrintThemes(env *app.Env) error {
 		}
 		body := []string{
 			t.tab.Render("1 Tab") + "   " + t.dim.Render("2 ") + t.subtle.Render("Tab") + "   " + t.key.Render("⏎") + " " + t.subtle.Render("open") + "   " + t.navText.Render("Link ›"),
-			"A selected row",
+			t.highlight(fit(" A selected row", 46)),
 			t.statusIcon(health.OK) + " " + t.statusIcon(health.Info) + " " + t.statusIcon(health.Warn) + " " + t.statusIcon(health.Crit) + "  " + t.gauge(62, 8, t.disk) + "  " + paint(t.cpu, "cpu") + " " + paint(t.mem, "mem") + " " + paint(t.disk, "disk") + " " + paint(t.wr, "write") + " " + paint(t.rx, "in") + " " + paint(t.tx, "out"),
 			charts,
 			t.buttonFocus.Render("Restart") + " " + t.button.Render("Close") + " " + t.buttonDanger.Render("Remove"),
 		}
-		card := t.card(name, badge, body, 50, 0, 1, 2, name == env.Config.Theme)
+		card := t.frame(name, badge, body, 50)
 		for _, line := range card.lines {
 			b.WriteString("  " + line + "\n")
 		}
 	}
-	b.WriteString("\n  " + "Pick one in " + tildePath(env.Paths.ConfigFile()) + ", or in the Settings tab:\n\n")
+	b.WriteString("\n  " + "Pick one in " + tildePath(env.Paths.ConfigFile()) + ", or in Settings:\n\n")
 	b.WriteString("      " + themeOn(env.Config, g).key.Render(`theme = "dracula"`) + "\n\n")
 	_, err := lipgloss.Fprint(env.Out, b.String())
 	return err

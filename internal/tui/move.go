@@ -267,7 +267,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		case m.facts.NoDocker:
 			b.text("Docker isn't installed on this server. Install it first; the apps can't start without it.", t.warnText)
 		default:
-			b.text("The tunnel, if one of these is cloudflared, is restored but not started: while it still runs on the old server, starting it here would send visitors to both. Start it from the Docker tab when you're ready to switch.", t.subtle)
+			b.text("The tunnel, if one of these is cloudflared, is restored but not started: while it still runs on the old server, starting it here would send visitors to both. Start it from Apps when you're ready to switch.", t.subtle)
 			restore := health.Fix{Label: "Restore " + human.Plural(len(todo), "app", "apps"), Special: "move:restore", Danger: true,
 				Confirm: "Restore " + human.Plural(len(todo), "app", "apps") + " from their newest backups and start them? Apps already here aren't touched."}
 			if needKey {
@@ -607,7 +607,7 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 				failed++
 				report = append(report, moveLine{health.Crit, app + ": " + err.Error()})
 			case res.Held:
-				report = append(report, moveLine{health.Warn, app + ": restored to " + tildePath(res.Folder) + " and not started, because it's the tunnel. Start it from the Docker tab once the old server's is stopped."})
+				report = append(report, moveLine{health.Warn, app + ": restored to " + tildePath(res.Folder) + " and not started, because it's the tunnel. Start it from Apps once the old server's is stopped."})
 			case res.Started:
 				report = append(report, moveLine{health.OK, app + ": restored to " + tildePath(res.Folder) + " and started"})
 			default:

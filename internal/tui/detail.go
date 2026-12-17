@@ -12,7 +12,6 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/backup"
 	"github.com/aloglu/opsie/internal/config"
@@ -52,6 +51,9 @@ type modal struct {
 	// direct modals went straight to their one action, so backing out of
 	// it closes them.
 	direct bool
+	// prev is the modal this one was opened from, which closing it goes
+	// back to.
+	prev *modal
 	// spots is where each button was drawn, and rows how many rows they
 	// took, so up and down can move between rows.
 	spots []btnSpot
@@ -59,6 +61,8 @@ type modal struct {
 	// shown is the stage last drawn, to notice arriving at a new one.
 	shown stage
 	drawn bool
+	// was is the button that was chosen then, to notice a new choice.
+	was int
 }
 
 // detail is a modal's content, wrapped for a width.
@@ -67,7 +71,16 @@ type detail struct {
 	headline string
 	body     []string
 	fixes    []health.Fix
+	// links are rows under the body that open something else, under the
+	// heading linksTitle.
+	links      []link
+	linksTitle string
+	// after is what comes under the links.
+	after []string
 }
+
+// link is a row of a detail view that opens another one.
+type link struct{ line, key string }
 
 // detailBuilder lays out a detail's body: paragraphs get a blank line
 // before them, rows of facts don't.
@@ -152,6 +165,12 @@ func (m *Model) detailFor(key string, inner int) detail {
 		return m.containerDetail(strings.TrimPrefix(key, "ctr:"), b)
 	case strings.HasPrefix(key, "proj:"):
 		return m.projectDetail(strings.TrimPrefix(key, "proj:"), b)
+	case key == "events":
+		return m.eventsDetail(b)
+	case key == "fine":
+		return m.fineDetail(b)
+	case strings.HasPrefix(key, "my:"):
+		return m.settingDetail(strings.TrimPrefix(key, "my:"), b)
 	case key == "prune" || strings.HasPrefix(key, "prune:"):
 		return m.pruneDetail(b)
 	case key == "history:net":
@@ -224,7 +243,14 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 		if kind := historyKind("result:" + r.ID); kind != "" {
 			m.historyCharts(kind, b)
 		}
-		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: r.Fixes}
+		fixes := r.Fixes
+		if m.snoozed(r) {
+			b.text("You put this off until "+m.snooze.until(r.ID).Local().Format("Mon 15:04")+". It comes back sooner if it turns into a problem.", m.th.subtle)
+			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Show it again", Special: "unsnooze:" + r.ID})
+		} else if r.Status == health.Warn {
+			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Tomorrow", Special: "snooze:" + r.ID})
+		}
+		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: fixes}
 	}
 	b.text("This is fine now: the last check didn't find it anymore.", m.th.subtle)
 	return detail{title: "All clear", headline: headline(m.th, health.OK, "ok", ""), body: b.body}
@@ -238,7 +264,12 @@ func (m *Model) modalOpened() tea.Cmd {
 	if historyKind(m.modal.key) != "" {
 		return m.loadHistory()
 	}
-	switch k := m.modal.key; {
+	return m.loadFor(m.modal.key)
+}
+
+// loadFor starts reading what a detail view shows.
+func (m *Model) loadFor(k string) tea.Cmd {
+	switch {
 	case strings.HasPrefix(k, "proj:"):
 		return tea.Batch(m.pollDocker(), m.preflight(strings.TrimPrefix(k, "proj:")))
 	case strings.HasPrefix(k, "ctr:"), k == "prune", strings.HasPrefix(k, "prune:"), strings.HasPrefix(k, "app:"):
@@ -258,39 +289,80 @@ func (m *Model) modalOpened() tea.Cmd {
 }
 
 type button struct {
-	label  string
+	label string
+	// key is the letter that presses it, or "".
+	key    string
 	danger bool
-	press  func(m *Model) tea.Cmd
+	// calm is a button that asks first but isn't drawn as a danger.
+	calm  bool
+	press func(m *Model) tea.Cmd
+	// line is how it's drawn when it's a row of its own, not a button.
+	line string
+}
+
+// closeModal goes back to where the open detail view came from.
+func (m *Model) closeModal() {
+	if m.modal != nil {
+		m.modal = m.modal.prev
+	}
+}
+
+// openLink opens a detail view from the one that's open.
+func (m *Model) openLink(key string) tea.Cmd {
+	m.modal = &modal{key: key, prev: m.modal}
+	return m.modalOpened()
 }
 
 func (m *Model) buttons() []button {
-	d := m.modal
-	if d == nil {
+	if m.modal == nil {
 		return nil
 	}
-	closeModal := func(m *Model) tea.Cmd { m.modal = nil; return nil }
-	back := func(m *Model) tea.Cmd { m.modal.stage, m.modal.focus = stageView, 0; return nil }
+	return m.buttonsOf(m.modal)
+}
+
+func (m *Model) buttonsOf(d *modal) []button {
+	back := func(m *Model) tea.Cmd { m.leaveStage(); return nil }
 	switch d.stage {
 	case stageView:
+		content := m.detailFor(d.key, 40)
 		var out []button
-		for _, f := range m.detailFor(d.key, 40).fixes {
-			out = append(out, button{label: f.Label, danger: f.Danger, press: func(m *Model) tea.Cmd { return m.chooseFix(f) }})
+		keys := letters(content.fixes)
+		for i, f := range content.fixes {
+			out = append(out, button{label: f.Label, key: keys[i], danger: f.Danger, calm: isUpdate(f), press: func(m *Model) tea.Cmd { return m.chooseFix(f) }})
 		}
-		return append(out, button{label: "Close", press: closeModal})
+		out = append(out, button{label: "Close", key: "esc", press: func(m *Model) tea.Cmd { m.closeModal(); return nil }})
+		for _, l := range content.links {
+			out = append(out, button{label: l.key, line: l.line, press: func(m *Model) tea.Cmd { return m.openLink(l.key) }})
+		}
+		return out
 	case stageConfirm:
-		return []button{
-			{label: d.fix.Label, danger: true, press: func(m *Model) tea.Cmd { return m.confirmFix() }},
-			{label: "Cancel", press: back},
+		out := []button{
+			{label: d.fix.Label, danger: true, calm: isUpdate(d.fix), press: func(m *Model) tea.Cmd { return m.confirmFix() }},
+			{label: "Cancel", key: "esc", press: back},
 		}
+		if alt, ok := m.otherWay(d.fix); ok {
+			out = append(out, button{label: alt.Label, press: func(m *Model) tea.Cmd { return m.runFix(alt) }})
+		}
+		return out
 	case stageCountdown:
-		return []button{{label: "Cancel", press: back}}
+		return []button{{label: "Cancel", key: "esc", press: back}}
 	case stageInput:
 		return []button{
 			{label: d.fix.Label, press: func(m *Model) tea.Cmd { return m.submitInput() }},
-			{label: "Cancel", press: func(m *Model) tea.Cmd { m.leaveInput(); return nil }},
+			{label: "Cancel", key: "esc", press: func(m *Model) tea.Cmd { m.leaveInput(); return nil }},
 		}
 	}
 	return nil
+}
+
+// leaveStage backs out of confirming: to the detail view, or to the page
+// when the action was chosen there.
+func (m *Model) leaveStage() {
+	if m.modal.direct {
+		m.closeModal()
+		return
+	}
+	m.modal.stage, m.modal.focus = stageView, 0
 }
 
 // safeButton is the first button that doesn't need a confirmation.
@@ -491,11 +563,8 @@ func (m *Model) countdownTick(id int) tea.Cmd {
 }
 
 func (m *Model) leaveInput() {
-	if m.modal.direct {
-		m.modal = nil
-		return
-	}
-	m.modal.stage, m.modal.focus, m.modal.err = stageView, 0, ""
+	m.modal.err = ""
+	m.leaveStage()
 }
 
 // inputKey sends typing to the field; only a few keys mean something else.
@@ -527,16 +596,27 @@ func (m *Model) inputKey(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) modalKey(key string) tea.Cmd {
 	d := m.modal
 	btns := m.buttons()
+	// The letters press a button directly, except while confirming: a
+	// stray key mustn't go ahead without the Cancel in between.
+	if d.stage == stageView && len(key) == 1 {
+		for i, b := range btns {
+			if b.key == key {
+				d.focus = i
+				return b.press(m)
+			}
+		}
+	}
 	switch key {
 	case "esc", "q", "backspace":
 		switch d.stage {
 		case stageInput:
 			m.leaveInput()
 		case stageConfirm, stageCountdown:
-			d.stage, d.focus = stageView, 0
+			m.leaveStage()
 		case stageView:
-			m.modal = nil
+			m.closeModal()
 		}
+		return nil
 	case "tab":
 		if len(btns) > 0 {
 			d.focus = (d.focus + 1) % len(btns)
@@ -577,16 +657,18 @@ func (m *Model) modalKey(key string) tea.Cmd {
 		if d.focus < len(btns) {
 			return btns[d.focus].press(m)
 		}
+	case "f5":
+		return m.refresh()
 	default:
-		// 1–9 press a button directly, except while confirming: a stray
-		// digit mustn't go ahead without the Cancel in between.
-		if d.stage == stageConfirm || d.stage == stageCountdown {
-			return nil
-		}
-		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
-			if i := int(key[0] - '1'); i < len(btns) {
-				d.focus = i
-				return btns[i].press(m)
+		// The pages' own keys work from here too.
+		if d.stage == stageView {
+			for _, tb := range tabs {
+				if key == tb.key {
+					return m.switchTab(tb.id)
+				}
+			}
+			if key == "/" {
+				return m.openFind()
 			}
 		}
 	}
@@ -596,8 +678,13 @@ func (m *Model) modalKey(key string) tea.Cmd {
 // btnGap is the space between buttons in a row.
 const btnGap = 2
 
-// btnSpot is where a button sits among the popup's buttons.
-type btnSpot struct{ x, y, w int }
+// btnSpot is where a button sits: its row among the buttons, y, and where
+// that row is drawn.
+type btnSpot struct {
+	x, y, w int
+	// top and h are its lines among the lines drawn.
+	top, h int
+}
 
 // rowStep is the button on the row above (dir -1) or below (dir 1) the
 // focused one, the one nearest it across.
@@ -625,240 +712,4 @@ func abs(n int) int {
 		return -n
 	}
 	return n
-}
-
-// modalBody draws the detail popup over bg, the page behind it, which is
-// dimmed so the popup stands out. Tapping outside the popup closes it.
-func (m *Model) modalBody(bg []string, w, h, top int) []string {
-	t := m.th
-	d := m.modal
-	// A column of the page shows either side, so it reads as a popup even
-	// on a phone.
-	cw := min(w-2, 78)
-	x0 := (w - cw) / 2
-	inner := cw - 4
-	content := m.detailFor(d.key, inner)
-
-	var text []string
-	if content.headline != "" {
-		text = append(text, content.headline, "")
-	}
-	text = append(text, content.body...)
-	if d.err != "" {
-		text = append(text, "")
-		for _, line := range wrap("✗ "+d.err, inner) {
-			text = append(text, t.dangerText.Render(line))
-		}
-	}
-	switch d.stage {
-	case stageConfirm:
-		text = append(text, "")
-		for _, line := range wrap(d.fix.Confirm, inner) {
-			text = append(text, t.warnText.Bold(true).Render(line))
-		}
-	case stageCountdown:
-		text = append(text, "", t.warnText.Bold(true).Render(fmt.Sprintf("%s in %d…", d.fix.Label, d.count)))
-	case stageInput:
-		in := d.fix.Input
-		text = append(text, "")
-		for _, line := range wrap(in.Prompt, inner) {
-			text = append(text, t.bold.Render(line))
-		}
-		d.input.SetWidth(max(inner-3, 4))
-		text = append(text, d.input.View())
-		if note, _ := checkInput(in.Kind, strings.TrimSpace(d.input.Value())); note != "" {
-			for _, line := range wrap(note, inner) {
-				text = append(text, t.okText.Render(line))
-			}
-		}
-	case stageRunning:
-		working := "Working…"
-		if since := time.Since(d.started); since >= 3*time.Second {
-			working = "Working… " + human.Duration(since)
-		}
-		text = append(text, "", t.subtle.Render(d.fix.Label+": "+working))
-		if step := m.moving().doing(); step != "" {
-			text = append(text, t.dim.Render(fit(step, inner)))
-		}
-	}
-
-	// Buttons go in a row when they fit, otherwise one per line.
-	btns := m.buttons()
-	if d.stage == stageView && (!d.drawn || d.shown != stageView) {
-		// Arriving at the actions, start on a harmless one, so a quick
-		// Enter can't head for anything drastic.
-		d.focus = safeButton(btns)
-	}
-	d.shown, d.drawn = d.stage, true
-	d.focus = min(d.focus, max(len(btns)-1, 0))
-	// A few buttons sit in a row; more than fit in one become a menu.
-	// head is the menu's rule, above its first row of buttons.
-	var btnLines []string
-	var spots []btnSpot
-	menuTop, head := 0, 0
-	if len(btns) > 0 {
-		btnLines, spots = m.buttonRow(btns, inner)
-		if btnLines == nil {
-			btnLines, spots, menuTop = m.buttonMenu(btns, inner, max((h-2)/2, 3))
-			head = 1
-		}
-	}
-	d.spots, d.rows = spots, 0
-	for _, sp := range spots {
-		d.rows = max(d.rows, sp.y+1)
-	}
-
-	// Text scrolls; the buttons stay put at the bottom.
-	room := h - 2 - len(btnLines)
-	if len(btnLines) > 0 {
-		room--
-	}
-	room = max(room, 1)
-	maxScroll := max(len(text)-room, 0)
-	d.scroll = min(max(d.scroll, 0), maxScroll)
-	visible := text[d.scroll:min(d.scroll+room, len(text))]
-	if d.scroll < maxScroll {
-		visible = append(visible[:len(visible)-1:len(visible)-1], t.dim.Render("↓ more"))
-	}
-	body := append([]string{}, visible...)
-	if len(btnLines) > 0 {
-		body = append(body, "")
-	}
-	btnTop := len(body)
-	body = append(body, btnLines...)
-
-	card := t.card(content.title, "", body, cw, 0, -1, -1, true)
-	// Centered, a little above the middle where the eye goes first.
-	y0 := max((h-len(card.lines))*2/5, 0)
-	out := make([]string, h)
-	for i := range out {
-		plain := ""
-		if i < len(bg) {
-			plain = ansi.Strip(bg[i])
-		}
-		plain = fit(plain, w)
-		if i < y0 || i >= y0+len(card.lines) {
-			out[i] = t.backdrop.Render(plain)
-			continue
-		}
-		left := t.backdrop.Render(ansi.Cut(plain, 0, x0))
-		right := t.backdrop.Render(ansi.Cut(plain, x0+cw, w))
-		out[i] = fit(left+card.lines[i-y0]+right, w)
-	}
-	// Taps outside the popup close it; the popup's own hits come after,
-	// so they win where they overlap.
-	m.hits = append(m.hits, hit{x: 0, y: top, w: w, h: h, click: func(m *Model) tea.Cmd { return m.modalKey("esc") }},
-		hit{x: x0, y: top + y0, w: cw, h: len(card.lines), click: func(*Model) tea.Cmd { return nil }})
-	for i, sp := range spots {
-		// Menu rows scrolled out of sight can't be tapped.
-		row := sp.y - menuTop + head
-		if row < head || row >= len(btnLines) {
-			continue
-		}
-		if y := y0 + 1 + btnTop + row; y < h {
-			m.hits = append(m.hits, hit{x: x0 + 2 + sp.x, y: top + y, w: sp.w, h: 1, click: btns[i].press})
-		}
-	}
-	return out
-}
-
-// buttonRow lays the buttons out side by side, or returns nil when they
-// don't all fit in one row.
-func (m *Model) buttonRow(btns []button, inner int) ([]string, []btnSpot) {
-	t := m.th
-	if len(btns) == 0 {
-		return nil, nil
-	}
-	line, x := "", 0
-	var spots []btnSpot
-	for i, b := range btns {
-		label := b.label
-		if len(btns) > 1 {
-			label = fmt.Sprintf("%d %s", i+1, b.label)
-		}
-		p := t.pill(label, i == m.modal.focus, b.danger)
-		pw := lipgloss.Width(p)
-		if i > 0 {
-			line += strings.Repeat(" ", btnGap)
-			x += btnGap
-		}
-		spots = append(spots, btnSpot{x: x, y: 0, w: pw})
-		line += p
-		x += pw
-	}
-	if x > inner || len(btns) > 9 {
-		return nil, nil
-	}
-	return []string{line}, spots
-}
-
-// buttonMenu lays the buttons out as a menu under a rule: one per line,
-// or in two or three even columns when the popup is wide enough for
-// their labels. The chosen one gets the selection band across its cell.
-// At most maxRows of it show at once, the ones around the chosen button;
-// top is the first row showing.
-func (m *Model) buttonMenu(btns []button, inner, maxRows int) (lines []string, spots []btnSpot, top int) {
-	t := m.th
-	d := m.modal
-	const numW, colGap = 2, 2
-	longest := 0
-	for _, b := range btns {
-		longest = max(longest, lipgloss.Width(b.label))
-	}
-	cols := 1
-	for c := 3; c > 1; c-- {
-		// Columns are for menus long enough to need them.
-		if (inner-colGap*(c-1))/c >= longest+numW+2 && len(btns) > c+1 {
-			cols = c
-			break
-		}
-	}
-	cellW := (inner - colGap*(cols-1)) / cols
-	rows := (len(btns) + cols - 1) / cols
-	for i := range btns {
-		spots = append(spots, btnSpot{x: (i % cols) * (cellW + colGap), y: i / cols, w: cellW})
-	}
-	if rows > maxRows {
-		top = min(max(d.focus/cols-maxRows/2, 0), rows-maxRows)
-	}
-	shown := min(rows, maxRows)
-
-	rule := strings.Repeat("─", inner)
-	if note := map[[2]bool]string{{true, false}: " ↑ more ", {false, true}: " ↓ more ", {true, true}: " ↑↓ more "}[[2]bool{top > 0, top+shown < rows}]; note != "" {
-		rule = strings.Repeat("─", max(inner-lipgloss.Width(note)-2, 0)) + note + "──"
-	}
-	lines = append(lines, t.borderText.Render(fit(rule, inner)))
-	for r := top; r < top+shown; r++ {
-		line := ""
-		for c := 0; c < cols; c++ {
-			i := r*cols + c
-			if c > 0 {
-				line += strings.Repeat(" ", colGap)
-			}
-			if i >= len(btns) {
-				line += strings.Repeat(" ", cellW)
-				continue
-			}
-			// The first nine have a key.
-			num := "  "
-			if i < 9 {
-				num = fmt.Sprintf("%d ", i+1)
-			}
-			b := btns[i]
-			label := ansi.Truncate(b.label, max(cellW-numW-2, 1), "…")
-			cell := fit(" "+num+label, cellW)
-			switch {
-			case i == d.focus && b.danger:
-				line += t.buttonDanger.Padding(0).Render(cell)
-			case i == d.focus:
-				line += t.selected.Bold(true).Render(cell)
-			case b.danger:
-				line += " " + t.dim.Render(num) + t.dangerText.Render(fit(label, cellW-numW-1))
-			default:
-				line += " " + t.dim.Render(num) + fit(label, cellW-numW-1)
-			}
-		}
-		lines = append(lines, line)
-	}
-	return lines, spots, top
 }

@@ -286,7 +286,7 @@ func (m *Model) logsBody(w, h, top int) []string {
 	if v.unit {
 		title = "Logs · " + strings.TrimSuffix(v.container, ".service")
 	}
-	card := t.card(title, badge, body, w, view, -1, -1, true)
+	card := t.card(title, badge, body, w, view, -1, -1, false)
 	// Tapping the badge goes back to live.
 	m.hits = append(m.hits, hit{x: w - lipgloss.Width(badge) - 3, y: top, w: lipgloss.Width(badge) + 2, h: 1, click: func(m *Model) tea.Cmd { return m.logsKey("G", 0) }})
 	out := make([]string, 0, h)

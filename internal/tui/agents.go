@@ -431,7 +431,7 @@ func (m *Model) serviceSection(s agents.Service, inner int) section {
 		left("Credits", s.Used, s.Bought, "")
 	}
 	if s.HaveLimit {
-		note := "the key's own limit"
+		note := "the key's own"
 		if s.Reset != "" {
 			note += ", starts over " + s.Reset
 		}
@@ -693,7 +693,7 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 		b.text(a.LimitsNote, t.subtle)
 	}
 	if id == "claude" && !m.env.Config.Agents.ClaudeLimits {
-		b.text("To show them, opsie would read the login Claude Code keeps in ~/.claude and ask api.anthropic.com with it, every five minutes while this tab is open. The login is only read, never changed or sent anywhere else. It's off until you turn it on.", lipgloss.NewStyle())
+		b.text("To show them, opsie would read the login Claude Code keeps in ~/.claude and ask api.anthropic.com with it, every five minutes while this page is open. The login is only read, never changed or sent anywhere else. It's off until you turn it on.", lipgloss.NewStyle())
 		fixes = append(fixes, health.Fix{Label: "Show plan limits", Special: "open:settings:set:agents.claude_limits"})
 	}
 

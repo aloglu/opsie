@@ -395,7 +395,7 @@ func (m *Model) appDetail(dir string, b *detailBuilder) detail {
 			}
 		}
 		if running {
-			b.text("This app is running now; it's on the Docker tab.", t.subtle)
+			b.text("This app is running now; it's on Apps.", t.subtle)
 			return detail{title: a.name, headline: headline(t, health.OK, "running", ""), body: b.body, fixes: []health.Fix{folderFix(a.dir)}}
 		}
 		b.text("Nothing from this app is running. Starting it runs docker compose up in its folder, which downloads or builds its images first if it needs to.", lipgloss.NewStyle())

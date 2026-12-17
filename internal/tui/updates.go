@@ -50,9 +50,10 @@ func (m *Model) packagesSection(inner int) section {
 	if !a.ListsAt.IsZero() {
 		checked = human.Duration(m.now.Sub(a.ListsAt)) + " ago"
 	}
-	s.entries = append(s.entries, entry{id: "apt:lists", lines: m.itemRow("Last checked", t.subtle.Render(checked), inner)})
+	lists := entry{id: "apt:lists", lines: m.itemRow("Last checked", t.subtle.Render(checked), inner)}
 	if len(a.Packages) == 0 {
-		s.outro = []string{t.dim.Render("Every package is the newest version."), t.dim.Render("Docker images are on the Docker tab.")}
+		s.entries = append(s.entries, lists)
+		s.outro = []string{t.dim.Render("Every package is the newest version."), t.dim.Render("Docker images are on Apps.")}
 		return s
 	}
 	s.entries = append(s.entries, entry{id: "apt:all", lines: m.action("Install "+human.Plural(len(a.Packages), "update", "updates"), inner)})
@@ -64,6 +65,7 @@ func (m *Model) packagesSection(inner int) section {
 		right := t.dim.Render(p.To)
 		s.entries = append(s.entries, entry{id: "pkg:" + p.Name, lines: m.itemRow(icon+" "+t.bold.Render(p.Name), right, inner)})
 	}
+	s.entries = append(s.entries, lists)
 	return s
 }
 

@@ -16,7 +16,7 @@ import (
 	"github.com/aloglu/opsie/internal/systemd"
 )
 
-// servicesEvery is how often the Services tab refreshes while it's open.
+// servicesEvery is how often the System page refreshes its services while it's open.
 const servicesEvery = 5 * time.Second
 
 type svcState struct {
@@ -70,7 +70,7 @@ func (m *Model) servicesUpdated(msg servicesMsg) tea.Cmd {
 
 // wantsServices reports whether anything on screen shows service data.
 func (m *Model) wantsServices() bool {
-	return m.tab == tabServices || (m.modal != nil && (strings.HasPrefix(m.modal.key, "unit:") || strings.HasPrefix(m.modal.key, "cron:")))
+	return m.tab == tabSystem || (m.modal != nil && (strings.HasPrefix(m.modal.key, "unit:") || strings.HasPrefix(m.modal.key, "cron:")))
 }
 
 func (m *Model) unit(name string) (systemd.Unit, bool) {

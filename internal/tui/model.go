@@ -4,6 +4,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"image/color"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -38,12 +39,14 @@ type Model struct {
 	th  theme
 	// ground is the terminal's background as it answered, dark or light.
 	ground ground
+	// bg is the background itself, when it answered.
+	bg color.Color
 	// du and clean are disk measurements, made when asked for.
 	du    map[string]duEntry
 	clean cleanState
 	// hist is what the background checks recorded.
 	hist histState
-	// cron is what the crontabs hold, read with the Services tab.
+	// cron is what the crontabs hold, read with the System page.
 	cron cronState
 	// bk is what's in the backup folder.
 	bk backupsState
@@ -97,7 +100,17 @@ type Model struct {
 	procs procState
 	logs  *logView
 
-	modal      *modal
+	modal *modal
+	// peek is the selected app's details, beside the list, and paneX where
+	// on the screen they start.
+	peek  peekState
+	paneX int
+	// find is the Find box, when it's open.
+	find *finder
+	// snooze is the warnings put off until later.
+	snooze snoozes
+	// steps is what an update is on right now.
+	steps      stepState
 	help       bool
 	helpScroll int
 
@@ -136,6 +149,7 @@ func New(env *app.Env) *Model {
 		collector: metrics.NewCollector(),
 	}
 	m.applyTheme()
+	m.loadSnoozes()
 	for i := range m.lists {
 		m.lists[i].follow = true
 	}
@@ -191,6 +205,7 @@ func (m *Model) Init() tea.Cmd {
 		startAdmin(),
 		clockTick(),
 		m.checkUpdate(),
+		m.loadHistory(),
 	)
 }
 
@@ -279,6 +294,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.IsDark() {
 			m.ground = groundDark
 		}
+		m.bg = msg.Color
 		m.applyTheme()
 		return m, nil
 
@@ -332,7 +348,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.evaluate()
 		// The tabs that read files rather than poll keep up with the checks.
 		var again tea.Cmd
-		if m.tab == tabAgents || m.tab == tabNetwork {
+		if m.tab == tabAgents || m.tab == tabNetwork || m.tab == tabNow {
 			again = m.tabPoll()
 		}
 		return m, tea.Batch(m.scheduleFacts(), again, m.spendPoll())
@@ -369,10 +385,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case moveDoneMsg:
 		return m, m.moveDone(msg)
 	case dockerMsg:
-		return m, m.dockerUpdated(msg)
+		return m, tea.Batch(m.dockerUpdated(msg), m.looked())
+
+	case peekMsg:
+		return m, m.peeked(msg)
 
 	case dockerDueMsg:
-		if int(msg) == m.dock.gen && m.tab == tabDocker {
+		if int(msg) == m.dock.gen && m.tab == tabApps {
 			return m, m.pollDocker()
 		}
 		return m, nil
@@ -398,7 +417,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.procsUpdated(msg)
 
 	case procsDueMsg:
-		if int(msg) == m.procs.gen && m.tab == tabProcs {
+		if int(msg) == m.procs.gen && m.tab == tabSystem {
 			return m, m.pollProcs()
 		}
 		return m, nil
@@ -471,6 +490,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleMouse(msg)
 	}
 	// Anything else may be for the text field: pastes, cursor blinks.
+	if m.find != nil {
+		var cmd tea.Cmd
+		m.find.input, cmd = m.find.input.Update(msg)
+		return m, cmd
+	}
 	if m.modal != nil && m.modal.stage == stageInput {
 		var cmd tea.Cmd
 		m.modal.input, cmd = m.modal.input.Update(msg)
@@ -517,19 +541,28 @@ func (m *Model) quit() tea.Cmd {
 
 // applyTheme picks the colors from the settings.
 func (m *Model) applyTheme() {
-	m.th = themeOn(m.env.Config, m.ground)
+	g, bg := groundFor(m.env.Config, m.ground), m.bg
+	if g != m.ground {
+		bg = nil // the settings know better than the terminal
+	}
+	m.th = themeNamed(m.env.Config.Theme, g).over(bg, g)
 }
 
-// themeOn is the settings' theme for a ground, unless the settings say
-// which ground it is.
-func themeOn(cfg config.Config, g ground) theme {
+// groundFor is g, unless the settings say which ground it is.
+func groundFor(cfg config.Config, g ground) ground {
 	switch cfg.Background {
 	case "dark":
-		g = groundDark
+		return groundDark
 	case "light":
-		g = groundLight
+		return groundLight
 	}
-	return themeNamed(cfg.Theme, g)
+	return g
+}
+
+// themeOn is the settings' theme for a ground.
+func themeOn(cfg config.Config, g ground) theme {
+	g = groundFor(cfg, g)
+	return themeNamed(cfg.Theme, g).over(nil, g)
 }
 
 // themeFor is the theme for output that can't ask the terminal about its

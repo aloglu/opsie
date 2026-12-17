@@ -50,17 +50,20 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	case strings.HasPrefix(f.Special, "open:") && f.Special != "open:prune":
 		// open:<tab>:<item>
 		name, id, _ := strings.Cut(strings.TrimPrefix(f.Special, "open:"), ":")
-		for _, tb := range tabs {
-			if strings.EqualFold(tb.name, name) {
-				cmd := m.switchTab(tb.id)
-				if id == "" {
-					m.modal = nil
-					return cmd
-				}
-				return tea.Batch(cmd, m.openItem(tb.id, id))
-			}
+		tab, ok := tabNamed(name)
+		if !ok {
+			return nil
 		}
-		return nil
+		cmd := m.switchTab(tab)
+		if id == "" {
+			m.modal = nil
+			return cmd
+		}
+		return tea.Batch(cmd, m.openItem(tab, id))
+	case strings.HasPrefix(f.Special, "snooze:"):
+		return m.setSnooze(strings.TrimPrefix(f.Special, "snooze:"), m.now.Add(snoozeFor))
+	case strings.HasPrefix(f.Special, "unsnooze:"):
+		return m.setSnooze(strings.TrimPrefix(f.Special, "unsnooze:"), time.Time{})
 	case f.Special == "motd:on" || f.Special == "motd:off":
 		return m.loginSummary(f.Special == "motd:on")
 	case f.Special == "config:set" || f.Special == "config:unset" || f.Special == "config:add" || f.Special == "config:remove" || f.Special == "config:name":
@@ -118,18 +121,19 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	case f.Special == "shell":
 		return m.shell(f.Args["container"])
 	case strings.HasPrefix(f.Special, "tab:"):
-		for _, tb := range tabs {
-			if strings.EqualFold("tab:"+tb.name, f.Special) {
-				return m.switchTab(tb.id)
-			}
+		if tab, ok := tabNamed(strings.TrimPrefix(f.Special, "tab:")); ok {
+			return m.switchTab(tab)
 		}
 		return nil
 	case f.Special == "open:prune":
-		m.tab = tabDocker
-		return m.openItem(tabDocker, "prune")
+		m.tab = tabApps
+		return m.openItem(tabApps, "prune")
 	}
 	if m.admin == nil || !m.admin.Alive() {
 		return m.setFlash("Admin access is locked; unlock it first", flashError, 5*time.Second)
+	}
+	if isUpdate(f) {
+		return m.updateApp(f)
 	}
 	if m.modal != nil {
 		m.modal.stage, m.modal.err, m.modal.started = stageRunning, "", time.Now()
@@ -178,7 +182,7 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 		if json.Unmarshal(msg.out, &kept) == nil && kept != "" {
 			done += "; the old compose file is " + filepath.Base(kept)
 		}
-	case "backup.create", "backup.restore", "backup.delete", "backup.discard":
+	case "backup.create", "backup.restore", "backup.delete", "backup.discard", "compose.update":
 		m.bk = backupsState{}
 		m.forgetDisk()
 	}
@@ -223,19 +227,22 @@ exec sudo docker exec -it "$1" sh -c 'if command -v bash >/dev/null 2>&1; then e
 
 // tabPoll refreshes whatever the current tab shows on its own schedule.
 func (m *Model) tabPoll() tea.Cmd {
-	switch {
-	case m.tab == tabDocker:
+	switch m.tab {
+	case tabNow:
+		return m.loadHistory()
+	case tabApps:
 		return m.pollDocker()
-	case m.wantsServices():
-		return m.pollServices()
-	case m.tab == tabProcs:
-		return m.pollProcs()
-	case m.tab == tabStorage:
+	case tabSystem:
+		return tea.Batch(m.pollProcs(), m.pollServices())
+	case tabStorage:
 		return m.storagePoll()
-	case m.tab == tabNetwork:
-		return m.networkPoll()
-	case m.tab == tabAgents:
+	case tabNetwork:
+		return tea.Batch(m.networkPoll(), m.loadHistory())
+	case tabAgents:
 		return m.agentsPoll(false)
+	}
+	if m.wantsServices() {
+		return m.pollServices()
 	}
 	return nil
 }

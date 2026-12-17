@@ -11,46 +11,62 @@ import (
 type tabID int
 
 const (
-	tabOverview tabID = iota
-	tabDocker
-	tabServices
-	tabProcs
+	tabNow tabID = iota
+	tabApps
+	tabSystem
 	tabStorage
 	tabNetwork
 	tabSecurity
-	tabUpdates
 	tabAgents
 	tabSettings
 	tabCount
 )
 
-// tabs are the sections, in the order of their keys: 1 to 9, then 0.
-// short is the name where the full ones don't fit.
+// tabs are the pages, in the order of their keys: 1 to 7, and then a comma
+// for Settings, which isn't a page you watch. short is the name where the
+// full ones don't fit.
 var tabs = []struct {
-	id          tabID
-	name, short string
+	id               tabID
+	key, name, short string
 }{
-	{tabOverview, "Overview", "Home"},
-	{tabDocker, "Docker", "Docker"},
-	{tabServices, "Services", "Svc"},
-	{tabProcs, "Processes", "Procs"},
-	{tabStorage, "Storage", "Disk"},
-	{tabNetwork, "Network", "Net"},
-	{tabSecurity, "Security", "Sec"},
-	{tabUpdates, "Updates", "Upd"},
-	{tabAgents, "Agents", "AI"},
-	{tabSettings, "Settings", "Set"},
+	{tabNow, "1", "Now", "Now"},
+	{tabApps, "2", "Apps", "Apps"},
+	{tabSystem, "3", "System", "System"},
+	{tabStorage, "4", "Storage", "Disk"},
+	{tabNetwork, "5", "Network", "Net"},
+	{tabSecurity, "6", "Security", "Sec"},
+	{tabAgents, "7", "Agents", "AI"},
+	{tabSettings, ",", "Settings", "Set"},
 }
 
-// tabKey is the key that opens the i-th tab.
-func tabKey(i int) string { return string(rune('0' + (i+1)%10)) }
+// tabNamed finds a tab by the name a fix uses for it: the tab's own, or
+// what its page was called when there were more of them.
+func tabNamed(name string) (tabID, bool) {
+	name = strings.ToLower(name)
+	switch name {
+	case "overview":
+		return tabNow, true
+	case "docker":
+		return tabApps, true
+	case "services", "processes":
+		return tabSystem, true
+	case "updates":
+		return tabSecurity, true
+	}
+	for _, tb := range tabs {
+		if strings.ToLower(tb.name) == name {
+			return tb.id, true
+		}
+	}
+	return tabNow, false
+}
 
 // list is one tab's selection and scroll position.
 type list struct {
 	sel int
 	id  string
 	// moved is set once you pick an item yourself; until then the
-	// selection stays on the first (on Overview, the worst) one.
+	// selection stays on the first (on Now, the worst) one.
 	moved  bool
 	scroll int
 	follow bool
@@ -92,18 +108,12 @@ func (l *list) pick(id string, ids []string) {
 // items are the selectable things on a tab, in order.
 func (m *Model) items(tab tabID) []string {
 	switch tab {
-	case tabDocker:
-		return m.dockerItems()
-	case tabSecurity, tabUpdates, tabServices, tabSettings, tabStorage, tabNetwork, tabAgents:
-		return m.sectionItems(tab)
-	case tabProcs:
-		return m.procItems()
+	case tabNow:
+		return m.nowItems()
+	case tabApps:
+		return m.appItems()
 	}
-	ids := make([]string, len(m.results))
-	for i, r := range m.results {
-		ids[i] = r.ID
-	}
-	return ids
+	return m.sectionItems(tab)
 }
 
 func (m *Model) syncLists() {
@@ -114,16 +124,36 @@ func (m *Model) move(delta int) {
 	m.lists[m.tab].move(delta, m.items(m.tab))
 }
 
+// itemKey is what an item's detail view is called.
+func itemKey(tab tabID, id string) string {
+	if chart, ok := strings.CutPrefix(id, "chart:"); ok {
+		return map[string]string{"cpu": "result:load", "mem": "result:memory", "net": "history:net", "io": "history:io"}[chart]
+	}
+	if (tab == tabNow || id == "admin") && !strings.HasPrefix(id, "history:") && id != "events" && id != "fine" {
+		return "result:" + id
+	}
+	return id
+}
+
 // openItem shows an item's detail view.
 func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 	m.lists[tab].pick(id, m.items(tab))
-	key := id
-	// The Overview's results, and the Processes tab's charts, which open
-	// the same ones.
-	result := tab == tabOverview || id == "admin" || (tab == tabProcs && !strings.HasPrefix(id, "pid:"))
-	if result && !strings.HasPrefix(id, "history:") {
-		key = "result:" + id
+	switch id {
+	case "procs:sort":
+		m.setProcSort(!m.procs.byMem)
+		return nil
+	case "procs:all":
+		m.procs.all = !m.procs.all
+		m.syncLists()
+		return nil
 	}
+	if tab == tabApps {
+		// A container that's one of an app's is found under the app.
+		if c, ok := m.container(strings.TrimPrefix(id, "ctr:")); ok && c.Project != "" {
+			m.lists[tab].pick("proj:"+c.Project, m.items(tab))
+		}
+	}
+	key := itemKey(tab, id)
 	m.modal = &modal{key: key}
 	// Rows that only do one thing, like "Add a key", go straight to it.
 	if strings.HasPrefix(id, "do:") {
@@ -133,6 +163,15 @@ func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 		}
 	}
 	return m.modalOpened()
+}
+
+// selectedID is the selected item on the tab you're on, or "".
+func (m *Model) selectedID() string {
+	ids := m.items(m.tab)
+	if l := &m.lists[m.tab]; l.sel >= 0 && l.sel < len(ids) {
+		return ids[l.sel]
+	}
+	return ""
 }
 
 func (m *Model) openSelected() tea.Cmd {
@@ -146,26 +185,31 @@ func (m *Model) openSelected() tea.Cmd {
 
 func (m *Model) switchTab(tab tabID) tea.Cmd {
 	m.tab = tab
-	m.modal, m.logs, m.help = nil, nil, false
+	m.modal, m.logs, m.help, m.find = nil, nil, false, nil
 	m.lists[tab].follow = true
 	m.lists[tab].sync(m.items(tab))
-	return m.tabPoll()
+	return tea.Batch(m.tabPoll(), m.looked())
 }
 
-// tabMark is a small status next to a tab's name, so trouble shows from
-// any tab.
-func (m *Model) tabMark(tab tabID) string {
-	if tab == tabOverview || !m.haveFacts {
-		return ""
-	}
+// tabStatus is the worst thing the checks found on a tab, so trouble shows
+// from any of them.
+func (m *Model) tabStatus(tab tabID) health.Status {
 	worst := health.OK
+	if tab == tabNow || !m.haveFacts {
+		return worst
+	}
 	for _, r := range m.results {
-		if resultTab(r.ID) == tab && r.Status > worst {
+		if resultTab(r.ID) == tab && r.Status > worst && !m.snoozed(r) {
 			worst = r.Status
 		}
 	}
-	if worst >= health.Warn {
-		return m.th.statusIcon(worst)
+	return worst
+}
+
+// tabMark is that as a mark next to the tab's name, or "".
+func (m *Model) tabMark(tab tabID) string {
+	if st := m.tabStatus(tab); st >= health.Warn {
+		return m.th.statusIcon(st)
 	}
 	return ""
 }
@@ -174,18 +218,20 @@ func (m *Model) tabMark(tab tabID) string {
 func resultTab(id string) tabID {
 	kind, _, _ := strings.Cut(id, ":")
 	switch kind {
-	case "ctr", "containers", "images":
-		return tabDocker
+	case "ctr", "containers", "images", "docker":
+		return tabApps
 	case "tunnel", "site", "sites":
 		return tabNetwork
-	case "unit", "units":
-		return tabServices
-	case "ssh", "keys", "firewall", "sudo", "logins", "ports":
+	case "unit", "units", "load", "memory", "swap", "clock":
+		return tabSystem
+	case "disk":
+		return tabStorage
+	case "ssh", "keys", "firewall", "sudo", "logins", "ports", "updates", "reboot":
 		return tabSecurity
-	case "updates", "reboot":
-		return tabUpdates
+	case "spend":
+		return tabAgents
 	}
-	return tabOverview
+	return tabNow
 }
 
 // spot is where the selected item was last drawn, or nil if it wasn't.
@@ -210,6 +256,10 @@ func (m *Model) spot() *hit {
 // the width gives the page, holding the key walks through all of it in the
 // order it reads.
 func (m *Model) moveAlong(dir int) {
+	if m.grouped() {
+		m.move(dir) // out of one group and into the next
+		return
+	}
 	cur := m.spot()
 	if cur == nil {
 		// Not drawn yet: there's only the list's order to go by.
@@ -258,6 +308,10 @@ func (m *Model) moveAlong(dir int) {
 // moveAcross selects the nearest item in the column to the left (dir -1)
 // or right (dir 1) of the selected one, as last drawn.
 func (m *Model) moveAcross(dir int) {
+	if m.grouped() {
+		m.moveGroup(dir)
+		return
+	}
 	ids := m.items(m.tab)
 	l := &m.lists[m.tab]
 	cur := m.spot()

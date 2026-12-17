@@ -32,8 +32,13 @@ func (m *Model) chartStyle(reading string) string {
 // reading that runs high still changes color where it does. A chart one
 // row tall is always bars: nothing else reads at that height.
 func (t theme) plot(style string, values []float64, w, h int, top float64, colorOf func(v float64) color.Color) []string {
+	return t.plotAt(style, values, w, h, top, func(_ int, v float64) color.Color { return colorOf(v) })
+}
+
+// plotAt is plot with colors that can depend on the column too.
+func (t theme) plotAt(style string, values []float64, w, h int, top float64, colorOf func(col int, v float64) color.Color) []string {
 	if style == "bars" || style == "" || h < 2 || w <= 0 {
-		return t.chart(values, w, h, top, colorOf)
+		return t.chartAt(values, w, h, top, colorOf)
 	}
 	if top <= 0 {
 		top = 1
@@ -128,7 +133,7 @@ func (t theme) plot(style string, values []float64, w, h int, top float64, color
 			if r == 0 || r == '⠀' {
 				r = ' '
 			}
-			c := colorOf(peak[x])
+			c := colorOf(x, peak[x])
 			if r == ' ' && y == h-1 && (!have[x] || style == "dense") {
 				// The same faint floor the bars stand on.
 				r, c = rest, t.track

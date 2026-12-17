@@ -64,7 +64,7 @@ func loginAlerts(dir string, f facts.Facts, n config.Notify, host string, now ti
 		if first[i] {
 			m.Level = notify.LevelWarn
 			m.Lines[0] = "New SSH login: " + a.User + " from " + a.From + ", an address opsie hasn't seen before, with " + with + " at " + a.At.Local().Format("15:04") + "."
-			m.Lines = append(m.Lines, "If it wasn't you, end the session in opsie's Security tab and remove that key.")
+			m.Lines = append(m.Lines, "If it wasn't you, end the session in opsie's Security page and remove that key.")
 		}
 		out = append(out, m)
 	}

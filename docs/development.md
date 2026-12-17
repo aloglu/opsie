@@ -6,7 +6,7 @@ make test       # run the tests
 make check      # everything CI runs
 make daemon     # run the background checks in the foreground (Ctrl+C stops)
 make preview W=45 H=32          # print one frame at a size, with live data
-make preview W=45 H=32 SCREEN=detail     # also help, docker, prune,
+make preview W=45 H=32 SCREEN=detail     # also help, find[:TEXT], apps, system, prune,
                                          # container:NAME, project:NAME, logs:NAME,
                                          # security[:ID], updates[:ID], services[:ID],
                                          # services:logs:UNIT, procs[:pid:N],

@@ -51,7 +51,7 @@ func (m *Model) cronUpdated(msg cronMsg) {
 }
 
 // cronRunning is whether a cron program is running, as far as the
-// Services tab knows.
+// System page knows.
 func (m *Model) cronRunning() bool {
 	for _, n := range []string{"cron.service", "crond.service", "cronie.service", "fcron.service"} {
 		if u, ok := m.unit(n); ok && u.Running() {

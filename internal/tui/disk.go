@@ -174,7 +174,7 @@ func (m *Model) duDetail(path string, b *detailBuilder) detail {
 	}
 	b.para = false
 	row := func(name string, size uint64, style lipgloss.Style) {
-		line, _ := m.shareRow(style.Render(name), size, u.Size, b.inner)
+		line := m.shareRow(style.Render(name), size, u.Size, b.inner)
 		b.body = append(b.body, line)
 	}
 	for _, c := range big {

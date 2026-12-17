@@ -82,7 +82,7 @@ func spending(in Spending) []Result {
 	}
 	if len(out) == 0 && fine > 0 {
 		r := Result{ID: "spend", Status: OK, Title: "AI spending", Summary: human.Plural(fine, "key", "keys") + " with enough left",
-			Detail: []string{"No key of a service paid by use has run out or is about to. The Agents tab has what each has spent."},
+			Detail: []string{"No key of a service paid by use has run out or is about to. Agents has what each has spent."},
 			Fixes:  []Fix{{Label: "Open Agents", Special: "open:agents:"}}}
 		if unasked > 0 {
 			r.Summary += " · " + human.Plural(unasked, "wasn't", "weren't") + " reached"

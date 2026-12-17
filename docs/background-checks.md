@@ -9,7 +9,7 @@ Alerts are careful not to cry wolf:
 - something that gets worse (a warning that becomes a problem) alerts again; something still broken after `repeat_hours` gets a reminder
 - during `quiet_hours`, only problems get through; warnings wait until the morning
 
-Tell it where to send them in the **Settings** tab, or in `config.toml` by hand (the service reads the same file and picks up changes on its own), then use **Send a test alert**:
+Tell it where to send them in the **Settings** page, or in `config.toml` by hand (the service reads the same file and picks up changes on its own), then use **Send a test alert**:
 
 ```toml
 [notify]

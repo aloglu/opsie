@@ -17,7 +17,7 @@ import (
 	"github.com/aloglu/opsie/internal/registry"
 )
 
-// dockerEvery is how often the Docker tab refreshes while it's open.
+// dockerEvery is how often Apps refreshes while it's open.
 // `docker stats` takes about two seconds to measure, so faster wouldn't
 // help.
 const dockerEvery = 5 * time.Second
@@ -134,7 +134,7 @@ func (m *Model) dockerUpdated(msg dockerMsg) tea.Cmd {
 		d.apps = nil
 	}
 	m.evaluate()
-	if m.tab != tabDocker {
+	if m.tab != tabApps {
 		return nil
 	}
 	d.gen++
@@ -167,7 +167,7 @@ func room(p priv.Preflight, build bool) (blocked, warn string) {
 	free, images := human.Bytes(p.Free), human.Bytes(p.Images)
 	switch {
 	case p.Free < p.Images+gib:
-		blocked = fmt.Sprintf("Only %s is free where Docker keeps images, and this project's images take %s. New versions need about that much again until the old ones are cleaned up. Free some space first, for example with Clean up on the Docker tab.", free, images)
+		blocked = fmt.Sprintf("Only %s is free where Docker keeps images, and this project's images take %s. New versions need about that much again until the old ones are cleaned up. Free some space first, for example with Clean up on Apps.", free, images)
 	case p.Free < 2*p.Images+2*gib:
 		warn = fmt.Sprintf("Space is tight: %s free, and this project's images take %s.", free, images)
 	}
@@ -211,36 +211,6 @@ func (m *Model) projects() []project {
 	return out
 }
 
-func (m *Model) dockerItems() []string {
-	switch {
-	case m.facts.NoDocker:
-		return nil
-	case m.facts.DockerErr != "" && len(m.facts.Containers) == 0:
-		return []string{"admin"}
-	}
-	ids := []string{"prune"}
-	for _, p := range m.projects() {
-		if p.name != "" {
-			ids = append(ids, "proj:"+p.name)
-		}
-		if p.single() {
-			continue // the project is the container
-		}
-		for _, c := range p.containers {
-			ids = append(ids, "ctr:"+c.Name)
-		}
-	}
-	for _, a := range m.idleApps() {
-		ids = append(ids, "app:"+a.dir)
-	}
-	if len(m.facts.Containers) == 0 {
-		// Nothing runs here: a new server, perhaps, with backups to bring
-		// its apps back from.
-		ids = append(ids, "restoreall")
-	}
-	return ids
-}
-
 func (m *Model) tunnelSections(inner int) []section {
 	var out []section
 	for _, tn := range m.facts.Tunnels {
@@ -280,156 +250,6 @@ func (m *Model) containerLook(c priv.Container) (health.Status, string) {
 		return health.Info, t.infoText.Render("‖")
 	}
 	return health.Info, t.dim.Render("○")
-}
-
-// --- page ---
-
-func (m *Model) dockerPage(w int) block {
-	t := m.th
-	l := &m.lists[tabDocker]
-	ids := m.dockerItems()
-	selected := ""
-	if l.sel < len(ids) {
-		selected = ids[l.sel]
-	}
-
-	switch {
-	case m.facts.NoDocker:
-		return m.cardBlock(cardSpec{title: "Docker", body: []string{t.subtle.Render("Docker isn't installed on this server.")}, selected: -1, focus: noFocus()}, w, 0)
-	case !m.haveFacts:
-		return m.cardBlock(cardSpec{title: "Docker", body: []string{t.dim.Render("Looking for containers…")}, selected: -1, focus: noFocus()}, w, 0)
-	case m.facts.DockerErr != "" && len(m.facts.Containers) == 0:
-		body := wrap("Docker can only be read with admin access, which is locked.", w-4)
-		body = append(body, "", t.navText.Render("Unlock admin access ›"))
-		s := cardSpec{title: "Docker", body: body, selected: -1, focus: noFocus(), open: "admin", openTab: tabDocker, focused: selected == "admin"}
-		return m.cardBlock(s, w, 0)
-	}
-
-	builds := []func(inner int) cardSpec{func(inner int) cardSpec { return m.dockerSummary(inner, selected == "prune") }}
-	for _, p := range m.projects() {
-		builds = append(builds, func(inner int) cardSpec { return m.projectCard(p, inner, selected) })
-	}
-	if idle := m.idleApps(); len(idle) > 0 {
-		builds = append(builds, func(inner int) cardSpec { return m.sectionCard(tabDocker, m.idleSection(idle, inner), inner, selected) })
-	}
-	if len(m.facts.Containers) == 0 {
-		builds = append(builds, func(inner int) cardSpec {
-			s := section{title: "Starting over", entries: []entry{{id: "restoreall", lines: m.action("Restore apps from backups", inner)}}}
-			s.outro = wrap(m.th.dim.Render("Nothing runs here yet. If this server takes over from another, its apps can be brought back from their backups."), inner)
-			return m.sectionCard(tabDocker, s, inner, selected)
-		})
-	}
-	return masonry(m, w, builds)
-}
-
-func (m *Model) dockerSummary(inner int, selected bool) cardSpec {
-	t := m.th
-	running := 0
-	for _, c := range m.facts.Containers {
-		if c.State == "running" {
-			running++
-		}
-	}
-	s := cardSpec{
-		title: "Docker", badge: t.subtle.Render(fmt.Sprintf("%d of %d running", running, len(m.facts.Containers))),
-		selected: -1, focus: noFocus(), open: "prune", openTab: tabDocker, focused: selected,
-	}
-	if selected {
-		s.focus = [2]int{0, 1}
-	}
-	if len(m.dock.df) == 0 {
-		s.body = []string{t.dim.Render("Measuring disk use…")}
-	}
-	for _, u := range m.dock.df {
-		label := map[string]string{"Images": "Images", "Containers": "Containers", "Local Volumes": "Volumes", "Build Cache": "Build cache"}[u.Type]
-		if label == "" {
-			label = u.Type
-		}
-		value := dockerSize(u.Size)
-		if r := reclaimable(u); r != "" && u.Type != "Local Volumes" {
-			value += t.dim.Render(" · ") + t.warnText.Render(r+" not in use")
-		}
-		s.body = append(s.body, t.subtle.Render(fit(label, 12))+value)
-	}
-	return s
-}
-
-func (m *Model) projectCard(p project, inner int, selected string) cardSpec {
-	t := m.th
-	title := p.name
-	if title == "" {
-		title = "Other containers"
-	}
-	up := 0
-	worst := health.OK
-	for _, c := range p.containers {
-		if c.State == "running" {
-			up++
-		}
-		if st, _ := m.containerLook(c); st > worst {
-			worst = st
-		}
-	}
-	badgeStyle := t.subtle
-	if worst >= health.Warn {
-		badgeStyle = lipgloss.NewStyle().Foreground(t.statusColor(worst))
-	}
-	badge := badgeStyle.Render(fmt.Sprintf("%d/%d up", up, len(p.containers)))
-	for _, c := range p.containers {
-		if _, ok := m.newImage(c.Name); ok {
-			badge = t.infoText.Render("new image") + t.dim.Render(" · ") + badge
-			break
-		}
-	}
-	s := cardSpec{title: title, badge: badge, selected: -1, focus: noFocus()}
-	if p.name != "" {
-		id := "proj:" + p.name
-		s.focused = selected == id
-		if s.focused {
-			s.focus = [2]int{0, 1}
-		}
-		// The title row opens the project.
-		s.hits = append(s.hits, hit{x: -2, y: -1, w: inner + 4, h: 1, id: id, click: func(m *Model) tea.Cmd { return m.openItem(tabDocker, id) }})
-	}
-	for _, c := range p.containers {
-		id := "ctr:" + c.Name
-		if p.single() {
-			id = "proj:" + p.name
-		}
-		start := len(s.body)
-		s.body = append(s.body, m.containerRow(c, inner)...)
-		if p.single() {
-			if s.focused {
-				s.selected = start
-				s.focus = [2]int{0, len(s.body)}
-			}
-			// The title hit already names this item for the arrow keys.
-			s.hits = append(s.hits, hit{x: -2, y: start, w: inner + 4, h: len(s.body) - start, click: func(m *Model) tea.Cmd { return m.openItem(tabDocker, id) }})
-			continue
-		}
-		if id == selected {
-			s.selected = start
-			s.focus = [2]int{start, len(s.body)}
-		}
-		s.hits = append(s.hits, hit{x: -2, y: start, w: inner + 4, h: len(s.body) - start, id: id, click: func(m *Model) tea.Cmd { return m.openItem(tabDocker, id) }})
-	}
-	if p.name != "" {
-		start := len(s.body)
-		for _, r := range m.routesTo(p.name, "") {
-			s.body = append(s.body, fit(t.navText.Render("↗ ")+t.subtle.Render(r.Host+r.Path), inner))
-		}
-		if n := len(s.body) - start; n > 0 {
-			id := "proj:" + p.name
-			s.hits = append(s.hits, hit{x: -2, y: start, w: inner + 4, h: n, click: func(m *Model) tea.Cmd { return m.openItem(tabDocker, id) }})
-		}
-		if p.single() && s.focused {
-			s.focus[1] = len(s.body)
-		}
-	}
-	if s.focus[0] >= 0 && s.focus[1] == len(s.body) {
-		s.focus[1]++ // keep the bottom border in view too
-	}
-	return s
 }
 
 // netRate is a container's network speed, from two readings of its counts.
@@ -479,66 +299,6 @@ func (m *Model) netSpeed(name string) string {
 	return "↓" + human.Rate(n.rxRate) + " ↑" + human.Rate(n.txRate)
 }
 
-// containerRow lays out one container for the width: a table row on wide
-// screens, two lines on phones so nothing is cut off.
-func (m *Model) containerRow(c priv.Container, inner int) []string {
-	t := m.th
-	_, icon := m.containerLook(c)
-	st, haveStats := m.dock.stats[c.Name]
-	status := health.ContainerStatus(c, m.now)
-	if c.Health != "" && c.State == "running" {
-		status += " · " + c.Health
-	}
-	statusStyle := t.subtle
-	if lvl, _ := m.containerLook(c); lvl >= health.Warn {
-		statusStyle = lipgloss.NewStyle().Foreground(t.statusColor(lvl))
-	}
-	cpu, mem := "", ""
-	if haveStats {
-		cpu = fmt.Sprintf("%.1f%%", st.CPU)
-		mem = human.Bytes(st.MemUsed)
-	}
-
-	if inner < 44 {
-		left := icon + " " + t.bold.Render(c.Name)
-		right := ""
-		if haveStats {
-			right = t.subtle.Render(cpu + " · " + mem)
-		}
-		first, ok := spread(left, right, inner)
-		if !ok {
-			first = fit(left, inner)
-		}
-		return []string{first, "  " + fit(statusStyle.Render(status)+t.dim.Render(" · "+c.Image), inner-2)}
-	}
-
-	longest := 0
-	for _, x := range m.facts.Containers {
-		longest = max(longest, lipgloss.Width(x.Name))
-	}
-	nameW := min(longest, max(inner/3, 12))
-	line := icon + " " + t.bold.Render(fit(c.Name, nameW)) + " "
-	cols := fmt.Sprintf("%6s %6s", cpu, mem)
-	if inner >= 80 {
-		spark := ""
-		if h := m.dock.cpu[c.Name]; h != nil && haveStats {
-			spark = t.chart(*h, 10, 1, max(100, 1), func(v float64) colorT { return t.level(t.cpu, v, 80, 95) })[0]
-		} else {
-			spark = strings.Repeat(" ", 10)
-		}
-		statusW := 26
-		rest := inner - lipgloss.Width(line) - statusW - 1 - 14 - 11
-		net := ""
-		if rest >= 40 {
-			net = fmt.Sprintf("%17s ", m.netSpeed(c.Name))
-			rest -= 18
-		}
-		return []string{line + fit(statusStyle.Render(status), statusW) + " " + spark + " " + cols + " " + t.subtle.Render(net) + t.dim.Render(fit(c.Image, max(rest, 0)))}
-	}
-	statusW := inner - lipgloss.Width(line) - 14
-	return []string{line + fit(statusStyle.Render(status), statusW) + " " + cols}
-}
-
 // --- details ---
 
 func (m *Model) containerDetail(name string, b *detailBuilder) detail {
@@ -551,7 +311,7 @@ func (m *Model) containerDetail(name string, b *detailBuilder) detail {
 	word, summary := m.containerInfo(c, b)
 	m.publicAt(m.routesTo("", c.Name), b)
 	if n, ok := m.newImage(c.Name); ok {
-		b.text("A newer "+n.Ref+" is out. Pull & recreate on its project installs it.", t.infoText)
+		b.text("A newer "+n.Ref+" is out. Update on its app installs it.", t.infoText)
 	}
 	lvl, _ := m.containerLook(c)
 	fixes := containerFixes(c)
@@ -685,10 +445,9 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 		b.kv("Directory", tildePath(first.WorkingDir))
 	}
 	m.publicAt(m.routesTo(name, ""), b)
-	for _, c := range p.containers {
-		if n, ok := m.newImage(c.Name); ok {
-			b.text("A newer "+n.Ref+" is out. Pull & recreate installs it; "+c.Name+" restarts for a moment.", t.infoText)
-		}
+	if list := m.newIn(name); len(list) > 0 {
+		b.text(human.Plural(len(list), "A new image is", "New images are")+" out for "+strings.Join(list, ", ")+". Update installs "+map[bool]string{true: "it", false: "them"}[len(list) == 1]+".", t.infoText)
+		b.para = true
 	}
 	if first.ConfigFiles != "" {
 		var files []string
@@ -698,16 +457,14 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 		b.kv("Compose", strings.Join(files, ", "))
 	}
 	var word, summary string
+	var links []link
 	if p.single() {
 		b.para = true
 		word, summary = m.containerInfo(first, b)
 	} else {
-		b.para = true // a gap between the files and the containers
-		for _, c := range p.containers {
-			_, icon := m.containerLook(c)
-			b.row(icon + " " + t.bold.Render(c.Name) + t.subtle.Render(" · "+health.ContainerStatus(c, m.now)))
-		}
+		links = m.containerLinks(p, b.inner)
 	}
+	after := m.appExtras(name, b.inner)
 
 	args := map[string]string{"project": name}
 	action := func(a string) map[string]string { return map[string]string{"project": name, "action": a} }
@@ -760,7 +517,7 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 		fixes = append(fixes, folderFix(first.WorkingDir), health.Fix{Label: "Backups", Special: "backup:" + name})
 	}
 	if p.single() {
-		return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: append(fixes, last...)}
+		return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: append(fixes, last...), after: after}
 	}
 	fixes = append(fixes, health.Fix{Label: "Stop all", Op: "docker.project", Args: action("stop"), Danger: true,
 		Confirm: "Stop every container in " + name + "? They stay stopped until you start them again.", Done: "Stopped " + name})
@@ -770,25 +527,25 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 	if up == 0 {
 		word = "stopped"
 	}
-	return detail{title: "Project " + name, headline: headline(t, worst, word, summary), body: b.body, fixes: fixes}
+	return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: fixes, links: links, linksTitle: "Containers", after: after}
 }
 
 // updateFixes are the pull and rebuild actions, with any space warning in
-// their confirmation.
+// their confirmation. Both back the app up first when they can.
 func (m *Model) updateFixes(name string, args map[string]string, pullWarn, buildWarn string) []health.Fix {
 	with := func(mode string) map[string]string {
 		out := map[string]string{"mode": mode}
+		if m.projectDir(name) != "" {
+			out[withBackup] = "1"
+		}
 		for k, v := range args {
 			out[k] = v
 		}
 		return out
 	}
-	join := func(parts ...string) string { return strings.TrimSpace(strings.Join(parts, " ")) }
 	return []health.Fix{
-		{Label: "Pull & recreate", Op: "compose.update", Args: with("pull"), Danger: true, Done: "Updated " + name,
-			Confirm: join("Pull newer images for "+name+" and recreate its containers? Services restart, so expect a short outage.", pullWarn)},
-		{Label: "Rebuild & recreate", Op: "compose.update", Args: with("build"), Danger: true, Done: "Rebuilt " + name,
-			Confirm: join("Rebuild "+name+"'s images from their Dockerfiles and recreate its containers? Building can take a while; services restart at the end.", buildWarn)},
+		{Label: "Update", Op: "compose.update", Args: with("pull"), Danger: true, Done: "Updated " + name, Confirm: pullWarn},
+		{Label: "Rebuild", Op: "compose.update", Args: with("build"), Danger: true, Done: "Rebuilt " + name, Confirm: buildWarn},
 	}
 }
 

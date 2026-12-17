@@ -44,6 +44,10 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	m.Update(factsMsg(f))
 	m.Update(m.readWatcher()())
 	m.width, m.height = width, height
+	m.hist = histState{}
+	if msg := m.loadHistory(); msg != nil {
+		m.Update(msg())
+	}
 
 	// run executes a command and feeds its message back, like the program
 	// loop would.
@@ -72,6 +76,7 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	}
 	name, arg, _ := strings.Cut(screen, ":")
 	switch name {
+	case "", "now":
 	case "explore":
 		if arg == "" {
 			arg = "/"
@@ -83,24 +88,22 @@ func Preview(env *app.Env, width, height int, screen string) string {
 		m.help = true
 	case "detail":
 		if arg != "" {
-			m.openItem(tabOverview, arg)
+			m.openItem(tabNow, arg)
 		} else {
 			m.openSelected()
 		}
-	case "security", "updates", "services", "procs", "settings", "storage", "network", "agents":
-		m.tab = map[string]tabID{"security": tabSecurity, "updates": tabUpdates, "services": tabServices, "procs": tabProcs, "settings": tabSettings,
-			"storage": tabStorage, "network": tabNetwork, "agents": tabAgents}[name]
-		if m.tab == tabStorage || m.tab == tabNetwork || m.tab == tabAgents {
-			runAll(m.tabPoll())
+	case "find":
+		runAll(m.pollServices())
+		m.openFind()
+		m.find.input.SetValue(arg)
+	case "security", "updates", "services", "procs", "system", "settings", "storage", "network", "agents":
+		if name == "procs" {
+			name = "processes"
 		}
-		if m.tab == tabServices || strings.HasPrefix(arg, "unit:") {
+		m.tab, _ = tabNamed(name)
+		runAll(m.tabPoll())
+		if arg != "" && strings.HasPrefix(arg, "unit:") {
 			runAll(m.pollServices())
-		}
-		if m.tab == tabProcs {
-			run(m.pollProcs)
-		}
-		if arg == "logs" {
-			m.tab = tabServices
 		}
 		if strings.HasPrefix(arg, "logs:") {
 			run(func() tea.Cmd { return m.openUnitLogs(strings.TrimPrefix(arg, "logs:")) })
@@ -108,27 +111,28 @@ func Preview(env *app.Env, width, height int, screen string) string {
 			m.openItem(m.tab, arg)
 		}
 	case "backup":
-		m.tab = tabDocker
+		m.tab = tabApps
 		run(m.pollDocker)
 		runAll(m.runFix(health.Fix{Special: "backup:" + arg}))
-	case "docker", "container", "project", "prune", "logs":
-		m.tab = tabDocker
+	case "docker", "apps", "container", "project", "prune", "logs":
+		m.tab = tabApps
 		m.dock.dfAt = time.Time{}
 		run(m.pollDocker)
 		run(m.pollDocker) // a second reading gives network speeds
 		switch name {
 		case "container":
-			m.openItem(tabDocker, "ctr:"+arg)
+			m.openItem(tabApps, "ctr:"+arg)
 		case "project":
-			m.openItem(tabDocker, "proj:"+arg)
+			m.openItem(tabApps, "proj:"+arg)
 			run(func() tea.Cmd { return m.preflight(arg) })
 		case "prune":
-			m.openItem(tabDocker, "prune")
+			m.openItem(tabApps, "prune")
 		case "logs":
 			run(func() tea.Cmd { return m.openLogs(arg) })
-		case "docker":
+		case "docker", "apps":
+			runAll(m.looked())
 			if arg != "" {
-				m.openItem(tabDocker, arg)
+				m.openItem(tabApps, arg)
 			}
 		}
 	}

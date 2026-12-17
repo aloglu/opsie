@@ -16,14 +16,19 @@ import (
 	"github.com/aloglu/opsie/internal/metrics"
 )
 
-// procsShown is how many processes the list shows; the rest are idle.
-const procsShown = 60
+// procsShown is how many processes the list shows when it's asked for all
+// of them, the rest being idle, and procsFew how many otherwise.
+const (
+	procsShown = 60
+	procsFew   = 10
+)
 
 type procState struct {
 	sampler *metrics.ProcSampler
 	list    []metrics.Proc
 	loaded  bool
 	byMem   bool
+	all     bool
 	busy    bool
 	gen     int
 }
@@ -88,22 +93,15 @@ func (m *Model) shownProcs() (shown []metrics.Proc, hidden int) {
 		}
 		return a.PID < b.PID
 	})
-	if len(shown) > procsShown {
-		hidden = len(shown) - procsShown
-		shown = shown[:procsShown]
+	most := procsFew
+	if m.procs.all {
+		most = procsShown
+	}
+	if len(shown) > most {
+		hidden = len(shown) - most
+		shown = shown[:most]
 	}
 	return shown, hidden
-}
-
-// procItems is what can be selected on the tab: the two charts, and then
-// the processes.
-func (m *Model) procItems() []string {
-	shown, _ := m.shownProcs()
-	ids := []string{"load", "memory"}
-	for _, p := range shown {
-		ids = append(ids, "pid:"+strconv.Itoa(p.PID))
-	}
-	return ids
 }
 
 func (m *Model) proc(pid int) (metrics.Proc, bool) {
@@ -161,37 +159,16 @@ func (m *Model) containerFor(p metrics.Proc) string {
 
 // --- page ---
 
-func (m *Model) procsPage(w int) block {
-	l := &m.lists[tabProcs]
-	ids := m.procItems()
-	selected := ""
-	if l.sel < len(ids) {
-		selected = ids[l.sel]
-	}
-	// What the processes add up to sits above them. Here the charts are
-	// items like the rest: each opens its history, and is lit when it's
-	// the selection.
-	item := func(id string, card func(inner int) cardSpec) func(inner int) cardSpec {
-		return func(inner int) cardSpec {
-			s := card(inner)
-			s.open, s.openTab = id, tabProcs
-			if id == selected {
-				s.focused = true
-				s.focus = [2]int{0, len(s.body) + 1}
-			}
-			return s
-		}
-	}
-	return vstack(w, m.pair(w, item("load", m.cpuCard), item("memory", m.memCard)), m.procsCard(w, selected))
-}
-
-func (m *Model) procsCard(w int, selected string) block {
+// procsSection is the busiest processes.
+func (m *Model) procsSection(inner int) section {
 	t := m.th
-	inner := w - 4
-	s := cardSpec{title: "Processes", selected: -1, focus: noFocus()}
+	s := section{title: "Busiest by CPU"}
+	if m.procs.byMem {
+		s.title = "Busiest by memory"
+	}
 	if !m.procs.loaded {
-		s.body = []string{t.dim.Render("Measuring…")}
-		return m.cardBlock(s, w, 0)
+		s.intro = []string{t.dim.Render("Measuring…")}
+		return s
 	}
 	shown, hidden := m.shownProcs()
 	total := 0
@@ -200,54 +177,37 @@ func (m *Model) procsCard(w int, selected string) block {
 			total++
 		}
 	}
-	s.badge = t.subtle.Render(strconv.Itoa(total))
-
-	// The sort switch is the first line; tap either word.
-	cpuLabel, memLabel := t.subtle.Render("CPU"), t.subtle.Render("memory")
-	if m.procs.byMem {
-		memLabel = t.tab.Render("memory")
-	} else {
-		cpuLabel = t.tab.Render("CPU")
-	}
-	sortLine := t.dim.Render("Busiest by ") + cpuLabel + t.dim.Render(" · ") + memLabel
-	s.body = append(s.body, fit(sortLine, inner))
-	cpuX := lipgloss.Width("Busiest by ")
-	memX := cpuX + 3 + 3
-	s.hits = append(s.hits,
-		hit{x: cpuX - 1, y: 0, w: 5, h: 1, click: func(m *Model) tea.Cmd { m.setProcSort(false); return nil }},
-		hit{x: memX - 1, y: 0, w: 8, h: 1, click: func(m *Model) tea.Cmd { m.setProcSort(true); return nil }})
+	s.badge = t.dim.Render(human.Plural(total, "process", "processes"))
 	if inner >= 50 {
-		s.body = append(s.body, t.dim.Render(m.procHeader(inner)))
+		s.intro = []string{t.dim.Render(m.procHeader(inner))}
 	}
 	for _, p := range shown {
-		id := "pid:" + strconv.Itoa(p.PID)
-		start := len(s.body)
-		s.body = append(s.body, m.procRow(p, inner)...)
-		if id == selected {
-			s.selected = start
-			s.focus = [2]int{start, len(s.body)}
-		}
-		s.hits = append(s.hits, hit{x: -2, y: start, w: inner + 4, h: len(s.body) - start, id: id, click: func(m *Model) tea.Cmd { return m.openItem(tabProcs, id) }})
+		s.entries = append(s.entries, entry{id: "pid:" + strconv.Itoa(p.PID), lines: m.procRow(p, inner)})
 	}
-	if hidden > 0 {
-		s.body = append(s.body, t.dim.Render(fmt.Sprintf("%d more, using next to nothing", hidden)))
+	by := "memory"
+	if m.procs.byMem {
+		by = "CPU"
 	}
-	if s.focus[0] >= 0 && s.focus[1] == len(s.body) {
-		s.focus[1]++
+	s.entries = append(s.entries, entry{id: "procs:sort", lines: m.action("Sort by "+by, inner)})
+	switch {
+	case m.procs.all:
+		s.entries = append(s.entries, entry{id: "procs:all", lines: m.action("Show fewer", inner)})
+	case hidden > 0:
+		s.entries = append(s.entries, entry{id: "procs:all", lines: m.action(fmt.Sprintf("Show more of the other %d", hidden), inner)})
 	}
-	return m.cardBlock(s, w, 0)
+	return s
 }
 
 func (m *Model) setProcSort(byMem bool) {
 	m.procs.byMem = byMem
-	l := &m.lists[tabProcs]
+	l := &m.lists[tabSystem]
 	onProc := strings.HasPrefix(l.id, "pid:")
 	l.moved, l.scroll, l.follow = false, 0, true
 	m.syncLists()
 	// From a process, the selection goes to the one that's now first;
 	// from a chart, back to the start.
 	if shown, _ := m.shownProcs(); onProc && len(shown) > 0 {
-		l.pick("pid:"+strconv.Itoa(shown[0].PID), m.items(tabProcs))
+		l.pick("pid:"+strconv.Itoa(shown[0].PID), m.items(tabSystem))
 	}
 }
 

@@ -34,6 +34,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.find != nil {
+		return m.findKey(msg)
+	}
 	if m.modal != nil {
 		if m.modal.stage == stageInput {
 			return m.inputKey(msg)
@@ -44,12 +47,29 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.logs != nil {
 		return m.logsKey(key, page)
 	}
+	if key == "f5" {
+		return m.refresh()
+	}
+	// What the selection offers comes before what a letter does elsewhere.
+	if len(key) == 1 {
+		if cmd, ok := m.quickKey(key); ok {
+			return cmd
+		}
+		for _, h := range m.pageHints() {
+			if h.key == key {
+				return h.press(m)
+			}
+		}
+	}
 	l := &m.lists[m.tab]
+	was := m.selectedID()
 	switch key {
 	case "q":
 		return m.quit()
 	case "?":
 		m.help = true
+	case "/":
+		return m.openFind()
 	case "up", "k":
 		m.moveAlong(-1)
 	case "down", "j":
@@ -64,27 +84,32 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "pgdown", "f", "space":
 		l.scroll += page
 	case "enter":
+		if m.tab == tabNow && m.alertSelected() {
+			return m.alertActions()[0].press(m)
+		}
 		return m.openSelected()
 	case "left", "h":
 		m.moveAcross(-1)
 	case "right", "l":
+		if m.paned() {
+			return m.openSelected()
+		}
 		m.moveAcross(1)
 	case "r":
 		return m.refresh()
-	case "s":
-		if m.tab == tabProcs {
-			m.setProcSort(!m.procs.byMem)
-		}
 	case "tab":
 		return m.switchTab((m.tab + 1) % tabCount)
 	case "shift+tab":
 		return m.switchTab((m.tab + tabCount - 1) % tabCount)
 	default:
-		for i, tb := range tabs {
-			if key == tabKey(i) {
+		for _, tb := range tabs {
+			if key == tb.key {
 				return m.switchTab(tb.id)
 			}
 		}
+	}
+	if m.selectedID() != was {
+		return m.looked()
 	}
 	return nil
 }
@@ -118,8 +143,12 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		switch {
 		case m.help:
 			m.helpScroll += delta
+		case m.find != nil:
+			m.findMove(delta / 2)
 		case m.modal != nil:
 			m.modal.scroll += delta
+		case m.paneX > 0 && mouse.X >= m.paneX && m.peek.modal != nil:
+			m.peek.modal.scroll += delta
 		case m.logs != nil:
 			key := "down"
 			if delta < 0 {

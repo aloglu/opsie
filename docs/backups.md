@@ -27,13 +27,13 @@ The S3 key only has to write to the bucket, which is safest: a stolen key then c
 
 On the server you're leaving, **Back up everything** backs up each app in turn, copies each off the server if that's set up, and lists any folder an app mounts from outside its own, which isn't in its backup. With encryption on, a copy of opsie's own settings goes along, encrypted like the rest; they hold tokens and keys, so they never travel unencrypted.
 
-On the new server, install Docker and opsie, then open **Restore from backups** (the Docker tab offers it too while nothing runs there):
+On the new server, install Docker and opsie, then open **Restore from backups** (Apps offers it too while nothing runs there):
 
 1. Get the backups into the backup folder. **Fetch** brings the newest backup of each app from S3 or over SSH, once you've said where they are under Off-server copies. Over SSH opsie uses your own key or forwarded agent and only connects to a machine already in your `known_hosts`. Or copy the files there yourself.
 2. **Restore** puts every app that isn't on the server yet back from its newest backup and starts it, one at a time; one that fails doesn't stop the rest. If the backups are encrypted and the key isn't on the server, it asks you to paste the secret key once, and afterwards offers to keep it there.
 3. **Bring back opsie's settings**, if a copy came along. The settings that were on the new server are kept beside them as `config.toml.before-restore`.
 
-An app's folder goes back where it was. If that place can't exist on the new server, as when its user has another name, it goes into the new server's `apps_dir` instead; the screen shows where each will land before you confirm. A **Cloudflare Tunnel** is restored but not started: while it still runs on the old server, starting it on the new one would send visitors to both. Stop it on the old server, then start it from the Docker tab.
+An app's folder goes back where it was. If that place can't exist on the new server, as when its user has another name, it goes into the new server's `apps_dir` instead; the screen shows where each will land before you confirm. A **Cloudflare Tunnel** is restored but not started: while it still runs on the old server, starting it on the new one would send visitors to both. Stop it on the old server, then start it from Apps.
 
 A restore doesn't bring over folders mounted from outside an app's own, Docker itself, the firewall, SSH settings or system services. An image an app builds is built again from its folder, and one tagged `latest` may be newer than what the old server ran.
 

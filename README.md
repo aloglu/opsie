@@ -18,8 +18,9 @@ More ways to install, and how to remove it, are in **[docs](docs/installing.md)*
 
 ## What it does
 
-- **Health checklist:** problems first, each with what it means and a button to fix it: a failed service, an unhealthy container, a full disk, a pending restart, a site that stopped answering.
-- **Docker:** projects and containers with logs, a shell, restarts, image updates and clean-up of unused images.
+- **What needs you, first:** a failed service, an unhealthy container, a full disk, a pending restart, a site that stopped answering, each with what it means and a button to fix it. Under it, the last 24 hours.
+- **Find:** press `/` and type a few letters to go to any app, service or setting, or to do something to it.
+- **Apps:** Docker projects and containers with logs, a shell, restarts, clean-up of unused images, and updates that back the app up first and check that it came back.
 - **Backups:** Docker apps backed up by hand or every night, encrypted, verified, restored in one step, and copied off the server over SSH or to S3-compatible storage. Moving to a new server is one screen on each side: back up everything, then restore everything.
 - **Services and processes:** restart a failed service, read its log, stop or slow down a runaway process.
 - **Storage:** every disk, what's using the space folder by folder, and what's safe to free.
@@ -32,7 +33,7 @@ More ways to install, and how to remove it, are in **[docs](docs/installing.md)*
 
 ## Documentation
 
-- [Guides](docs/README.md): installing, using each tab, alerts, MCP server, configuration.
+- [Guides](docs/README.md): installing, using each page, alerts, MCP server, configuration.
 - [Development](docs/development.md).
 
 ## License

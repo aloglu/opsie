@@ -1,6 +1,6 @@
 # Configuration
 
-The **Settings** tab changes everything below from inside opsie: pick a theme, paste an ntfy topic or a Telegram token, set quiet hours or thresholds. Each value is checked as you type, and saving changes only that line of `config.toml`, keeping your comments and the rest of the file as they were. Tokens show masked. Its sections are in alphabetical order. Under **opsie**, **Version** shows which opsie is running and whether a newer one is out; open it to check now instead of waiting for the daily check, and to update.
+The **Settings** page changes everything below from inside opsie: pick a theme, paste an ntfy topic or a Telegram token, set quiet hours or thresholds. Each value is checked as you type, and saving changes only that line of `config.toml`, keeping your comments and the rest of the file as they were. Tokens show masked. Its sections are in alphabetical order. Under **opsie**, **Version** shows which opsie is running and whether a newer one is out; open it to check now instead of waiting for the daily check, and to update.
 
 
 `opsie paths` shows where `config.toml` lives. Every setting is optional:
@@ -80,28 +80,28 @@ allow_destructive = false # allow high-risk / lockout-risk tools over MCP
 
 | Theme | Colors | Shapes |
 |---|---|---|
-| `opsie` | opsie's own: blue, violet and cyan lead, with pink, teal and orange for the charts | rounded cards, thin bars |
-| `mono` | none but the statuses | square cards, solid bars |
+| `opsie` | opsie's own: blue, violet and cyan lead, with pink, teal and orange for the charts | rounded popups, thin bars |
+| `mono` | none but the statuses | square popups, solid bars |
 
 The other nine are well-known color schemes, with their colors as the schemes have them:
 
 | Theme | Colors | Shapes |
 |---|---|---|
-| `catppuccin` | Catppuccin Mocha: mauve, blue, peach and teal pastels | rounded cards, thin bars |
-| `cyberpunk` | neon cyan, magenta and yellow at full strength | double-lined cards, block bars |
-| `dracula` | Dracula: purple, pink, cyan and green | rounded cards, thin bars |
-| `gruvbox` | Gruvbox: warm orange, yellow and olive green | square cards, solid bars |
-| `nord` | Nord: cool, quiet blues with a few warm colors | square cards, solid bars |
-| `ocean` | sky blue, sea green and sand | rounded cards, thin bars |
-| `retro` | an amber screen, with green for what's well | double-lined cards, block bars |
-| `rose-pine` | Rosé Pine: rose, iris, gold and pine | rounded cards, thin bars |
-| `tokyo-night` | Tokyo Night: blue, purple and cyan | rounded cards, thin bars |
+| `catppuccin` | Catppuccin Mocha: mauve, blue, peach and teal pastels | rounded popups, thin bars |
+| `cyberpunk` | neon cyan, magenta and yellow at full strength | double-lined popups, block bars |
+| `dracula` | Dracula: purple, pink, cyan and green | rounded popups, thin bars |
+| `gruvbox` | Gruvbox: warm orange, yellow and olive green | square popups, solid bars |
+| `nord` | Nord: cool, quiet blues with a few warm colors | square popups, solid bars |
+| `ocean` | sky blue, sea green and sand | rounded popups, thin bars |
+| `retro` | an amber screen, with green for what's well | double-lined popups, block bars |
+| `rose-pine` | Rosé Pine: rose, iris, gold and pine | rounded popups, thin bars |
+| `tokyo-night` | Tokyo Night: blue, purple and cyan | rounded popups, thin bars |
 
-The selected line is drawn as a band in the theme's selection color. When the selection is a whole card (a disk, a chart, an agent), only its border and title take that color, so nothing is drawn over the chart or bar inside; on a line that ends in a bar, the band stops before the bar.
+The selected line has a bar at its left edge in the theme's selection color, over a band a shade away from your terminal's background. When the selection is a whole section (a disk, an agent), it gets the bar and its title takes the color, but nothing is drawn over the chart or bar inside.
 
-In `opsie` a color only ever means one thing: the selection, the tabs and keys, the CPU, the memory, the disks, the network and each status have their own. Readings that come in twos are two shades of one color: in and out, read and written. Its colors are mixed for your terminal's background, which opsie asks the terminal about: bright on a dark one, deep on a light one. If your terminal doesn't answer, they fall back to a middle brightness that reads on both but is duller; set `background` to `dark` or `light` to fix that.
+Color always means something: the selection and what's happening now, the keys and links, and how well things are. So charts are grey, and turn amber or red only where a reading ran high. The colors are mixed for your terminal's background, which opsie asks the terminal about: bright on a dark one, deep on a light one. If your terminal doesn't answer, they fall back to a middle brightness that reads on both but is duller, and the band is a solid one; set `background` to `dark` or `light` to fix that.
 
-A color scheme has fewer colors than opsie has parts, so in those some parts share one: the disks are usually the color of "ok", and the network the color of a warning. The selection still never shares a color with a chart, and a reading that changes color when it runs high never shares one with a warning. The schemes are all made for dark terminals. On a dark one their colors are exact; on a light one each keeps its hue and is deepened until it reads. They look most like themselves in a terminal that uses the same scheme, since the background and the text are the terminal's. In `retro` the selection is the terminal's text and background swapped.
+A color scheme has fewer colors than opsie has parts, so in those some parts share one. The schemes are all made for dark terminals. On a dark one their colors are exact; on a light one each keeps its hue and is deepened until it reads. They look most like themselves in a terminal that uses the same scheme, since the background and the text are the terminal's. In `retro` the selection is the terminal's text and background swapped.
 
 ### Charts
 
@@ -111,9 +111,9 @@ A color scheme has fewer colors than opsie has parts, so in those some parts sha
 |---|---|
 | `bars` | solid bars, one reading to a column |
 | `braille` | a fine dotted line |
-| `line` | a drawn line, rounded where the theme's cards are |
+| `line` | a drawn line, rounded where the theme's popups are |
 | `dense` | bars at twice the detail: two readings to a column, in half-height steps |
 
-`memory` covers swap too, and `disk` covers what the disks read and write and how full they are. The styles apply to the live charts and to the last day and week. A chart one row tall, like the ones on a small screen's **Now** card and beside each container, is always bars. In every style a reading that passes its warning turns the warning's color where it does. The styles other than `bars` are drawn with [ntcharts](https://github.com/NimbleMarkets/ntcharts).
+`memory` covers swap too, and `disk` covers what the disks read and write and how full they are. The styles apply to the live charts and to the last day and week. A chart one row tall is always bars. In every style a reading that passes its warning turns the warning's color where it does. The styles other than `bars` are drawn with [ntcharts](https://github.com/NimbleMarkets/ntcharts).
 
 Text and the background stay your terminal's own. Changes to `config.toml` are picked up while opsie runs (for `[mcp]`, passphrase changes take effect immediately, while `listen` and permission changes require restarting `opsie-mcp.service`).

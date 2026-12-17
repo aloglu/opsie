@@ -298,14 +298,14 @@ var screens = map[string]func(m *Model){
 	"prune-unused": func(m *Model) { newTabs(m); m.switchTab(tabStorage); m.openItem(tabStorage, "prune") },
 	"detail":       func(m *Model) { m.openSelected() },
 	"confirm": func(m *Model) {
-		m.openItem(tabOverview, "reboot")
+		m.openItem(tabNow, "reboot")
 		m.chooseFix(m.detailFor(m.modal.key, 40).fixes[0])
 	},
 	"help":      func(m *Model) { m.help = true },
-	"docker":    func(m *Model) { m.switchTab(tabDocker) },
-	"container": func(m *Model) { m.switchTab(tabDocker); m.openItem(tabDocker, "ctr:web") },
-	"project":   func(m *Model) { m.switchTab(tabDocker); m.openItem(tabDocker, "proj:site") },
-	"prune":     func(m *Model) { m.switchTab(tabDocker); m.openItem(tabDocker, "prune") },
+	"docker":    func(m *Model) { m.switchTab(tabApps) },
+	"container": func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "ctr:web") },
+	"project":   func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "proj:site") },
+	"prune":     func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "prune") },
 	"tunnel": func(m *Model) {
 		m.switchTab(tabNetwork)
 		m.openItem(tabNetwork, "tunnel:cloudflared-tunnel-with-a-long-name")
@@ -315,12 +315,12 @@ var screens = map[string]func(m *Model){
 		m.openItem(tabNetwork, "route:a-very-long-subdomain-name.example.com/api")
 	},
 	"app": func(m *Model) {
-		m.switchTab(tabDocker)
-		m.openItem(tabDocker, "app:/home/debian/apps/a-sleeping-app-with-a-long-name")
+		m.switchTab(tabApps)
+		m.openItem(tabApps, "app:/home/debian/apps/a-sleeping-app-with-a-long-name")
 	},
-	"docker-last": func(m *Model) { m.switchTab(tabDocker); m.move(1 << 20) },
+	"docker-last": func(m *Model) { m.switchTab(tabApps); m.move(1 << 20) },
 	"logs": func(m *Model) {
-		m.switchTab(tabDocker)
+		m.switchTab(tabApps)
 		m.logs = &logView{container: "web", follow: true, wrap: true, loaded: true,
 			lines: parseLogs("2026-11-10T13:00:00.000000000Z GET / 200 " + strings.Repeat("very long line ", 20) + "\n2026-11-10T13:00:01Z ERROR something broke\nno timestamp here\n")}
 	},
@@ -336,7 +336,7 @@ var screens = map[string]func(m *Model){
 		m.openItem(tabSettings, "set:notify.ntfy_url")
 		m.chooseFix(m.detailFor(m.modal.key, 40).fixes[0])
 	},
-	"updates": func(m *Model) { m.switchTab(tabUpdates) },
+	"updates": func(m *Model) { m.switchTab(tabSecurity) },
 	"security-last": func(m *Model) {
 		m.switchTab(tabSecurity)
 		m.move(1 << 20)
@@ -352,14 +352,14 @@ var screens = map[string]func(m *Model){
 		m.modal.input.SetValue("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthEC3exNQSmVGJF5mrLIKNsnnnFtMLZKfIOeAzHOfD me@laptop")
 	},
 	"port":      func(m *Model) { m.switchTab(tabSecurity); m.openItem(tabSecurity, "port:tcp:5355:systemd-resolve") },
-	"pkg":       func(m *Model) { m.switchTab(tabUpdates); m.openItem(tabUpdates, "pkg:libssl3t64") },
-	"stale":     func(m *Model) { m.switchTab(tabUpdates); m.openItem(tabUpdates, "stale:systemd") },
-	"services":  func(m *Model) { m.switchTab(tabServices) },
-	"unit":      func(m *Model) { m.switchTab(tabServices); m.openItem(tabServices, "unit:ssh.service") },
-	"timer":     func(m *Model) { m.switchTab(tabServices); m.openItem(tabServices, "timer:apt-daily.timer") },
-	"procs":     func(m *Model) { m.switchTab(tabProcs) },
-	"procs-mem": func(m *Model) { m.switchTab(tabProcs); m.setProcSort(true) },
-	"proc":      func(m *Model) { m.switchTab(tabProcs); m.openItem(tabProcs, "pid:4242") },
+	"pkg":       func(m *Model) { m.switchTab(tabSecurity); m.openItem(tabSecurity, "pkg:libssl3t64") },
+	"stale":     func(m *Model) { m.switchTab(tabSecurity); m.openItem(tabSecurity, "stale:systemd") },
+	"services":  func(m *Model) { m.switchTab(tabSystem) },
+	"unit":      func(m *Model) { m.switchTab(tabSystem); m.openItem(tabSystem, "unit:ssh.service") },
+	"timer":     func(m *Model) { m.switchTab(tabSystem); m.openItem(tabSystem, "timer:apt-daily.timer") },
+	"procs":     func(m *Model) { m.switchTab(tabSystem) },
+	"procs-mem": func(m *Model) { m.switchTab(tabSystem); m.setProcSort(true) },
+	"proc":      func(m *Model) { m.switchTab(tabSystem); m.openItem(tabSystem, "pid:4242") },
 	"unit-logs": func(m *Model) {
 		m.logs = &logView{container: "ssh.service", unit: true, follow: true, wrap: true, loaded: true, lines: parseLogs("2026-11-10T13:00:00Z Accepted publickey\n")}
 	},
@@ -390,7 +390,7 @@ func TestTooSmallSaysSo(t *testing.T) {
 
 func TestWorstResultIsSelectedFirst(t *testing.T) {
 	m := testModel(t)
-	if got := m.results[m.lists[tabOverview].sel].Status; got != health.Crit {
+	if got := m.results[m.lists[tabNow].sel].Status; got != health.Crit {
 		t.Fatalf("selected a %v result first, want the worst one", got)
 	}
 }
@@ -398,7 +398,7 @@ func TestWorstResultIsSelectedFirst(t *testing.T) {
 func TestSelectionFollowsResultAcrossUpdates(t *testing.T) {
 	m := testModel(t)
 	m.move(2)
-	l := &m.lists[tabOverview]
+	l := &m.lists[tabNow]
 	id := m.results[l.sel].ID
 	m.facts.FailedUnits = nil // results shift
 	m.evaluate()
@@ -413,7 +413,7 @@ func TestPhoneLayoutScrollsToSelection(t *testing.T) {
 	m.render()
 	m.move(len(m.results)) // last
 	frame := m.render()
-	if m.lists[tabOverview].scroll == 0 {
+	if m.lists[tabNow].scroll == 0 {
 		t.Fatal("expected the page to scroll to the last result")
 	}
 	if on, _, _ := strings.Cut(m.th.selected.Render("x"), "x"); !strings.Contains(frame, on) {
@@ -444,7 +444,7 @@ func TestTapOpensResult(t *testing.T) {
 
 func TestDangerousFixNeedsConfirmAndCountdown(t *testing.T) {
 	m := testModel(t)
-	m.openItem(tabOverview, "reboot")
+	m.openItem(tabNow, "reboot")
 	fixes := m.detailFor(m.modal.key, 40).fixes
 	if len(fixes) == 0 {
 		t.Fatal("reboot result missing")
@@ -471,33 +471,56 @@ func TestDangerousFixNeedsConfirmAndCountdown(t *testing.T) {
 	}
 }
 
+// find is where text is in a frame.
+func find(t *testing.T, frame, text string) (x, y int) {
+	t.Helper()
+	for y, line := range strings.Split(ansi.Strip(frame), "\n") {
+		if before, _, ok := strings.Cut(line, text); ok {
+			return lipgloss.Width(before), y
+		}
+	}
+	t.Fatalf("%q isn't drawn:\n%s", text, ansi.Strip(frame))
+	return 0, 0
+}
+
 func TestTabsSwitchByKeyAndTap(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 45, 30
 	m.render()
 	m.handleKey(tea.KeyPressMsg{Code: '2', Text: "2"})
-	if m.tab != tabDocker {
-		t.Fatal("2 should open the Docker tab")
+	if m.tab != tabApps {
+		t.Fatal("2 should open Apps")
 	}
 	m.render()
-	// On a phone the tab bar is the second row from the bottom.
-	m.handleMouse(tea.MouseClickMsg{X: 3, Y: m.height - 2, Button: tea.MouseLeft})
-	if m.tab != tabOverview {
-		t.Fatal("tapping the first tab should go back to Overview")
+	// On a phone the pages are at the bottom, three rows tall for a thumb.
+	for y := m.height - 3; y < m.height; y++ {
+		m.switchTab(tabApps)
+		m.render()
+		m.handleMouse(tea.MouseClickMsg{X: 5, Y: y, Button: tea.MouseLeft})
+		if m.tab != tabNow {
+			t.Fatalf("tapping the first page on row %d should go to Now", y)
+		}
 	}
-	m.width = 120
-	m.render()
-	m.handleMouse(tea.MouseClickMsg{X: 15, Y: 1, Button: tea.MouseLeft})
-	if m.tab != tabDocker {
-		t.Fatal("on wide screens the tabs are in the header")
+	// Wider, they're in the header, and wider still in a rail on the left.
+	for _, width := range []int{90, 130} {
+		m.width = width
+		m.switchTab(tabNow)
+		x, y := find(t, m.render(), "Apps")
+		m.handleMouse(tea.MouseClickMsg{X: x + 1, Y: y, Button: tea.MouseLeft})
+		if m.tab != tabApps {
+			t.Fatalf("width %d: tapping Apps should open it", width)
+		}
+	}
+	m.handleKey(tea.KeyPressMsg{Code: ',', Text: ","})
+	if m.tab != tabSettings {
+		t.Fatal("a comma should open Settings")
 	}
 }
 
-func TestDockerGroupsByProject(t *testing.T) {
+func TestAppsAreItems(t *testing.T) {
 	m := testModel(t)
-	ids := m.dockerItems()
-	want := []string{"prune", "proj:site", "ctr:init", "ctr:site-database-with-a-long-name", "ctr:web", "ctr:worker",
-		"app:/home/debian/apps/a-sleeping-app-with-a-long-name"}
+	ids := m.appItems()
+	want := []string{"proj:site", "ctr:worker", "app:/home/debian/apps/a-sleeping-app-with-a-long-name", "prune"}
 	if strings.Join(ids, " ") != strings.Join(want, " ") {
 		t.Fatalf("items %v, want %v", ids, want)
 	}
@@ -535,19 +558,19 @@ func TestProjectUpdateRespectsRoom(t *testing.T) {
 		}
 		return false
 	}
-	if !has("Pull & recreate") || !has("Rebuild & recreate") {
+	if !has("Update") || !has("Rebuild") {
 		t.Fatal("plenty of room should offer pull and rebuild")
 	}
 	m.dock.preflight["site"] = preflightState{p: priv.Preflight{Free: 1 << 30, Images: 2 << 30, MemAvailable: 2 << 30}}
-	if has("Pull & recreate") || !has("Free up space") {
+	if has("Update") || !has("Free up space") {
 		t.Fatal("no room: don't offer the pull, offer to free space")
 	}
 	m.dock.preflight["site"] = preflightState{p: priv.Preflight{Free: 20 << 30, Images: 2 << 30, MemAvailable: 256 << 20}}
-	if !has("Pull & recreate") || has("Rebuild & recreate") {
+	if !has("Update") || has("Rebuild") {
 		t.Fatal("low memory: pulling is fine, building isn't")
 	}
 	m.dock.preflight["site"] = preflightState{loading: true}
-	if has("Pull & recreate") {
+	if has("Update") {
 		t.Fatal("wait for the check before offering an update")
 	}
 }
@@ -619,7 +642,7 @@ func TestFooterHintsAreTappable(t *testing.T) {
 	m.render()
 	var found bool
 	for _, h := range m.hits {
-		if h.y == m.height-1 {
+		if h.y+h.h == m.height {
 			found = true
 		}
 	}
@@ -696,65 +719,28 @@ func TestOwnSessionAndKeyAreProtected(t *testing.T) {
 }
 
 func TestResultsMarkTheirTab(t *testing.T) {
-	for id, want := range map[string]tabID{"ctr:web": tabDocker, "ssh:passwords": tabSecurity, "updates:auto": tabUpdates, "reboot": tabUpdates, "load": tabOverview} {
+	for id, want := range map[string]tabID{"ctr:web": tabApps, "ssh:passwords": tabSecurity, "updates:auto": tabSecurity, "reboot": tabSecurity, "load": tabSystem, "spend:x": tabAgents} {
 		if got := resultTab(id); got != want {
 			t.Errorf("%s: tab %d, want %d", id, got, want)
 		}
 	}
 }
 
-// On a phone the tabs are a strip around the one you're on; its ends lead
-// to the rest.
-func TestPhoneTabsAreAStrip(t *testing.T) {
+// On a phone every page but Settings is along the bottom, at every width.
+func TestPhoneBarHasEveryPage(t *testing.T) {
 	m := testModel(t)
-	m.width, m.height = 40, 30
-	bar := func() string { return ansi.Strip(strings.Split(m.render(), "\n")[m.height-2]) }
-	if b := bar(); !strings.Contains(b, "Home") || !strings.Contains(b, "›") || strings.Contains(b, "‹") {
-		t.Fatalf("on the first tab the strip starts with it and leads right: %q", b)
-	}
-	// The arrow at the right end goes to the first tab that isn't showing.
-	shown := strings.Count(bar(), "  ")
-	m.handleMouse(tea.MouseClickMsg{X: 38, Y: m.height - 2, Button: tea.MouseLeft})
-	if m.tab == tabOverview || shown == 0 {
-		t.Fatalf("tapping › should move along, tab %d", m.tab)
-	}
-	if b := bar(); !strings.Contains(b, tabs[m.tab].short) {
-		t.Fatalf("the strip should follow to %s: %q", tabs[m.tab].short, b)
-	}
-	// Whatever tab you're on, its name is in the strip, at every width.
-	for _, w := range []int{30, 34, 40, 45, 60} {
-		m.width = w
+	for _, size := range [][2]int{{30, 10}, {30, 30}, {34, 20}, {40, 30}, {60, 30}, {71, 24}} {
+		m.width, m.height = size[0], size[1]
 		for _, tb := range tabs {
 			m.switchTab(tb.id)
-			if b := bar(); !strings.Contains(b, tb.short) {
-				t.Errorf("at %d the bar lacks %s: %q", w, tb.short, b)
+			lines := strings.Split(ansi.Strip(m.render()), "\n")
+			bar := strings.Join(lines[m.height-m.footerRows():], "\n")
+			for _, other := range tabs {
+				if other.id != tabSettings && !strings.Contains(bar, other.short) {
+					t.Errorf("at %v on %s the bar lacks %s:\n%s", size, tb.name, other.short, bar)
+				}
 			}
 		}
-	}
-	// The gaps between tabs are all the same.
-	for _, w := range []int{36, 45, 52, 60, 71} {
-		m.width = w
-		m.switchTab(tabOverview)
-		// A tab's status mark is part of its label.
-		line := strings.NewReplacer(" ✗", "", " ▲", "").Replace(bar())
-		names := strings.Fields(strings.Trim(line, " ‹›"))
-		gaps := map[int]bool{}
-		rest := strings.Trim(line, " ‹›")
-		for i, name := range names[:len(names)-1] {
-			rest = rest[len(name):]
-			gap := len(rest) - len(strings.TrimLeft(rest, " "))
-			rest = rest[gap:]
-			gaps[gap] = true
-			_ = i
-		}
-		if len(gaps) > 1 {
-			t.Errorf("at %d the gaps differ: %q", w, bar())
-		}
-	}
-	// 0 is the tenth tab's key.
-	m.handleKey(tea.KeyPressMsg{Code: '0', Text: "0"})
-	if m.tab != tabSettings {
-		t.Fatalf("0 should open Settings, tab %d", m.tab)
 	}
 }
 
@@ -762,8 +748,8 @@ const testPubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthEC3exNQSmVGJF5mrLIKN
 
 func TestServicesGroupByState(t *testing.T) {
 	m := testModel(t)
-	ids := strings.Join(m.items(tabServices), " ")
-	want := "unit:a-service-with-a-really-long-name-for-testing.service unit:ssh.service unit:docker.service timer:apt-daily.timer timer:never.timer cron:job:0 cron:job:1 cron:every:daily unit:cron.service"
+	ids := strings.Join(m.items(tabSystem), " ")
+	want := "unit:a-service-with-a-really-long-name-for-testing.service pid:4242 pid:5000 pid:1 pid:734 procs:sort unit:ssh.service unit:docker.service timer:apt-daily.timer timer:never.timer cron:job:0 cron:job:1 cron:every:daily unit:cron.service"
 	if ids != want {
 		t.Fatalf("items %s", ids)
 	}
@@ -789,77 +775,37 @@ func TestVitalServicesCantBeStopped(t *testing.T) {
 	}
 }
 
-// On a screen with room for them, the Processes tab's charts are its
-// first items: CPU is where the selection starts, and each opens its
-// history.
-func TestProcsChartsAreItems(t *testing.T) {
+// The day's charts on Now are items, and each opens its history.
+func TestDayChartsAreItems(t *testing.T) {
 	m := testModel(t)
-	m.width, m.height = 130, 40
-	m.switchTab(tabProcs)
-	if ids := m.procItems(); len(ids) != 6 || ids[0] != "load" || ids[1] != "memory" || ids[2] != "pid:4242" {
-		t.Fatalf("items: %v", ids)
-	}
-	edge, _, _ := strings.Cut(m.th.accentText.Render("x"), "x")
-	lit := func() string {
-		for _, line := range strings.Split(m.render(), "\n") {
-			for _, title := range []string{"CPU", "Memory", "Processes"} {
-				if strings.Contains(line, edge+"╭") && strings.Contains(ansi.Strip(line), "─ "+title+" ") {
-					_, after, _ := strings.Cut(line, edge+"╭")
-					return strings.Fields(strings.TrimLeft(ansi.Strip(after), "─ "))[0]
-				}
-			}
+	m.width, m.height = 130, 60
+	for id, want := range map[string]string{"chart:cpu": "result:load", "chart:mem": "result:memory", "chart:net": "history:net", "chart:io": "history:io"} {
+		m.modal = nil
+		if !strings.Contains(strings.Join(m.items(tabNow), " "), id) {
+			t.Fatalf("no %s on Now", id)
 		}
-		return ""
-	}
-	if got := lit(); got != "CPU" {
-		t.Errorf("the CPU card should be lit to start with, not %q", got)
-	}
-	m.openSelected()
-	if m.modal == nil || m.modal.key != "result:load" {
-		t.Fatalf("CPU should open its history: %+v", m.modal)
-	}
-	if body := ansi.Strip(strings.Join(m.detailFor(m.modal.key, 41).body, "\n")); !strings.Contains(body, "Last 7 days") {
-		t.Errorf("no history:\n%s", body)
-	}
-	m.modal = nil
-	m.move(1)
-	if got := lit(); got != "Memory" {
-		t.Errorf("down from CPU should light Memory, not %q", got)
-	}
-	m.openSelected()
-	if m.modal == nil || m.modal.key != "result:memory" {
-		t.Fatalf("Memory should open its history: %+v", m.modal)
-	}
-	m.modal = nil
-	m.move(1)
-	if id := m.lists[tabProcs].id; id != "pid:4242" {
-		t.Errorf("down from Memory should reach the first process, not %s", id)
-	}
-	m.setProcSort(true)
-	if id := m.lists[tabProcs].id; id != "pid:5000" {
-		t.Errorf("sorting from a process should select the new first one, not %s", id)
-	}
-	// The charts are there on a phone too, and on a screen too narrow for
-	// them side by side, one over the other.
-	for _, width := range []int{40, 32} {
-		m.width = width
-		page := ansi.Strip(m.render())
-		for _, want := range []string{"─ CPU ", "─ Memory ", "─ Processes "} {
-			if !strings.Contains(page, want) {
-				t.Errorf("width %d lacks %q:\n%s", width, want, page)
-			}
+		m.openItem(tabNow, id)
+		if m.modal == nil || m.modal.key != want {
+			t.Fatalf("%s opened %+v", id, m.modal)
+		}
+		if body := ansi.Strip(strings.Join(m.detailFor(want, 41).body, "\n")); !strings.Contains(body, "Last 7 days") {
+			t.Errorf("%s has no history:\n%s", id, body)
 		}
 	}
 }
 
 func TestProcsSortAndProtect(t *testing.T) {
 	m := testModel(t)
-	if ids := m.procItems(); ids[2] != "pid:4242" || len(ids) != 6 {
+	if ids := m.items(tabSystem); ids[1] != "pid:4242" {
 		t.Fatalf("by CPU: %v", ids)
 	}
 	m.setProcSort(true)
-	if ids := m.procItems(); ids[2] != "pid:5000" {
+	if ids := m.items(tabSystem); ids[1] != "pid:5000" {
 		t.Fatalf("by memory: %v", ids)
+	}
+	m.openItem(tabSystem, "procs:sort")
+	if ids := m.items(tabSystem); m.modal != nil || ids[1] != "pid:4242" {
+		t.Fatalf("back by CPU: %v", ids)
 	}
 	d := m.detailFor("pid:4242", 40)
 	if len(d.fixes) < 3 || d.fixes[0].Args["start"] != "9999" || !d.fixes[0].Danger {
@@ -879,7 +825,7 @@ func TestProcsSortAndProtect(t *testing.T) {
 func TestOpenLinksSwitchTabs(t *testing.T) {
 	m := testModel(t)
 	m.runFix(health.Fix{Special: "open:services:unit:ssh.service"})
-	if m.tab != tabServices || m.modal == nil || m.modal.key != "unit:ssh.service" {
+	if m.tab != tabSystem || m.modal == nil || m.modal.key != "unit:ssh.service" {
 		t.Fatalf("tab %d modal %+v", m.tab, m.modal)
 	}
 }
@@ -890,22 +836,21 @@ func TestArrowsMoveBetweenColumns(t *testing.T) {
 	m.switchTab(tabSecurity)
 	m.render()
 	sel := func() string { return m.items(m.tab)[m.lists[m.tab].sel] }
-	if sel() != "ssh:passwords" {
-		t.Fatalf("start %s", sel())
-	}
+	m.lists[tabSecurity].pick("ssh:passwords", m.items(tabSecurity))
+	m.render()
+	from := *m.spot()
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
 	m.render()
-	if !strings.HasPrefix(sel(), "key:") {
-		t.Fatalf("→ went to %s, want the SSH keys card beside Access", sel())
+	if to := *m.spot(); to.x <= from.x {
+		t.Fatalf("→ went from %s to %s, which isn't to its right", from.id, to.id)
 	}
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
 	m.render()
-	if !strings.HasPrefix(sel(), "ssh:") {
-		t.Fatalf("← went to %s", sel())
+	if to := *m.spot(); to.x != from.x {
+		t.Fatalf("← went to %s", to.id)
 	}
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
 	if m.modal != nil {
-		t.Fatal("→ must not open anything")
+		t.Fatal("the arrows must not open anything")
 	}
 	// One column on a phone: nothing beside, nothing happens.
 	m.width = 45
@@ -922,7 +867,7 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	m.facts.Containers = append(m.facts.Containers, priv.Container{Name: "blog-app", State: "running", Image: "ghost:5", Project: "blog", Service: "app",
 		WorkingDir: "/home/debian/apps/blog", ConfigFiles: "/home/debian/apps/blog/compose.yaml", Started: time.Now().Add(-time.Hour)})
 	m.dock.preflight["blog"] = preflightState{p: priv.Preflight{Free: 20 << 30, Images: 1 << 30, MemAvailable: 2 << 30}}
-	ids := strings.Join(m.dockerItems(), " ")
+	ids := strings.Join(m.appItems(), " ")
 	if !strings.Contains(ids, "proj:blog") || strings.Contains(ids, "ctr:blog-app") {
 		t.Fatalf("items %s", ids)
 	}
@@ -930,16 +875,16 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	for _, f := range m.detailFor("proj:blog", 40).fixes {
 		labels = append(labels, f.Label)
 	}
-	if got := strings.Join(labels, ","); got != "Logs,Shell,Restart,Pull & recreate,Rebuild & recreate,Open folder,Backups,Stop" {
+	if got := strings.Join(labels, ","); got != "Logs,Shell,Restart,Update,Rebuild,Open folder,Backups,Stop" {
 		t.Fatalf("actions %s", got)
 	}
 	// The container's row opens the project too.
 	m.width, m.height = 45, 60
-	m.switchTab(tabDocker)
+	m.switchTab(tabApps)
 	frame := m.render()
 	row := -1
 	for i, line := range strings.Split(frame, "\n") {
-		if strings.Contains(ansi.Strip(line), "blog-app") {
+		if strings.Contains(ansi.Strip(line), "  blog ") {
 			row = i
 		}
 	}
@@ -951,20 +896,20 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 		m.modal = nil
 		m.width, m.height = sz[0], sz[1]
 		checkFrame(t, "single", m.render(), sz[0], sz[1])
-		m.openItem(tabDocker, "proj:blog")
+		m.openItem(tabApps, "proj:blog")
 		checkFrame(t, "single-detail", m.render(), sz[0], sz[1])
 	}
 }
 
 func TestButtonArrowsFollowLayout(t *testing.T) {
 	m := testModel(t)
-	m.switchTab(tabProcs)
-	m.openItem(tabProcs, "pid:5000")
-	// Wide: one row, so ← → choose and ↓ doesn't.
-	m.width, m.height = 130, 40
+	m.switchTab(tabSystem)
+	// With room for one row, ← → choose and ↓ doesn't.
+	m.openItem(tabSystem, "unit:ssh.service")
+	m.width, m.height = 200, 40
 	m.render()
 	if m.modal.rows != 1 {
-		t.Fatalf("expected one row of buttons at 130 columns, got %d", m.modal.rows)
+		t.Fatalf("expected one row of buttons at 200 columns, got %d", m.modal.rows)
 	}
 	m.modal.focus = 0
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -976,6 +921,7 @@ func TestButtonArrowsFollowLayout(t *testing.T) {
 		t.Fatal("→ should choose the next button in a row")
 	}
 	// Phone: the buttons become a menu of a few rows.
+	m.openItem(tabSystem, "pid:5000")
 	m.width, m.height = 40, 40
 	m.render()
 	d := m.modal
@@ -1003,19 +949,19 @@ func TestButtonArrowsFollowLayout(t *testing.T) {
 	if m.hints()[1].key != "←→↑↓" {
 		t.Fatalf("the hint should name all four arrows, got %q", m.hints()[1].key)
 	}
-	// Every button stays inside the popup.
+	// Every button stays on the screen, with a cell to spare on both sides.
 	for i, sp := range d.spots {
-		if sp.x+sp.w > 40-2-4 {
-			t.Fatalf("button %d runs past the popup: %+v", i, sp)
+		if sp.x+sp.w > 40-2 {
+			t.Fatalf("button %d runs off the screen: %+v", i, sp)
 		}
 	}
 }
 
 func TestPopupClosesOnTapOutside(t *testing.T) {
 	m := testModel(t)
-	m.width, m.height = 130, 40
-	m.switchTab(tabUpdates)
-	m.openItem(tabUpdates, "pkg:libssl3t64")
+	m.width, m.height = 100, 40
+	m.switchTab(tabSecurity)
+	m.openItem(tabSecurity, "pkg:libssl3t64")
 	frame := strings.Split(m.render(), "\n")
 	// The page shows behind the popup.
 	if !strings.Contains(ansi.Strip(strings.Join(frame, "\n")), "Automatic updates") {
@@ -1028,7 +974,7 @@ func TestPopupClosesOnTapOutside(t *testing.T) {
 			row = i
 		}
 	}
-	m.handleMouse(tea.MouseClickMsg{X: 65, Y: row, Button: tea.MouseLeft})
+	m.handleMouse(tea.MouseClickMsg{X: 50, Y: row, Button: tea.MouseLeft})
 	if m.modal == nil {
 		t.Fatal("a tap inside the popup closed it")
 	}
@@ -1041,8 +987,8 @@ func TestPopupClosesOnTapOutside(t *testing.T) {
 func TestDangerNeverStartsFocused(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 100, 40
-	m.switchTab(tabProcs)
-	m.openItem(tabProcs, "pid:4242")
+	m.switchTab(tabSystem)
+	m.openItem(tabSystem, "pid:4242")
 	m.render()
 	if b := m.buttons()[m.modal.focus]; b.danger {
 		t.Fatalf("opened with %q focused", b.label)
@@ -1080,7 +1026,7 @@ func TestTunnelLinksAppsAndWarns(t *testing.T) {
 	if resultTab("tunnel:x") != tabNetwork {
 		t.Error("a tunnel warning should lead to the Network tab")
 	}
-	ids := strings.Join(m.dockerItems(), " ")
+	ids := strings.Join(m.appItems(), " ")
 	if strings.Contains(ids, "tunnel:") || strings.Contains(ids, "route:") {
 		t.Errorf("tunnel still listed under Docker: %s", ids)
 	}
@@ -1091,7 +1037,7 @@ func TestTunnelLinksAppsAndWarns(t *testing.T) {
 	if page := ansi.Strip(m.render()); strings.Contains(page, "Free up disk space") {
 		t.Error("the Docker card still has a clean-up row; its popup has it")
 	}
-	if !strings.HasSuffix(ids, "app:/home/debian/apps/a-sleeping-app-with-a-long-name") {
+	if !strings.HasSuffix(ids, "app:/home/debian/apps/a-sleeping-app-with-a-long-name prune") {
 		t.Errorf("idle apps should be last: %s", ids)
 	}
 
@@ -1100,9 +1046,12 @@ func TestTunnelLinksAppsAndWarns(t *testing.T) {
 		t.Fatalf("site routes %+v", routes)
 	}
 	m.width, m.height = 45, 200
-	m.switchTab(tabDocker)
-	if page := ansi.Strip(m.render()); !strings.Contains(page, "↗ site.example.com") || !strings.Contains(page, "Not started") {
-		t.Errorf("page lacks links or idle apps:\n%s", page)
+	m.switchTab(tabApps)
+	if page := ansi.Strip(m.render()); !strings.Contains(page, "Not started") {
+		t.Errorf("page lacks idle apps:\n%s", page)
+	}
+	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 60).body, "\n")); !strings.Contains(body, "site.example.com") {
+		t.Errorf("the app doesn't say where it's public:\n%s", body)
 	}
 
 	d := m.detailFor("route:site.example.com", 40)
@@ -1187,6 +1136,8 @@ func TestThemes(t *testing.T) {
 		apart[pair] = true
 		apart[[2]string{pair[1], pair[0]}] = true
 	}
+	chartsInColor = true
+	defer func() { chartsInColor = false }()
 	for name, p := range palettes {
 		for g, gname := range map[ground]string{groundDark: "dark", groundLight: "light", groundUnknown: "unknown"} {
 			th := themeNamed(name, g)
@@ -1234,6 +1185,23 @@ func TestThemes(t *testing.T) {
 			}
 		}
 	}
+	// In grey, the charts still have to show up.
+	chartsInColor = false
+	for name := range palettes {
+		for g, on := range map[ground][]float64{groundDark: {0.01}, groundLight: {1}, groundUnknown: {0.01, 1}} {
+			th := themeNamed(name, g)
+			for _, c := range []colorT{th.cpu, th.wr} {
+				if _, none := c.(lipgloss.NoColor); none {
+					continue
+				}
+				for _, bg := range on {
+					if got := contrast(lum(c), bg); got < 1.9 {
+						t.Errorf("%s on ground %v: a grey chart is %.1f:1", name, g, got)
+					}
+				}
+			}
+		}
+	}
 }
 
 // The arrows go where the page goes: down a column and on to the next
@@ -1259,7 +1227,7 @@ func TestArrowsFollowColumns(t *testing.T) {
 		for _, s := range m.spots {
 			columns[s.x] = true
 		}
-		if want := columnsFor(width); len(columns) != want {
+		if want := columnsFor(m.contentW()); len(columns) != want {
 			t.Fatalf("width %d: %d columns, want %d", width, len(columns), want)
 		}
 		seen := map[string]bool{sel(): true}
@@ -1483,7 +1451,7 @@ func TestCleanUpOffersOnlySafeThings(t *testing.T) {
 func TestHistoryCharts(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 45, 60
-	m.openItem(tabOverview, "disk:/")
+	m.openItem(tabNow, "disk:/")
 	body := ansi.Strip(strings.Join(m.detailFor(m.modal.key, 41).body, "\n"))
 	for _, want := range []string{"Last 24 hours", "Last 7 days", "low 70% · avg", "high 80%", "7 days ago"} {
 		if !strings.Contains(body, want) {
@@ -1492,12 +1460,12 @@ func TestHistoryCharts(t *testing.T) {
 	}
 	if testing.Verbose() {
 		t.Log("\n" + ansi.Strip(m.render()))
-		m.openItem(tabOverview, "history:net")
+		m.openItem(tabNow, "history:net")
 		t.Log("\n" + ansi.Strip(m.render()))
 	}
 	// What the disks read and wrote has a history too, and the Overview's
 	// Disks card draws it live.
-	m.openItem(tabOverview, "history:io")
+	m.openItem(tabNow, "history:io")
 	if m.modal == nil || m.modal.key != "history:io" {
 		t.Fatalf("the disks' activity should open as itself: %+v", m.modal)
 	}
@@ -1515,61 +1483,24 @@ func TestHistoryCharts(t *testing.T) {
 	}
 	m.hist.samples = old
 	m.modal = nil
-	for _, width := range []int{40, 90, 130} {
-		m.width = width
-		page := ansi.Strip(m.render())
-		for _, want := range []string{"R ", "W ", "4.0M/s"} {
-			if !strings.Contains(page, want) {
-				t.Errorf("width %d: the Overview lacks %q:\n%s", width, want, page)
+	m.lists[tabNow] = list{}
+	for _, size := range [][2]int{{40, 70}, {90, 60}, {130, 60}, {200, 60}} {
+		m.width, m.height = size[0], size[1]
+		for tab, want := range map[tabID][]string{
+			tabNow:     {"The last 24 hours", "CPU", "Memory", "Network", "Disks", "now"},
+			tabStorage: {"Activity", "Read", "Written"},
+			tabNetwork: {"Traffic", "In", "Out"},
+		} {
+			m.switchTab(tab)
+			page := ansi.Strip(m.render())
+			for _, w := range want {
+				if !strings.Contains(page, w) {
+					t.Errorf("%v: %s lacks %q:\n%s", size, tabs[tab].name, w, page)
+				}
 			}
 		}
 	}
-	// On a wide screen the Disks card is in the row of charts, and Storage
-	// has reading and writing as a card each above everything else.
-	m.width, m.height = 150, 60
-	for _, line := range strings.Split(ansi.Strip(m.render()), "\n") {
-		if strings.Contains(line, "─ CPU ") && !strings.Contains(line, "─ Disks ") {
-			t.Errorf("the Disks card should be beside the other charts:\n%s", line)
-		}
-	}
-	// Narrower than that the charts go two by two rather than being
-	// squeezed, and at every width they come before the checklist.
-	for _, width := range []int{40, 72, 90, 110, 125, 139, 140, 200} {
-		m.width = width
-		page := strings.Split(ansi.Strip(m.render()), "\n")
-		if top := page[2]; !strings.Contains(top, "─ CPU ") && !strings.Contains(top, "─ Now ") {
-			t.Errorf("width %d: the charts should come first:\n%s", width, top)
-		}
-		for _, line := range page {
-			if width >= mediumFrom && width < chartsRowFrom && strings.Contains(line, "─ CPU ") && strings.Contains(line, "─ Network ") {
-				t.Errorf("width %d: four charts in a row is too many:\n%s", width, line)
-			}
-		}
-	}
-	m.width = 130
-	m.switchTab(tabStorage)
-	page := strings.Split(ansi.Strip(m.render()), "\n")
-	if top := page[2]; !strings.Contains(top, "─ Read ") || !strings.Contains(top, "─ Write ") {
-		t.Errorf("Storage should open with what's read and written:\n%s", strings.Join(page, "\n"))
-	}
-	m.switchTab(tabNetwork)
-	page = strings.Split(ansi.Strip(m.render()), "\n")
-	if top := page[2]; !strings.Contains(top, "─ Download ") || !strings.Contains(top, "─ Upload ") {
-		t.Errorf("Network should open with what's coming in and going out:\n%s", strings.Join(page, "\n"))
-	}
-	m.switchTab(tabStorage)
-	// A phone has the same cards, and so does every tab with a pair.
-	m.width = 40
-	for tab, want := range map[tabID][]string{tabStorage: {"─ Read ", "─ Write "}, tabNetwork: {"─ Download ", "─ Upload "}, tabProcs: {"─ CPU ", "─ Memory "}} {
-		m.switchTab(tab)
-		top := strings.Split(ansi.Strip(m.render()), "\n")[2]
-		for _, w := range want {
-			if !strings.Contains(top, w) {
-				t.Errorf("a phone's page should open with %q:\n%s", w, top)
-			}
-		}
-	}
-	m.switchTab(tabOverview)
+	m.switchTab(tabNow)
 	m.hist = histState{at: time.Now()}
 	if body := ansi.Strip(strings.Join(m.detailFor("result:memory", 41).body, " ")); !strings.Contains(body, "No history yet") {
 		t.Errorf("empty history:\n%s", body)
@@ -1698,8 +1629,8 @@ func TestBackups(t *testing.T) {
 
 func TestCronSaysWhetherItRuns(t *testing.T) {
 	m := testModel(t)
-	m.width, m.height = 100, 60
-	m.switchTab(tabServices)
+	m.width, m.height = 71, 60
+	m.switchTab(tabSystem)
 	page := ansi.Strip(m.render())
 	for _, want := range []string{"e2scrub_all_cron", "a-backup-script-with-a-long-name.sh", "cron.daily", "isn't running"} {
 		if !strings.Contains(page, want) {
@@ -1717,7 +1648,7 @@ func TestCronSaysWhetherItRuns(t *testing.T) {
 			t.Errorf("running cron: missing %q:\n%s", want, page)
 		}
 	}
-	m.openItem(tabServices, "cron:job:0")
+	m.openItem(tabSystem, "cron:job:0")
 	body := ansi.Strip(strings.Join(m.detailFor(m.modal.key, 60).body, "\n"))
 	for _, want := range []string{"Sun 15 Nov 03:30", "/etc/cron.d/e2scrub_all:1", "root"} {
 		if !strings.Contains(body, want) {
@@ -1742,18 +1673,23 @@ func TestNewImagesAreNewsNotProblems(t *testing.T) {
 		t.Fatalf("result %+v", r)
 	}
 	m.width, m.height = 60, 120
-	m.switchTab(tabDocker)
+	m.switchTab(tabApps)
+	for i := range m.facts.Containers {
+		if c := &m.facts.Containers[i]; c.Project == "site" && c.State == "running" {
+			c.Health = "healthy"
+		}
+	}
 	if page := ansi.Strip(m.render()); !strings.Contains(page, "new image") {
 		t.Errorf("no mark on the project:\n%s", page)
 	}
-	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 50).body, " ")); !strings.Contains(body, "newer nginx:1.27") {
+	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 50).body, " ")); !strings.Contains(body, "A new image is out for web") {
 		t.Errorf("project detail: %s", body)
 	}
 }
 
 func TestRestartAtATypedTimeConfirmsIt(t *testing.T) {
 	m := testModel(t)
-	m.openItem(tabOverview, "reboot")
+	m.openItem(tabNow, "reboot")
 	var later health.Fix
 	for _, f := range m.detailFor(m.modal.key, 40).fixes {
 		if f.Input != nil {
@@ -1868,7 +1804,7 @@ func TestNewTabsOpenTheirItems(t *testing.T) {
 func TestSelectionDoesNotCoverCharts(t *testing.T) {
 	m := testModel(t)
 	newTabs(m)
-	m.width, m.height = 130, 40
+	m.width, m.height = 100, 60
 	band, _, _ := strings.Cut(m.th.selected.Render("x"), "x")
 	edge, _, _ := strings.Cut(m.th.accentText.Render("x"), "x")
 	for _, c := range []struct {
@@ -1882,24 +1818,21 @@ func TestSelectionDoesNotCoverCharts(t *testing.T) {
 		if strings.Contains(frame, band) {
 			t.Errorf("%s: selecting %s painted a band over it", tabs[tab].name, id)
 		}
-		if !strings.Contains(frame, edge+m.th.look.tl) {
-			t.Errorf("%s: selecting %s should light its card's border", tabs[tab].name, id)
+		if !strings.Contains(frame, edge+"▌") {
+			t.Errorf("%s: selecting %s should put a line beside it", tabs[tab].name, id)
 		}
 	}
-	// A folder's row: the band covers its name and numbers, not its bar.
-	m.switchTab(tabStorage)
-	m.lists[tabStorage].pick("du:/var", m.items(tabStorage))
-	for _, line := range strings.Split(m.render(), "\n") {
-		if i := strings.Index(line, band); i >= 0 {
-			rest := line[i:]
-			end := strings.Index(rest, "\x1b[m")
-			if strings.Contains(rest[:end], m.th.look.fill) || !strings.Contains(rest[end:], m.th.look.fill) {
-				t.Errorf("the bar should come after the band, in its own color: %q", line)
-			}
-			return
-		}
+	// A folder's row has its bar under the band, which keeps its color
+	// when there's a shade to draw the band in.
+	m.th = m.th.over(nil, groundDark)
+	row := "  /var " + m.th.gauge(50, 10, m.th.danger)
+	lit := m.th.highlight(row)
+	if !strings.HasPrefix(ansi.Strip(lit), "▌ /var") || lipgloss.Width(lit) != lipgloss.Width(row) {
+		t.Errorf("the band changed the row: %q", ansi.Strip(lit))
 	}
-	t.Error("the selected folder has no band")
+	if color, _, _ := strings.Cut(lipgloss.NewStyle().Foreground(m.th.danger).Render("x"), "x"); !strings.Contains(lit, color) {
+		t.Errorf("the bar lost its color: %q", lit)
+	}
 }
 
 func TestServicesOnAgentsTab(t *testing.T) {

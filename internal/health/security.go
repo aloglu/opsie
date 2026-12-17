@@ -243,7 +243,7 @@ func updates(f facts.Facts, now time.Time) []Result {
 			sec++
 		}
 	}
-	tab := Fix{Label: "Open Updates tab", Special: "tab:updates"}
+	tab := Fix{Label: "Open Security", Special: "tab:updates"}
 	switch {
 	case sec > 0:
 		out = append(out, Result{ID: "updates", Status: Warn, Title: "Security updates", Summary: fmt.Sprintf("%d waiting", sec),
@@ -275,7 +275,7 @@ func updates(f facts.Facts, now time.Time) []Result {
 		}
 		out = append(out, Result{ID: "updates:stale", Status: Info, Title: "Services to restart", Summary: strconv.Itoa(n),
 			Detail: []string{"These still run code from before an update replaced it, so they don't have its fixes yet: " + strings.Join(units, ", ") + ".",
-				"Restart them from the Updates tab, or restart the server."},
+				"Restart them on the Security page, or restart the server."},
 			Fixes: []Fix{tab}})
 	}
 	return out
@@ -286,7 +286,7 @@ func logins(f facts.Facts) []Result {
 		return nil
 	}
 	n := f.Failures.Total
-	tab := Fix{Label: "Open Security tab", Special: "tab:security"}
+	tab := Fix{Label: "Open Security", Special: "tab:security"}
 	r := Result{ID: "logins", Status: OK, Title: "Failed logins", Summary: "none today",
 		Detail: []string{"Nobody has failed to log in over SSH in the last day."}}
 	if n > 0 {

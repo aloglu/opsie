@@ -120,13 +120,13 @@ var settingGroups = []settingGroup{
 	}},
 	{"Agents", []setting{
 		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Claude Code doesn't write its plan's limits to disk, so the Agents tab can only show them by asking Anthropic. When this is on, opsie reads the login Claude Code keeps in ~/.claude and asks api.anthropic.com with it, at most every five minutes while the Agents tab is open. The login is only read: never changed, stored or sent anywhere else. Codex's limits need nothing; it writes them down itself."},
+			help: "Claude Code doesn't write its plan's limits to disk, so Agents can only show them by asking Anthropic. When this is on, opsie reads the login Claude Code keeps in ~/.claude and asks api.anthropic.com with it, at most every five minutes while Agents is open. The login is only read: never changed, stored or sent anywhere else. Codex's limits need nothing; it writes them down itself."},
 		{key: "agents.openrouter_key", label: "OpenRouter keys", kind: "list", secret: true, optional: true, placeholder: "sk-or-v1-…",
-			help: "One or more OpenRouter API keys. For each, the Agents tab shows what the key has spent today, this week and this month, its spending limit if it has one, and its free-model requests. opsie asks openrouter.ai, at most every five minutes; the keys are sent nowhere else. A management key also shows the account's credits. A key can be given a name from its card on the Agents tab, or written here as name=key."},
+			help: "One or more OpenRouter API keys. For each, Agents shows what the key has spent today, this week and this month, its spending limit if it has one, and its free-model requests. opsie asks openrouter.ai, at most every five minutes; the keys are sent nowhere else. A management key also shows the account's credits. A key can be given a name from its line on Agents, or written here as name=key."},
 		{key: "agents.deepseek_key", label: "DeepSeek key", kind: "text", secret: true, optional: true, placeholder: "sk-…",
-			help: "A DeepSeek API key. With it the Agents tab shows the account's balance. opsie asks api.deepseek.com, at most every five minutes; the key is sent nowhere else."},
+			help: "A DeepSeek API key. With it Agents shows the account's balance. opsie asks api.deepseek.com, at most every five minutes; the key is sent nowhere else."},
 		{key: "agents.check", label: "Watch spending", kind: "choice", options: []string{"on", "off"}, boolean: true,
-			help: "Keeps asking the services with a key what's left, so the checklist warns when a key's limit, the account's credits or its balance run low, and says when a key is refused or has nothing left. The background checks ask every fifteen minutes and send an alert. When this is off, the services are only asked while the Agents tab is open."},
+			help: "Keeps asking the services with a key what's left, so the checklist warns when a key's limit, the account's credits or its balance run low, and says when a key is refused or has nothing left. The background checks ask every fifteen minutes and send an alert. When this is off, the services are only asked while Agents is open."},
 		{key: "agents.low_percent", label: "Spending low at", kind: "number:0:100",
 			help: "Percent of a key's spending limit, or of the account's credits, that can be left before it's a warning. 0 only warns once nothing is left."},
 		{key: "agents.low_balance", label: "Balance low at", kind: "number:0:100000",
@@ -134,7 +134,7 @@ var settingGroups = []settingGroup{
 	}},
 	{"Apps", []setting{
 		{key: "apps_dir", label: "Apps folder", kind: "text", placeholder: "~/apps",
-			help: "Where your apps' folders are, each with a compose file. The Docker tab lists the ones that aren't running. ~ is your home."},
+			help: "Where your apps' folders are, each with a compose file. Apps lists the ones that aren't running. ~ is your home."},
 	}},
 	{"Docker", []setting{
 		{key: "docker.public_ports", label: "Public on purpose", kind: "list", optional: true, placeholder: "game-server:27015/udp",
@@ -278,6 +278,7 @@ func (m *Model) settingsSections(inner int) []section {
 	t := m.th
 	eff, file := m.settingValues()
 	var out []section
+	yours := section{title: "Yours"}
 	for _, g := range settingGroups {
 		sec := section{title: g.title}
 		if g.title == "MCP server" {
@@ -308,6 +309,13 @@ func (m *Model) settingsSections(inner int) []section {
 				right = t.dim.Render(v + " · default")
 			}
 			sec.entries = append(sec.entries, entry{id: "set:" + s.key, lines: m.itemRow(s.label, right, inner)})
+			if set {
+				label := s.label
+				if inner >= 40 {
+					label += t.dim.Render(" · " + g.title)
+				}
+				yours.entries = append(yours.entries, entry{id: "my:" + s.key, lines: m.itemRow(label, right, inner)})
+			}
 			if s.key == "mcp.listen" && mcpServiceInstalled() {
 				secRight := t.subtle.Render(m.mcpSecretWord())
 				if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
@@ -357,6 +365,10 @@ func (m *Model) settingsSections(inner int) []section {
 	slices.SortStableFunc(out, func(a, b section) int {
 		return strings.Compare(strings.ToLower(a.title), strings.ToLower(b.title))
 	})
+	if len(yours.entries) > 0 {
+		// What you changed comes first: it's what you're likely back for.
+		out = append([]section{yours}, out...)
+	}
 	return out
 }
 

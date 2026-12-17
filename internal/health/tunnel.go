@@ -148,9 +148,9 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 
 func siteFixes(s sites.Result) []Fix {
 	if s.Route {
-		return []Fix{{Label: "Open in Docker", Special: "open:docker:route:" + strings.TrimPrefix(s.URL, "https://")}}
+		return []Fix{{Label: "Open in Apps", Special: "open:docker:route:" + strings.TrimPrefix(s.URL, "https://")}}
 	}
-	return []Fix{{Label: "Open in Docker", Special: "open:docker:site:" + s.URL}}
+	return []Fix{{Label: "Open in Apps", Special: "open:docker:site:" + s.URL}}
 }
 
 // images says which containers have a newer image waiting. It's news, not
@@ -168,6 +168,6 @@ func images(f facts.Facts) []Result {
 		return nil
 	}
 	return []Result{{ID: "images", Status: Info, Title: "New images", Summary: human.Plural(len(newer), "image", "images"),
-		Detail: []string{"Newer versions are out for " + strings.Join(newer, ", ") + ". Pull & recreate on the app's page installs one; the app restarts for a moment."},
-		Fixes:  []Fix{{Label: "Open Docker tab", Special: "tab:docker"}}}}
+		Detail: []string{"Newer versions are out for " + strings.Join(newer, ", ") + ". Update on the app's page installs one; the app restarts for a moment."},
+		Fixes:  []Fix{{Label: "Open Apps", Special: "tab:docker"}}}}
 }
