@@ -135,9 +135,6 @@ func (m *Model) panel(d *modal, p place) (title string, body []string, hits []hi
 		}
 		text = append(text, "", t.subtle.Render(d.fix.Label+": "+working))
 		step := m.moving().doing()
-		if step == "" {
-			step = m.steps.doing()
-		}
 		if step != "" {
 			text = append(text, t.dim.Render(fit(step, inner)))
 		}

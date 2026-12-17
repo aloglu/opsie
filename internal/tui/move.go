@@ -334,16 +334,15 @@ func settingsWhen(file string) string {
 }
 
 // runMove starts one of the long runs, with the popup showing it work.
-func (m *Model) runMove(screen string, work func() moveDoneMsg) tea.Cmd {
-	if m.modal != nil {
-		m.modal.stage, m.modal.err, m.modal.started = stageRunning, "", time.Now()
-	}
+func (m *Model) runMove(label, screen string, work func() moveDoneMsg) tea.Cmd {
 	m.moving().say("")
-	return func() tea.Msg {
+	f := health.Fix{Label: label, Done: label + ": done"}
+	mv := m.moving()
+	return m.startJob(m.funcJob(f, m.modalKeys(), label, mv.doing, func() (tea.Msg, error) {
 		msg := work()
 		msg.screen = screen
-		return msg
-	}
+		return msg, nil
+	}, func(m *Model, msg tea.Msg) tea.Cmd { return m.moveDone(msg.(moveDoneMsg)) }))
 }
 
 func (m *Model) moveDone(msg moveDoneMsg) tea.Cmd {
@@ -394,7 +393,7 @@ func (m *Model) packAll() tea.Cmd {
 		stop = "1"
 	}
 	move := m.moving()
-	return m.runMove("packall", func() moveDoneMsg {
+	return m.runMove("Pack everything up", "packall", func() moveDoneMsg {
 		ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 		defer cancel()
 		var report []moveLine
@@ -495,7 +494,7 @@ func packSettings(ctx context.Context, cfg config.Backup, cfgFile, dir string) (
 func (m *Model) fetchBackups(source string) tea.Cmd {
 	cfg, dir := m.env.Config.Backup, m.backupDir()
 	move := m.moving()
-	return m.runMove("restoreall", func() moveDoneMsg {
+	return m.runMove("Fetch the backups", "restoreall", func() moveDoneMsg {
 		ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 		defer cancel()
 		where := offsite.SourceName(cfg, source)
@@ -578,7 +577,7 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 	}
 	admin, logPath := m.admin, m.env.Paths.AuditLog()
 	move := m.moving()
-	return m.runMove("restoreall", func() moveDoneMsg {
+	return m.runMove("Restore everything", "restoreall", func() moveDoneMsg {
 		ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 		defer cancel()
 		var report []moveLine
@@ -639,7 +638,7 @@ func (m *Model) restoreSettings(identity string) tea.Cmd {
 	pasted := identity != ""
 	localKey, _, _ := m.keyFile()
 	savedKey := m.moving().key
-	return m.runMove("restoreall", func() moveDoneMsg {
+	return m.runMove("Restore the settings", "restoreall", func() moveDoneMsg {
 		fail := func(text string) moveDoneMsg {
 			return moveDoneMsg{report: []moveLine{{health.Crit, "opsie's settings: " + text}}, flash: "Couldn't bring back the settings"}
 		}

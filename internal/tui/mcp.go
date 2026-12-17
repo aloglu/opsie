@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/mcp"
-	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
@@ -247,11 +245,6 @@ func (m *Model) restartMCPService() tea.Cmd {
 	if m.admin == nil || !m.admin.Alive() {
 		return nil
 	}
-	runner := ops.Runner{Caller: m.admin, AuditLog: m.env.Paths.AuditLog(), Policy: ops.AllowAll}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		err := runner.Run(ctx, "unit.restart", map[string]string{"unit": priv.MCPServiceUnit}, nil)
-		return mcpRestartedMsg{err: err}
-	}
+	return m.queueFix(health.Fix{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
+		Done: "Restarted " + priv.MCPServiceUnit})
 }

@@ -103,18 +103,16 @@ func TestSettingsTravel(t *testing.T) {
 	os.WriteFile(cfgFile, []byte("theme = \"mono\"\n"), 0o600)
 	m.modal = &modal{key: "restoreall"}
 	wrong, _, _ := backup.NewKey()
-	msg := m.restoreSettings(wrong)().(moveDoneMsg)
-	if msg.reload || msg.report[0].status != health.Crit {
-		t.Fatalf("a wrong key brought settings back: %+v", msg)
+	m.restoreSettings(wrong)
+	finishJob(t, m)
+	if r := m.moving().report; len(r) == 0 || r[0].status != health.Crit {
+		t.Fatalf("a wrong key brought settings back: %+v", r)
 	}
 	if data, _ := os.ReadFile(cfgFile); string(data) != "theme = \"mono\"\n" {
 		t.Fatalf("a wrong key changed the settings: %s", data)
 	}
-	msg = m.restoreSettings(secret)().(moveDoneMsg)
-	if !msg.reload {
-		t.Fatalf("restore: %+v", msg)
-	}
-	m.moveDone(msg)
+	m.restoreSettings(secret)
+	finishJob(t, m)
 	if m.env.Config.CheckSeconds != 77 || m.env.Config.Notify.NtfyURL != "https://ntfy.sh/a-long-secret-topic" {
 		t.Errorf("settings not in use: %+v", m.env.Config.Notify)
 	}

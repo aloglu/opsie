@@ -64,16 +64,13 @@ func (m *Model) watcherUpdated(msg watcherMsg) {
 func (m *Model) testAlert(f health.Fix) tea.Cmd {
 	n := m.env.Config.Notify
 	host := m.snap.Host.Hostname
-	if m.modal != nil {
-		m.modal.stage, m.modal.err, m.modal.started = stageRunning, "", time.Now()
-	}
-	return func() tea.Msg {
+	f.Done = "Test alert sent"
+	return m.startJob(m.funcJob(f, m.modalKeys(), "Send it", nil, func() (tea.Msg, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		err := notify.Send(ctx, n, notify.Message{Title: watch.Title(host), Lines: []string{"✓ Test alert from opsie. Alerts will reach you here."}, Level: notify.LevelOK})
-		f.Done = "Test alert sent"
-		return fixDoneMsg{fix: f, err: err}
-	}
+		return nil, err
+	}, nil))
 }
 
 // sendWeekly sends this week's summary now, built from what the
@@ -83,17 +80,14 @@ func (m *Model) sendWeekly(f health.Fix) tea.Cmd {
 	dir := m.env.Paths.Service
 	snap, results, now := m.snap, m.results, m.now
 	nightly, runs := m.env.Config.Backup.Nightly, m.watcher.Backups
-	if m.modal != nil {
-		m.modal.stage, m.modal.err, m.modal.started = stageRunning, "", time.Now()
-	}
-	return func() tea.Msg {
+	f.Done = "Sent this week's summary"
+	return m.startJob(m.funcJob(f, m.modalKeys(), "Send it", nil, func() (tea.Msg, error) {
 		samples, _ := history.Read(dir, now.Add(-7*24*time.Hour))
 		msg := daemon.Weekly(snap.Host.Hostname, now, snap, results, daemon.ReadHistory(dir, 500), samples, nightly, runs)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		f.Done = "Sent this week's summary"
-		return fixDoneMsg{fix: f, err: notify.Send(ctx, n, msg)}
-	}
+		return nil, notify.Send(ctx, n, msg)
+	}, nil))
 }
 
 // historyLines are the recent events for the background checks' detail.

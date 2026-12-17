@@ -20,6 +20,13 @@ import (
 // helper. Running `sudo -v` in the terminal caches it.
 var ErrNeedsPassword = errors.New("sudo needs your password")
 
+// call is a request waiting for its answer, and who to tell what it
+// prints on the way.
+type call struct {
+	ch  chan response
+	say func(string)
+}
+
 // ErrHelperGone means the helper exited.
 var ErrHelperGone = errors.New("the admin helper stopped")
 
@@ -31,7 +38,7 @@ type Client struct {
 	wmu sync.Mutex
 
 	pmu     sync.Mutex
-	pending map[uint64]chan response
+	pending map[uint64]*call
 	closed  bool
 
 	next atomic.Uint64
@@ -70,7 +77,7 @@ func StartExe(ctx context.Context, exe string) (*Client, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("couldn't run sudo: %w", err)
 	}
-	c := &Client{cmd: cmd, in: in, pending: map[uint64]chan response{}, dead: make(chan struct{})}
+	c := &Client{cmd: cmd, in: in, pending: map[uint64]*call{}, dead: make(chan struct{})}
 	go c.read(out)
 
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -100,11 +107,19 @@ func (c *Client) read(out io.Reader) {
 			break
 		}
 		c.pmu.Lock()
-		ch, ok := c.pending[r.ID]
-		delete(c.pending, r.ID)
+		pc, ok := c.pending[r.ID]
+		if ok && r.Progress == "" {
+			delete(c.pending, r.ID)
+		}
 		c.pmu.Unlock()
-		if ok {
-			ch <- r
+		switch {
+		case !ok:
+		case r.Progress != "":
+			if pc.say != nil {
+				pc.say(r.Progress)
+			}
+		default:
+			pc.ch <- r
 		}
 	}
 	_ = c.cmd.Wait()
@@ -138,7 +153,7 @@ func (c *Client) Call(ctx context.Context, op string, args map[string]string, ou
 		c.pmu.Unlock()
 		return ErrHelperGone
 	}
-	c.pending[id] = ch
+	c.pending[id] = &call{ch: ch, say: progressOf(ctx)}
 	c.pmu.Unlock()
 	forget := func() {
 		c.pmu.Lock()

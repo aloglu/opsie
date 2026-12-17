@@ -199,7 +199,10 @@ func TestServiceUnit(t *testing.T) {
 		}
 	}
 	mu := mcpServiceUnit("/home/debian/.config/opsie/config.toml", "debian")
-	for _, want := range []string{"ExecStart=/usr/local/libexec/opsie/opsie mcp --http --config /home/debian/.config/opsie/config.toml --user debian", "WantedBy=multi-user.target"} {
+	for _, want := range []string{"ExecStart=/usr/local/libexec/opsie/opsie mcp --http --config /home/debian/.config/opsie/config.toml --user debian", "WantedBy=multi-user.target",
+		// A restart keeps the socket's folder, so a container that mounts
+		// it still sees the new socket.
+		"RuntimeDirectory=opsie-mcp", "RuntimeDirectoryPreserve=yes"} {
 		if !strings.Contains(mu, want) {
 			t.Errorf("mcp unit lacks %q:\n%s", want, mu)
 		}

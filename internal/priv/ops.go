@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,6 +58,7 @@ var ops = map[string]func(ctx context.Context, args map[string]string) (any, err
 	"docker.remove":        containerOp("rm"),
 	"docker.project":       opProject,
 	"compose.update":       opComposeUpdate,
+	"compose.rollback":     opComposeRollback,
 	"compose.up":           opComposeUp,
 	"compose.bindlocal":    opBindLocal,
 	"compose.mount":        opComposeMount,
@@ -156,9 +159,33 @@ func outputBytes(ctx context.Context, name string, args ...string) ([]byte, erro
 	return []byte(out), err
 }
 
+// run runs a command that changes something. When ctx asks for progress,
+// what it prints is told as it prints it.
 func run(ctx context.Context, name string, args ...string) error {
-	_, err := output(ctx, name, args...)
-	return err
+	say := progressOf(ctx)
+	if say == nil {
+		_, err := output(ctx, name, args...)
+		return err
+	}
+	path, err := lookPath(name)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	var stderr strings.Builder
+	lw := &lineWriter{say: say}
+	cmd.Stdout = lw
+	cmd.Stderr = io.MultiWriter(&stderr, lw)
+	err = cmd.Run()
+	lw.flush()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return errors.New(msg)
+		}
+		return err
+	}
+	return nil
 }
 
 func opSSHDConfig(ctx context.Context, _ map[string]string) (any, error) {
@@ -380,10 +407,6 @@ func composeArgs(ctx context.Context, project string) ([]string, error) {
 // opComposeUpdate pulls newer images (or rebuilds) and recreates the
 // project's containers. It returns the tail of compose's output.
 func opComposeUpdate(ctx context.Context, args map[string]string) (any, error) {
-	base, err := composeArgs(ctx, args["project"])
-	if err != nil {
-		return nil, err
-	}
 	var steps [][]string
 	switch args["mode"] {
 	case "pull":
@@ -397,15 +420,38 @@ func opComposeUpdate(ctx context.Context, args map[string]string) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown update mode %q", args["mode"])
 	}
+	// An update can go in two stages, so each can be seen on its own:
+	// fetch gets the new images, start brings the app up on them.
+	switch args["stage"] {
+	case "":
+	case "fetch":
+		if len(steps) > 1 {
+			steps = steps[:1]
+		}
+	case "start":
+		steps = steps[len(steps)-1:]
+	default:
+		return nil, fmt.Errorf("unknown update stage %q", args["stage"])
+	}
+	base, err := composeArgs(ctx, args["project"])
+	if err != nil {
+		return nil, err
+	}
 	path, err := lookPath("docker")
 	if err != nil {
 		return nil, ErrNoDocker
 	}
 	var log strings.Builder
+	var lw io.Writer = &log
+	if say := progressOf(ctx); say != nil {
+		live := &lineWriter{say: say}
+		defer live.flush()
+		lw = io.MultiWriter(&log, live)
+	}
 	for _, step := range steps {
 		cmd := exec.CommandContext(ctx, path, append(append([]string{}, base...), step...)...)
-		out, err := cmd.CombinedOutput()
-		log.Write(out)
+		cmd.Stdout, cmd.Stderr = lw, lw
+		err := cmd.Run()
 		if err != nil {
 			return nil, fmt.Errorf("%s failed: %s", strings.Join(step, " "), lastLines(log.String(), 3))
 		}
@@ -528,4 +574,44 @@ func containerOp(verb string) func(context.Context, map[string]string) (any, err
 func Known(op string) bool {
 	_, ok := ops[op]
 	return ok
+}
+
+var (
+	imageRefRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:-]{0,254}$`)
+	imageIDRe  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+// opComposeRollback puts a project back on the images it ran before an
+// update: each tag goes back to the exact image it named then, which an
+// update leaves on the server, and the project comes up on them. images
+// is "ref=id" pairs, separated by spaces.
+func opComposeRollback(ctx context.Context, args map[string]string) (any, error) {
+	pairs := strings.Fields(args["images"])
+	if len(pairs) == 0 {
+		return nil, errors.New("there's no image to go back to")
+	}
+	type tag struct{ ref, id string }
+	var tags []tag
+	for _, p := range pairs {
+		ref, id, ok := strings.Cut(p, "=")
+		if !ok || !imageRefRe.MatchString(ref) || !imageIDRe.MatchString(id) {
+			return nil, fmt.Errorf("%q isn't an image and the one it was", p)
+		}
+		tags = append(tags, tag{ref, id})
+	}
+	base, err := composeArgs(ctx, args["project"])
+	if err != nil {
+		return nil, err
+	}
+	for _, tg := range tags {
+		if _, err := output(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", tg.id); err != nil {
+			return nil, fmt.Errorf("the image %s had before isn't on the server any more", tg.ref)
+		}
+	}
+	for _, tg := range tags {
+		if err := run(ctx, "docker", "tag", tg.id, tg.ref); err != nil {
+			return nil, err
+		}
+	}
+	return nil, run(ctx, "docker", append(append([]string{}, base...), "up", "--detach")...)
 }

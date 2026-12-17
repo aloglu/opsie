@@ -19,7 +19,7 @@ func Timeout(op string) time.Duration {
 	switch op {
 	case "backup.create", "backup.restore", "backup.verify":
 		return 12 * time.Hour
-	case "compose.update", "compose.up", "backup.size", "apt.autoremove", "disk.usage", "apt.update", "apt.upgrade", "apt.auto-on", "fail2ban.install", "ufw.install":
+	case "compose.update", "compose.rollback", "compose.up", "backup.size", "apt.autoremove", "disk.usage", "apt.update", "apt.upgrade", "apt.auto-on", "fail2ban.install", "ufw.install":
 		return 30 * time.Minute
 	}
 	return 3 * time.Minute
@@ -52,7 +52,14 @@ func Serve(in io.Reader, out io.Writer) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp := handle(serveCtx, req)
+			// What the operation prints on the way goes back as it
+			// prints it, ahead of the answer.
+			ctx := WithProgress(serveCtx, func(line string) {
+				wmu.Lock()
+				_ = enc.Encode(response{ID: req.ID, Progress: line})
+				wmu.Unlock()
+			})
+			resp := handle(ctx, req)
 			wmu.Lock()
 			_ = enc.Encode(resp)
 			wmu.Unlock()

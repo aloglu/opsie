@@ -475,6 +475,8 @@ type event struct {
 	at     time.Time
 	text   string
 	status health.Status
+	// run is the kept run it is, which opens with its steps; 0 if none.
+	run int64
 }
 
 // events are what happened in the last day, oldest first: backups, what
@@ -511,8 +513,38 @@ func (m *Model) events() []event {
 		}
 		out = append(out, e)
 	}
+	// Actions done from here are runs, with their steps; the audit lines
+	// they wrote are part of them.
+	m.loadRuns()
+	var windows [][2]time.Time
+	for _, r := range m.runs {
+		windows = append(windows, [2]time.Time{r.Started.Add(-2 * time.Second), r.Ended.Add(2 * time.Second)})
+		if !in(r.Ended) {
+			continue
+		}
+		e := event{at: r.Started, text: r.Done, run: r.ID}
+		switch r.State {
+		case "failed":
+			e.status, e.text = health.Warn, r.Title+": failed"
+		case "stopped":
+			e.text = r.Title + ": stopped"
+		default:
+			if r.Partly {
+				e.status = health.Warn
+			}
+		}
+		out = append(out, e)
+	}
+	inRun := func(at time.Time) bool {
+		for _, w := range windows {
+			if !at.Before(w[0]) && !at.After(w[1]) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, a := range m.auditList() {
-		if !in(a.Time) || a.Unfinished {
+		if !in(a.Time) || a.Unfinished || inRun(a.Time) {
 			continue
 		}
 		text := describeAction(a.Entry)
@@ -568,8 +600,18 @@ func (m *Model) busiest(since time.Time) (at time.Time, d time.Duration) {
 func (m *Model) eventsDetail(b *detailBuilder) detail {
 	t := m.th
 	list := m.events()
+	var links []link
 	for i := len(list) - 1; i >= 0; i-- {
 		e := list[i]
+		if e.run != 0 {
+			// A run opens with its steps and what it printed.
+			mark := t.okText.Render("✓")
+			if e.status >= health.Warn {
+				mark = lipgloss.NewStyle().Foreground(t.statusColor(e.status)).Render("✗")
+			}
+			links = append(links, link{key: runKey(e.run), line: t.dim.Render(e.at.Local().Format("Mon 15:04")) + " " + mark + " " + e.text})
+			continue
+		}
 		mark := t.accentText.Render("◆")
 		if e.status >= health.Warn {
 			mark = lipgloss.NewStyle().Foreground(t.statusColor(e.status)).Render("◆")
@@ -579,8 +621,13 @@ func (m *Model) eventsDetail(b *detailBuilder) detail {
 	if len(list) == 0 {
 		b.text("Nothing in the last 24 hours.", t.subtle)
 	}
+	title := "More"
+	if len(links) > 0 {
+		title = "Done from opsie"
+	}
+	links = append(links, link{key: "audit", line: "Everything done from opsie"})
 	return detail{title: "What happened", headline: headline(t, health.Info, "last 24 hours", ""), body: b.body,
-		links: []link{{key: "audit", line: "Everything done from opsie"}}, linksTitle: "More"}
+		links: links, linksTitle: title}
 }
 
 // --- the rest ---

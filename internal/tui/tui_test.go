@@ -2136,11 +2136,15 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Fatalf("expected 6-word hyphenated secret, got %q", m.env.Config.MCP.Secret)
 	}
 
-	// Background MCP restart does not close an open modal.
+	// The MCP restart a setting starts runs as a job, and ending it
+	// doesn't close the detail view that's open.
 	m.modal = &modal{key: "set:mcp-secret"}
-	m.Update(mcpRestartedMsg{})
+	j := m.jobFor(health.Fix{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit}}, nil)
+	j.state = runDone
+	m.jobs = append(m.jobs, j)
+	m.Update(jobDoneMsg{j})
 	if m.modal == nil || m.modal.key != "set:mcp-secret" {
-		t.Fatalf("mcpRestartedMsg closed open modal: %+v", m.modal)
+		t.Fatalf("the MCP restart's end closed the open modal: %+v", m.modal)
 	}
 
 	// Once remote access is on, rows appear in chronological order:

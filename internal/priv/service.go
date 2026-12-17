@@ -141,6 +141,10 @@ Wants=network-online.target
 [Service]
 RuntimeDirectory=opsie-mcp
 RuntimeDirectoryMode=0755
+# Keep the socket's folder when the service stops or restarts: a
+# cloudflared container that mounts it keeps the folder it mounted, and
+# a new one would leave it looking in a deleted folder.
+RuntimeDirectoryPreserve=yes
 ExecStart=%s mcp --http --config %s --user %s
 Restart=on-failure
 RestartSec=10

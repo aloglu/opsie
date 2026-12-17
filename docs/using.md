@@ -26,6 +26,8 @@ In the log viewer, `↑` `↓` scroll (scrolling up stops following), `PgUp` `Pg
 
 **Opening.** opsie shows what it found the last time at once, with "Last seen … ago, checking again…" at the bottom, and swaps in fresh results as they come: what's on the server in about half a second, then the images and the sites. A site or registry asked recently isn't asked again until its time is up, the same as when opsie is left running. What it found is kept in `last-seen.json` in its state folder (`~/.local/state/opsie`), readable only by you.
 
+**Actions show their steps.** When you restart, update or stop something, its details stay open on it: each step is listed as it runs, with the last line it printed, and after the change opsie checks that it works, that the container runs, the tunnel is connected and the sites behind it answer. It ends by saying what it found and how long things were out. You can press `esc` and get on with something else: the header says what's running, and when it's done it says so there until you've looked. Another action you ask for waits its turn. If a step fails, opsie stops there, says why with the last lines the container wrote, and waits for you before running anything else that was waiting; after a failed update it offers to go back to the version that was running. Every action is kept, with its steps and what it printed, in **What happened** on Now. They're stored in `runs.jsonl` in opsie's state folder.
+
 Everything is also a tap target: every line and chart opens, buttons and pages press, the hints at the bottom work, and swiping scrolls.
 
 ## On a phone

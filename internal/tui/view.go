@@ -241,6 +241,17 @@ func (m *Model) header(w int) []string {
 			right = t.dim.Render(fit(host, min(lipgloss.Width(host), 16))+" ") + right
 		}
 	}
+	// A job running, or one that ended and hasn't been seen, takes the
+	// right of the header on every page; it opens what it was done to.
+	if badge, open := m.jobBadge(); badge != "" {
+		room := max(w/2, 24)
+		if m.narrow() {
+			room = max(w-lipgloss.Width(title)-3, 12)
+		}
+		right = fit(badge, room)
+		bw := lipgloss.Width(right)
+		m.hits = append(m.hits, hit{x: w - bw - 1, y: 0, w: bw, h: 1, click: open})
+	}
 	pad := " "
 	if m.wide() {
 		pad = ""

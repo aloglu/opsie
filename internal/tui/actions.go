@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +17,6 @@ import (
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/offsite"
-	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/sites"
 	"github.com/aloglu/opsie/internal/update"
@@ -45,6 +43,9 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.testAlert(f)
 	case f.Special == "notify:weekly":
 		return m.sendWeekly(f)
+	case strings.HasPrefix(f.Special, "job:"):
+		cmd, _ := m.jobSpecial(f)
+		return cmd
 	case f.Special == "logs" && f.Args["unit"] != "":
 		return m.openUnitLogs(f.Args["unit"])
 	case f.Special == "logs":
@@ -133,21 +134,37 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		m.tab = tabApps
 		return m.openItem(tabApps, "prune")
 	}
-	if m.admin == nil || !m.admin.Alive() {
+	if !m.caller().Alive() {
 		return m.setFlash("Admin access is locked; unlock it first", flashError, 5*time.Second)
 	}
-	if isUpdate(f) {
-		return m.updateApp(f)
-	}
+	return m.queueFix(f)
+}
+
+// queueFix runs an action as a job, in the detail view it was asked from,
+// and says when it has to wait for another.
+func (m *Model) queueFix(f health.Fix) tea.Cmd {
+	var keys []string
 	if m.modal != nil {
-		m.modal.stage, m.modal.err, m.modal.started = stageRunning, "", time.Now()
+		keys = append(keys, m.modal.key)
 	}
-	runner := ops.Runner{Caller: m.admin, AuditLog: m.env.Paths.AuditLog(), Policy: ops.AllowAll}
-	return func() tea.Msg {
-		var out json.RawMessage
-		err := runner.Run(context.Background(), f.Op, f.Args, &out)
-		return fixDoneMsg{fix: f, out: out, err: err}
+	j := m.jobFor(f, keys)
+	cmd := m.startJob(j)
+	if ahead := m.running(); ahead != nil && ahead != j {
+		ahead.mu.Lock()
+		title := ahead.title
+		ahead.mu.Unlock()
+		return tea.Batch(cmd, m.setFlash(j.title+": after "+title+" is done", flashInfo, 4*time.Second))
 	}
+	return cmd
+}
+
+// removes reports whether an action does away with what it's done to.
+func removes(op string, args map[string]string) bool {
+	switch op {
+	case "docker.remove", "backup.delete", "backup.discard", "ssh.key-remove", "ufw.delete", "mcp.service-remove", "service.remove":
+		return true
+	}
+	return false
 }
 
 func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
@@ -155,17 +172,26 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 		if errors.Is(msg.err, priv.ErrHelperGone) {
 			m.admin, m.adminErr = nil, msg.err
 		}
-		if m.modal != nil {
+		if m.modal != nil && msg.job == nil {
 			m.modal.stage = stageView
 			m.modal.err = msg.err.Error()
 		}
+		var again tea.Cmd
 		if strings.HasPrefix(msg.fix.Op, "backup.") {
 			// It may have got part of the way: look at the folder again.
 			m.bk = backupsState{}
 			m.forgetDisk()
-			return tea.Batch(m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second), m.loadBackups(true))
+			again = m.loadBackups(true)
 		}
-		return m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second)
+		if msg.job != nil {
+			// The job says what failed, in its details and the header:
+			// it isn't said again. What it changed on the way is looked
+			// at again.
+			m.gathering = false
+			facts.Invalidate()
+			return tea.Batch(again, m.gather(), m.tabPoll())
+		}
+		return tea.Batch(m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second), again)
 	}
 	done, kind := msg.fix.Done, flashOK
 	switch msg.fix.Op {
@@ -222,12 +248,30 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 		}
 		m.dock.dfAt = time.Time{} // measure again
 	}
-	// Removing a container or stopping a project leaves the detail view
-	// with nothing to show, so close it after any action.
-	m.modal = nil
+	if msg.job != nil {
+		// The result stays where it was asked, in the job. What was done
+		// away with has no view of its own any more: its run shows instead.
+		msg.job.mu.Lock()
+		msg.job.done = done
+		id, mine := msg.job.id, m.modal != nil && msg.job.belongs(m.modal.key)
+		msg.job.mu.Unlock()
+		if mine && removes(msg.fix.Op, msg.fix.Args) {
+			m.modal = &modal{key: runKey(id)}
+		}
+	} else {
+		m.modal = nil
+	}
 	m.gathering = false
 	facts.Invalidate()
-	return tea.Batch(m.setFlash(done, kind, 5*time.Second), m.gather(), m.tabPoll(), copyCmd)
+	var said tea.Cmd
+	if msg.job == nil {
+		said = m.setFlash(done, kind, 5*time.Second)
+	} else if kind == flashWarn {
+		msg.job.mu.Lock()
+		msg.job.partly = true
+		msg.job.mu.Unlock()
+	}
+	return tea.Batch(said, m.gather(), m.tabPoll(), copyCmd)
 }
 
 // shell opens an interactive shell in a container, handing the terminal

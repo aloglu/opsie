@@ -168,9 +168,17 @@ func statusWord(s health.Status) string {
 	return "ok"
 }
 
+// detailFor is a detail view's content, with the jobs done to it at the
+// top.
 func (m *Model) detailFor(key string, inner int) detail {
+	return m.withJobs(key, m.detailOf(key, inner), inner)
+}
+
+func (m *Model) detailOf(key string, inner int) detail {
 	b := &detailBuilder{t: m.th, inner: inner}
 	switch {
+	case strings.HasPrefix(key, "run:"):
+		return m.runDetail(strings.TrimPrefix(key, "run:"), b)
 	case strings.HasPrefix(key, "result:"):
 		return m.resultDetail(strings.TrimPrefix(key, "result:"), b)
 	case strings.HasPrefix(key, "ctr:"):

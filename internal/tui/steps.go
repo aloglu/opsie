@@ -6,14 +6,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
 
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
-	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
@@ -118,69 +114,6 @@ func (m *Model) backupArgs(project, stop string) map[string]string {
 		"recipient": cfg.EncryptTo, "stop": stop, "version": m.env.Version}
 }
 
-// stepState is what a run of several steps is on right now.
-type stepState struct {
-	mu   sync.Mutex
-	step string
-}
-
-func (s *stepState) say(text string) {
-	s.mu.Lock()
-	s.step = text
-	s.mu.Unlock()
-}
-
-func (s *stepState) doing() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.step
-}
-
-// updateApp goes through an update's steps, stopping at the first that
-// fails.
-func (m *Model) updateApp(f health.Fix) tea.Cmd {
-	if m.modal != nil {
-		m.modal.stage, m.modal.err, m.modal.fix, m.modal.started = stageRunning, "", f, time.Now()
-	}
-	project := f.Args["project"]
-	backup := f.Args[withBackup] != ""
-	args, up := map[string]string{}, map[string]bool{}
-	for k, v := range f.Args {
-		if k != withBackup {
-			args[k] = v
-		}
-	}
-	stop := ""
-	for _, c := range m.facts.Containers {
-		if c.Project == project && c.State == "running" {
-			up[c.Service], stop = true, "1"
-		}
-	}
-	runner := ops.Runner{Caller: m.admin, AuditLog: m.env.Paths.AuditLog(), Policy: ops.AllowAll}
-	copyArgs, say := m.backupArgs(project, stop), m.steps.say
-	fetch := "Downloading and starting again…"
-	if f.Args["mode"] == "build" {
-		fetch = "Building and starting again…"
-	}
-	return func() tea.Msg {
-		defer say("")
-		ctx := context.Background()
-		if backup {
-			say("Backing up…")
-			var info priv.BackupInfo
-			if err := runner.Run(ctx, "backup.create", copyArgs, &info); err != nil {
-				return fixDoneMsg{fix: f, err: fmt.Errorf("the backup didn't work, so nothing was updated: %w", err)}
-			}
-		}
-		say(fetch)
-		if err := runner.Run(ctx, "compose.update", args, nil); err != nil {
-			return fixDoneMsg{fix: f, err: err}
-		}
-		say("Checking that it came up…")
-		return fixDoneMsg{fix: f, err: waitUp(ctx, runner.Caller, project, up)}
-	}
-}
-
 // waitUp waits for the services that were running to be running again,
 // and healthy when they have a health check.
 func waitUp(ctx context.Context, admin priv.Caller, project string, up map[string]bool) error {
@@ -191,7 +124,7 @@ func waitUp(ctx context.Context, admin priv.Caller, project string, up map[strin
 		var list []priv.Container
 		if err := admin.Call(ctx, "docker.list", nil, &list); err != nil {
 			if last == "" || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return fmt.Errorf("it's updated, but opsie couldn't check on it: %w", err)
+				return fmt.Errorf("it's done, but opsie couldn't check on it: %w", err)
 			}
 		} else {
 			last = notUp(list, project, up)
@@ -201,7 +134,7 @@ func waitUp(ctx context.Context, admin priv.Caller, project string, up map[strin
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("it's updated, but " + last + ". Its log usually says why")
+			return errors.New("it's done, but " + last + ". Its log usually says why")
 		case <-time.After(2 * time.Second):
 		}
 	}

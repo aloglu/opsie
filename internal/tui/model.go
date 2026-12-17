@@ -91,8 +91,10 @@ type Model struct {
 	askedOnline, onlineAgain bool
 	nextFacts                time.Time
 
-	admin    *priv.Client
-	adminErr error
+	admin *priv.Client
+	// fakeAdmin stands in for the helper in tests.
+	fakeAdmin priv.Caller
+	adminErr  error
 
 	results []health.Result
 
@@ -120,7 +122,11 @@ type Model struct {
 	// snooze is the warnings put off until later.
 	snooze snoozes
 	// steps is what an update is on right now.
-	steps stepState
+	// jobs are this session's actions, waiting, running and done; runs
+	// are the finished ones kept on disk, read once.
+	jobs     []*job
+	runs     []runRecord
+	runsRead bool
 
 	flash flash
 
@@ -191,6 +197,8 @@ type (
 		fix health.Fix
 		out json.RawMessage
 		err error
+		// job is the job it ran as, which shows how it went.
+		job *job
 	}
 	shellDoneMsg struct {
 		container string
@@ -198,10 +206,9 @@ type (
 		args      map[string]string
 		err       error
 	}
-	unlockDoneMsg   struct{ err error }
-	mcpRestartedMsg struct{ err error }
-	selfUpdatedMsg  struct{ err error }
-	updateFoundMsg  string
+	unlockDoneMsg  struct{ err error }
+	selfUpdatedMsg struct{ err error }
+	updateFoundMsg string
 	// versionCheckedMsg is the answer to a check asked for in Settings.
 	versionCheckedMsg struct {
 		latest string
@@ -536,11 +543,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fixDoneMsg:
 		return m, m.fixDone(msg)
 
-	case mcpRestartedMsg:
-		if msg.err != nil {
-			return m, m.setFlash("Couldn't restart "+priv.MCPServiceUnit+": "+msg.err.Error(), flashError, 6*time.Second)
-		}
-		return m, m.setFlash("Restarted "+priv.MCPServiceUnit, flashOK, 4*time.Second)
+	case jobDoneMsg:
+		return m, m.jobDone(msg.j)
+
+	case jobTickMsg:
+		return m, m.tickJobs()
 
 	case unlockDoneMsg:
 		if msg.err != nil {

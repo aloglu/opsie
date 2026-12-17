@@ -17,9 +17,14 @@ import (
 
 // Container is one Docker container, from `docker inspect`.
 type Container struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Image    string    `json:"image"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Image string `json:"image"`
+	// ImageID is the image it runs exactly, which stays on the server
+	// after an update moves Image's tag on, so it can be gone back to.
+	ImageID string `json:"image_id,omitempty"`
+	// Version is the image's own version label, when it has one.
+	Version  string    `json:"version,omitempty"`
 	State    string    `json:"state"` // running, exited, restarting, paused, created, dead
 	Health   string    `json:"health,omitempty"`
 	Exit     int       `json:"exit"`
@@ -114,6 +119,9 @@ type response struct {
 	ID   uint64          `json:"id"`
 	Data json.RawMessage `json:"data,omitempty"`
 	Err  string          `json:"err,omitempty"`
+	// Progress is a line an operation printed on the way; a response
+	// with one is not the answer, which comes after.
+	Progress string `json:"progress,omitempty"`
 }
 
 // ParseInspect reads `docker inspect` output for several containers.
@@ -121,6 +129,7 @@ func ParseInspect(out []byte) ([]Container, error) {
 	var rows []struct {
 		ID      string `json:"Id"`
 		Name    string
+		Image   string
 		Created time.Time
 		State   struct {
 			Status     string
@@ -155,8 +164,9 @@ func ParseInspect(out []byte) ([]Container, error) {
 	list := make([]Container, 0, len(rows))
 	for _, r := range rows {
 		c := Container{
-			ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"), Image: r.Config.Image,
-			State: r.State.Status, Exit: r.State.ExitCode, OOM: r.State.OOMKilled, Error: r.State.Error,
+			ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"), Image: r.Config.Image, ImageID: r.Image,
+			Version: r.Config.Labels["org.opencontainers.image.version"],
+			State:   r.State.Status, Exit: r.State.ExitCode, OOM: r.State.OOMKilled, Error: r.State.Error,
 			Created: r.Created, Started: r.State.StartedAt, Finished: r.State.FinishedAt,
 			Restarts: r.RestartCount, Policy: r.HostConfig.RestartPolicy.Name,
 			LogDriver: r.HostConfig.LogConfig.Type, LogMaxSize: r.HostConfig.LogConfig.Config["max-size"], LogPath: r.LogPath,
