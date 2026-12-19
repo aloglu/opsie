@@ -76,7 +76,7 @@ Times are white, on the chart's last row, over the picture. The needle of the mo
 
 ## Tiles
 
-7 rows each (a phone 6, short 5), with nothing between them, over the whole width. The left part, 17 columns or 60% if that's less, and 40% of a wide one, is the colour mixed with black (.3, or .14 under dark text), and the rest is the colour itself. On the left the name, bold, and under an empty row (none on a phone) the CPU in big digits, with `%` after it and `CPU` in its last row. On the right how it is, and beside the digits a row each: memory, `↓`, `↑`, bold. A long name goes on over the right part, with how it is after it. Where that doesn't fit, it says less: `up 19h` for `up 19h 47m`, `1 of 2` for `1 of 2 up`.
+7 rows each (a phone 6, short 5), with nothing between them, over the whole width. The left part, 17 columns or 60% if that's less, and 40% of a wide one, is the colour mixed with black (.3, or .14 under dark text), and the rest is the colour itself. On the left the name, bold, and under an empty row (none on a phone) the CPU in big digits, with `%` after it and `CPU` in its last row. On the right how it is, and beside the digits a row each: memory, `↓`, `↑`, bold. A long name goes on over the right part, with how it is after it. What the memory is is said on all tiles or on none. Where how it is doesn't fit, it says less: `up 19h` for `up 19h 47m`, `1 of 2` for `1 of 2 up`.
 
 **The least a tile can be** (`TileWidth`) is room for `100%` in big digits (a phone: `10%`) beside `↓ 1023K/s`, 26 columns, or more if most names (8 in 10) need it to stand beside how it is, up to half as much again. How many go in a row follows from that: see [BEHAVIOUR.md](BEHAVIOUR.md#services).
 
@@ -88,7 +88,7 @@ A warning has an amber left part and a problem a coral one, with ember text, as 
 
 ## What needs you
 
-A block each, from edge to edge like the lists under it, with nothing between them. The first 5 columns are the darker part, `mix(level, black, .14)`, with the sign at column 2: `⚠` a warning, `✕` a problem. The rest is the colour of its level (amber, coral), every other one mixed .07 with black. Text in ember from column 7: name bold; what's wrong; more about it in a column after the longest of those, where 12 columns are left for it. One or two are 3 rows tall, with the text in the middle; more of them, or a short screen, 1. On a phone there's a second row of text, for what's wrong and more about it. **Selected**: all but the sign's part is cream, with ground and tan, like everything that's selected, and `⏎ open` is at the right end. It was ember between two rows of amber once, which the owner found wrong.
+On Overview and on the page it's about, the same. A block each, from edge to edge like the lists under it, with nothing between them. The first 5 columns are the darker part, `mix(level, black, .14)`, with the sign at column 2: `⚠` a warning, `✕` a problem. The rest is the colour of its level (amber, coral), every other one mixed .07 with black. Text in ember from column 7: name bold; what's wrong; more about it in a column after the longest of those, where 12 columns are left for it. One or two are 3 rows tall, with the text in the middle; more of them, or a short screen, 1. On a phone there's a second row of text, for what's wrong and more about it. **Selected**: all but the sign's part is cream, with ground and tan, like everything that's selected, and `⏎ open` is at the right end. It was ember between two rows of amber once, which the owner found wrong.
 
 Selected: the row is *ember*, its text its level's colour mixed .6 with white, and `⏎ open` at the right end.
 
@@ -102,14 +102,14 @@ Right under the title's row, which also holds the column names and the note in *
 
 | | Desktop | Phone |
 |---|---|---|
-| name, white, bold, at column 2 | 22 columns; 6 more at a time, up to a quarter of the width, when the longest name needs it, so that the tables of a page line up | the longest name + 4, from 14 to 18 |
+| name, white, bold, at column 2 | 22 columns; 6 more at a time, up to a quarter of the width, when the longest name in any of the page's tables needs it, so that they line up | the longest name + 4, from 14 to 18 |
 | the amounts, half each, 2 columns between (phone 1) | what's left, less 2; from 100 columns 55% of that, as if every table had a side | what's left, less 1 |
-| side or tag | the longest + 2, from 16 to 24; none when no row has one | none |
+| side or tag | the longest in any of the page's tables + 2, from 16 to 24; none when no row has one | none |
 | more about it, in *soft* | from 100 columns, when a row has any: the rest | none |
 
 An **amount** is its figure, white and bold, and after 1 column a thin line as long as its part of what's left, to half a column (`━`, and `╸` for the last half; at least that if it isn't nothing), in `mix(fill, bright, .7 × part)`. Nothing is drawn behind it or after it. Figures are in a column of their own, as wide as the widest, and at least 6: they end under each other, and lines start under each other. Where one is longer than 10 they're phrases ("90% of 5 hours"), and start under each other. A column's name stands over the figures the same way. Nothing at all ("0.0%") is *soft*, not bold, with no line. With under 3 columns for it there's no line either. A failure in place of an amount is *pale*, bold, with no line. A *Wide* row has the place of both. The owner chose this of five, over bars that filled their row: an empty bar was as loud as a full one, and figures stood across its edge (`TestLinesAreAmounts`).
 
-A **told** row has its text where the figures start, in *idle*; *straw* if it's something new. Its side text is in the side column where others have amounts or there's more about them, and at the right end in a table that only tells.
+A **told** row has its text where the figures start, in *idle*; *straw* if it's something new. Its side text is in the side column where others have amounts or there's more about them, also in a table that only tells, from 100 columns on, if what it tells leaves room for that in every row. Otherwise it's at the right end (`TestTablesLineUp`).
 
 A table without a title, a note and column names starts with its rows.
 

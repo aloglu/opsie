@@ -89,6 +89,7 @@ The owner says "theme" for what the code calls a *design*.
 | *owner* | An agent's limits are beside each other on one row, and not tiles | "I don't need something fancy like tiles", the same day |
 | *owner* | The scroll bar is only there for three seconds after scrolling, and nothing moves for it | The same day |
 | *owner* | Logs are newest first; time along the charts stays left to right | "Today should be at the top", 2026-12-19 |
+| *owner* | `/` is Find everywhere, and a key means one thing. Logs' filter is `f` | "I hate inconsistent design", 2026-12-19 |
 | *agent* | What's opened on Logs opens there too, as on Overview; `esc` goes from one log to everything | Follows from the owner's rule that the same key does the same everywhere |
 | *agent* | The firewall's blocks, and sshd's complaints about strangers, aren't errors on Logs | There are thousands a day, and errors have to mean something |
 | *owner* | Popup on a desktop, full page on a phone, no imitation of rounded corners | See above |

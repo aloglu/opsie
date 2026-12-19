@@ -222,10 +222,20 @@ func (c *Canvas) Area(x, y, w, h int, values []float64, color func(at, top float
 // Tint mixes a color into a column of cells, such as the line that marks
 // a moment on a chart.
 func (c *Canvas) Tint(x, y, w, h int, color RGB, t float64) {
+	// There are few colors among many cells, and mixing two takes a while.
+	mixed := map[RGB]RGB{}
+	mix := func(a RGB) RGB {
+		out, ok := mixed[a]
+		if !ok {
+			out = Mix(a, color, t)
+			mixed[a] = out
+		}
+		return out
+	}
 	for j := y; j < y+h; j++ {
 		for i := x; i < x+w; i++ {
 			if p := c.at(i, j); p != nil {
-				p.fg, p.bg = Mix(p.fg, color, t), Mix(p.bg, color, t)
+				p.fg, p.bg = mix(p.fg), mix(p.bg)
 			}
 		}
 	}

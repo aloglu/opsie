@@ -38,8 +38,8 @@ func (m *Model) readWatcher() tea.Cmd {
 			if home, err := os.UserHomeDir(); err == nil {
 				w.Motd = motd.Installed(home, os.Getenv("SHELL"))
 			}
-			w.Installed = priv.ServiceInstalled()
 		}
+		w.Installed = priv.ServiceInstalled()
 		if st, err := daemon.ReadStatus(env.Paths.Service); err == nil {
 			w.HaveStatus = true
 			w.Version, w.Checked, w.Every = st.Version, st.Checked, st.Every

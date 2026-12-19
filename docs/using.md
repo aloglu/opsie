@@ -6,9 +6,9 @@ opsie has ten pages: **Overview**, **CPU**, **Memory**, **Network**, **Storage**
 |---|---|
 | `1`–`9`, `0` | go to a page; `0` is Settings |
 | `tab` / `shift+tab` | the next page / the one before |
-| `/` or `ctrl+k` | find anything (on Logs, `/` filters the lines) |
+| `/` | find anything |
 | `↑` `↓` / `k` `j` | move through the page |
-| `PgUp` `PgDn` / `b` `f` `space` | fifteen rows |
+| `PgUp` `PgDn` | fifteen rows; `space` goes down too |
 | `g` `G` / `home` `end` | first / last item |
 | `enter` | open the selected item |
 | `←` `→` | move through time, where the page has a day or a week |
@@ -35,7 +35,7 @@ Details open with the first button selected. Buttons go from harmless to drastic
 
 | Key | On Logs |
 |---|---|
-| `/` | only lines with what you type, or from who you type; `esc` clears it |
+| `f` | only lines with what you type, or from who you type; `esc` clears it |
 | `v` | only errors |
 | `e` `E` | the next error / the one before (`]` `[` too) |
 | `s` | all the logs, to open another |

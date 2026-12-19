@@ -359,7 +359,7 @@ func (m *Model) appRow(id, name string, list []priv.Container) design.Line {
 	switch {
 	case row.Tag.Text != "":
 	case isNew:
-		row.Tag = design.Note{Text: "new version"}
+		row.Tag = design.Note{Text: "update"}
 	case countUp(list) < len(list):
 		row.Side = fmt.Sprintf("%d of %d up", countUp(list), len(list))
 	case !since.IsZero():

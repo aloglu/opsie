@@ -107,7 +107,7 @@ func tiles() *design.Screen {
 	s.Sheet = &design.Sheet{Moment: now, Tiles: []design.Tile{
 		{ID: "app:photos", Name: "photos", Level: design.Bad, State: "down", Say: "not running"},
 		{ID: "app:chat", Name: "chat", Level: design.Warn, State: "4 restarts", Figure: "2.5", Unit: "%", Of: "CPU", Facts: use},
-		{ID: "app:wiki", Name: "wiki", State: "new version", Figure: "0.0", Unit: "%", Of: "CPU", Facts: use},
+		{ID: "app:wiki", Name: "wiki", State: "update", Figure: "0.0", Unit: "%", Of: "CPU", Facts: use},
 		{ID: "app:long", Name: "an-app-with-a-long-name", State: "up 19h 47m", Figure: "400", Unit: "%", Of: "CPU", Facts: use},
 		{ID: "app:cjk", Name: "写真サーバー", State: "up 3m", Figure: "12", Unit: "%", Of: "CPU", Facts: use[:1]},
 		{ID: "app:new", Name: "new", Say: "running"},
@@ -143,7 +143,7 @@ func sheet() *design.Screen {
 	photos := row("photos", 1.9, 96, "")
 	photos.Level, photos.Tag = design.Bad, design.Note{Text: "down", Level: design.Bad}
 	wiki := row("wiki", .4, 90, "")
-	wiki.Tag = design.Note{Text: "new version", Level: design.Warn}
+	wiki.Tag = design.Note{Text: "update", Level: design.Warn}
 	s.Sheet = &design.Sheet{
 		Charts: []design.Chart{
 			{Kind: design.CPU, Name: "CPU", Figure: "13", Unit: "%", Note: "load 1.0 of 6", Values: busy, Warn: .9, Ticks: hours()},
@@ -152,6 +152,7 @@ func sheet() *design.Screen {
 		},
 		Moment: now,
 		Note:   design.Note{Text: "photos was killed 3 times at its own limit", Level: design.Warn},
+		Needs:  []design.Need{{ID: "result:photos", Name: "photos", Say: "down", More: "killed 3 times", Level: design.Bad}, {ID: "result:load", Name: "Load", Say: "9 of 6", Level: design.Warn}},
 		Tables: []design.Table{
 			{Title: "Processes", Note: "busiest first", Cols: []string{"CPU", "Memory", "Part of"}, Rows: []design.Line{photos, row("synapse", 2.5, 352, "chat"), row("navidrome", 1.5, 180, "music"), row("写真サーバー", 1.2, 29, "photos"), wiki, row("restic", 0, 0, "backup")}},
 			{Title: "Limits", Cols: []string{"Used", "", "Starts over"}, Rows: []design.Line{

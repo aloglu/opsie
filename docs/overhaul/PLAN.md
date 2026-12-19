@@ -49,7 +49,7 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 
 | Method | Draws |
 |---|---|
-| `Needs`, `Below` | Overview's parts: what needs you, and the sections under it (`design.Sections` says how many are beside each other) |
+| `Needs`, `Below` | What needs you, on Overview and on the page it's about, and the sections of Overview (`design.Sections` says how many are beside each other) |
 | `Title(p, y, note, moment)` | The one thing to know, or the time and what happened then |
 | `Charts(p, y, charts, moment)` | The charts of any page: 1 to 4, timelines or parts |
 | `Tiles(p, y, rows)` | Rows of as many tiles each, over the whole width (`TileSpan`), each tile in a colour of its own (`distinct.go`), but for a `Sum` |
@@ -95,7 +95,7 @@ Around ninety kinds of details build their text with styles (`t.subtle`, `t.warn
 
 | Page | Charts | Tables |
 |---|---|---|
-| Every page | `m.chart(reading, span)` in `moment.go` | *Needs you*, in `tabs.go` |
+| Every page | `m.chart(reading, span)` in `moment.go` | What needs you (`needsOn`), in `tabs.go` |
 | Overview | `overview.go` | `overview.go`: `needs`, `behindIt`, `today`, what's worth knowing |
 | CPU, Memory | `cpuCharts`, `coresChart`, `memoryCharts` (`procs.go`) | `procs.go` |
 | Network | `networkCharts` (`network.go`) | `network.go`, `tunnel.go` |

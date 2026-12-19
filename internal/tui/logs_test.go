@@ -93,7 +93,7 @@ func TestFilterIsTypedInPlace(t *testing.T) {
 	m.width, m.height = 120, 40
 	busyLog(m)
 	x, y := find(t, shown(m), "filter")
-	press(m, "/zzz")
+	press(m, "fzzz")
 	if tx, ty := find(t, shown(m), " zzz"); ty != y || tx < x-1 || tx > x+3 {
 		t.Errorf("filter is at %d,%d, and typed at %d,%d", x, y, tx, ty)
 	}
@@ -108,7 +108,7 @@ func TestFilterIsTypedInPlace(t *testing.T) {
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m.width = 45
 	_, y = find(t, shown(m), "Filter")
-	press(m, "/zzz")
+	press(m, "fzzz")
 	if _, ty := find(t, shown(m), " zzz"); ty != y {
 		t.Errorf("on a phone, Filter is in row %d and typed in %d", y, ty)
 	}

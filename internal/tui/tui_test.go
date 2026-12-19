@@ -333,7 +333,7 @@ var screens = map[string]func(m *Model){
 		logOfWeb(m, strings.Repeat("2026-11-10T13:00:00Z line\n2026-11-10T13:00:00Z other\n", 100))
 		m.move(-20)
 	},
-	"logs-typing": func(m *Model) { logOfWeb(m, "2026-11-10T13:00:00Z line\n"); press(m, "/nothing") },
+	"logs-typing": func(m *Model) { logOfWeb(m, "2026-11-10T13:00:00Z line\n"); press(m, "fnothing") },
 	"menu":        func(m *Model) { newTabs(m); m.toggleMenu() },
 	"keys":        func(m *Model) { m.openKeys() },
 	"thresholds": func(m *Model) {
@@ -645,6 +645,21 @@ func TestLogsFollowAndScroll(t *testing.T) {
 	if _, y := find(t, shown(m), "line 98"); today+1 != newest || y != newest+1 {
 		t.Errorf("Today is in row %d, line 99 in %d and line 98 in %d", today, newest, y)
 	}
+	// The first step lights the newest, and a step up from it lets go.
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	if l, _ := m.logLine(); !m.logs.held || l.Say != "line 99" {
+		t.Fatalf("the first ↓ went to %q, lit %v", l.Say, m.logs.held)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	if m.logs.held {
+		t.Fatal("↑ from the newest should follow again")
+	}
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	if l, _ := m.logLine(); !m.logs.held || l.Say != "line 99" {
+		t.Fatalf("↑ from the second went to %q, lit %v", l.Say, m.logs.held)
+	}
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if l, _ := m.logLine(); !m.logs.held || l.Say != "line 98" {
 		t.Fatalf("↓ went to %q", l.Say)
@@ -706,15 +721,15 @@ func TestTapOnALogLineSelects(t *testing.T) {
 	}
 }
 
-// / on Logs filters its lines rather than opening Find, which is ctrl+k
-// there as everywhere: an exception, in docs/design.md.
-func TestSlashFiltersLogs(t *testing.T) {
+// / is Find on every page, and the last row says so on each. On Logs f
+// filters the lines, and typing a word doesn't do what its letters do.
+func TestSlashFindsEverywhere(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 100, 30
 	logOfWeb(m, "2026-11-10T13:00:00Z GET /a 200\n2026-11-10T13:00:01Z ERROR it broke\n2026-11-10T13:00:02Z GET /b 200\n")
-	press(m, "/get q")
+	press(m, "fget q")
 	if m.find != nil || !m.logs.typing || m.logs.input.Value() != "get q" {
-		t.Fatalf("/ on Logs: find %v, %q", m.find, m.logs.input.Value())
+		t.Fatalf("f on Logs: find %v, %q", m.find, m.logs.input.Value())
 	}
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -732,16 +747,18 @@ func TestSlashFiltersLogs(t *testing.T) {
 	if l, _ := m.logLine(); l.Say != "ERROR it broke" {
 		t.Errorf("e went to %q", l.Say)
 	}
-	m.handleKey(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl})
-	if m.find == nil {
-		t.Fatal("ctrl+k should open Find on Logs too")
-	}
-	m.find = nil
 	for _, tb := range tabs {
-		if tb.id == tabLogs {
-			continue
-		}
 		m.switchTab(tb.id)
+		for _, m.width = range []int{80, 100, 200} {
+			if rows := strings.Split(shown(m), "\n"); !strings.HasSuffix(strings.TrimSpace(rows[m.height-1]), "/ find   ? keys") {
+				t.Errorf("at %d %s doesn't end with Find and the keys: %s", m.width, tb.name, rows[m.height-1])
+			}
+		}
+		m.openKeys()
+		if rows := strings.Split(shown(m), "\n"); !strings.Contains(rows[m.height-1], "/ find   ? keys") {
+			t.Errorf("with details open the last row is %s", rows[m.height-1])
+		}
+		m.modal = nil
 		press(m, "/")
 		if m.find == nil {
 			t.Errorf("/ on %s should open Find", tb.name)
@@ -1476,7 +1493,7 @@ func TestNewImagesAreNewsNotProblems(t *testing.T) {
 			c.Health = "healthy"
 		}
 	}
-	if row, _ := rowOf(m, tabServices, "proj:site"); row.Tag.Text != "new version" {
+	if row, _ := rowOf(m, tabServices, "proj:site"); row.Tag.Text != "update" {
 		t.Errorf("no mark on the project: %+v", row)
 	}
 	if body := bodyText(m.detailFor("proj:site")); !strings.Contains(body, "A new image is out for web") || strings.Contains(body, "1 A new") {

@@ -21,13 +21,15 @@ Exceptions are extremely rare. Each one is listed below with its reason. If it i
 - **The pages' names never show that something is wrong there**: that's what Overview is for (`TestTabsStayCalm`).
 - **The scroll bar is only there while you scroll**, and for three seconds after. Nothing moves for it (`TestScrollBarComesAndGoes`).
 - **Nothing in a phone's bar moves** when something is lit or opened (`TestPhoneBarStaysPut`).
-- **What needs you comes first** after them, worst first, on Overview and on the page it's about, and each thing is an item of its own. Overview has the worst five and one more item that opens the list of them all. What you open on Overview opens there, with a button to the page it's about (`TestOverviewListsWhatNeedsYou`, `TestOpenPage`, `TestDesignedItemsOpen`).
+- **What needs you comes first** after them, worst first, on Overview and on the page it's about, and each thing is an item of its own. It looks the same on both. Overview has the worst five and one more item that opens the list of them all. What you open on Overview opens there, with a button to the page it's about (`TestOverviewListsWhatNeedsYou`, `TestOpenPage`, `TestDesignedItemsOpen`).
+- **The tables of a page have the same columns** (`TestTablesLineUp`).
 - **Every app has a colour of its own**, from its name, and no two are alike (`TestDistinctColors`).
 - **A page has a time.** `←` `→`, or a tap on a chart, moves it; `[` `]` go from event to event. The figures are of that time. `esc`, or leaving the page, goes back to now (`TestTimeMachine`). Without a recorded day there's no time to move through, and it says why (`TestNoDayNoTimeMachine`).
 - **Every page is in reach on a phone**: along the bottom or in the menu (`m`), and what keys do elsewhere can be done from Settings (`TestPhoneReachesEverything`).
 - **What's about the same thing is in the same place**: ports with the firewall on Security, all that takes room on Storage, all about backups in one section of Settings (`TestWhereThingsAre`).
 - **Settings is a list of sections**, each saying how things are in it; one opens with its settings, and coming back from a setting goes back to it (`TestSettingsAreInSections`).
 - **The hints show the keys that work where you are**, and only those; a tap on one presses it (`TestHintsShowTheKeysThatWork`).
+- **A key means one thing.** `/` is Find on every page, also on Logs, where `f` filters the lines (`TestSlashFindsEverywhere`); the last row ends with `/ find  ? keys` on every page, and with details open, and drops other keys first. The filter is typed where its hint is (`TestFilterIsTypedInPlace`).
 - **Find** (`/`) floats over the page, because it's a question you ask, not a place you go to. It finds things to do, pages, things, the sections of the settings and each setting, each kind under its own heading. Each opens as it does from its page (`TestFindHasSettingsSections`, `TestFindGoesToSettingsSections`).
 
 ## Details
@@ -66,6 +68,5 @@ Exceptions are extremely rare. Each one is listed below with its reason. If it i
 
 ## Exceptions
 
-1. **`/` on Logs filters the lines** in place of opening Find, as that's what finding is in a log. `ctrl+k` opens Find everywhere, also there (`TestSlashFiltersLogs`). It's typed where its hint is (`TestFilterIsTypedInPlace`).
-2. **On Logs the first tap selects a line and the second opens it**, where elsewhere a tap opens (`TestTapOpensResult`, `TestDesignedTaps`): the line selected is the one shown whole, and none is while the page follows the newest (`TestTapOnALogLineSelects`).
-3. **Among the tiles on Services `↑` `↓` go to the one above or below, and `←` `→` to the next**, where elsewhere `↑` `↓` go through everything and `←` `→` through time: they're beside each other, and an arrow that goes another way than it points is worse. They're about now, so there's no time to move through. They stop at the edges, and every tile is in reach (`TestTilesAreAGrid`).
+1. **On Logs the first tap selects a line and the second opens it**, where elsewhere a tap opens (`TestTapOpensResult`, `TestDesignedTaps`): the line selected is the one shown whole, and none is while the page follows the newest (`TestTapOnALogLineSelects`).
+2. **Among the tiles on Services `↑` `↓` go to the one above or below, and `←` `→` to the next**, where elsewhere `↑` `↓` go through everything and `←` `→` through time: they're beside each other, and an arrow that goes another way than it points is worse. They're about now, so there's no time to move through. They stop at the edges, and every tile is in reach (`TestTilesAreAGrid`).

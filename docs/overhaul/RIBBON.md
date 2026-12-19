@@ -84,7 +84,7 @@ A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), 
 
 ## What needs you
 
-A heading `Needs you` in hot with how many at its right. Then a row each (two on a phone): `●` in its level's colour; the name in the same, bold; what's wrong in ink at column 12; more about it in *soft* at column 42. `⏎ open` at the right end of the selected one. What's under it is in sections as [BEHAVIOUR.md](BEHAVIOUR.md) says, with `design.Sections`.
+On Overview and on the page it's about, the same. A heading `Needs you` in hot with how many at its right. Then a row each (two on a phone): `●` in its level's colour; the name in the same, bold; what's wrong in ink at column 12; more about it in *soft* at column 42. `⏎ open` at the right end of the selected one. What's under it is in sections as [BEHAVIOUR.md](BEHAVIOUR.md) says, with `design.Sections`.
 
 ## Tables
 

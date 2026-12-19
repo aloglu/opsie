@@ -142,9 +142,9 @@ func (m *Model) gotInTable() design.Table {
 		if ss.ID == "" {
 			continue
 		}
-		row := design.Line{ID: "sess:" + ss.ID, Name: ss.User, Text: "here now, from " + orDash(ss.From), Side: human.Duration(m.now.Sub(ss.Started))}
+		row := design.Line{ID: "sess:" + ss.ID, Name: ss.User, Text: from(ss.From, "here now"), Side: human.Duration(m.now.Sub(ss.Started))}
 		if ss.ID == m.facts.Session.ID {
-			row.Text = "you, from " + orDash(ss.From)
+			row.Text = from(ss.From, "that's you")
 		}
 		t.Rows = append(t.Rows, row)
 	}
@@ -156,13 +156,23 @@ func (m *Model) gotInTable() design.Table {
 			continue
 		}
 		seen[loginID(l)] = true
-		row := design.Line{ID: loginID(l), Name: l.User, Text: "from " + l.From, Side: human.Duration(m.now.Sub(l.At)) + " ago", New: !m.knownKey(l)}
+		row := design.Line{ID: loginID(l), Name: l.User, Text: l.From, Side: human.Duration(m.now.Sub(l.At)) + " ago", New: !m.knownKey(l)}
 		if k := daemon.KeyName(m.facts, l); k != "" {
 			row.Text += " with " + k
 		}
 		t.Rows = append(t.Rows, row)
 	}
 	return t
+}
+
+// from puts where someone is before what there is to say about them: it's
+// what tells them apart, and stays where there's little room. Someone at the
+// server itself is nowhere else.
+func from(where, say string) string {
+	if where == "" {
+		return say
+	}
+	return where + ", " + say
 }
 
 // keysTable is the keys that can log in, and when each last did.

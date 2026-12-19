@@ -1,19 +1,19 @@
 # Progress
 
-<!-- handoff: code=fee09025ce6d801e entries=25 -->
+<!-- handoff: code=fa333a18ccdfa5d4 entries=28 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
-- **Working on:** nothing half-way. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** 7, Blocks finished: go through every page once more with [BEHAVIOUR.md](BEHAVIOUR.md) and [BLOCKS.md](BLOCKS.md), then ask the owner for the yes. Ribbon (8) doesn't start before it.
-- **Half done:** nothing. 6.4 isn't committed yet: the owner hasn't seen it.
+- **Working on:** 7. Every page was gone through and what was off is fixed; it waits for the owner's yes. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
+- **Next step:** what the owner says of Blocks: fix that, or with a yes tick 7 and start Ribbon (8). Not before.
+- **Half done:** nothing. What came after 6.4 isn't committed yet.
 - **Broken:** nothing known.
 
 ### Questions for the owner
 
-None open. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
+**Is Blocks done?** (stage 7). The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -68,6 +68,24 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, step 7, the newest line can be lit
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner couldn't select the top line on Logs: `↓` started at the second, and going up to the first let go of it. `logsMove` in `internal/tui/logs.go` lights the newest first; `↑` from it follows again.
+- **Checked:** `make check`, with the keys in `TestLogsFollowAndScroll`.
+- **Left:** the owner's yes.
+
+### 2026-12-19, step 7, a correction
+- **Who:** Claude Code, Opus 5.5
+- **Did:** BEHAVIOUR.md still said that what needs you is a page's first table; it's a part of its own now.
+- **Checked:** `make check`.
+- **Left:** the owner's yes.
+
+### 2026-12-19, step 7, gone through
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner's rule first: `/` is Find on every page, Logs' filter is `f`, `ctrl+k` is gone, and so are `b` and `f` for fifteen rows. The last row ends with `/ find  ? keys` on every page and with details open. Then every page: what needs you looks the same on its page as on Overview (`Sheet.Needs`, `needsOn`); the tables of a page have the same columns (`lineUp` in `frame.go`), also those that only tell; tiles say `memory` all or none, and `update` in place of `new version`, which didn't fit; who got in starts with the address; a development build says that the installed opsie runs the background checks, not that they're off. Popups are drawn in half the time (`Tint`).
+- **Checked:** `make check`, and the tests with another home folder. Looked at with real data: all pages at 200×60, all but Logs at 100×30 (Agents at 120×40), all at 46×44 (Agents from before), some at 120×40, 80×24, 60×40 and 30×10, and five popups. A page is drawn in under 5 ms at 200×60, a popup in 4, a question over a popup in 6, which is over the plan's 5.
+- **Left:** the owner's yes.
 
 ### 2026-12-19, step 6.4
 - **Who:** Claude Code, Opus 5.5

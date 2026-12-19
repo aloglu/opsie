@@ -37,7 +37,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.quit()
 	case "?":
 		return m.openKeys()
-	case "/", "ctrl+k":
+	case "/":
 		return m.openFind()
 	case "up", "k":
 		m.move(-m.rowOfTiles(false))
@@ -47,9 +47,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.move(-1 << 30)
 	case "end", "G":
 		m.move(1 << 30)
-	case "pgup", "b":
+	case "pgup":
 		m.move(-pageRows)
-	case "pgdown", "f", "space":
+	case "pgdown", "space":
 		m.move(pageRows)
 	case "enter":
 		return m.openSelected()

@@ -32,10 +32,11 @@ type Design interface {
 	// Charts are the one, two or four at the top of a page.
 	Charts(p *Pen, y int, list []Chart, m Moment) int
 
-	// Needs and Below are the rest of the first page. Below is the
+	// Needs is what needs you, on the first page and on the one each thing
+	// is about. Below is the rest of the first page: the
 	// rankings, the events and what's worth knowing, in that order, arranged
 	// to fill the width: see Sections.
-	Needs(p *Pen, y int, o *Overview) int
+	Needs(p *Pen, y int, list []Need) int
 	Below(p *Pen, y int, o *Overview) int
 
 	// Tiles are items in rows (see TileRows), each row over the whole width

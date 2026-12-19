@@ -362,9 +362,9 @@ func sign(l design.Level) string {
 // Needs are blocks like a tile: a darker part with a sign, and what it is on
 // the color of how bad it is. Each is as wide as the lists under it, and all
 // of it turns cream when it's selected, like everything else.
-func (Design) Needs(p *design.Pen, y int, o *design.Overview) int {
+func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 	nameW, sayW := 0, 0
-	for _, n := range o.Needs {
+	for _, n := range list {
 		nameW, sayW = max(nameW, design.Width(n.Name)), max(sayW, design.Width(n.Say))
 	}
 	nameW = min(nameW, p.W/2)
@@ -374,11 +374,11 @@ func (Design) Needs(p *design.Pen, y int, o *design.Overview) int {
 	if p.Phone {
 		text = 2
 	}
-	if p.Short || len(o.Needs) > 2 {
+	if p.Short || len(list) > 2 {
 		air = 0
 	}
 	h := text + 2*air
-	for i, n := range o.Needs {
+	for i, n := range list {
 		field := amber
 		if n.Level == design.Bad {
 			field = coral
@@ -601,6 +601,17 @@ func (Design) Tiles(p *design.Pen, y int, rows [][]design.Tile) int {
 	case p.Phone:
 		h, digits = 6, 2
 	}
+	// What a fact is of is said on all of them or on none, whatever their
+	// values are now.
+	named := true
+	for _, row := range rows {
+		for i, t := range row {
+			_, w := design.TileSpan(p.W, len(row), i)
+			for _, f := range t.Facts {
+				named = named && (f.Name == "" || design.Width(longestAmount)+1+design.Width(f.Name)+2 <= w-figureWidth(w))
+			}
+		}
+	}
 	for _, row := range rows {
 		for i, t := range row {
 			x, w := design.TileSpan(p.W, len(row), i)
@@ -608,7 +619,7 @@ func (Design) Tiles(p *design.Pen, y int, rows [][]design.Tile) int {
 			if t.Sum {
 				field = raised
 			}
-			appTile(p, x, y, w, h, top, digits, t, field)
+			appTile(p, x, y, w, h, top, digits, t, field, named)
 		}
 		y += h
 	}
@@ -618,9 +629,10 @@ func (Design) Tiles(p *design.Pen, y int, rows [][]design.Tile) int {
 // The longest readings a tile has to have room for: CPU on its left part,
 // and the memory and the network's speeds on the other.
 const (
-	fullFigure  = "100"
-	phoneFigure = "10"
-	longestRate = "↓ 1023K/s"
+	fullFigure    = "100"
+	phoneFigure   = "10"
+	longestRate   = "↓ 1023K/s"
+	longestAmount = "1023M"
 )
 
 // TileWidth is the two parts of a tile beside each other, each as wide as
@@ -652,8 +664,12 @@ func shorter(state string) string {
 	return strings.TrimSuffix(state, " up")
 }
 
+// figureWidth is the part of a tile for the figure: as wide as a full one,
+// and it grows with the tile.
+func figureWidth(w int) int { return max(min(17, w*6/10), w*2/5) }
+
 // appTile is one of Tiles; tile is one of Charts.
-func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field design.RGB) {
+func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field design.RGB, named bool) {
 	label, ink, quiet := shades(field)
 	head := ink
 	switch t.Level {
@@ -665,9 +681,7 @@ func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field de
 	if p.Item(t.ID, x, y, w, h) {
 		field, label, ink, head, quiet = cream, design.Mix(cream, tan, .18), ground, ground, tan
 	}
-	// The figure's part is as wide as a full figure, and grows with the
-	// tile.
-	n := max(min(17, w*6/10), w*2/5)
+	n := figureWidth(w)
 	p.Rect(x, y, n, h, label)
 	p.Rect(x+n, y, w-n, h, field)
 
@@ -697,7 +711,7 @@ func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field de
 	}
 	for j, f := range t.Facts[:min(len(t.Facts), 3)] {
 		end := p.Text(x+n+1, y+digits+j, design.Fit(f.Value, w-n-2), ink, true)
-		if f.Name != "" && design.Width(f.Name)+2 <= x+w-end {
+		if f.Name != "" && named {
 			p.Text(end+1, y+digits+j, f.Name, quiet, false)
 		}
 	}
@@ -714,6 +728,9 @@ type columns struct {
 	figure, second int
 	// measured is whether any row has an amount.
 	measured bool
+	// sided is whether told rows have their sides in the column for it, and
+	// not at the right end.
+	sided bool
 }
 
 // amounts is how wide the two are together.
@@ -723,7 +740,7 @@ func (c columns) amounts() int { return c.main + c.also }
 // get what's left, up to a length that can be taken in at a glance.
 func columnsOf(p *design.Pen, t *design.Table) columns {
 	c := columns{figure: max(least, design.Width(t.Col(0))), second: max(least, design.Width(t.Col(1)))}
-	longest, side := 0, 0
+	longest, side, told := 0, 0, 0
 	for _, r := range t.Rows {
 		if r.Add {
 			continue
@@ -736,6 +753,9 @@ func columnsOf(p *design.Pen, t *design.Table) columns {
 		}
 		if r.Also != nil {
 			c.second = max(c.second, design.Width(r.Also.Value))
+		}
+		if r.Main == nil {
+			told = max(told, design.Width(r.Text))
 		}
 		if r.Sub != "" && !p.Phone && p.W >= wide {
 			c.about = 1
@@ -753,11 +773,12 @@ func columnsOf(p *design.Pen, t *design.Table) columns {
 	}
 	// The tables of a page keep to the same columns, as far as they can.
 	c.name = 22
+	longest = max(longest, t.Names)
 	for c.name < longest+3 && c.name+6 <= p.W/4 {
 		c.name += 6
 	}
 	if side > 0 {
-		c.side = min(max(side+2, 16), 24)
+		c.side = min(max(side, t.Sides, 14)+2, 24)
 	}
 	left := p.W - c.name - c.side - 2
 	if p.W >= wide {
@@ -766,6 +787,7 @@ func columnsOf(p *design.Pen, t *design.Table) columns {
 	}
 	c.main = left / 2
 	c.also = left - c.main
+	c.sided = c.about > 0 || c.side > 0 && p.W >= wide && told <= left-2
 	if c.about > 0 {
 		c.about = p.W - c.name - left - c.side
 	}
@@ -852,11 +874,11 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			case r.New:
 				say = straw
 			}
-			// Where there are columns a told row keeps to them; in a table
-			// that only tells, its side is at the end.
+			// A told row keeps to the columns. Where its table only tells and
+			// there's no room for them, its side is at the end.
 			room := w - c.name - 2
 			switch {
-			case c.about > 0 || c.measured && c.side > 0 && design.Width(r.Text) <= c.amounts()-2:
+			case c.sided || c.measured && c.side > 0 && design.Width(r.Text) <= c.amounts()-2:
 				room = c.amounts() - 2
 				p.Text(sideX, y, design.Fit(side, c.side-2), color, false)
 			case side != "" && design.Width(side) < room/2:

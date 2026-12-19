@@ -2,6 +2,7 @@ package blocks
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestTileWidth(t *testing.T) {
 	if got := (Design{}).TileWidth(120, list); got <= short || got > short*3/2 {
 		t.Errorf("long names make it %d, from %d", got, short)
 	}
-	for state, want := range map[string]string{"up 19h 47m": "up 19h", "1 of 2 up": "1 of 2", "new version": "new version", "down": "down"} {
+	for state, want := range map[string]string{"up 19h 47m": "up 19h", "1 of 2 up": "1 of 2", "update": "update", "down": "down"} {
 		if got := shorter(state); got != want {
 			t.Errorf("%q became %q", state, got)
 		}
@@ -170,6 +171,32 @@ func TestOverviewLinesUp(t *testing.T) {
 			}
 			if !strings.Contains(ansi.Strip(out.Text), "⚠") {
 				t.Fatalf("%d wide: no sign", w)
+			}
+		}
+	}
+}
+
+// The tables of a page have the same columns, whichever of them has the
+// longest names, also one that only tells something.
+func TestTablesLineUp(t *testing.T) {
+	cpu := func(v string) *design.Amount { return &design.Amount{Kind: design.CPU, Value: v, Part: .5} }
+	s := &design.Screen{Sheet: &design.Sheet{Moment: design.Moment{Live: true, Fixed: true}, Tables: []design.Table{
+		{Title: "One", Rows: []design.Line{{ID: "a", Name: "short", Main: cpu("5%"), Side: "SIDE", Sub: "MORE"}}},
+		{Title: "Two", Rows: []design.Line{{ID: "b", Name: "a-name-longer-than-the-others", Text: "TEXT", Side: "SIDE that is longer", Sub: "MORE"}}},
+		{Title: "Three", Rows: []design.Line{{ID: "c", Name: "c", Text: "TEXT", Side: "SIDE"}}},
+	}}}
+	for _, w := range []int{120, 200} {
+		at := map[string][]int{}
+		for _, row := range strings.Split(ansi.Strip(design.Draw(Design{}, w, 40, s, design.View{}).Text), "\n") {
+			for _, word := range []string{"TEXT", "SIDE", "MORE"} {
+				if i := strings.Index(row, word); i >= 0 {
+					at[word] = append(at[word], design.Width(row[:i]))
+				}
+			}
+		}
+		for word, n := range map[string]int{"TEXT": 2, "SIDE": 3, "MORE": 2} {
+			if len(at[word]) != n || len(slices.Compact(slices.Clone(at[word]))) != 1 {
+				t.Errorf("at %d columns %s is at %v", w, word, at[word])
 			}
 		}
 	}

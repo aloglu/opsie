@@ -209,6 +209,7 @@ func (f *frame) body(w int, ground RGB, t *Detail, room int) *Pen {
 			}
 		}
 	}
+	lineUp(t.Tables)
 	for i := range t.Tables {
 		// The rows of a page's tables, which here are links.
 		add(y)

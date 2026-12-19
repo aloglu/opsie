@@ -854,6 +854,9 @@ func TestServicesStartsOnItsList(t *testing.T) {
 		t.Helper()
 		m.render()
 		want := ""
+		if list := m.needsOn(tabServices); len(list) > 0 {
+			want = list[0].ID
+		}
 		for _, tb := range m.tables(tabServices) {
 			if want == "" && len(tb.Rows) > 0 {
 				want = tb.Rows[0].ID

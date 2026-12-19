@@ -1,5 +1,7 @@
 package design
 
+import "slices"
+
 // Where the layouts change, in columns and rows.
 const (
 	// phoneBelow is the width under which the pages are along the bottom
@@ -135,7 +137,7 @@ func (f *frame) page(top, end int) {
 		}
 		rest = func(p *Pen, y int) int {
 			if len(o.Needs) > 0 {
-				y = f.d.Needs(p, y+air, o)
+				y = f.d.Needs(p, y+air, o.Needs)
 			}
 			return f.d.Below(p, y, o)
 		}
@@ -154,6 +156,10 @@ func (f *frame) page(top, end int) {
 			if len(s.Tiles) > 0 {
 				y = f.d.Tiles(p, y+air, TileRows(f.d, f.w, s.Tiles))
 			}
+			if len(s.Needs) > 0 {
+				y = f.d.Needs(p, y+air, s.Needs)
+			}
+			lineUp(s.Tables)
 			for i := range s.Tables {
 				y = f.d.Table(p, y, &s.Tables[i])
 			}
@@ -180,6 +186,23 @@ func (f *frame) page(top, end int) {
 	f.paste(body.Canvas, f.out.Scroll, 0, top+pinned, min(room, length-f.out.Scroll))
 	f.keep(body.targets, f.out.Scroll, 0, top+pinned, room)
 	f.bar(f.w-1, top+pinned, room, length, f.out.Scroll)
+}
+
+// lineUp tells each of the tables under each other how wide the names and
+// the sides of them all are, so that a design can give them the same
+// columns.
+func lineUp(list []Table) {
+	name, side := 0, 0
+	for _, t := range list {
+		for _, r := range t.Rows {
+			if !r.Add && len(r.Limits) == 0 {
+				name, side = max(name, Width(r.Name)), max(side, Width(r.Side), Width(r.Tag.Text))
+			}
+		}
+	}
+	for i := range list {
+		list[i].Names, list[i].Sides = name, side
+	}
 }
 
 // say is what there is to say about a page, a line each, or away from now
@@ -277,8 +300,11 @@ func (f *frame) hints(y int, list []Hint) {
 		}
 		return n
 	}
+	// The last two are on every page, in the same order, and stay while
+	// there's room for two.
 	for len(list) > 1 && width() > f.W {
-		list = append(list[:len(list)-2:len(list)-2], list[len(list)-1])
+		i := max(len(list)-3, 0)
+		list = slices.Delete(slices.Clone(list), i, i+1)
 	}
 	x := 2
 	for _, h := range list {

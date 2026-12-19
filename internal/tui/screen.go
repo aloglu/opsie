@@ -197,7 +197,7 @@ func (m *Model) screen() *design.Screen {
 	case tabLogs:
 		s.Log = m.logPage()
 	default:
-		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), Moment: m.momentIn(m.span()), Note: m.pageNote(), Tables: m.tables(m.tab)}
+		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), Moment: m.momentIn(m.span()), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
 	}
 	if d := m.modal; d != nil {
 		if d.direct && d.stage != stageView {
@@ -483,6 +483,8 @@ type hint struct {
 }
 
 func (m *Model) hints() []hint {
+	// Every page and every details end with these two.
+	find := hint{key: "/", label: "find", press: func(m *Model) tea.Cmd { return m.openFind() }}
 	keys := hint{key: "?", label: "keys", press: func(m *Model) tea.Cmd { return m.openKeys() }}
 	switch {
 	case m.find != nil:
@@ -523,9 +525,11 @@ func (m *Model) hints() []hint {
 		if m.modal.prev != nil || m.from != nil {
 			label = "back"
 		}
-		return append(out, hint{key: "esc", label: label, press: func(m *Model) tea.Cmd { m.closeModal(); return nil }}, keys)
+		return append(out, hint{key: "esc", label: label, press: func(m *Model) tea.Cmd { m.closeModal(); return nil }}, find, keys)
+	case m.tab == tabLogs && m.logs.typing:
+		return m.logsHints() // there they're only characters
 	case m.tab == tabLogs:
-		return append(m.logsHints(), keys)
+		return append(m.logsHints(), find, keys)
 	}
 	arrows := "↑↓"
 	if len(m.tiles(m.tab)) > 0 {
@@ -545,8 +549,7 @@ func (m *Model) hints() []hint {
 		out = append(out, hint{key: "l", label: "log", press: func(m *Model) tea.Cmd { return m.openLogOf(m.selectedID()) }})
 	}
 	return append(out,
-		hint{key: "/", label: "find", press: func(m *Model) tea.Cmd { return m.openFind() }},
 		hint{key: "r", label: "check again", press: func(m *Model) tea.Cmd { return m.refresh() }},
 		hint{key: "q", label: "quit", press: func(m *Model) tea.Cmd { return m.quit() }},
-		keys)
+		find, keys)
 }

@@ -156,6 +156,9 @@ func TestEveryDesignFitsEverySize(t *testing.T) {
 
 // What a page of tables says, and the IDs of its items in order.
 func sheetSays(s *design.Sheet) (ids, says []string) {
+	for _, n := range s.Needs {
+		ids, says = append(ids, n.ID), append(says, n.Name, n.Say)
+	}
 	for _, t := range s.Tables {
 		says = append(says, t.Title, t.Empty)
 		for _, r := range t.Rows {
@@ -214,7 +217,7 @@ func TestEveryDesignDrawsTables(t *testing.T) {
 				text := ansi.Strip(out.Text)
 				has(t, at, text, append(says, s.Sheet.Note.Text), w)
 				if !design.IsPhone(w) && len(s.Sheet.Charts) > 0 {
-					has(t, at, text, []string{"new version", "down", "chat", "Part of"}, w)
+					has(t, at, text, []string{"update", "down", "chat", "Part of"}, w)
 				}
 			}
 		}

@@ -148,7 +148,9 @@ func (m *Model) logTravel(part float64) {
 		}
 	}
 	if best >= 0 {
+		// The end of the chart is now.
 		m.pickLine(best, list)
+		m.logs.held = best > newestOf(list)
 	}
 }
 
@@ -160,13 +162,11 @@ func (m *Model) logStep(dir int) {
 		return
 	}
 	from, to := logWindow(m.logs.within)
-	before, list := m.logs.sel, m.logLines()
+	before, held, on := m.logs.sel, m.logs.held, m.logs.on
 	at := float64(was.at.Sub(from)) / float64(max(to.Sub(from), 1))
 	m.logTravel(design.Clamp(at + float64(dir)/60))
 	if now, _ := m.logLine(); now.at.Equal(was.at) {
-		if m.logs.held {
-			m.pickLine(before, list)
-		}
+		m.logs.sel, m.logs.held, m.logs.on = before, held, on
 		m.logsMove(-dir) // later is up
 	}
 }

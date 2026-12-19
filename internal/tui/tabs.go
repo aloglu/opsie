@@ -139,6 +139,9 @@ func (m *Model) items(tab tabID) []string {
 	for _, t := range m.tiles(tab) {
 		ids = append(ids, t.ID)
 	}
+	for _, n := range m.needsOn(tab) {
+		ids = append(ids, n.ID)
+	}
 	for _, t := range m.tables(tab) {
 		for _, r := range t.Rows {
 			ids = append(ids, r.ID)
@@ -147,46 +150,42 @@ func (m *Model) items(tab tabID) []string {
 	return ids
 }
 
-// tables are what's on a page made of them: first what needs you there,
-// and then what it's about.
+// tables are what's on a page made of them.
 func (m *Model) tables(tab tabID) []design.Table {
-	var out []design.Table
-	if t := m.needsTable(tab); len(t.Rows) > 0 {
-		out = append(out, t)
-	}
-	var rest []design.Table
 	switch tab {
 	case tabCPU:
-		rest = m.cpuTables()
+		return m.cpuTables()
 	case tabMemory:
-		rest = m.memoryTables()
+		return m.memoryTables()
 	case tabNetwork:
-		rest = m.networkTables()
+		return m.networkTables()
 	case tabStorage:
-		rest = m.storageTables()
+		return m.storageTables()
 	case tabServices:
-		rest = m.servicesTables()
+		return m.servicesTables()
 	case tabSecurity:
-		rest = m.securityTables()
+		return m.securityTables()
 	case tabAgents:
-		rest = m.agentsTables()
+		return m.agentsTables()
 	case tabSettings:
-		rest = m.settingsTables()
+		return m.settingsTables()
 	}
-	return append(out, rest...)
+	return nil
 }
 
-func (m *Model) needsTable(tab tabID) design.Table {
-	t := design.Table{Title: "Needs you"}
+// needsOn is what needs you that a page is about, worst first. It looks as
+// it does on Overview.
+func (m *Model) needsOn(tab tabID) []design.Need {
 	if !m.haveFacts {
-		return t
+		return nil
 	}
+	var out []design.Need
 	for _, r := range m.alerts() {
 		if resultTab(r.ID) == tab {
-			t.Rows = append(t.Rows, design.Line{ID: "result:" + r.ID, Name: r.Title, Level: levelOf(r.Status), Text: r.Summary, Sub: firstLine(r.Detail)})
+			out = append(out, design.Need{ID: "result:" + r.ID, Name: r.Title, Level: levelOf(r.Status), Say: r.Summary, More: firstLine(r.Detail)})
 		}
 	}
-	return t
+	return out
 }
 
 func firstLine(list []string) string {

@@ -201,7 +201,9 @@ type Sheet struct {
 	Tiles  []Tile
 	Moment Moment
 	// Note is the one thing to know about the page, or "".
-	Note   Note
+	Note Note
+	// Needs is what needs you that the page is about.
+	Needs  []Need
 	Tables []Table
 }
 
@@ -230,6 +232,9 @@ type Table struct {
 	Rows []Line
 	// Empty is what to say when there are no rows.
 	Empty string
+	// Names and Sides are how wide the longest name and side are of all the
+	// tables it's drawn with. The frame sets them.
+	Names, Sides int
 }
 
 // Col is the name of a column, or "".

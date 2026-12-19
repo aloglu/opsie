@@ -706,7 +706,7 @@ func (m *Model) logPage() *design.Log {
 func (m *Model) logsHints() []hint {
 	v := &m.logs
 	if v.typing {
-		return []hint{{key: "/", input: v.field()}, {key: "⏎", label: "keep", press: func(m *Model) tea.Cmd { m.logs.typing = false; return nil }},
+		return []hint{{key: "f", input: v.field()}, {key: "⏎", label: "keep", press: func(m *Model) tea.Cmd { m.logs.typing = false; return nil }},
 			{key: "esc", label: "clear", press: func(m *Model) tea.Cmd { m.stopTyping(); return nil }}}
 	}
 	press := func(key string) func(m *Model) tea.Cmd {
@@ -716,7 +716,7 @@ func (m *Model) logsHints() []hint {
 	if words := strings.TrimSpace(v.input.Value()); words != "" {
 		filter = words
 	}
-	out := []hint{{key: "/", label: filter, press: press("/")}, {key: "s", label: "another log", press: press("s")},
+	out := []hint{{key: "f", label: filter, press: press("f")}, {key: "s", label: "another log", press: press("s")},
 		{key: "v", label: map[bool]string{true: "all lines", false: "only errors"}[v.errors], press: press("v")},
 		{key: "e E", label: "next error"}, {key: "←→", label: "move in time"}}
 	if v.held {
@@ -728,7 +728,7 @@ func (m *Model) logsHints() []hint {
 	} else if v.source != "" && !v.held {
 		out = append(out, hint{key: "esc", label: "everything", press: press("esc")})
 	}
-	return append(out, hint{key: "ctrl+k", label: "find", press: func(m *Model) tea.Cmd { return m.openFind() }})
+	return out
 }
 
 // logsKey handles the keys that are the page's own; done is false for the
@@ -736,7 +736,7 @@ func (m *Model) logsHints() []hint {
 func (m *Model) logsKey(key string) (cmd tea.Cmd, done bool) {
 	v := &m.logs
 	switch key {
-	case "/":
+	case "f":
 		return m.startTyping(), true
 	case "v":
 		return m.logsNarrow("errors"), true
@@ -810,30 +810,40 @@ func (m *Model) filterKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// logsMove selects another line. The newest is followed again.
+// logsMove selects another line. While the page follows the newest nothing
+// is lit, so the first step down lights that one, and a step up from it
+// follows again.
 func (m *Model) logsMove(delta int) {
 	list := m.logLines()
-	i := m.logAt(list) + delta
+	newest := newestOf(list)
+	i := newest - 1
+	if m.logs.held {
+		i = m.logAt(list)
+	}
+	if i += delta; i < newest {
+		m.logs.held = false
+		m.lists[tabLogs].follow = true
+		return
+	}
 	// A day isn't something to select.
 	by := 1
 	if delta < 0 {
 		by = -1
 	}
-	for i = max(i, 0); i < len(list) && list[i].Mark; i += by {
-		if i == 0 {
-			by = 1
-		}
+	for i < len(list) && list[i].Mark {
+		i += by
 	}
 	m.pickLine(i, list)
 }
 
+// pickLine lights a line, which stops following.
 func (m *Model) pickLine(i int, list []shownLine) {
 	v := &m.logs
-	v.sel = min(max(i, 0), max(len(list)-1, 0))
-	v.held = v.sel > newestOf(list)
-	if v.sel < len(list) {
-		v.on = list[v.sel]
+	if len(list) == 0 {
+		return
 	}
+	v.sel, v.held = min(max(i, 0), len(list)-1), true
+	v.on = list[v.sel]
 	m.lists[tabLogs].follow = true
 }
 

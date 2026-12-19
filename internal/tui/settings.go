@@ -679,14 +679,14 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 	group("Everywhere", [][2]string{
 		{"1–9  0", "go to a page; 0 is Settings"},
 		{"tab", "the next page; shift+tab, the one before"},
-		{"/  ctrl+k", "find anything, and do it from there"},
+		{"/", "find anything, and do it from there"},
 		{"r  F5", "check everything again, then say what changed"},
 		{"?", "these keys"},
 		{"q", "quit"},
 	})
 	group("On a page", [][2]string{
 		{"↑ ↓  j k", "select"},
-		{"PgUp PgDn", "fifteen rows (b, f, space)"},
+		{"PgUp PgDn", "fifteen rows (space goes down too)"},
 		{"g  G", "the first, the last (home, end)"},
 		{"⏎", "open what's selected"},
 		{"← →", "move through time, where a page has a day or a week"},
@@ -710,7 +710,7 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"esc", "cancel"},
 	})
 	group("On Logs", [][2]string{
-		{"/", "only lines with what you type"},
+		{"f", "only lines with what you type"},
 		{"v", "only errors"},
 		{"e  E", "the next error down, or up; [ ] the one before, or after"},
 		{"← →", "along the chart"},

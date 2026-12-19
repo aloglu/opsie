@@ -65,6 +65,10 @@ func watcher(w Watcher, now time.Time) Result {
 	}
 	running := w.Running(now)
 	switch {
+	case w.Dev && !running && w.Installed:
+		r.Status, r.Summary = Info, "by the installed opsie"
+		r.Detail = []string{what, "This is a development build: the opsie that's installed runs them, and what it says of them is there."}
+		return r
 	case w.Dev && !running:
 		r.Status, r.Summary = Info, "off"
 		r.Detail = []string{what, "A development build doesn't install them. Run: make daemon"}

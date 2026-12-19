@@ -38,13 +38,13 @@ Everything must fit from 30×10 to 200×60 without a line too wide or too many (
 
 **A page's name never shows that something is wrong there** (the owner's rule): Overview says that (`TestTabsStayCalm`). On a phone the menu is one more tab, always called `Other`: it's lit while it's open or you're on one of the pages behind it. **Nothing in the row depends on what's open or lit**, so nothing moves or grows (`TestPhoneBarStaysPut`). No signs: the owner tried them and didn't want them.
 
-A page is **charts**, then at most one **note** (what matters, such as "Full on Tuesday at this pace, 30G is safe to free"; it wraps where it must), then **tables**. The first table is *Needs you* when something on the page does: the same items as on Overview, each opening the same details. Only Overview and Logs are more than that.
+A page is **charts**, then at most one **note**, then **what needs you** that the page is about, drawn as on Overview, then **tables**. The note is the one thing to know (what matters, such as "Full on Tuesday at this pace, 30G is safe to free"; it wraps where it must). Each of what needs you opens the same details as on Overview. Only Overview and Logs are more than that.
 
 ### What's in a table
 
 A table has a title, a note at its right ("10, one down"), up to three column names, and rows. A row is one of two:
 
-- **Measured**: a name, a main amount, a second amount (both with how much of the most that is), and one of a tag or a side text. Tags are for what needs doing and have a level: `down`, `new version`, `safe to free`. Side texts only tell: `up 9d`, `5.0G unused`.
+- **Measured**: a name, a main amount, a second amount (both with how much of the most that is), and one of a tag or a side text. Tags are for what needs doing and have a level: `down`, `update`, `safe to free`. Side texts only tell: `up 9d`, `5.0G unused`.
 - **Told**: a name and a text. For what isn't an amount.
 
 Each row has a level, and may have a *sub* text: more about it, in a column of its own from 100 columns on, and else under the row while it's selected. Rows that add something ("+ Add a key") come last, with a `+`.
@@ -95,7 +95,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 ### Services
 
-- **Tiles** in place of a chart, and of a list: one for each app (a Compose project is one, and opens to its containers), in rows that **all have the same number of them, whatever the width and however many there are** (below). Its name, how it is (`up 9d`, `new version`, `down`), its CPU as the figure (100% is one core), its memory, and what comes in and goes out (`↓ ↑`), new with every reading. What's down first, then what has a new version, then by name.
+- **Tiles** in place of a chart, and of a list: one for each app (a Compose project is one, and opens to its containers), in rows that **all have the same number of them, whatever the width and however many there are** (below). Its name, how it is (`up 9d`, `update`, `down`), its CPU as the figure (100% is one core), its memory, and what comes in and goes out (`↓ ↑`), new with every reading. What's down first, then what has a new version, then by name.
 - **How many in a row** isn't a number anyone wrote down; it follows from the page (`TileRows` in `internal/design/tiles.go`). The design says how narrow a tile can be and still be read (`TileWidth`): from its longest possible readings, and from most of the names, never from what's read now, or the tiles would jump about. That gives how many fit beside each other, and a row has the most of those that go into the number of tiles. So 12 are 4 and 4 and 4, or 6 and 6, never 5 and 5 and 2, and each row takes the whole width.
 - **Sums fill up.** Many numbers don't go into equal rows (13 only goes into rows of one). So there are two more tiles to spare, which say something too: **All apps**, what they use together, and **System**, what everything else on the server uses. They come last, in that order, and only when they're needed: as few as give the fewest rows (`TileSpares`). 13 apps at 200 columns are two rows of 7 with one of them, and at 120 five rows of 3 with both. They have no colour of their own, so they don't pass for an app, and they don't decide how wide a tile has to be. *All apps* opens the apps, the busiest first, and *System* the system's services. `TestTileRows` holds all this for 1 to 40 tiles at 30 to 300 columns.
 - **Each app has a colour of its own**, worked out from its name (`design.Distinct`): it starts at the colour its letters add up to, and goes on until there's one that's well apart from those of the others. So no two are alike, and an app keeps its colour as far as it can. A design says which colours there are to choose from; none may look like a warning, a problem or what's selected. The text is whichever of two inks reads best on it.
@@ -115,7 +115,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 **Everything that was written on the server, in one list**: the system's journal, every container's log, and what was done from opsie. Or one log of those. **Newest at the top** with today over it (the owner's rule), following the newest. The chart above it still runs from left to right, with now at its right end. What was written over several lines, such as a stack trace, reads down all the same (`TestTracesReadDown`), and what you're reading stays where it is when new lines come in over it (`TestLogsFollowAndScroll`). Like every page: a chart, then what it's about.
 
 - **How far back**: the newest 2,000 lines at first, and 8,000 and then 20,000 as you get near the oldest, or when what's looked for leaves few; 20,000 is the most. The note says `reading further back…` meanwhile. While the page is open, what's new is read every two seconds. It's read once at the start too, so the page is full when you open it. Nothing of it is kept on disk. If one log has older lines that weren't read, nothing from before its oldest is listed, as that would look like it was quiet then (`TestMergeLogs`).
-- **Who wrote it** is before each line, when there are several: the container, the service, or what the journal calls it; for what systemd says of a service, that service. `/` looks in it too, so `/ caddy` is everything of and about caddy.
+- **Who wrote it** is before each line, when there are several: the container, the service, or what the journal calls it; for what systemd says of a service, that service. The filter looks in it too, so `f caddy` is everything of and about caddy.
 - **What belongs together stays together** though others wrote in between: a stack trace, and the same line again and again from the same log, which is one line at the last time it was written. The chart counts each at its own time (`TestEverythingInOneLog`).
 - **Left out**, as it's there already: what's in the journal of a container's log, and sudo's two lines on opening and closing after the one that says what ran.
 - **Put in words**: the firewall's (`Blocked 203.0.113.9 on port 23, tcp through eth0`) and sudo's (`me ran /usr/bin/true as root`).
@@ -125,8 +125,8 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 - **A line between**: which lines these are ("What everything wrote", "What it wrote", "What was done from opsie", "Only errors", "Lines with “job”"), and at the right `following the newest` or `line 581 of 591`. On a phone, which has no hints, buttons in its place: `Logs`, `Errors`, `Filter` (or what's filtered by), and `Newest` when it isn't following.
 - **The lines**: the time (`23:59:06`, `23:59` on a phone) and what. A time that's the same as the one over it isn't said again, so what was written together reads as one. Days have their name over them, with an empty row before it, and can't be selected. The same thing again and again is one line with how many: `×7`. A time the program writes itself isn't said twice. What's filtered by is marked in them.
 - **JSON** is written out: the message, then its other fields as `name=value`, quieter, those that are the same on every line (`service`, `pid`…) last. Its own level counts, and not the words in it.
-- **While it follows, no line is lit** and each is one row. `enter`, `↓`, a tap or `e` lights one, which is then whole, over as many rows as it needs. `enter` again opens what it's about, over Logs: the action with its steps, or the container or service that wrote it, with a button to its page. Where there's nothing to open, such as for the kernel, it says so. `g` follows again, as it goes to the top everywhere.
-- **`/` types in the hints**, right where `/ filter` is; on a phone where the buttons are. `enter` keeps it, and the hint says what it is; `esc` clears it.
+- **While it follows, no line is lit** and each is one row. `enter` or `↓` lights the newest, which `↑` lets go of again; a tap or `e` lights another. The lit one is whole, over as many rows as it needs. `enter` again opens what it's about, over Logs: the action with its steps, or the container or service that wrote it, with a button to its page. Where there's nothing to open, such as for the kernel, it says so. `g` follows again, as it goes to the top everywhere.
+- **`f` filters, and is typed in the hints**, right where `f filter` is; on a phone where the buttons are. `enter` keeps it, and the hint says what it is; `esc` clears it.
 - **`s`** opens the list of logs, as details: everything, opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere but on a phone; the head says which one is open. `esc` goes from one log back to everything, once there's nothing else to clear.
 
 ### Security
@@ -205,19 +205,19 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 |---|---|
 | `1`…`9`, `0` | Go to a page. Works from an open item too. Not in a question or a text field |
 | `↑` `↓` `k` `j` | Select. Through everything on the page in one order; stops at the ends |
-| `pgup` `pgdn` `b` `f` `space` | 15 rows |
+| `pgup` `pgdn` | 15 rows; `space` goes down too |
 | `g` `G` | First, last |
 | `←` `→`, `[` `]` | Time, events (on Logs: errors). Nothing on Settings. **With details open, `[` `]` go to those of the item before and after**, in the list they were opened from |
 | `enter` | Open what's selected |
 | `esc` | One step back: closes the question, then the item, then goes back to where you came from, then clears the filter, then goes to now. Never quits |
-| `/` | Find: pages, things, actions and settings everywhere, in a popup 20 rows tall at most, as tall whatever is found. **On Logs it filters the lines**, as that's what finding is there; Find itself is `ctrl+k` everywhere |
+| `/` | Find: pages, things, actions and settings everywhere, in a popup 20 rows tall at most, as tall whatever is found. The same on every page, and nothing else opens it |
 | `tab`, `shift+tab` | The next page, the one before |
 | `l` | The log of what's selected, on Logs |
 | `m` | On a phone, the menu |
 | `r` | Check everything again |
 | `?` | All the keys |
 | `q` | Closes what's open; on a page, quits |
-| Logs | `v` only errors, `e` `E` the next error down the list and up it, `[` `]` the one before and after in time, `s` another log, `o` opsie's own, `g` follow the newest |
+| Logs | `f` filter the lines, `v` only errors, `e` `E` the next error down the list and up it, `[` `]` the one before and after in time, `s` another log, `o` opsie's own, `g` follow the newest |
 | `-` `+` | Change the selected threshold |
 
 `h` and `l` aren't left and right on a page: `l` is the log. There are no letters that belong to one page but Logs' (1.2.1 had `s`, `c`, `t` and `a`): what they did is an item, or in Find.

@@ -892,7 +892,7 @@ func (m *Model) modalKey(key string) tea.Cmd {
 		return btns[d.focus].press(m)
 	case "f5":
 		return m.refresh()
-	case "/", "ctrl+k":
+	case "/":
 		return m.openFind()
 	case "?":
 		return m.openKeys()
