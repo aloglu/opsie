@@ -274,19 +274,6 @@ func logSize(path string) uint64 {
 	return n
 }
 
-func opDockerStats(ctx context.Context, _ map[string]string) (any, error) {
-	out, err := output(ctx, "docker", "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}")
-	if err != nil {
-		return nil, err
-	}
-	list := ParseStats(out)
-	if list == nil {
-		list = []Stats{}
-	}
-	containerNet(ctx, list)
-	return list, nil
-}
-
 // containerNet fills in exact network counts from each container's own
 // network, which `docker stats` only gives rounded to three digits.
 func containerNet(ctx context.Context, list []Stats) {
@@ -313,15 +300,7 @@ func containerNet(ctx context.Context, list []Stats) {
 		if !ok {
 			continue
 		}
-		if ns, err := os.Readlink("/proc/" + pid + "/ns/net"); err == nil && ns == hostNS {
-			list[i].HostNet = true
-			continue
-		}
-		data, err := os.ReadFile("/proc/" + pid + "/net/dev")
-		if err != nil {
-			continue
-		}
-		list[i].NetRx, list[i].NetTx, list[i].HaveNet = ParseNetDev(string(data))
+		list[i].readNet(pid, hostNS)
 	}
 }
 

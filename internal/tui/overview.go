@@ -176,20 +176,26 @@ func (m *Model) behindIt() []design.Ranking {
 			}
 		}
 	}
-	names := make([]string, 0, len(most))
-	for app := range most {
-		names = append(names, app)
-	}
-	sort.Slice(names, func(i, j int) bool {
-		if a, b := most[names[i]], most[names[j]]; a != b {
-			return a > b
-		}
-		return names[i] < names[j]
-	})
+	names := byMost(most)
 	for _, app := range names[:min(len(names), behindShown)] {
 		out.Rows = append(out.Rows, design.Share{ID: "app:" + app, Name: app, Value: cpuPct(most[app]), Part: most[app] / max(top, 1)})
 	}
 	return []design.Ranking{out}
+}
+
+// byMost are the names in a list of amounts, the biggest first.
+func byMost(list map[string]float64) []string {
+	names := make([]string, 0, len(list))
+	for n := range list {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if a, b := list[names[i]], list[names[j]]; a != b {
+			return a > b
+		}
+		return names[i] < names[j]
+	})
+	return names
 }
 
 // todayID names an event, which is when it was and how many were at once.

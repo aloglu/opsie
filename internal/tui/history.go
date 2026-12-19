@@ -197,7 +197,7 @@ func (m *Model) historyCharts(kind string, b *detailBuilder) []health.Fix {
 		}
 	}
 	switch h := m.hist; {
-	case h.at.IsZero() || h.loading:
+	case h.at.IsZero():
 		b.text("Reading the history…", t.dim)
 		return nil
 	case h.err != "":

@@ -28,6 +28,9 @@ type cronMsg priv.CronTable
 // loadCron reads the crontabs, at most once a minute. Without admin access
 // it reads what anyone can, which leaves out other users' own crontabs.
 func (m *Model) loadCron() tea.Cmd {
+	if m.admin == nil && m.adminErr == nil && m.fakeAdmin == nil {
+		return nil // the helper is still starting, and can read all of them
+	}
 	if m.cron.loading || (!m.cron.at.IsZero() && time.Since(m.cron.at) < time.Minute) {
 		return nil
 	}

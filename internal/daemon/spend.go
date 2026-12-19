@@ -53,5 +53,5 @@ func (w *spendWatch) read(ctx context.Context, cfg config.Agents, now time.Time)
 		}
 		w.keys, w.at, w.list = keys, now, fresh
 	}
-	return health.Spending{Services: w.list, LowPercent: cfg.LowPercent, LowBalance: cfg.LowBalance}
+	return health.Spending{Services: w.list, LowPercent: cfg.LowPercent}
 }

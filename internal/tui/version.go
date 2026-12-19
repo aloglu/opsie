@@ -48,7 +48,7 @@ func (m *Model) versionDetail(b *detailBuilder) detail {
 	case newer:
 		d.headline = headline(t, health.Info, latest+" is out", "")
 		b.text("Downloads it from GitHub, checks its checksum, and starts it in place of this one.", plain)
-		d.fixes = append(d.fixes, health.Fix{Label: "Update opsie", Special: "update"})
+		d.fixes = append(d.fixes, health.Fix{Label: "Update opsie", Special: "update", Wanted: true})
 	case latest != "":
 		d.headline = headline(t, health.OK, "newest version", "")
 		b.text("opsie asks GitHub once a day.", plain)

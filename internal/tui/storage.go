@@ -37,7 +37,7 @@ func (m *Model) storagePoll() tea.Cmd {
 func (m *Model) insidePath(path string) string {
 	for range 2 {
 		e, ok := m.du[path]
-		if !ok || e.loading || e.err != "" || len(e.u.Children) == 0 || e.u.Children[0].Size*10 < e.u.Size*9 {
+		if !ok || e.waiting() || e.err != "" || len(e.u.Children) == 0 || e.u.Children[0].Size*10 < e.u.Size*9 {
 			return path
 		}
 		path = e.u.Children[0].Path
@@ -49,7 +49,7 @@ func (m *Model) insidePath(path string) string {
 // when each is at least a tenth of it.
 func (m *Model) bigFolders() []priv.DirSize {
 	e, ok := m.du["/"]
-	if !ok || e.loading || e.err != "" {
+	if !ok || e.waiting() || e.err != "" {
 		return nil
 	}
 	var out []priv.DirSize
@@ -184,7 +184,7 @@ type freeable struct {
 
 func (m *Model) freeables() []freeable {
 	c := m.clean
-	if c.err != "" || c.at.IsZero() || c.loading {
+	if c.err != "" || c.at.IsZero() {
 		return nil
 	}
 	out := []freeable{
@@ -261,7 +261,7 @@ func (m *Model) foldersTable() design.Table {
 	t := design.Table{Title: "What takes it", Cols: []string{"Size"}}
 	e, ok := m.du["/"]
 	switch {
-	case !ok || e.loading:
+	case !ok || e.waiting():
 		t.Empty = "Measuring every folder… this can take a minute."
 		return t
 	case e.err != "":
@@ -285,7 +285,7 @@ func (m *Model) foldersTable() design.Table {
 		t.Rows = append(t.Rows, design.Line{ID: "du:" + c.Path, Name: tildePath(c.Path), Main: diskAmount(c.Size, share(c.Size, e.u.Size)), Wide: true, Side: fmt.Sprintf("%.0f%%", share(c.Size, e.u.Size)*100)})
 		inside := m.insidePath(c.Path)
 		in, ok := m.du[inside]
-		if !big[c.Path] || !ok || in.loading || in.err != "" {
+		if !big[c.Path] || !ok || in.waiting() || in.err != "" {
 			continue
 		}
 		for i, g := range in.u.Children {

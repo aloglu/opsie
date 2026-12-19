@@ -398,6 +398,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 			Done: project + " isn't backed up on a schedule anymore"}
 	}
 
+	// This view is there to back up, so that's what it starts with.
 	var fixes []health.Fix
 	if folder != "" {
 		args := func(stop string) map[string]string {
@@ -406,12 +407,12 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		}
 		if running > 0 {
 			fixes = append(fixes,
-				health.Fix{Label: "Back up now", Op: "backup.create", Args: args("1"), Danger: true, Done: "Backed up " + project,
+				health.Fix{Label: "Back up now", Op: "backup.create", Args: args("1"), Danger: true, Wanted: true, Done: "Backed up " + project,
 					Confirm: "Stop " + project + " while it's copied, then start it again? Stopping first means databases are saved whole. It's usually down for under a minute; a big app takes longer."},
 				health.Fix{Label: "Back up without stopping", Op: "backup.create", Args: args(""), Done: "Backed up " + project})
 			b.text("Without stopping, a busy database may need repair after a restore.", t.dim)
 		} else {
-			fixes = append(fixes, health.Fix{Label: "Back up now", Op: "backup.create", Args: args(""), Done: "Backed up " + project})
+			fixes = append(fixes, health.Fix{Label: "Back up now", Op: "backup.create", Args: args(""), Wanted: true, Done: "Backed up " + project})
 		}
 	}
 
@@ -426,7 +427,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		if m.admin == nil || !m.admin.Alive() {
 			fixes = append([]health.Fix{{Label: "Unlock admin access", Special: "unlock"}}, fixes...)
 		}
-	case s.at.IsZero() || s.loading:
+	case s.at.IsZero():
 		b.text("Looking for backups…", t.dim)
 	default:
 		list := m.projectBackups(project)

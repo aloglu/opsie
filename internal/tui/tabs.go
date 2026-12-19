@@ -35,19 +35,17 @@ var tabs = []struct {
 	key, name string
 	main      bool
 	span      span
-	// icon is its sign on a phone, for those along the bottom.
-	icon string
 }{
-	{tabNow, "1", "Overview", true, daySpan, "⌂"},
-	{tabCPU, "2", "CPU", true, daySpan, "▣"},
-	{tabMemory, "3", "Memory", false, daySpan, ""},
-	{tabNetwork, "4", "Network", false, daySpan, ""},
-	{tabStorage, "5", "Storage", false, weekSpan, ""},
-	{tabServices, "6", "Services", true, daySpan, "▦"},
-	{tabLogs, "7", "Logs", true, span{}, "▤"},
-	{tabSecurity, "8", "Security", false, daySpan, ""},
-	{tabAgents, "9", "Agents", false, span{}, ""},
-	{tabSettings, "0", "Settings", false, span{}, ""},
+	{tabNow, "1", "Overview", true, daySpan},
+	{tabCPU, "2", "CPU", true, daySpan},
+	{tabMemory, "3", "Memory", false, daySpan},
+	{tabNetwork, "4", "Network", false, daySpan},
+	{tabStorage, "5", "Storage", false, weekSpan},
+	{tabServices, "6", "Services", true, daySpan},
+	{tabLogs, "7", "Logs", true, span{}},
+	{tabSecurity, "8", "Security", false, daySpan},
+	{tabAgents, "9", "Agents", false, span{}},
+	{tabSettings, "0", "Settings", false, span{}},
 }
 
 // tabNamed finds a tab by the name a fix or a preview uses for it: the
@@ -125,6 +123,9 @@ func (m *Model) items(tab tabID) []string {
 		return nil // its lines are its own: see logs.go
 	}
 	var ids []string
+	for _, t := range m.tiles(tab) {
+		ids = append(ids, t.ID)
+	}
 	for _, t := range m.tables(tab) {
 		for _, r := range t.Rows {
 			ids = append(ids, r.ID)

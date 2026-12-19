@@ -159,9 +159,9 @@ func (m *Model) screen() *design.Screen {
 	host, _, _ := strings.Cut(m.snap.Host.Hostname, ".")
 	s := &design.Screen{Host: host, Clock: m.now.Format("15:04"), Selected: m.selectedID(), Menu: m.menu, MenuPage: m.menuPage}
 	for _, tb := range tabs {
-		p := design.Page{ID: tb.name, Key: tb.key, Name: tb.name, On: tb.id == m.tab, Level: levelOf(m.tabStatus(tb.id)), Main: tb.main, Icon: tb.icon}
+		p := design.Page{ID: tb.name, Key: tb.key, Name: tb.name, On: tb.id == m.tab, Level: levelOf(m.tabStatus(tb.id)), Main: tb.main}
 		if m.menu && !tb.main {
-			p.Say, p.Chart = m.pageSay(tb.id)
+			p.Say, p.Figure = m.pageSay(tb.id)
 		}
 		s.Pages = append(s.Pages, p)
 	}
@@ -182,7 +182,7 @@ func (m *Model) screen() *design.Screen {
 	case tabLogs:
 		s.Log = m.logPage()
 	default:
-		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Moment: m.momentIn(m.span()), Note: m.pageNote(), Tables: m.tables(m.tab)}
+		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), Moment: m.momentIn(m.span()), Note: m.pageNote(), Tables: m.tables(m.tab)}
 	}
 	if d := m.modal; d != nil {
 		if d.direct && d.stage != stageView {
@@ -219,6 +219,8 @@ func (m *Model) pageCharts() []design.Chart {
 		return m.networkCharts()
 	case tabStorage:
 		return m.storageCharts()
+	case tabServices:
+		return m.servicesCharts()
 	case tabSecurity:
 		return m.securityCharts()
 	case tabAgents:
@@ -242,8 +244,7 @@ func (m *Model) pageNote() design.Note {
 
 // pageSay is how things are on a page in a few words, with its reading if
 // it has one, for a phone's menu.
-func (m *Model) pageSay(tab tabID) (string, *design.Chart) {
-	say := ""
+func (m *Model) pageSay(tab tabID) (say, figure string) {
 	for _, r := range m.alerts() {
 		if resultTab(r.ID) == tab {
 			say = r.Title + ": " + r.Summary
@@ -251,7 +252,7 @@ func (m *Model) pageSay(tab tabID) (string, *design.Chart) {
 		}
 	}
 	if !m.haveSnap {
-		return say, nil
+		return say, ""
 	}
 	or := func(s string) string {
 		if say != "" {
@@ -259,40 +260,37 @@ func (m *Model) pageSay(tab tabID) (string, *design.Chart) {
 		}
 		return s
 	}
-	one := func(r reading, s span) *design.Chart { c := m.chart(r, s); return &c }
 	switch tab {
 	case tabMemory:
-		r := m.memReading()
-		return or(r.note), one(r, daySpan)
+		return or("of " + human.Bytes(m.snap.Mem.Total)), percent(m.snap.Mem.Percent)
 	case tabNetwork:
-		for _, r := range m.readings() {
-			if r.id == "net" {
-				c := one(r, daySpan)
-				return or(c.Note), c
-			}
+		if n := m.snap.Net; n.Ready {
+			return or("in and out"), human.Rate(n.RxRate + n.TxRate)
 		}
 	case tabStorage:
 		if d := mainDisk(m.snap.Disks); d.Mount != "" {
-			r := m.diskReading(d)
-			return or(r.note), one(r, weekSpan)
+			return or(human.Bytes(d.Used) + " of " + human.Bytes(d.Total)), percent(d.Percent)
 		}
 	case tabSecurity:
 		if list := m.securityCharts(); len(list) > 0 {
-			return or(list[0].Note), &list[0]
+			return or("failed logins " + list[0].Note), list[0].Figure + list[0].Unit
 		}
 	case tabAgents:
-		if list := m.agentsCharts(); len(list) > 0 {
-			return or(m.agentsNote().Text), &list[0]
+		if n := m.allTokens(); n > 0 {
+			if note := m.agentsNote().Text; note != "" {
+				return or(note), tokens(n)
+			}
+			return or("tokens in 7 days"), tokens(n)
 		}
 	case tabSettings:
 		if n := len(m.facts.Apt.Packages) + len(m.newImages()); n > 0 {
-			return or(human.Plural(n, "update", "updates")), nil
+			return or(human.Plural(n, "update", "updates")), ""
 		}
 		if m.haveFacts {
-			return or("everything is up to date"), nil
+			return or("everything is up to date"), ""
 		}
 	}
-	return say, nil
+	return say, ""
 }
 
 // drawnDetail is a detail view as a design draws it.
@@ -310,7 +308,7 @@ func (m *Model) drawnDetail(d *modal) *design.Detail {
 		out.About = append([]string{m.th.dangerText.Render("✗ " + d.err), ""}, out.About...)
 	}
 	for _, b := range btns[:len(btns)-1] {
-		out.Buttons = append(out.Buttons, design.Button{Key: b.key, Label: b.label})
+		out.Buttons = append(out.Buttons, design.Button{Key: b.key, Label: b.label, Tone: b.tone})
 	}
 	for _, l := range c.links {
 		out.Links = append(out.Links, design.Row{ID: l.key, Name: l.name, Say: design.Clean(l.say), Level: levelOf(l.status)})
@@ -337,7 +335,7 @@ func (m *Model) answers() []design.Reply {
 func (m *Model) ask() *design.Ask {
 	d := m.modal
 	t := m.th
-	a := &design.Ask{No: "Cancel", Yes: d.fix.Label, Picked: d.answer}
+	a := &design.Ask{No: "Cancel", Yes: d.fix.Label, Tone: toneOfDoing(d.fix), Picked: d.answer}
 	name, _ := subjectOf(d.fix)
 	if name == "" && !d.direct {
 		name = design.Clean(m.detailFor(d.key).title)
@@ -367,7 +365,7 @@ func (m *Model) ask() *design.Ask {
 	a.Title = strings.TrimSuffix(a.Title, "?") + "?"
 	a.Say = m.confirmText(d.fix, a.Title)
 	if alt, ok := m.otherWay(d.fix); ok {
-		a.Other = alt.Label
+		a.Other = alt.Label // it does the same, so its tone is too
 	}
 	if d.err != "" {
 		a.Say = append(a.Say, t.dangerText.Render(d.err))
@@ -434,11 +432,8 @@ func (m *Model) toggleMenu() tea.Cmd {
 	if !m.menu {
 		return nil
 	}
-	if !tabs[m.tab].main {
-		m.menuPage = tabs[m.tab].name
-	}
 	m.modal, m.find, m.from = nil, nil, nil
-	return m.agentsPoll(false) // for what it says about them
+	return m.readAgents(false) // for what it says about them
 }
 
 func (m *Model) menuKey(key string) (tea.Cmd, bool) {
@@ -514,14 +509,18 @@ func (m *Model) hints() []hint {
 	case m.tab == tabLogs:
 		return append(m.logsHints(), keys)
 	}
+	arrows := "↑↓"
+	if len(m.tiles(m.tab)) > 0 {
+		arrows = "↑↓←→"
+	}
 	out := []hint{
-		{key: "↑↓", label: "select"},
+		{key: arrows, label: "select"},
 		{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openSelected() }},
 	}
 	if m.timed() {
 		out = append(out, hint{key: "←→", label: "move in time"}, hint{key: "[ ]", label: "events"})
 	}
-	if !m.moment.IsZero() {
+	if !m.live() {
 		out = append(out, hint{key: "esc", label: "now", press: func(m *Model) tea.Cmd { m.travel(m.lastStep()); return nil }})
 	}
 	if m.logOf(m.selectedID()) != nil {

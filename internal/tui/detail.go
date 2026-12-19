@@ -43,7 +43,8 @@ type modal struct {
 	// focus is the button that's lit, or link the link that is.
 	focus int
 	link  string
-	// arrived is set once the first button was chosen; seek asks for the
+	// arrived is set once a key was pressed in it, or what's lit was chosen
+	// some other way: until then the first thing there is stays lit. seek asks for the
 	// lit link to be scrolled to.
 	arrived, seek bool
 	// span is the stretch its charts are of, or none for the page's.
@@ -217,7 +218,9 @@ func statusWord(s health.Status) string {
 // detailFor is a detail view's content, with the jobs done to it at the
 // top.
 func (m *Model) detailFor(key string) detail {
-	return m.withJobs(key, m.detailOf(key))
+	d := m.withJobs(key, m.detailOf(key))
+	d.fixes = health.Arrange(d.fixes, d.headline.status >= health.Warn)
+	return d
 }
 
 func (m *Model) detailOf(key string) detail {
@@ -231,6 +234,8 @@ func (m *Model) detailOf(key string) detail {
 		return m.containerDetail(strings.TrimPrefix(key, "ctr:"), b)
 	case strings.HasPrefix(key, "proj:"):
 		return m.projectDetail(strings.TrimPrefix(key, "proj:"), b)
+	case strings.HasPrefix(key, "sum:"):
+		return m.sumDetail(key, b)
 	case strings.HasPrefix(key, "sec:"):
 		return m.sectionDetail(strings.TrimPrefix(key, "sec:"), b)
 	case key == logsList:
@@ -401,6 +406,7 @@ type button struct {
 	label string
 	// key is the letter that presses it.
 	key    string
+	tone   design.Tone
 	danger bool
 	press  func(m *Model) tea.Cmd
 }
@@ -412,6 +418,9 @@ func (m *Model) closeModal() {
 		return
 	}
 	if m.modal = m.modal.prev; m.modal == nil {
+		if m.tab == tabServices {
+			m.moment = time.Time{}
+		}
 		m.goBack()
 	}
 }
@@ -423,7 +432,7 @@ func (m *Model) openLink(key string) tea.Cmd {
 	}
 	if m.modal != nil {
 		// Coming back, it's the one that's lit.
-		m.modal.link, m.modal.seek = key, true
+		m.modal.link, m.modal.seek, m.modal.arrived = key, true, true
 	}
 	m.modal = &modal{key: itemKey(key), prev: m.modal}
 	return m.entered()
@@ -437,7 +446,7 @@ func (m *Model) buttonsOf(content detail) []button {
 	for i, f := range content.fixes {
 		// An action that changes the server asks first, however it's chosen.
 		asked := askFirst(f, content.title)
-		out = append(out, button{label: f.Label, key: keys[i], danger: asked.Danger, press: func(m *Model) tea.Cmd { return m.chooseFix(asked) }})
+		out = append(out, button{label: f.Label, key: keys[i], tone: toneOf(f), danger: asked.Danger, press: func(m *Model) tea.Cmd { return m.chooseFix(asked) }})
 	}
 	return append(out, button{key: design.CloseKey, press: func(m *Model) tea.Cmd { m.closeModal(); return nil }})
 }
@@ -453,29 +462,42 @@ func (m *Model) leaveStage() {
 	m.modal.stage = stageView
 }
 
-// safeButton is the first button that doesn't need a confirmation.
-func safeButton(btns []button) int {
-	for i, b := range btns {
-		if !b.danger {
-			return i
-		}
+// toneOf is what a button's color says: what's called for, what to be
+// careful with, and what ends or destroys something.
+func toneOf(f health.Fix) design.Tone {
+	if f.Wanted {
+		return design.Main
 	}
-	return len(btns) - 1
+	return toneOfDoing(f)
 }
 
-// arrive chooses what's lit in a detail view that was just opened: a
-// harmless button, so a quick Enter can't head for anything drastic, or
-// where there's nothing to do, the first thing that opens.
+// toneOfDoing is the same of what it does, whether it's called for or not:
+// in a question, that's what matters.
+func toneOfDoing(f health.Fix) design.Tone {
+	switch e, _ := health.EffectOf(f); {
+	case e >= health.Ends:
+		return design.Drastic
+	case e == health.Interrupts:
+		return design.Careful
+	}
+	return design.Usual
+}
+
+// arrive lights the first button of a detail view, as long as no key was
+// pressed in it, or with nothing to do there, the first row or link that
+// opens. What it shows may still be coming in, so what's first may change.
+// Buttons come from what's called for and what's harmless to what can't be
+// undone, and what changes the server asks first, with Cancel lit.
 func (d *modal) arrive(content detail, btns []button) {
+	opens := content.opens()
 	if !d.arrived {
-		d.arrived = true
-		d.focus = safeButton(btns)
-		if opens := content.opens(); len(content.fixes) == 0 && len(opens) > 0 {
+		d.focus, d.link = 0, ""
+		if len(btns) == 1 && len(opens) > 0 { // only the way out
 			d.link = opens[0]
 		}
 	}
 	d.focus = min(max(d.focus, 0), len(btns)-1)
-	if d.link != "" && !slices.Contains(content.opens(), d.link) {
+	if d.link != "" && !slices.Contains(opens, d.link) {
 		d.link = ""
 	}
 }
@@ -741,6 +763,7 @@ func (m *Model) modalKey(key string) tea.Cmd {
 	content := m.detailFor(d.key)
 	btns := m.buttonsOf(content)
 	d.arrive(content, btns)
+	d.arrived = true
 	if len(key) == 1 {
 		for i, b := range btns {
 			if b.key == key {

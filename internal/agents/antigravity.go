@@ -84,73 +84,38 @@ func recentTranscripts(dir string, now time.Time) []string {
 	return files
 }
 
-func readAntigravity(home string, dirs []string, now time.Time) Agent {
+// antigravityLine keeps the usage of a model's answer. Only
+// PLANNER_RESPONSE entries carry token counts.
+func antigravityLine(f *fileLog, line []byte) {
+	if !bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`)) {
+		return
+	}
+	var row struct {
+		Type             string    `json:"type"`
+		CreatedAt        time.Time `json:"created_at"`
+		Model            string    `json:"model"`
+		InputTokens      uint64    `json:"input_tokens"`
+		OutputTokens     uint64    `json:"output_tokens"`
+		CacheReadTokens  uint64    `json:"cache_read_tokens"`
+		CacheWriteTokens uint64    `json:"cache_write_tokens"`
+	}
+	if json.Unmarshal(line, &row) != nil || row.Type != "PLANNER_RESPONSE" {
+		return
+	}
+	t := Tokens{Input: row.InputTokens, Output: row.OutputTokens, CacheRead: row.CacheReadTokens, CacheWrite: row.CacheWriteTokens}
+	if t.Total() > 0 {
+		f.add(row.CreatedAt, "", row.Model, "", "", t)
+	}
+}
+
+func readAntigravity(home string, dirs []string, files []*fileLog, now time.Time) Agent {
 	a := Agent{
 		ID:        "antigravity",
 		Name:      "Antigravity",
 		Models:    map[string]uint64{},
 		LogSource: antigravityLogSource(home, dirs),
 	}
-	sessToday, sessWeek := 0, 0
-	for _, dir := range dirs {
-		for _, path := range recentTranscripts(filepath.Join(dir, "brain"), now) {
-			today, week := false, false
-			eachLine(path, func(line []byte) {
-				// Only PLANNER_RESPONSE entries carry model token counts.
-				if !bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`)) {
-					return
-				}
-				var row struct {
-					Type             string    `json:"type"`
-					CreatedAt        time.Time `json:"created_at"`
-					Model            string    `json:"model"`
-					InputTokens      uint64    `json:"input_tokens"`
-					OutputTokens     uint64    `json:"output_tokens"`
-					CacheReadTokens  uint64    `json:"cache_read_tokens"`
-					CacheWriteTokens uint64    `json:"cache_write_tokens"`
-				}
-				if json.Unmarshal(line, &row) != nil || row.Type != "PLANNER_RESPONSE" {
-					return
-				}
-				day := dayIndex(row.CreatedAt, now)
-				if day < 0 {
-					return
-				}
-				tok := Tokens{
-					Input:      row.InputTokens,
-					Output:     row.OutputTokens,
-					CacheRead:  row.CacheReadTokens,
-					CacheWrite: row.CacheWriteTokens,
-				}
-				if tok.Total() == 0 {
-					return
-				}
-				a.Week.add(tok)
-				a.Daily[day] += tok.Total()
-				if row.Model != "" {
-					a.Models[row.Model] += tok.Total()
-				}
-				week = true
-				if day == Days-1 {
-					a.Today.add(tok)
-					today = true
-				}
-				if row.CreatedAt.After(a.LastActive) {
-					a.LastActive = row.CreatedAt
-					if row.Model != "" {
-						a.Model = row.Model
-					}
-				}
-			})
-			if today {
-				sessToday++
-			}
-			if week {
-				sessWeek++
-			}
-		}
-	}
-	a.SessionsToday, a.SessionsWeek = sessToday, sessWeek
+	a.countFiles(files, now)
 	return a
 }
 

@@ -184,12 +184,18 @@ func (f *frame) chips(y int, l *Log) {
 }
 
 // find is the search: over the page, or as a phone's page.
+// findHeight is how tall the search is where it's a popup.
+const findHeight = 20
+
 func (f *frame) find(top, end int) {
 	s := f.s.Find
 	x, y, w, h, pad, ground := 0, top, f.W, end-top, 2, f.pal.Ground
 	if !f.Phone {
 		w = min(popupWidth, f.W-4)
-		x, y, h, pad, ground = (f.W-w)/2, top+1, end-top-2, 3, f.pal.Panel
+		// As tall whatever is found, so that it doesn't move while you type,
+		// and a little over the middle.
+		h = min(findHeight, end-top-2)
+		x, y, pad, ground = (f.W-w)/2, top+max((end-top-h)/3, 1), 3, f.pal.Panel
 		f.dim(Close, "")
 	}
 	f.Rect(x, y, w, h, ground)

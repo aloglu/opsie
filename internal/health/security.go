@@ -176,7 +176,7 @@ func InstallAllFix(f facts.Facts) []Fix {
 		return nil
 	}
 	return []Fix{{
-		Label: "Install " + human.Plural(n, "update", "updates"), Op: "apt.upgrade", Danger: true,
+		Label: "Install " + human.Plural(n, "update", "updates"), Op: "apt.upgrade", Danger: true, Wanted: true,
 		Confirm: "Install " + human.Plural(n, "update", "updates") + " now? Services that get updated restart on their own; this can take a few minutes. Nothing is removed.",
 		Done:    "Updates installed",
 	}}
@@ -195,7 +195,7 @@ func PowerFixes(f facts.Facts) []Fix {
 			cancel = "Cancel the shutdown"
 		}
 		return []Fix{
-			{Label: cancel, Op: "system.reboot-cancel", Done: "The " + strings.TrimPrefix(cancel, "Cancel the ") + " is cancelled"},
+			{Label: cancel, Op: "system.reboot-cancel", Wanted: true, Done: "The " + strings.TrimPrefix(cancel, "Cancel the ") + " is cancelled"},
 			RebootFix(),
 			PoweroffFix(),
 		}

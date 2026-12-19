@@ -9,10 +9,8 @@ const (
 	// shortBelow is the height under which the charts are smaller and
 	// scroll away with the rest, and the empty rows round them go.
 	shortBelow = 32
-	// navRows is how tall the pages along a phone's bottom are: with a sign
-	// over each name where there are rows for it.
-	navRows      = 4
-	navRowsShort = 3
+	// navRows is how tall the pages along a phone's bottom are.
+	navRows = 3
 )
 
 // View is where things are scrolled to.
@@ -71,9 +69,6 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 	top, end := 1, h-1
 	if f.Phone {
 		top, end = 0, h-navRows
-		if f.Short {
-			end = h - navRowsShort
-		}
 	}
 
 	switch {
@@ -153,6 +148,9 @@ func (f *frame) page(top, end int) {
 			return y
 		}
 		rest = func(p *Pen, y int) int {
+			if len(s.Tiles) > 0 {
+				y = f.d.Tiles(p, y+air, TileRows(f.d, f.w, s.Tiles))
+			}
 			for i := range s.Tables {
 				y = f.d.Table(p, y, &s.Tables[i])
 			}

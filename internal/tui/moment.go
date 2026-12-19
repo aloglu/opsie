@@ -49,7 +49,12 @@ func (s span) clock(at time.Time) string {
 // no time to move through.
 func (m *Model) span() span { return tabs[m.tab].span }
 
-func (m *Model) timed() bool { return m.span().d > 0 && m.haveDay() }
+// timed reports whether ←→ move through time here. Services is about now:
+// there only the details have a day, and those opened from another page at
+// another time are of that time.
+func (m *Model) timed() bool {
+	return m.span().d > 0 && m.haveDay() && (m.tab != tabServices || m.modal != nil)
+}
 
 // window is where a span begins and ends. Its last step is the one now is
 // in.

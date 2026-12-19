@@ -33,11 +33,13 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 | Type | What |
 |---|---|
 | `Screen` | Pages, hints, message; one of `Overview`, `Sheet` or `Log`; and over it `Detail`, `Find`, `Ask` |
-| `Sheet` | A page: up to two charts, its moment, a note, tables |
+| `Sheet` | A page: up to three charts or any number of tiles, its moment, a note, tables |
+| `Tile` | One of many things alike, such as an app, with what it uses now; or a `Sum` of them, which fills up the rows |
 | `Table`, `Line`, `Amount` | A table, its rows (measured, told, or adding something), and a value with how much that is |
 | `Chart` | A timeline (`Values`, `Errors`, `Ticks`), or `Parts` |
 | `Detail` | Everything about one thing: about, charts, facts, steps of an action, text with roles, its last log lines, buttons. `Open` when it has the keys |
-| `Ask` | A question, with an `Input` or a wait if there is one |
+| `Button`, `Tone` | Its letter, its name, and how much care it takes: `Usual`, `Main`, `Careful`, `Drastic` |
+| `Ask` | A question, with its tone, and an `Input` or a wait if there is one |
 | `Log` | Chips, filter, lines |
 | `Find` | What's typed and what was found |
 
@@ -49,7 +51,9 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 |---|---|
 | `Needs`, `Behind`, `Also` | Overview's parts |
 | `Title(p, y, note, moment)` | The one thing to know, or the time and what happened then |
-| `Charts(p, y, charts, moment)` | The charts of any page: 1, 2 or 4, timelines or parts |
+| `Charts(p, y, charts, moment)` | The charts of any page: 1 to 4, timelines or parts |
+| `Tiles(p, y, rows)` | Rows of as many tiles each, over the whole width (`TileSpan`), each tile in a colour of its own (`distinct.go`), but for a `Sum` |
+| `TileWidth(w, list)` | The least a tile can be; how many go in a row follows from it (`tiles.go`) |
 | `Table(p, y, table)` | A table, in the width of the pen |
 | `LogLine(p, y, rows, line, on)` | The background, time and source of a log line, and its level in the gutter; returns where the text goes and its colour |
 | `Strip(p, rect, level)` | The bar over details, and the colour of its text |
@@ -83,7 +87,7 @@ Around ninety kinds of details build their text with styles (`t.subtle`, `t.warn
 
 ### What's inside details
 
-**Built**: `detailBuilder` in `internal/tui/detail.go` collects content, never drawn lines: `text`, `kv` (a fact), `opens` (a fact that opens something), `row`, `heading`, `chart`, `share`. `detailOf` sends each ID to its function. What happens to buttons is there too (`buttonsOf`, `arrive`, `safeButton`), and their letters in `letters.go`.
+**Built**: `detailBuilder` in `internal/tui/detail.go` collects content, never drawn lines: `text`, `kv` (a fact), `opens` (a fact that opens something), `row`, `heading`, `chart`, `share`. `detailOf` sends each ID to its function. What happens to buttons is there too (`buttonsOf`, `toneOf`, `arrive`), their order comes from `internal/health/effect.go`, and their letters in `letters.go`.
 
 ## What feeds each page
 
@@ -96,7 +100,7 @@ Around ninety kinds of details build their text with styles (`t.subtle`, `t.warn
 | CPU, Memory | `cpuCharts`, `coresChart`, `memoryCharts` (`procs.go`) | `procs.go` |
 | Network | `networkCharts` (`network.go`) | `network.go`, `tunnel.go` |
 | Storage | `storageCharts` (`storage.go`) | `storage.go`, `disk.go`, `dockerTables` (`apps.go`) |
-| Services | none | `apps.go`, `services.go`, `cron.go` |
+| Services | `tiles`, `servicesCharts` (`apps.go`) | `apps.go`, `services.go`, `cron.go` |
 | Logs | `logChart` (`logs_view.go`) | `logs.go`: `logPage`, `logLines`; `logs_view.go`: the list of logs; `logs_json.go` |
 | Security | `triedChart` (`security.go`) | `security.go`, with `portsTable` |
 | Agents | `agentsCharts` (`agents.go`) | `agents.go` |

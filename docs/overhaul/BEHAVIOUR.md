@@ -8,7 +8,7 @@ It's built, in `internal/tui` and the frame in `internal/design`, but for what's
 
 | | Columns | Layout |
 |---|---|---|
-| **Phone** | under 76 | One column. Pages along the bottom, 4 rows tall (3 when short). No hints. Details, questions and the menu are full pages |
+| **Phone** | under 76 | One column. Pages along the bottom, 3 rows tall. No hints. Details, questions and the menu are full pages |
 | **Desktop** | 76 and up | Pages in the top row, hints in the last. Lists over the whole width, details and questions in a popup |
 
 **Short** is under 32 rows: charts are smaller and scroll away with the page, and the empty rows round them go. Otherwise charts stay in sight above a list that scrolls, if they leave it a third of the page.
@@ -17,7 +17,7 @@ It's built, in `internal/tui` and the frame in `internal/design`, but for what's
 
 These numbers are in `frame.go`. (The reference has phones under 72; ten names need 76.)
 
-Everything must fit from 30×10 to 200×60 without a line too wide or too many (there are tests). Rows of the screen on anything but a phone: 0 is the pages, the last is the hints, the page is what's between. On a phone the page is everything but the last four, or three when short.
+Everything must fit from 30×10 to 200×60 without a line too wide or too many (there are tests). Rows of the screen on anything but a phone: 0 is the pages, the last is the hints, the page is what's between. On a phone the page is everything but the last three.
 
 ## The pages
 
@@ -28,13 +28,13 @@ Everything must fit from 30×10 to 200×60 without a line too wide or too many (
 | `3` | `memory` | Memory | menu | day |
 | `4` | `network` | Network | menu | day |
 | `5` | `storage` | Storage | menu | week |
-| `6` | `services` | Services | tab | day |
+| `6` | `services` | Services | tab | none: it's live. The details have a day |
 | `7` | `logs` | Logs | tab | its own: the time the log covers |
 | `8` | `security` | Security | menu | day |
 | `9` | `agents` | Agents | menu | none |
 | `0` | `settings` | Settings | menu | none |
 
-A page's name takes the colour of the worst thing on it that needs you (warning or problem), and is bold then. On a phone each of the four has a sign over its name (`⌂` Overview, `▣` CPU, `▦` Services, `▤` Logs; in `tabs`), and the menu is one more like them: `≡` over `Menu`, which does that for the pages behind it, with how many of them: `≡ 3`. On one of those pages its name is in place of `Menu`; with the menu open, `✕` over `Close`.
+A page's name takes the colour of the worst thing on it that needs you (warning or problem), and is bold then. On a phone the menu is one more tab, always called `Other`: it takes the colour of the pages behind it, and is lit while it's open or you're on one of them. **Nothing in the row depends on what's open or lit**, so nothing moves or grows (`TestPhoneBarStaysPut`). No signs: the owner tried them and didn't want them.
 
 A page is **charts**, then at most one **note** (what matters, such as "Full on Tuesday at this pace, 30G is safe to free"; it wraps where it must), then **tables**. The first table is *Needs you* when something on the page does: the same items as on Overview, each opening the same details. Only Overview and Logs are more than that.
 
@@ -55,7 +55,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 2. **The title**, right under them ("One problem and two warnings.", "All is well."). When the main disk is full within two weeks at this pace, that's a line of its own under it, as a warning ("/ is full on Wednesday at this pace."), and the title of a server with nothing else is "Nothing needs you yet.". Away from now, the time and what happened then are in their place, in as many rows, so nothing moves.
 3. **What needs you**, worst first: the name, what's wrong, more about it. Five at most, then one item for the rest. Nothing at all when all is well.
 4. **Who was behind it** at that moment: the apps that used the most CPU. Memory and network beside it: *(stage 6)*.
-5. **Today**: what happened, newest first.
+5. **Last 24 hours**: what happened, newest first.
 6. **Worth knowing**: what isn't a warning, and which checks are fine.
 
 ### CPU
@@ -89,9 +89,14 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 ### Services
 
-No charts; the rows have them in their details.
+- **Tiles** in place of a chart, and of a list: one for each app (a Compose project is one, and opens to its containers), in rows that **all have the same number of them, whatever the width and however many there are** (below). Its name, how it is (`up 9d`, `new version`, `down`), its CPU as the figure (100% is one core), its memory, and what comes in and goes out (`↓ ↑`), new with every reading. What's down first, then what has a new version, then by name.
+- **How many in a row** isn't a number anyone wrote down; it follows from the page (`TileRows` in `internal/design/tiles.go`). The design says how narrow a tile can be and still be read (`TileWidth`): from its longest possible readings, and from most of the names, never from what's read now, or the tiles would jump about. That gives how many fit beside each other, and a row has the most of those that go into the number of tiles. So 12 are 4 and 4 and 4, or 6 and 6, never 5 and 5 and 2, and each row takes the whole width.
+- **Sums fill up.** Many numbers don't go into equal rows (13 only goes into rows of one). So there are two more tiles to spare, which say something too: **All apps**, what they use together, and **System**, what everything else on the server uses. They come last, in that order, and only when they're needed: as few as give the fewest rows (`TileSpares`). 13 apps at 200 columns are two rows of 7 with one of them, and at 120 five rows of 3 with both. They have no colour of their own, so they don't pass for an app, and they don't decide how wide a tile has to be. *All apps* opens the apps, the busiest first, and *System* the system's services. `TestTileRows` holds all this for 1 to 40 tiles at 30 to 300 columns.
+- **Each app has a colour of its own**, worked out from its name (`design.Distinct`): it starts at the colour its letters add up to, and goes on until there's one that's well apart from those of the others. So no two are alike, and an app keeps its colour as far as it can. A design says which colours there are to choose from; none may look like a warning, a problem or what's selected. The text is whichever of two inks reads best on it.
+- `←` `→` go to the next tile and `↑` `↓` to the one above or below, and from the last row on to the lists. `enter` or a tap opens the app, as a row would.
+- Without apps it's a chart, **Memory by service**, of the system's.
 
-- *Apps* (by app: a Compose project is one row, and opens to its containers): CPU, memory. What's down first, then what has a new version, then by name. Tag or `up 9d`. Note: how many, and how many are in trouble.
+- *Apps* is there only to say why there are none: still looking, locked, or nothing runs yet, with "Restore apps from backups".
 - *Not started*: folders in `apps_dir` with a compose file and nothing running.
 - *System services*: memory, and `up 9d`, for units that are the server's own work; what failed first. Note: `none failed`.
 - *Enabled, not running*, if there are any.
@@ -107,7 +112,7 @@ No charts; the rows have them in their details.
 - **JSON** is written out: the message, then its other fields as `name=value`, quieter, those that are the same on every line (`service`, `pid`…) last. Its own level counts, and not the words in it.
 - **While it follows, no line is lit** and each is one row. `enter`, `↑`, a tap or `e` lights one, which is then whole, over as many rows as it needs. `enter` again opens what it's about: the action with its steps, or whatever wrote it. `G` follows again.
 - **`/` types in the hints**, right where `/ filter` is; on a phone where the buttons are. `enter` keeps it, and the hint says what it is; `esc` clears it.
-- **`s`** opens the list of logs, as details: opsie's own, the containers (those in trouble first), the services (failed first), each with how it is, and the one that's open lit.
+- **`s`** opens the list of logs, as details: opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere; the head says which one is open.
 
 ### Security
 
@@ -121,11 +126,21 @@ No charts; the rows have them in their details.
 
 ### Agents
 
-- Charts, a week: tokens a day of the two used the most, as bars, one a day. The page has no time to move through.
+- Charts, a week: the tokens a day of **Claude Code, Codex and Antigravity**, always in that order and as wide as each other, as bars, one a day. Where one of them isn't there, or wasn't used in that week, what OpenRouter's keys spent takes its place: today, this week and this month. Three at most. The page has no time to move through.
 - Note: a limit that's nearly used up.
+- Everything of an agent or a service paid by use is in **its company's colour**, in charts and bars, so they're told apart at a glance. A design has each as a kind of its own (`design.Claude`…) and stays as near to it as it can:
+
+  | Kind | What | The company's colour |
+  |---|---|---|
+  | `Claude` | Claude Code | clay, `#d97757` |
+  | `OpenAI` | Codex | black and white: no hue |
+  | `Google` | Antigravity | blue, `#4285f4` |
+  | `OpenRouter` | OpenRouter | indigo, `#6467f2` (from memory, not checked) |
+
+  An agent that has none yet is of the kind `Tokens`.
 - *Limits*: one wide amount (`91% of week`), and when it starts over.
 - *This week*: tokens and the model used the most.
-- *Money*: OpenRouter, DeepSeek, this month. "+ Add a key".
+- *Money*: OpenRouter's keys, this month. "+ Add a key".
 
 ### Settings
 
@@ -144,6 +159,20 @@ No charts and no time. A short list of **sections**, each with how things are in
 | | opsie | `blocks` | the design, the summary at login, actions taken, the keys, quit |
 
 Names and values, with `default` at the right of what you haven't changed. It's in `sections.go`. Find has each section, also by the titles in it.
+
+## When things come in
+
+The owner: "The information comes in way too late throughout the app." So:
+
+- **The first frame is whole.** It waits up to a quarter of a second for what's quick to read, the history and the server's own use, and has the rest from the last launch (`early` in `model.go`, `lastseen.go`). Nothing is built up bit by bit before your eyes.
+- **Every page is full when you open it.** What each page shows is read at launch, not when it's opened, and what was shown last time is kept on disk until then: the checks, what containers use, services, crontabs, agents and their limits, backups, folder sizes, what can be cleaned (`TestEveryPageIsRemembered`). Opening a page reads it again, with the last reading in sight.
+- **Nobody outside the server is asked for a page that isn't open**: the plans' limits and the paid services are asked for when Agents is.
+- **Nothing waits for something slower.** What containers use, their list, and the room Docker takes are three messages; so are the agents' logs, each one's limits, and the services. Don't put a slow reading in the same message as a quick one.
+- **"Reading…" is only for what was never read.** Reading again leaves the last answer in sight (`TestMeasuringKeepsTheLast`).
+- **What containers use** is read from the kernel's control groups by the helper (`containers.go` in `priv`), as often as the server's own use. `docker stats` takes two seconds for the same numbers, and is only for servers that keep their control groups elsewhere.
+- **The agents' logs** are read on from where the last reading stopped, also the last launch's (`reader.go` in `agents`, `agents.cache`).
+
+Measured on the owner's server, 2026-12-19, from the key to a page that's full: Services 0.7 s before and 0.06 to 0.1 s now, Network 2.2 s and under 0.05 s, Storage 1.3 s and under 0.05 s. Before making something slower than that, look for another way.
 
 ## The time machine
 
@@ -166,7 +195,7 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 | `←` `→`, `[` `]` | Time, events (on Logs: errors). Nothing on Settings. **With details open, `[` `]` go to those of the item before and after**, in the list they were opened from |
 | `enter` | Open what's selected |
 | `esc` | One step back: closes the question, then the item, then goes back to where you came from, then clears the filter, then goes to now. Never quits |
-| `/` | Find: pages, things, actions and settings everywhere. **On Logs it filters the lines**, as that's what finding is there; Find itself is `ctrl+k` everywhere |
+| `/` | Find: pages, things, actions and settings everywhere, in a popup 20 rows tall at most, as tall whatever is found. **On Logs it filters the lines**, as that's what finding is there; Find itself is `ctrl+k` everywhere |
 | `tab`, `shift+tab` | The next page, the one before |
 | `l` | The log of what's selected, on Logs |
 | `m` | On a phone, the menu |
@@ -203,7 +232,24 @@ An item of Overview goes to **its own page with it open**; `esc` comes back to O
 
 **The next one**: `[` and `]`, or a tap on `‹` and `›` round `12 of 51` in the head, go straight to the details of the item before or after: of the page under them, or of the details they were opened from (a section's settings). They stop at the ends, and leave out what only does something ("+ Add a key") or only moves the page (an event). Closing lands on the last one shown. In `jump.go`.
 
-**Buttons**: a letter and a name. `←` `→` choose, also `↑` `↓` from row to row, `enter` presses, the letter presses at once. On a phone they're 3 rows tall, two beside each other, the last one over the whole width if it's alone, no letters, and the last is always `Close` (or `Back`). In a popup that one is in the head, where `tab`, `→` and `↑` from the buttons reach it, and it's lit when there's nothing else to do.
+**Buttons**: a letter and a name. `←` `→` choose, also `↑` `↓` from row to row, `enter` presses, the letter presses at once. On a phone they're 3 rows tall, two beside each other, the last one over the whole width if it's alone, no letters, and the last is always `Close` (or `Back`). In a popup that one is in the head, where `tab`, `→` and `↑` from the buttons reach it.
+
+**Their order and colour** come from what they do, and from nothing else. `internal/health/effect.go` has one table that says for everything opsie can do how much it does to the server (its *effect*); no button, view or design says it for itself, and `TestEveryFixHasAnEffect` fails for an action that isn't in it. `health.Arrange` puts them in order and `toneOf` (`detail.go`) gives the colour:
+
+| | What | Tone |
+|---|---|---|
+| 1 | **What's called for now**, if anything is | Main |
+| 2 | Opens something else: logs, a shell, a folder, backups | Usual |
+| 3 | Only checks: check again, measure | Usual |
+| 4 | Starts what's off | Usual |
+| 5 | Changes something, nothing is interrupted: back up without stopping, lower priority | Usual |
+| 6 | Interrupts, or could shut you out: restart, update, rebuild, the firewall on | Careful |
+| 7 | Ends something: stop, turn off, remove a rule | Drastic |
+| 8 | Can't be undone: force stop, delete, trim, restore | Drastic |
+
+What's alike stays in the order the view gives it. *What's called for* is one thing at most: what the view itself marks (`Fix.Wanted`: an update that's out, updates to install, backing up on the page for that); or else what starts something that's off; or, when something's wrong with it, the first that does something without ending or destroying anything. So a container that's down starts with `Start`, one that's unhealthy with `Restart`, and one that's fine with `Logs`. What ends or destroys never gets the colour of what's called for. `TestArrange`, `TestButtonsGoFromHarmless`.
+
+**What's lit when it opens** is always the first button (`TestFirstButtonIsLit`). With nothing to do but close it, it's the first fact, row or link that opens, as in the list of logs, and with none of those Close. The phone's menu and Find start on their first row. While what it shows is still coming in and no key was pressed, what's first then is lit. It may be an action: that's safe, as what changes the server asks first, with Cancel lit.
 
 **Scrolling** inside details: `↑` `↓` scroll when there's more to see, and reach the buttons at the end; `pgup` `pgdn` too, and where there's a list they move 15 rows along it. Coming back to a list, the row that was opened is lit. The buttons stay in sight.
 
@@ -212,9 +258,9 @@ An item of Overview goes to **its own page with it open**; `esc` comes back to O
 Anything that changes the server asks first, the same way everywhere:
 
 - A popup, 60 columns, over everything else dimmed; on a phone a full page without the tabs, its buttons at the bottom.
-- First row in the warning colour: `photos: raise limit to 1G?`.
+- First row in the colour of what it would do: `photos: raise limit to 1G?` is Careful, `photos: stop?` is Drastic, and something harmless is Main. It follows from the effect alone, not from whether it's called for: an update that was mint asks in amber.
 - What it does and what it costs: "Restarts photos, allowed 1G of memory. The server has 7G to spare."
-- `Cancel` and the action's own name. **Cancel is selected.** `enter` answers, `←` `→` choose, `esc` is Cancel. Letters don't answer. The action's button turns the warning colour when it's selected.
+- `Cancel` and the action's own name. **Cancel is selected.** `enter` answers, `←` `→` choose, `esc` is Cancel. Letters don't answer. The action's button has the colour of the first row, dark while it isn't selected and solid when it is. Cancel has no tone.
 - Where there's a countdown or something to type first, it's in the same place.
 
 ## Running actions
@@ -230,7 +276,7 @@ The owner finds the way 1.2.1 shows jobs "a usability nightmare" (issue 2 of the
 
 ## The phone's menu
 
-The pages that aren't tabs fill the screen, each with its name, its figure (`3.5G`), a few words (`of 11.5G`, or what needs you), and its day as the design draws it. `↑` `↓` and `enter`, or a tap. `m`, `esc` or `✕ Close` closes it.
+The pages that aren't tabs fill the screen, each with its name, its figure (`3.5G`), a few words (`of 11.5G`, or what needs you). A plain row each, all alike: **no charts and no colours of their own** there (the owner's rule). `↑` `↓` and `enter`, or a tap. `m`, `esc` or `Other` again closes it.
 
 ## Words
 

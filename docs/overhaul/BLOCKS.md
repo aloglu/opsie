@@ -37,6 +37,10 @@ Each kind of reading has four: the **field** behind its chart, what **fills** it
 | Disk | `#7a3217` | `#c9602b` | `#ffc08a` | `#4b2417` |
 | Tokens | `#3f5a14` | `#6f9a20` | `#d3f07a` | `#2b3a17` |
 | Seen | `#3a3f52` | `#667091` | `#c9d2ea` | `#2b2e3d` |
+| Claude | `#8a4029` | `#cb6544` | `#ffc2a8` | `#4a281e` |
+| OpenAI | `#4a4a4e` | `#85858a` | `#f4f4f4` | `#343437` |
+| Google | `#1d4a9e` | `#3d7cec` | `#a8cbff` | `#1b3159` |
+| OpenRouter | `#3a3c9a` | `#6467f2` | `#c3c4ff` | `#292a5c` |
 
 Roles in text: Ink white, Soft soft, Faint `mix(ground, soft, .7)`, Link `#86c5ff`, Good `#7ff0d4`, Warn amber, Bad pale. On cream, all text is ground, and what's quiet is tan.
 
@@ -44,7 +48,7 @@ Roles in text: Ink white, Soft soft, Faint `mix(ground, soft, .7)`, Link `#86c5f
 
 A row of *panel*. Names in *idle*, 3 columns apart (1 under 100 columns), the first at column 2 (1). The page you're on is a cream block, 2 columns (1) wider than its name on each side, with the name in ground, bold. A page with a warning is amber and bold, with a problem pale and bold. At the right `harbor  01:14` in *idle*, or a running action in cream, bold.
 
-On a phone: four rows of *panel*: an empty one, the signs in *soft*, the names in *idle*, bold, an empty one; short, three with only the names. The menu is a tab like the others. What's left of the width goes round all five evenly. The page you're on is a cream block, all of it. Where there's under a column for each, the menu is only its sign.
+On a phone: three rows of *panel*, the names in the middle one in *idle*, bold. The menu is a tab like the others. What's left of the width goes round all five evenly; where there isn't a column for each, the longest names are cut. The page you're on is a cream block, all of it, in the place it has anyway.
 
 ## Charts
 
@@ -65,10 +69,22 @@ Times are white, on the chart's last row, over the picture. The needle of the mo
 | | Rows |
 |---|---|
 | Overview | first row of tiles: CPU 62% wide, Memory the rest, 9 rows (short: 5). Second: Network and Drive, half each, 9 rows (short: 5). A phone: four tiles of 5 rows (short: 4), times only on the last |
-| Other pages | one chart: the whole width; two: half each, or 62% and the rest if the second has bars. 10 rows, Logs and short 7. A phone: 6 rows each, under each other |
+| Other pages | one chart: the whole width; two: half each, or 62% and the rest if the second has bars. 10 rows, Logs and short 7. All with bars: as wide as each other. A phone: 6 rows each, under each other; three with bars 9 rows |
 | In details | under each other, 4 to 9 rows each, as there's room. Same tile |
 
-**Bars in place of a timeline** (cores, where memory is): the whole tile is `mix(field, black, .45)`. Name in *bright*, bold, at the top. One row a part: its name in *bright*, then a bar with *field* as its empty part and `mix(fill, bright, max(0, part − .4))` as its full part, and the value at the right end, white, bold. The bars start in one column and end in another.
+**Bars in place of a timeline** (cores, where memory is, an agent's week): the whole tile is `mix(field, black, .45)`. Name in *bright*, bold, under an empty row, its note after it if there's room, and its figure, if it has one, at the right end in white, bold. One row a part: its name in *bright*, then a bar with *field* as its empty part and `mix(fill, bright, max(0, part − .4))` as its full part, and the value at the right end, white, bold. The bars start in one column and end in another.
+
+## Tiles
+
+7 rows each (a phone 6, short 5), with nothing between them, over the whole width. The left part, 17 columns or 60% if that's less, and 40% of a wide one, is the colour mixed with black (.3, or .14 under dark text), and the rest is the colour itself. On the left the name, bold, and under an empty row (none on a phone) the CPU in big digits, with `%` after it and `CPU` in its last row. On the right how it is, and beside the digits a row each: memory, `↓`, `↑`, bold. A long name goes on over the right part, with how it is after it. Where that doesn't fit, it says less: `up 19h` for `up 19h 47m`, `1 of 2` for `1 of 2 up`.
+
+**The least a tile can be** (`TileWidth`) is room for `100%` in big digits (a phone: `10%`) beside `↓ 1023K/s`, 26 columns, or more if most names (8 in 10) need it to stand beside how it is, up to half as much again. How many go in a row follows from that: see [BEHAVIOUR.md](BEHAVIOUR.md#services).
+
+**A sum** (`All apps`, `System`) is the same tile on *raised*, white text, so it stands back behind the apps.
+
+**The colours**: 108 round the OKLCH circle in turns of three tones (lightness .43 with chroma .115, .71 with .12, .51 with .13), without those too near amber, coral or cream. Text is white or ground, whichever has more contrast; what's quiet is that mixed .1 (dark: .05) with the colour. All of it has a contrast of 4.5 or more (`TestTilesRead`).
+
+A warning has an amber left part and a problem a coral one, with ember text, as a reading has. Selected: all of it is cream, the left part a shade darker, with ground as its text.
 
 ## What needs you
 
@@ -113,9 +129,9 @@ On a selected row the empty part of a bar is `mix(cream, fill, .25)`, the full p
 
 ## Overview's lower half
 
-**Who was behind it**: three rankings beside each other (until there are three, Today is beside them, but on a phone), 2 columns apart, 5 rows; under each other on a phone, 4 rows. A title ("CPU", "CPU at 18:45"), then rows as in a table with one bar. Names of things that are down are pale.
+**Who was behind it**: three rankings beside each other (until there are three, *Last 24 hours* is beside them, but on a phone), 2 columns apart, 5 rows; under each other on a phone, 4 rows. A title ("CPU", "CPU at 18:45"), then rows as in a table with one bar. Names of things that are down are pale.
 
-**Today**: rows with the time in *soft* at column 2 and what happened at column 9. The event at the moment is on *raised*, bold. **Worth knowing**: rows in two columns from 100 columns on, name left, what there is to say at the right end.
+**Last 24 hours**: rows with the time in *soft* at column 2 and what happened at column 9. The event at the moment is on *raised*, bold. **Worth knowing**: rows in two columns from 100 columns on, name left, what there is to say at the right end.
 
 ## A log line
 
@@ -142,13 +158,13 @@ Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from
 
 **On a phone** the head is 4 rows (2 under 20 rows), with the title and the state on rows of their own and `✕` at the right, and the buttons are on ground at the bottom.
 
-**Buttons**: *raised*, with the letter in *soft*, bold, and the name in white, bold; the one that's lit is cream with ground. One row, 1 column apart; a phone 3 rows, centred. An empty row between two rows of them.
+**Buttons**: *raised*, with the letter in *soft*, bold, and the name in white, bold; the one that's lit is cream with ground. One with a tone has a colour: Main is mint `#7ff0d4` with `#06302a`, Careful amber and Drastic coral, both with ember. Solid when it's lit; otherwise ground mixed with the colour, up to .6 and as much as leaves the white name a contrast of 5, and the letter in `mix(colour, white, .65)` (`Palette.Tone`). One row, 1 column apart; a phone 3 rows, centred. An empty row between two rows of them.
 
-**The question** is a popup over everything, 60 columns: its first row amber with ember, bold; the action's button turns amber when it's lit.
+**The question** is a popup over everything, 60 columns: its first row in the solid colour of its tone (mint, amber or coral), bold; the action's button has the same tone, and Cancel is a plain one, cream when it's lit. On a phone all of it is on ground.
 
 ## The phone's menu
 
-Over the pages it hides: each gets an equal share of the rows as one solid block of its kind's *field*, over the whole width, with its day as an area in it, at 80% of its height. The name is white, bold, at column 3; under it what there is to say in *bright*, or on an amber block with ground, bold, if something's the matter; the figure at the right end, white, bold. Settings has no reading, and is on *panel*. The selected one has a column of cream at its left edge.
+Rows like a table's, 4 tall or less where they don't fit, taking turns between *even* and *odd*: the name in white, bold, at column 2, its figure at the right end, white, bold, and under it what there is to say in *soft*. Amber or pale when something's the matter. The selected one is a block of cream with ground and tan.
 
 ## Different from the reference
 
@@ -158,7 +174,8 @@ Found while building Overview with real data. These hold, not the reference:
 - Tiles on Overview are 9 rows, not 10 and 7: the name needs an empty row over it, also in the second row.
 - Nothing is over Overview's charts: the owner wants those first.
 - The log has a chart and a gutter; the reference had chips like a second row of pages, and whole lines in rust.
-- A phone's tabs have signs, and the menu is no wider than it needs.
+- A phone's menu is plain rows; the reference had a chart behind each.
+- A phone's menu is a tab like the others, with no sign, and no wider than it needs.
 - Details are never beside the list: the owner didn't want them there. Lists have the whole width, with a column for more about each row.
 - The head of calm details is *raised*, not cream: cream is what's selected, and under a cream head a lit row or button was lost.
 - There's a title on Overview, under its charts ("One problem and two warnings."), and *Worth knowing* at its end.

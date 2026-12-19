@@ -434,7 +434,7 @@ func Shown(t *Detail) []Button {
 	if t.Back {
 		name = "Back"
 	}
-	return append(t.Buttons[:len(t.Buttons):len(t.Buttons)], Button{CloseKey, name})
+	return append(t.Buttons[:len(t.Buttons):len(t.Buttons)], Button{Key: CloseKey, Label: name})
 }
 
 func (f *frame) buttons(x, y, w int, t *Detail) {
@@ -444,16 +444,13 @@ func (f *frame) buttons(x, y, w int, t *Detail) {
 		high = 3
 	}
 	for i, b := range list {
-		f.button(x+b.x, y+b.y, b.w, high, b.Button, t.Lit == "" && i == t.Picked, f.pal.Pick, f.pal.OnPick)
+		f.button(x+b.x, y+b.y, b.w, high, b.Button, t.Lit == "" && i == t.Picked)
 		f.Tap(x+b.x, y+b.y, b.w, high, PressButton, b.Key)
 	}
 }
 
-func (f *frame) button(x, y, w, h int, b Button, on bool, lit, onLit RGB) {
-	back, key, ink := f.pal.Button, f.pal.Soft, f.pal.Ink
-	if on {
-		back, key, ink = lit, onLit, onLit
-	}
+func (f *frame) button(x, y, w, h int, b Button, on bool) {
+	back, key, ink := f.pal.Tone(b.Tone, on)
 	f.Rect(x, y, w, h, back)
 	if f.Phone {
 		name := Fit(b.Label, w-2)
@@ -474,7 +471,11 @@ func (f *frame) ask(a *Ask) {
 		w, pad = min(askWidth, f.W-4), 3
 	}
 	iw := w - 2*pad
-	text := f.scroll(iw, f.pal.Panel)
+	ground := f.pal.Panel
+	if f.Phone {
+		ground = f.pal.Ground // a page of its own
+	}
+	text := f.scroll(iw, ground)
 	n := 0
 	for i, s := range a.Say {
 		if i > 0 {
@@ -494,22 +495,23 @@ func (f *frame) ask(a *Ask) {
 		under += 2
 	}
 
-	x, y, h, ground := 0, 0, f.H, f.pal.Ground
+	x, y, h := 0, 0, f.H
 	high, big := 3, 3
 	if f.H < 20 {
 		high, big = 1, 1
 	}
 	if !f.Phone {
 		high, big = 1, 1
-		h, ground = min(n+under+6, f.H-2), f.pal.Panel
+		h = min(n+under+6, f.H-2)
 		x, y = (f.W-w)/2, (f.H-h)/2
 	}
-	text.ground = ground
 	f.dim(Answer, "no")
 	f.Rect(x, y, w, h, ground)
 	f.Tap(x, y, w, h, Stay, "")
-	f.Rect(x, y, w, high, f.pal.Warn)
-	f.Text(x+pad, y+high/2, Fit(a.Title, iw), f.pal.OnLevel, true)
+	tone := max(a.Tone, Main)
+	strip, _, title := f.pal.Tone(tone, true)
+	f.Rect(x, y, w, high, strip)
+	f.Text(x+pad, y+high/2, Fit(a.Title, iw), title, true)
 
 	at := y + high + 1
 	room := max(min(n, h-high-big-3-under), 0)
@@ -546,11 +548,11 @@ func (f *frame) ask(a *Ask) {
 		if f.Phone {
 			bw = left / (len(list) - i)
 		}
-		lit, onLit := f.pal.Pick, f.pal.OnPick
+		b := Button{Label: r.name}
 		if r.is != No {
-			lit, onLit = f.pal.Warn, f.pal.OnLevel
+			b.Tone = tone
 		}
-		f.button(bx, by, bw, big, Button{"", r.name}, r.is == a.Picked, lit, onLit)
+		f.button(bx, by, bw, big, b, r.is == a.Picked)
 		f.Tap(bx, by, bw, big, Answer, r.id)
 		bx += bw + 1
 		left -= bw

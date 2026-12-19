@@ -65,7 +65,7 @@ type Mount struct {
 	Driver      string `json:"driver,omitempty"`
 }
 
-// Stats is a container's resource use, from `docker stats`.
+// Stats is a container's resource use; 100% of CPU is one core.
 type Stats struct {
 	Name     string  `json:"name"`
 	CPU      float64 `json:"cpu"`
@@ -216,6 +216,10 @@ func ParseStats(out string) []Stats {
 		list = append(list, st)
 	}
 	return list
+}
+
+func sortStats(list []Stats) {
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 }
 
 // ParseNetDev adds up /proc/net/dev for every interface but loopback.

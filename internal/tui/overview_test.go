@@ -202,7 +202,7 @@ func TestDesignedTaps(t *testing.T) {
 
 		// A phone has the rest of the pages in its menu.
 		m.width, m.height = 45, 40
-		tap("Menu")
+		tap("Other")
 		if !m.menu {
 			t.Fatal("no menu")
 		}

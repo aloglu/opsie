@@ -105,19 +105,18 @@ func TestFilterIsTypedInPlace(t *testing.T) {
 	}
 }
 
-// s lists the logs there are, with the one that's open lit, and opens
-// another.
+// s lists the logs there are, with the first one lit, and opens another.
 func TestLogsList(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 120, 40
 	busyLog(m)
 	press(m, "s")
 	m.render()
-	if m.modal == nil || m.modal.key != logsList || m.modal.link != "log:ctr:web" {
+	if m.modal == nil || m.modal.key != logsList || m.modal.link != "log:own" {
 		t.Fatalf("s opened %+v", m.modal)
 	}
 	hasAll(t, shown(m), "opsie's own", "worker", "Containers", "System services")
-	m.modal.link = "log:ctr:worker"
+	m.modal.link, m.modal.arrived = "log:ctr:worker", true
 	m.modalKey("enter")
 	if m.modal != nil || m.tab != tabLogs || m.logs.source != "ctr:worker" {
 		t.Errorf("it went to %q, with %+v open", m.logs.source, m.modal)

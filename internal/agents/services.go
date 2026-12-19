@@ -13,10 +13,9 @@ import (
 )
 
 // Keys are the API keys of the services to ask, as set in config.toml.
-// An empty one isn't asked. OpenRouter can have several.
+// An empty one isn't asked.
 type Keys struct {
 	OpenRouter []Key
-	DeepSeek   string
 }
 
 // Key is an API key and what its owner calls it, if anything.
@@ -25,28 +24,17 @@ type Key struct {
 }
 
 // Any reports whether there's a key to ask with.
-func (k Keys) Any() bool { return len(k.OpenRouter) > 0 || k.DeepSeek != "" }
+func (k Keys) Any() bool { return len(k.OpenRouter) > 0 }
 
 // ServiceInfo describes a service opsie can ask about spending.
 type ServiceInfo struct {
 	// ID is also the name of its key in config.toml, before "_key".
 	ID, Name, Host string
-	// Many is set when the service can have more than one key.
-	Many bool
 }
 
 // Known are the services that can be asked, in the order they're shown.
 var Known = []ServiceInfo{
-	{"openrouter", "OpenRouter", "openrouter.ai", true},
-	{"deepseek", "DeepSeek", "api.deepseek.com", false},
-}
-
-// Balance is money left in an account, in one currency.
-type Balance struct {
-	Currency string
-	// Total is what's left; Granted is the part of it that was given
-	// rather than paid for.
-	Total, Granted float64
+	{"openrouter", "OpenRouter", "openrouter.ai"},
 }
 
 // Service is what one pay-as-you-go service says about a key: what it
@@ -72,7 +60,6 @@ type Service struct {
 	// them.
 	Bought, Used float64
 	HaveCredits  bool
-	Balances     []Balance
 	// FreeUsed of FreeLimit requests to free models are used today.
 	FreeUsed, FreeLimit int
 	// Blocked is set when the service says the key can't be used now.
@@ -92,13 +79,6 @@ func Services(ctx context.Context, keys Keys) []Service {
 				return s
 			})
 		}
-	}
-	if keys.DeepSeek != "" {
-		asks = append(asks, func() Service {
-			s := deepSeek(ctx, keys.DeepSeek)
-			s.Tail = tail(keys.DeepSeek)
-			return s
-		})
 	}
 	out := make([]Service, len(asks))
 	var wg sync.WaitGroup
@@ -134,10 +114,7 @@ func (s Service) Ref() string {
 // not being reached.
 func (s Service) Refused() bool { return s.Err == errStatus(401).Error() }
 
-var (
-	openRouterURL = "https://openrouter.ai/api/v1"
-	deepSeekURL   = "https://api.deepseek.com"
-)
+var openRouterURL = "https://openrouter.ai/api/v1"
 
 // errStatus is an answer that wasn't a 200.
 type errStatus int
@@ -231,36 +208,6 @@ func openRouter(ctx context.Context, key string) Service {
 	}
 	if ask(ctx, openRouterURL+"/credits", key, &c) == nil && c.Data != nil {
 		s.Bought, s.Used, s.HaveCredits = c.Data.Bought, c.Data.Used, true
-	}
-	return s
-}
-
-// deepSeek reads GET /user/balance: what's left, per currency.
-func deepSeek(ctx context.Context, key string) Service {
-	s := Service{ID: "deepseek", Name: "DeepSeek"}
-	var b struct {
-		Available *bool `json:"is_available"`
-		Infos     []struct {
-			Currency string `json:"currency"`
-			Total    string `json:"total_balance"`
-			Granted  string `json:"granted_balance"`
-		} `json:"balance_infos"`
-	}
-	if err := ask(ctx, deepSeekURL+"/user/balance", key, &b); err != nil {
-		s.Err = err.Error()
-		return s
-	}
-	for _, i := range b.Infos {
-		total, err := strconv.ParseFloat(i.Total, 64)
-		if err != nil {
-			continue
-		}
-		granted, _ := strconv.ParseFloat(i.Granted, 64)
-		s.Balances = append(s.Balances, Balance{Currency: i.Currency, Total: total, Granted: granted})
-	}
-	s.Blocked = b.Available != nil && !*b.Available
-	if len(s.Balances) == 0 && b.Available == nil {
-		s.Err = "the answer wasn't what was expected"
 	}
 	return s
 }

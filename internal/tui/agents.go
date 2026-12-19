@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -22,23 +21,28 @@ import (
 // The Agents page: how much the AI coding agents on this server have been
 // used, and how much of their plans' limits is left.
 
-// agentsFresh is how long a reading of the logs is reused, and
-// limitsFresh how often Anthropic is asked.
+// agentsEvery is how often the logs are read while the page is open: only
+// what was added to them is. limitsFresh is how often the services behind
+// the agents are asked.
 const (
-	agentsFresh = time.Minute
+	agentsEvery = 10 * time.Second
 	limitsFresh = 5 * time.Minute
 )
 
 type agentsState struct {
+	reader  *agents.Reader
 	list    []agents.Agent
 	at      time.Time
 	loading bool
-	// limits holds the last live-fetched plan limits per agent ID.
-	limits map[string]liveLimits
+	gen     int
+	// limits holds the last live-fetched plan limits per agent ID, and
+	// limitsAsked when each was asked for.
+	limits      map[string]liveLimits
+	limitsAsked map[string]time.Time
 	// services are the pay-as-you-go services with a key, as last asked.
 	services   []agents.Service
 	servicesAt time.Time
-	// asking is set while the services are asked for the checklist.
+	// asking is set while the services are asked.
 	asking bool
 }
 
@@ -51,92 +55,91 @@ type liveLimits struct {
 	at      time.Time
 }
 
-type agentsMsg struct {
-	list     []agents.Agent
-	limits   map[string]liveLimits
-	services []agents.Service
-	asked    bool
-	// only is set when just the services were asked, not the logs read.
-	only bool
+type (
+	agentsMsg    []agents.Agent
+	agentsDueMsg int
+	limitsMsg    struct {
+		id string
+		liveLimits
+	}
+	spendMsg []agents.Service
+)
+
+// agentsPoll reads the logs, and asks for the limits and the keys when
+// that's due. Each comes in on its own: none waits for a slower one.
+//
+// It's only for when the page or something from it is open: at launch only
+// the logs are read (readAgents), as nobody is asked anything for a page
+// that isn't looked at.
+func (m *Model) agentsPoll(again bool) tea.Cmd {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var spend tea.Cmd
+	if again || time.Since(m.agents.servicesAt) > limitsFresh {
+		spend = m.askServices()
+	}
+	var claude tea.Cmd
+	if m.env.Config.Agents.ClaudeLimits {
+		claude = m.askLimits("claude", "Anthropic", again, func(ctx context.Context, l *liveLimits) (err error) {
+			l.limits, l.plan, err = agents.ClaudeLimits(ctx, filepath.Join(home, ".claude"))
+			return err
+		})
+	}
+	return tea.Batch(m.readAgents(again), claude, spend,
+		m.askLimits("antigravity", "agy usage", again, func(ctx context.Context, l *liveLimits) (err error) {
+			l.limits, l.version, err = agents.AntigravityLimits(ctx, home, time.Now())
+			return err
+		}))
 }
 
-func (m *Model) agentsPoll(again bool) tea.Cmd {
+func (m *Model) readAgents(again bool) tea.Cmd {
 	a := &m.agents
-	if a.loading || (!again && !a.at.IsZero() && time.Since(a.at) < agentsFresh) {
+	home, err := os.UserHomeDir()
+	if err != nil || a.loading || (!again && time.Since(a.at) < agentsEvery/2) {
 		return nil
 	}
 	a.loading = true
-	wantClaude := m.env.Config.Agents.ClaudeLimits && (again || time.Since(a.limits["claude"].at) > limitsFresh)
-	wantAntigravity := again || time.Since(a.limits["antigravity"].at) > limitsFresh
-	keys := m.env.Config.Agents.Keys()
-	askServices := again || time.Since(a.servicesAt) > limitsFresh
+	if a.reader == nil {
+		a.reader = agents.NewReader(filepath.Join(m.env.Paths.State, "agents.cache"))
+	}
+	reader := a.reader
+	return func() tea.Msg { return agentsMsg(reader.Read(home, time.Now())) }
+}
+
+// askLimits asks for an agent's plan limits, unless that was done lately.
+func (m *Model) askLimits(id, source string, again bool, ask func(context.Context, *liveLimits) error) tea.Cmd {
+	a := &m.agents
+	if !again && (time.Since(a.limitsAsked[id]) < limitsFresh || time.Since(a.limits[id].at) < limitsFresh) {
+		return nil
+	}
+	if a.limitsAsked == nil {
+		a.limitsAsked = map[string]time.Time{}
+	}
+	a.limitsAsked[id] = time.Now()
 	return func() tea.Msg {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return agentsMsg{}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		msg := limitsMsg{id: id, liveLimits: liveLimits{source: source}}
+		if err := ask(ctx, &msg.liveLimits); err != nil {
+			msg.err = err.Error()
 		}
-		now := time.Now()
-		msg := agentsMsg{list: agents.Read(home, now)}
-		present := map[string]bool{}
-		for _, ag := range msg.list {
-			present[ag.ID] = true
-		}
-
-		var (
-			wg sync.WaitGroup
-			mu sync.Mutex
-		)
-		setLimit := func(id string, l liveLimits) {
-			mu.Lock()
-			if msg.limits == nil {
-				msg.limits = map[string]liveLimits{}
-			}
-			msg.limits[id] = l
-			mu.Unlock()
-		}
-
-		if wantClaude && present["claude"] {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				l := liveLimits{source: "Anthropic", at: time.Now()}
-				var err error
-				if l.limits, l.plan, err = agents.ClaudeLimits(ctx, filepath.Join(home, ".claude")); err != nil {
-					l.err = err.Error()
-				}
-				setLimit("claude", l)
-			}()
-		}
-		if wantAntigravity && present["antigravity"] {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				l := liveLimits{source: "agy usage", at: time.Now()}
-				var err error
-				if l.limits, l.version, err = agents.AntigravityLimits(ctx, home, time.Now()); err != nil {
-					l.err = err.Error()
-				}
-				setLimit("antigravity", l)
-			}()
-		}
-		if askServices {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				s := agents.Services(ctx, keys)
-				mu.Lock()
-				msg.services, msg.asked = s, true
-				mu.Unlock()
-			}()
-		}
-		wg.Wait()
+		msg.at = time.Now()
 		return msg
+	}
+}
+
+func (m *Model) askServices() tea.Cmd {
+	keys := m.env.Config.Agents.Keys()
+	if m.agents.asking {
+		return nil
+	}
+	m.agents.asking = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return spendMsg(agents.Services(ctx, keys))
 	}
 }
 
@@ -144,18 +147,11 @@ func (m *Model) agentsPoll(again bool) tea.Cmd {
 // been asked lately, whatever tab is open, so the checklist can say when
 // one runs low. It rides on the checks' schedule.
 func (m *Model) spendPoll() tea.Cmd {
-	a := &m.agents
 	cfg := m.env.Config.Agents
-	keys := cfg.Keys()
-	if !cfg.Check || !keys.Any() || a.loading || a.asking || time.Since(a.servicesAt) <= limitsFresh {
+	if !cfg.Check || !cfg.Keys().Any() || time.Since(m.agents.servicesAt) <= limitsFresh {
 		return nil
 	}
-	a.asking = true
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		return agentsMsg{services: agents.Services(ctx, keys), asked: true, only: true}
-	}
+	return m.askServices()
 }
 
 // spending is what the checklist is told about the keys.
@@ -170,28 +166,26 @@ func (m *Model) spending() health.Spending {
 			list = append(list, s)
 		}
 	}
-	return health.Spending{Services: list, LowPercent: cfg.LowPercent, LowBalance: cfg.LowBalance}
+	return health.Spending{Services: list, LowPercent: cfg.LowPercent}
 }
 
-func (m *Model) agentsUpdated(msg agentsMsg) {
+func (m *Model) agentsUpdated(msg agentsMsg) tea.Cmd {
 	a := &m.agents
-	if msg.only {
-		a.asking = false
-		a.services, a.servicesAt = msg.services, time.Now()
-		return
+	a.list, a.at, a.loading = msg, time.Now(), false
+	a.gen++
+	gen := a.gen
+	return tea.Tick(agentsEvery, func(time.Time) tea.Msg { return agentsDueMsg(gen) })
+}
+
+func (m *Model) limitsUpdated(msg limitsMsg) {
+	a := &m.agents
+	if a.limits == nil {
+		a.limits = map[string]liveLimits{}
 	}
-	a.list, a.at, a.loading = msg.list, time.Now(), false
-	if len(msg.limits) > 0 {
-		if a.limits == nil {
-			a.limits = map[string]liveLimits{}
-		}
-		for id, l := range msg.limits {
-			a.limits[id] = l
-		}
+	if was := a.limits[msg.id]; msg.err != "" && len(was.limits) > 0 && time.Since(was.at) < time.Hour {
+		return // what it said last still says more; it's asked again later
 	}
-	if msg.asked {
-		a.services, a.servicesAt = msg.services, time.Now()
-	}
+	a.limits[msg.id] = msg.liveLimits
 }
 
 // agent is one agent with whatever else is known about its limits.
@@ -278,23 +272,51 @@ func (m *Model) agentsHere() []agents.Agent {
 	return out
 }
 
-// agentsCharts are the week's tokens of the two agents used the most, a
-// bar a day.
+// agentsShown is how many of them have a chart.
+const agentsShown = 3
+
+// agentsCharts are the week's tokens of Claude Code, Codex and Antigravity,
+// a bar a day, always in that order. Where one of them isn't there, or
+// wasn't used, what OpenRouter's keys spent takes its place.
 func (m *Model) agentsCharts() []design.Chart {
-	list := m.agentsHere()
-	sort.SliceStable(list, func(i, j int) bool { return list[i].Week.Total() > list[j].Week.Total() })
-	var out []design.Chart
-	for _, a := range list[:min(len(list), 2)] {
+	var out, idle []design.Chart
+	for _, a := range m.agentsHere() {
 		if a.Week.Total() > 0 {
 			out = append(out, m.dailyChart(a))
+		} else {
+			idle = append(idle, m.dailyChart(a))
 		}
 	}
-	return out
+	if c, ok := m.spentChart(); ok {
+		out = append(out, c)
+	}
+	out = append(out, idle...)
+	return out[:min(len(out), agentsShown)]
+}
+
+// spentChart is what OpenRouter's keys spent between them.
+func (m *Model) spentChart() (design.Chart, bool) {
+	var day, week, month float64
+	have := false
+	for _, s := range m.agents.services {
+		if s.HaveSpend && s.Err == "" && s.N < len(m.serviceKeys(s.ID)) {
+			day, week, month, have = day+s.Today, week+s.Week, month+s.Month, true
+		}
+	}
+	c := design.Chart{Kind: design.OpenRouter, Name: "OpenRouter", Figure: money(month), Note: "this month"}
+	part := scaled(0, day, week, month)
+	for _, p := range []struct {
+		name string
+		v    float64
+	}{{"Today", day}, {"Week", week}, {"Month", month}} {
+		c.Parts = append(c.Parts, design.Part{Name: p.name, Value: money(p.v), Part: part(p.v)})
+	}
+	return c, have
 }
 
 // dailyChart is an agent's tokens on each of the last days.
 func (m *Model) dailyChart(a agents.Agent) design.Chart {
-	c := design.Chart{Kind: design.Tokens, Name: a.Name + ", " + tokens(a.Week.Total()) + " in 7 days", Note: tokens(a.Week.Total()) + " tokens in 7 days"}
+	c := design.Chart{Kind: agentKind(a.ID), Name: a.Name, Note: "tokens in 7 days"}
 	c.Figure, c.Unit = figure(tokens(a.Week.Total()))
 	var top uint64
 	for _, v := range a.Daily {
@@ -302,10 +324,34 @@ func (m *Model) dailyChart(a agents.Agent) design.Chart {
 	}
 	for i, v := range a.Daily {
 		part := float64(v) / float64(max(top, 1))
-		c.Values = append(c.Values, part)
 		c.Parts = append(c.Parts, design.Part{Name: m.now.AddDate(0, 0, i-(len(a.Daily)-1)).Format("Mon"), Value: tokens(v), Part: part})
 	}
 	return c
+}
+
+// agentKind is whose an agent or a service paid by use is, which is what
+// it's colored by.
+func agentKind(id string) design.Kind {
+	switch id {
+	case "claude":
+		return design.Claude
+	case "codex":
+		return design.OpenAI
+	case "antigravity":
+		return design.Google
+	case "openrouter":
+		return design.OpenRouter
+	}
+	return design.Tokens
+}
+
+// allTokens is what all agents used together in the last days.
+func (m *Model) allTokens() uint64 {
+	var n uint64
+	for _, a := range m.agents.list {
+		n += a.Week.Total()
+	}
+	return n
 }
 
 // agentsNote is the limit that's nearly used up, if one is.
@@ -350,7 +396,7 @@ func (m *Model) agentsTables() []design.Table {
 	for _, a := range list {
 		for i, w := range a.Limits {
 			row := design.Line{ID: "agent:" + a.ID, Name: a.Name, Wide: true, Level: limitLevel(w.Used),
-				Main: &design.Amount{Kind: design.Tokens, Value: fmt.Sprintf("%.0f%% of %s", w.Used, strings.ToLower(w.Name)), Part: design.Clamp(w.Used / 100)},
+				Main: &design.Amount{Kind: agentKind(a.ID), Value: fmt.Sprintf("%.0f%% of %s", w.Used, strings.ToLower(w.Name)), Part: design.Clamp(w.Used / 100)},
 				Side: strings.TrimPrefix(m.resetsIn(w), "starts over ")}
 			if i > 0 {
 				row.ID += fmt.Sprintf(":%d", i)
@@ -369,7 +415,7 @@ func (m *Model) agentsTables() []design.Table {
 			}
 			limits.Rows = append(limits.Rows, design.Line{ID: "agent:" + a.ID, Name: a.Name, Text: note})
 		}
-		row := design.Line{ID: "tokens:" + a.ID, Name: a.Name, Wide: true, Main: &design.Amount{Kind: design.Tokens, Value: tokens(a.Week.Total()), Part: part(float64(a.Week.Total()))},
+		row := design.Line{ID: "tokens:" + a.ID, Name: a.Name, Wide: true, Main: &design.Amount{Kind: agentKind(a.ID), Value: tokens(a.Week.Total()), Part: part(float64(a.Week.Total()))},
 			Side: a.Model, Sub: human.Plural(a.SessionsWeek, "session", "sessions")}
 		if !a.LastActive.IsZero() {
 			row.Sub += ", the last " + human.Duration(m.now.Sub(a.LastActive)) + " ago"
@@ -396,73 +442,61 @@ func (m *Model) moneyTable() design.Table {
 			row.Name += " " + k
 		}
 		if sv.HaveSpend {
-			row.Side = money("", sv.Month) + " this month"
-			row.Sub = fmt.Sprintf("today %s, this week %s", money("", sv.Today), money("", sv.Week))
+			row.Side = money(sv.Month) + " this month"
+			row.Sub = fmt.Sprintf("today %s, this week %s", money(sv.Today), money(sv.Week))
 		}
 		spent := func(left, of float64) {
 			pct := pctOf(of-left, of)
-			row.Main, row.Wide, row.Level = &design.Amount{Kind: design.Tokens, Value: money("", left) + " left of " + money("", of), Part: design.Clamp(pct / 100)}, true, limitLevel(pct)
+			row.Main, row.Wide, row.Level = &design.Amount{Kind: agentKind(sv.ID), Value: money(left) + " left of " + money(of), Part: design.Clamp(pct / 100)}, true, limitLevel(pct)
 		}
 		switch {
 		case sv.Err != "":
 			row.Text, row.Level, row.Sub = "couldn't ask", design.Warn, sv.Err
-		case sv.Blocked && len(sv.Balances) > 0 && sv.Balances[0].Total > 0:
-			row.Text, row.Level = money(sv.Balances[0].Currency, sv.Balances[0].Total)+" left, but requests are refused", design.Bad
 		case sv.Blocked:
 			row.Text, row.Level = "nothing left: requests are refused", design.Bad
 		case sv.HaveLimit:
 			spent(sv.Remaining, sv.Limit)
 		case sv.HaveCredits:
 			spent(sv.Bought-sv.Used, sv.Bought)
-		case len(sv.Balances) > 0:
-			row.Text = money(sv.Balances[0].Currency, sv.Balances[0].Total) + " left"
 		default:
 			row.Text = "in use"
 		}
 		t.Rows = append(t.Rows, row)
 	}
 	if asked > 0 {
-		t.Note = "about " + money("", month) + " this month"
+		t.Note = "about " + money(month) + " this month"
 	}
 	for _, k := range agents.Known {
 		have := len(m.serviceKeys(k.ID))
 		switch {
 		case have == 0:
 			t.Rows = append(t.Rows, adding("set:agents."+k.ID+"_key", "Add a key for "+k.Name))
-		case k.Many:
+		default:
 			t.Rows = append(t.Rows, adding("set:agents."+k.ID+"_key", "Add another key for "+k.Name))
 		}
 	}
 	return t
 }
 
-// money writes an amount of a currency; small ones keep their cents'
+// money writes an amount of dollars; small ones keep their cents'
 // cents, since a day of a cheap model is a fraction of one.
-func money(currency string, v float64) string {
-	sign := map[string]string{"USD": "$", "": "$", "CNY": "¥", "EUR": "€"}[currency]
-	if sign == "" {
-		sign = currency + " "
-	}
+func money(v float64) string {
 	if v > 0 && v < 0.1 {
-		return fmt.Sprintf("%s%.4f", sign, v)
+		return fmt.Sprintf("$%.4f", v)
 	}
-	return fmt.Sprintf("%s%.2f", sign, v)
+	return fmt.Sprintf("$%.2f", v)
 }
 
 // serviceKeys are the keys opsie has for a service.
 func (m *Model) serviceKeys(id string) []string {
-	cfg := m.env.Config.Agents
-	switch {
-	case id == "openrouter":
-		var out []string
-		for _, k := range cfg.OpenRouterKey {
-			out = append(out, k.String())
-		}
-		return out
-	case id == "deepseek" && cfg.DeepSeekKey != "":
-		return []string{cfg.DeepSeekKey}
+	if id != "openrouter" {
+		return nil
 	}
-	return nil
+	var out []string
+	for _, k := range m.env.Config.Agents.OpenRouterKey {
+		out = append(out, k.String())
+	}
+	return out
 }
 
 // keyName tells a service's keys apart: by the name you gave the key, the
@@ -487,27 +521,22 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 			continue
 		}
 		id := s.ID
-		host, many := "", false
+		host := ""
 		for _, k := range agents.Known {
 			if k.ID == id {
-				host, many = k.Host, k.Many
+				host = k.Host
 			}
 		}
-		// A service with one key has it changed; one that can have several
-		// has them added and removed.
-		manage := []health.Fix{{Label: "Change the key", Special: "link:set:agents." + id + "_key"}}
-		if many {
-			name := health.Fix{Label: "Name this key", Special: "config:name", Args: map[string]string{"key": "agents." + id + "_key", "entry": keys[s.N]}, Done: "Named the key {value}",
-				Input: &health.Input{Prompt: "A name for this key", Arg: "value", Placeholder: "work", Kind: "text", Value: s.KeyName}}
-			if s.KeyName != "" {
-				name.Label = "Rename"
-			}
-			manage = []health.Fix{
-				name,
-				{Label: "Add another key", Special: "link:set:agents." + id + "_key"},
-				{Label: "Remove this key", Special: "config:remove", Args: map[string]string{"key": "agents." + id + "_key", "value": keys[s.N]},
-					Danger: true, Confirm: "Stop showing this " + s.Name + " key? opsie forgets it; the key itself keeps working.", Done: "Removed the key"},
-			}
+		name := health.Fix{Label: "Name this key", Special: "config:name", Args: map[string]string{"key": "agents." + id + "_key", "entry": keys[s.N]}, Done: "Named the key {value}",
+			Input: &health.Input{Prompt: "A name for this key", Arg: "value", Placeholder: "work", Kind: "text", Value: s.KeyName}}
+		if s.KeyName != "" {
+			name.Label = "Rename"
+		}
+		manage := []health.Fix{
+			name,
+			{Label: "Add another key", Special: "link:set:agents." + id + "_key"},
+			{Label: "Remove this key", Special: "config:remove", Args: map[string]string{"key": "agents." + id + "_key", "value": keys[s.N]},
+				Danger: true, Confirm: "Stop showing this " + s.Name + " key? opsie forgets it; the key itself keeps working.", Done: "Removed the key"},
 		}
 		if s.Err != "" {
 			b.text(s.Name+" couldn't be asked about this key: "+s.Err+".", t.warnText)
@@ -526,11 +555,11 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 			b.kv("Key", s.Label)
 		}
 		if s.HaveCredits {
-			b.share("Credits", pctOf(s.Used, s.Bought), limitWarn, limitCrit, money("", s.Bought-s.Used)+t.dim.Render(" left of "+money("", s.Bought)+" bought"))
+			b.share("Credits", pctOf(s.Used, s.Bought), limitWarn, limitCrit, money(s.Bought-s.Used)+t.dim.Render(" left of "+money(s.Bought)+" bought"))
 		}
 		if s.HaveLimit {
 			used := s.Limit - s.Remaining
-			text := money("", s.Remaining) + t.dim.Render(" left of "+money("", s.Limit))
+			text := money(s.Remaining) + t.dim.Render(" left of "+money(s.Limit))
 			if s.Reset != "" {
 				text += t.dim.Render(" · starts over " + s.Reset)
 			}
@@ -538,18 +567,11 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 		} else if s.HaveSpend {
 			b.kv("Key limit", t.dim.Render("none: the key can spend all of the account's credits"))
 		}
-		for _, bal := range s.Balances {
-			v := money(bal.Currency, bal.Total)
-			if bal.Granted > 0 {
-				v += t.dim.Render(" · " + money(bal.Currency, bal.Granted) + " of it granted rather than paid for")
-			}
-			b.kv("Balance", v)
-		}
 		if s.HaveSpend {
-			b.kv("Spent today", money("", s.Today))
-			b.kv("This week", money("", s.Week))
-			b.kv("This month", money("", s.Month))
-			b.kv("Ever", money("", s.AllTime))
+			b.kv("Spent today", money(s.Today))
+			b.kv("This week", money(s.Week))
+			b.kv("This month", money(s.Month))
+			b.kv("Ever", money(s.AllTime))
 			b.text("In UTC, weeks from Monday, as "+s.Name+" counts them.", t.dim)
 		}
 		if s.FreeLimit > 0 {

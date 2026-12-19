@@ -76,20 +76,20 @@ func base(page string) *design.Screen {
 	s := &design.Screen{Host: "harbor", Clock: "01:14",
 		Hints: []design.Hint{{Key: "↑↓", Label: "select"}, {Key: "⏎", Label: "open"}, {Key: "/", Label: "find"}, {Key: "?", Label: "keys"}}}
 	for i, n := range []string{"Overview", "CPU", "Memory", "Network", "Storage", "Services", "Logs", "Security", "Agents", "Settings"} {
-		p := design.Page{ID: n, Key: fmt.Sprint((i + 1) % 10), Name: n, On: n == page, Main: i < 2 || i == 5 || i == 6, Icon: "▣"}
+		p := design.Page{ID: n, Key: fmt.Sprint((i + 1) % 10), Name: n, On: n == page, Main: i < 2 || i == 5 || i == 6}
 		switch n {
 		case "Memory":
-			p.Say, p.Chart = "of 11.5G", &design.Chart{Kind: design.Memory, Figure: "3.5", Unit: "G", Values: level}
+			p.Say, p.Figure = "of 11.5G", "3.5G"
 		case "Network":
-			p.Say, p.Chart = "coming in", &design.Chart{Kind: design.Network, Figure: "1.7", Unit: "M/s", Values: quiet}
+			p.Say, p.Figure = "coming in", "1.7M/s"
 		case "Storage":
-			p.Level, p.Say, p.Chart = design.Warn, "full on Tuesday", &design.Chart{Kind: design.Disk, Figure: "74", Unit: "%", Values: curve(96, .74)}
+			p.Level, p.Say, p.Figure = design.Warn, "full on Tuesday", "74%"
 		case "Services":
 			p.Level = design.Bad
 		case "Security":
-			p.Say, p.Chart = "failed logins, nobody got in", &design.Chart{Kind: design.Seen, Figure: "444", Values: drive}
+			p.Say, p.Figure = "failed logins, nobody got in", "444"
 		case "Agents":
-			p.Say, p.Chart = "Claude's week", &design.Chart{Kind: design.Tokens, Figure: "41", Unit: "%", Values: busy}
+			p.Say, p.Figure = "Claude's week", "41%"
 		case "Settings":
 			p.Level, p.Say = design.Warn, "3 updates, 1 backup not copied"
 		}
@@ -100,6 +100,24 @@ func base(page string) *design.Screen {
 
 func amount(k design.Kind, v string, part float64) *design.Amount {
 	return &design.Amount{Kind: k, Value: v, Part: part}
+}
+
+// tiles is a page of them, with a table under it.
+func tiles() *design.Screen {
+	s := base("Services")
+	use := []design.Fact{{Name: "memory", Value: "12M"}, {Value: "↓ 1.2K/s"}, {Value: "↑ 1023K/s"}}
+	s.Sheet = &design.Sheet{Moment: now, Tiles: []design.Tile{
+		{ID: "app:photos", Name: "photos", Level: design.Bad, State: "down", Say: "not running"},
+		{ID: "app:chat", Name: "chat", Level: design.Warn, State: "4 restarts", Figure: "2.5", Unit: "%", Of: "CPU", Facts: use},
+		{ID: "app:wiki", Name: "wiki", State: "new version", Figure: "0.0", Unit: "%", Of: "CPU", Facts: use},
+		{ID: "app:long", Name: "an-app-with-a-long-name", State: "up 19h 47m", Figure: "400", Unit: "%", Of: "CPU", Facts: use},
+		{ID: "app:cjk", Name: "写真サーバー", State: "up 3m", Figure: "12", Unit: "%", Of: "CPU", Facts: use[:1]},
+		{ID: "app:new", Name: "new", Say: "running"},
+		{ID: "sum:apps", Name: "All apps", State: "6", Figure: "415", Unit: "%", Of: "CPU", Facts: use, Sum: true},
+		{ID: "sum:system", Name: "System", State: "the rest", Say: "reading…", Sum: true}},
+		Tables: []design.Table{{Title: "Services", Rows: []design.Line{{ID: "unit:ssh", Name: "ssh", Text: "running"}}}}}
+	s.Selected = "app:wiki"
+	return s
 }
 
 // sheet is a page of tables with each kind of row in it.
@@ -124,7 +142,7 @@ func sheet() *design.Screen {
 		Tables: []design.Table{
 			{Title: "Processes", Note: "busiest first", Cols: []string{"CPU", "Memory", "Part of"}, Rows: []design.Line{photos, row("synapse", 2.5, 352, "chat"), row("navidrome", 1.5, 180, "music"), row("写真サーバー", 1.2, 29, "photos"), wiki, row("restic", 0, 0, "backup")}},
 			{Title: "Limits", Cols: []string{"Used", "", "Starts over"}, Rows: []design.Line{
-				{ID: "limit:a", Name: "Claude Code", Main: amount(design.Tokens, "91% of week", .91), Wide: true, Level: design.Warn, Side: "Mon 19:00"},
+				{ID: "limit:a", Name: "Claude Code", Main: amount(design.Claude, "91% of week", .91), Wide: true, Level: design.Warn, Side: "Mon 19:00"},
 				{ID: "site:a", Name: "photos site", Main: &design.Amount{Kind: design.Network, Value: "no answer", Off: true}, Also: amount(design.Disk, "9.1G", .8), Level: design.Bad}}},
 			{Title: "Keys", Note: "2 keys", Rows: []design.Line{{ID: "key:a", Name: "laptop", Text: "ed25519, used 28m ago"}, {ID: "key:b", Name: "Debian", Text: "7 packages", New: true, Side: "today"}, {ID: "key:add", Name: "Add a key", Add: true}}},
 			{Title: "Who got in", Empty: "Nobody but you."},
@@ -148,7 +166,7 @@ func detail() *design.Detail {
 		LogTitle: "It last wrote",
 		Log: []design.LogLine{{When: "00:19:05", Who: "docker", Say: "photos exited with 137, starting it again", Level: design.Warn}, {When: "00:19:24", Who: "photos", Say: "server listening on :2283"},
 			{When: "00:52:00", Who: "docker", Say: "health check failed, connect ECONNREFUSED 127.0.0.1:2283", Level: design.Bad, Times: 14}},
-		Buttons: []design.Button{{Key: "l", Label: "Logs"}, {Key: "r", Label: "Restart"}, {Key: "m", Label: "Raise limit to 1G"}, {Key: "s", Label: "Stop"}},
+		Buttons: []design.Button{{Key: "l", Label: "Logs"}, {Key: "m", Label: "Raise limit to 1G", Tone: design.Main}, {Key: "r", Label: "Restart", Tone: design.Careful}, {Key: "s", Label: "Stop", Tone: design.Drastic}},
 	}
 }
 
@@ -162,7 +180,7 @@ func running() *design.Screen {
 }
 
 func asked(s *design.Screen) *design.Screen {
-	s.Ask = &design.Ask{Title: "photos: raise limit to 1G?", Say: []string{"Restarts photos, allowed 1G of memory. The server has 7G to spare."}, No: "Cancel", Yes: "Raise limit to 1G"}
+	s.Ask = &design.Ask{Title: "photos: raise limit to 1G?", Say: []string{"Restarts photos, allowed 1G of memory. The server has 7G to spare."}, No: "Cancel", Yes: "Raise limit to 1G", Tone: design.Careful}
 	return s
 }
 
@@ -215,6 +233,7 @@ var screens = []struct {
 	{"overview", sample},
 	{"menu", func() *design.Screen { s := sample(); s.Menu, s.MenuPage = true, "Network"; return s }},
 	{"sheet", sheet},
+	{"tiles", tiles},
 	{"past", func() *design.Screen { s := sheet(); s.Sheet.Moment, s.Detail.Moment = then, then; return s }},
 	{"open", func() *design.Screen { return sheet() }},
 	{"running", running},

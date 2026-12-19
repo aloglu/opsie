@@ -215,7 +215,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		b.text(m.bk.err, t.warnText)
 		return detail{title: "Restore from backups", body: b.body}
 	}
-	if m.bk.loading || m.bk.at.IsZero() {
+	if m.bk.at.IsZero() {
 		b.text("Looking for backups…", t.dim)
 		return detail{title: "Restore from backups", body: b.body}
 	}

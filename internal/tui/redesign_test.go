@@ -13,12 +13,14 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/design/all"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/sites"
+	"github.com/aloglu/opsie/internal/systemd"
 )
 
 func press(m *Model, keys string) {
@@ -862,6 +864,9 @@ func TestArrowsNeverLoop(t *testing.T) {
 			m.switchTab(tb.id)
 			m.render()
 			total := len(m.items(tb.id))
+			if tiles := m.tiles(tb.id); len(tiles) > 0 {
+				total -= len(tiles) - len(design.TileRows(m.design(), width, tiles)) // ↓ goes by rows there: TestTilesAreAGrid
+			}
 			var path []string
 			seen := map[string]bool{m.selectedID(): true}
 			press := func(code rune) bool {
@@ -1265,6 +1270,301 @@ func TestChartsAreAtTheTop(t *testing.T) {
 		}
 		if x >= 0 && y > 2 {
 			t.Errorf("%v: the charts start at row %d", size, y)
+		}
+	}
+}
+
+// Nothing in a phone's bar moves or grows, whatever is open or lit.
+func TestPhoneBarStaysPut(t *testing.T) {
+	for _, w := range []int{30, 46, 70} {
+		m := testModel(t)
+		m.width, m.height = w, 40
+		bar := func() string {
+			frame := strings.Split(shown(m), "\n")
+			out := frame[len(frame)-2]
+			for _, t := range m.targets {
+				if t.Y >= m.height-3 && (t.Do == design.Go || t.Do == design.OpenMenu) {
+					out += fmt.Sprintf(" %d+%d", t.X, t.W)
+				}
+			}
+			return out
+		}
+		want := bar()
+		if w >= 46 && !strings.Contains(want, "Other") {
+			t.Errorf("no menu in %q", want)
+		}
+		for _, tb := range tabs {
+			m.switchTab(tb.id)
+			if got := bar(); got != want {
+				t.Errorf("%d wide, on %s:\n%q, not\n%q", w, tb.name, got, want)
+			}
+		}
+		m.toggleMenu()
+		if got := bar(); got != want {
+			t.Errorf("%d wide, with the menu open:\n%q, not\n%q", w, got, want)
+		}
+	}
+}
+
+// Services has a tile for each app, with what it uses now, and no list of
+// them; only a server without apps has a chart there.
+func TestServicesTiles(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		newTabs(m)
+		m.switchTab(tabServices)
+		tiles := m.tiles(tabServices)
+		if len(tiles) < 2 || m.items(tabServices)[0] != tiles[0].ID || tiles[0].Level == design.Calm {
+			t.Fatalf("tiles are %+v", tiles)
+		}
+		for _, tb := range m.tables(tabServices) {
+			if tb.Title == "Apps" {
+				t.Error("the apps are in a list too")
+			}
+		}
+		// They're live: the next reading is on them.
+		m.dock.stats = map[string]priv.Stats{"web": {Name: "web", CPU: 12.4, MemUsed: 96 << 20}}
+		m.dock.net = map[string]netRate{"web": {rxRate: 2048, txRate: 1024, ready: true}}
+		hasAll(t, shown(m), "site", "worker", "not running", "96M", "↓ 2.0K/s", "↑ 1.0K/s")
+		i := slices.IndexFunc(m.tiles(tabServices), func(t design.Tile) bool { return t.Name == "site" })
+		if got := m.tiles(tabServices)[i]; got.Figure != "12" || got.Unit != "%" {
+			t.Errorf("12.4%% is shown as %s%s", got.Figure, got.Unit)
+		}
+		// A tap opens it.
+		for _, g := range m.targets {
+			if g.Do == design.Open && g.ID == "proj:site" {
+				m.tapped(g)
+				break
+			}
+		}
+		if m.modal == nil || m.modal.key != "proj:site" {
+			t.Errorf("a tap opened %+v", m.modal)
+		}
+		m.closeModal()
+
+		m.facts.Containers = nil
+		m.svc.units = []systemd.Unit{{Name: "ssh.service", Active: "active", Sub: "running", HaveMemory: true, Memory: 5 << 20}}
+		if c := m.servicesCharts(); len(c) != 1 || c[0].Parts[0].Name != "ssh" {
+			t.Errorf("without apps it's %+v", c)
+		}
+	})
+}
+
+// Among tiles the arrows go the way they point: every tile is in reach, they
+// stop at the edges, and ↓ goes on to the lists.
+func TestTilesAreAGrid(t *testing.T) {
+	m := testModel(t)
+	newTabs(m)
+	m.facts.Containers = nil
+	for i := range 10 {
+		m.facts.Containers = append(m.facts.Containers, priv.Container{Name: fmt.Sprintf("app-%d", i), State: "running"})
+	}
+	// Four fit, but ten don't make rows of four: with both sums they do.
+	m.width, m.height = 120, 40
+	m.switchTab(tabServices)
+	tiles := m.tiles(tabServices)
+	if rows := design.TileRows(m.design(), m.width, tiles); len(rows) != 3 || len(rows[0]) != 4 || tiles[10].ID != allApps || tiles[11].ID != restOfThem {
+		t.Fatalf("the tiles are %+v", tiles)
+	}
+	at := func() int { return slices.Index(m.items(tabServices), m.selectedID()) }
+	const left, right, up, down = tea.KeyLeft, tea.KeyRight, tea.KeyUp, tea.KeyDown
+	for i, step := range []struct {
+		key  rune
+		want int
+	}{
+		{left, 0}, {up, 0}, {right, 1}, {down, 5}, {right, 6}, {down, 10}, {right, 11}, {right, 11}, {up, 7}, {up, 3}, {up, 3},
+		{down, 7}, {down, 11}, {down, 12}, {right, 12}, {down, 13}, {up, 12}, {up, 8}, {up, 4}, {up, 0},
+	} {
+		if m.handleKey(tea.KeyPressMsg{Code: step.key}); at() != step.want {
+			t.Fatalf("step %d, %v, went to %d, not %d", i, tea.KeyPressMsg{Code: step.key}, at(), step.want)
+		}
+	}
+	for i := range 11 {
+		if m.handleKey(tea.KeyPressMsg{Code: right}); at() != i+1 {
+			t.Fatalf("→ went to %d, not %d", at(), i+1)
+		}
+	}
+	// The sums open too, to what they're of.
+	m.openItem(tabServices, allApps)
+	hasAll(t, shown(m), "All apps", "10 apps", "app-3")
+	m.closeModal()
+	m.openItem(tabServices, restOfThem)
+	hasAll(t, shown(m), "System services")
+}
+
+// Claude Code, Codex and Antigravity have a chart each, always in that
+// order. OpenRouter has one only where one of them is missing.
+func TestAgentsCharts(t *testing.T) {
+	m := testModel(t)
+	newTabs(m)
+	services(m)
+	names := func() (out []string) {
+		for _, c := range m.agentsCharts() {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	if got := names(); !slices.Equal(got, []string{"Claude Code", "Codex", "Antigravity"}) {
+		t.Errorf("charts are %q", got)
+	}
+	m.agents.list = slices.DeleteFunc(slices.Clone(m.agents.list), func(a agents.Agent) bool { return a.ID == "codex" })
+	if got := names(); !slices.Equal(got, []string{"Claude Code", "Antigravity", "OpenRouter"}) {
+		t.Errorf("without Codex they're %q", got)
+	}
+	if c := m.agentsCharts()[2]; c.Figure != "$14.40" || len(c.Parts) != 3 {
+		t.Errorf("OpenRouter's is %+v", c)
+	}
+}
+
+// Every agent, and every service paid by use, is in its own company's
+// color, in the charts and in the tables.
+func TestAgentsAreToldApart(t *testing.T) {
+	m := testModel(t)
+	newTabs(m)
+	m.switchTab(tabAgents)
+	seen := map[design.Kind]string{}
+	for _, id := range []string{"claude", "codex", "antigravity", "openrouter"} {
+		k := agentKind(id)
+		if k == design.Tokens || seen[k] != "" {
+			t.Errorf("%s looks like %q", id, seen[k])
+		}
+		seen[k] = id
+	}
+	for _, tb := range m.agentsTables() {
+		for _, r := range tb.Rows {
+			_, id, _ := strings.Cut(r.ID, ":")
+			id, _, _ = strings.Cut(id, ":")
+			if r.Main != nil && r.Main.Kind != agentKind(id) {
+				t.Errorf("%s is of kind %d", r.ID, r.Main.Kind)
+			}
+		}
+	}
+}
+
+// everything is the key of every detail view the pages lead to.
+func everything(t *testing.T) []string {
+	keys := []string{logsList, "keys", "clean", "prune", "power", allApps, restOfThem}
+	m := testModel(t)
+	newTabs(m)
+	for _, tb := range tabs {
+		for _, id := range m.items(tb.id) {
+			if key := itemKey(id); !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	return keys
+}
+
+// Whatever opens, its first button is lit, and in sight. Only where there's
+// nothing to do is it the first row that opens, or Close. Enter on it
+// starts nothing that changes the server: that asks first, with Cancel lit.
+func TestFirstButtonIsLit(t *testing.T) {
+	for _, size := range [][2]int{{46, 40}, {80, 24}, {120, 40}} {
+		for _, key := range everything(t) {
+			m := testModel(t)
+			newTabs(m)
+			m.width, m.height = size[0], size[1]
+			m.modal = &modal{key: key}
+			m.render()
+			c := m.detailFor(key)
+			at := fmt.Sprintf("%s at %v", key, size)
+			want := ""
+			if opens := c.opens(); len(c.fixes) == 0 && len(opens) > 0 {
+				want = opens[0]
+			}
+			if m.modal.link != want || m.modal.focus != 0 {
+				t.Errorf("%s: %q and button %d are lit, not %q", at, m.modal.link, m.modal.focus, want)
+				continue
+			}
+			lit := want
+			if want == "" {
+				lit = m.buttonsOf(c)[0].key
+			}
+			if !slices.ContainsFunc(m.targets, func(g design.Target) bool {
+				return g.ID == lit && (g.Do == design.FollowLink || g.Do == design.PressButton)
+			}) {
+				t.Errorf("%s: %q is lit, but out of sight", at, lit)
+			}
+			m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if len(m.jobs) > 0 {
+				t.Errorf("%s: enter ran something", at)
+			}
+			if m.modal != nil && m.modal.stage == stageConfirm && m.modal.answer != design.No {
+				t.Errorf("%s: the question doesn't start on Cancel", at)
+			}
+		}
+	}
+
+	// What comes in while nothing was pressed yet is lit as well.
+	d, btns := &modal{}, []button{{key: "a"}, {key: design.CloseKey}}
+	links := detail{links: []link{{key: "one"}, {key: "two"}}}
+	if d.arrive(links, btns[1:]); d.link != "one" {
+		t.Errorf("%q is lit", d.link)
+	}
+	if d.arrive(links, btns); d.focus != 0 || d.link != "" {
+		t.Errorf("button %d, %q", d.focus, d.link)
+	}
+
+	// A phone's menu starts at its first page, wherever you are.
+	m := testModel(t)
+	newTabs(m)
+	m.width, m.height = 46, 40
+	m.switchTab(tabSettings)
+	m.toggleMenu()
+	if want := m.menuPages()[0]; m.menuPage != want {
+		t.Errorf("the menu opened on %s, not %s", m.menuPage, want)
+	}
+}
+
+// Every button says what it does by where it is and by its color, and
+// neither is written down for any of them: what's called for is first, and
+// then they go from harmless to what can't be undone.
+func TestButtonsGoFromHarmless(t *testing.T) {
+	toned := map[design.Tone]bool{}
+	for _, key := range everything(t) {
+		m := testModel(t)
+		newTabs(m)
+		m.width, m.height = 120, 40
+		fixes := m.detailFor(key).fixes
+		btns := m.buttonsOf(m.detailFor(key))
+		last := health.Opens
+		for i, f := range fixes {
+			e, known := health.EffectOf(f)
+			if !known {
+				t.Errorf("%s: what does %q do? Add it to effects", key, f.Label)
+			}
+			toned[btns[i].tone] = true
+			if f.Wanted {
+				if i > 0 && !fixes[i-1].Wanted {
+					t.Errorf("%s: %q is called for, and after %q", key, f.Label, fixes[i-1].Label)
+				}
+				if btns[i].tone != design.Main || e >= health.Ends {
+					t.Errorf("%s: %q is called for, with effect %d and tone %d", key, f.Label, e, btns[i].tone)
+				}
+				continue
+			}
+			if e < last {
+				t.Errorf("%s: %q does less than the one before it", key, f.Label)
+			}
+			last = e
+			if (e >= health.Ends) != (btns[i].tone == design.Drastic) || (e == health.Interrupts) != (btns[i].tone == design.Careful) {
+				t.Errorf("%s: %q has effect %d and tone %d", key, f.Label, e, btns[i].tone)
+			}
+		}
+	}
+	for _, tone := range []design.Tone{design.Usual, design.Main, design.Careful, design.Drastic} {
+		if !toned[tone] {
+			t.Errorf("no button has tone %d", tone)
+		}
+	}
+
+	// The question has the color of what it would do, called for or not.
+	m := testModel(t)
+	m.width, m.height = 120, 40
+	for op, want := range map[string]design.Tone{"docker.start": design.Usual, "docker.restart": design.Careful, "docker.remove": design.Drastic} {
+		m.modal = &modal{key: "ctr:worker", stage: stageConfirm, fix: health.Fix{Label: "Go", Op: op, Danger: true, Wanted: true, Args: map[string]string{"container": "worker"}}}
+		if got := m.ask().Tone; got != want {
+			t.Errorf("%s asks in tone %d, not %d", op, got, want)
 		}
 	}
 }

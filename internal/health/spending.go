@@ -11,9 +11,9 @@ import (
 // and how little may be left before it counts as low.
 type Spending struct {
 	Services []agents.Service
-	// LowPercent is for a key's limit and an account's credits;
-	// LowBalance for an account that only has a balance. Zero is never.
-	LowPercent, LowBalance float64
+	// LowPercent is for a key's limit and an account's credits. Zero is
+	// never.
+	LowPercent float64
 }
 
 // KeyTitle names one key of a service, telling it from the service's
@@ -71,9 +71,6 @@ func spending(in Spending) []Result {
 		case s.HaveCredits && low(credits, s.Bought):
 			r.Status, r.Summary = Warn, dollars(credits)+" of credits left"
 			r.Detail = []string{fmt.Sprintf("Less than %s%% of the account's credits is left: %s of %s. Once they're gone, requests are refused.", trimPct(in.LowPercent), dollars(credits), dollars(s.Bought))}
-		case lowBalance(s, in.LowBalance):
-			r.Status, r.Summary = Warn, "balance is low"
-			r.Detail = []string{fmt.Sprintf("The account's balance is under %s. Once it's gone, requests are refused.", trimPct(in.LowBalance))}
 		default:
 			fine++
 			continue
@@ -90,19 +87,6 @@ func spending(in Spending) []Result {
 		out = append(out, r)
 	}
 	return out
-}
-
-// lowBalance reports whether every balance an account has is under low.
-func lowBalance(s agents.Service, low float64) bool {
-	if low <= 0 || len(s.Balances) == 0 {
-		return false
-	}
-	for _, b := range s.Balances {
-		if b.Total >= low {
-			return false
-		}
-	}
-	return true
 }
 
 func trimPct(v float64) string { return fmt.Sprintf("%g", v) }

@@ -243,14 +243,14 @@ func newTabs(m *Model) {
 	}}
 }
 
-// services gives the Agents tab two services with keys.
+// services gives the Agents tab two keys, the second with nothing left.
 func services(m *Model) {
-	m.env.Config.Agents.OpenRouterKey, m.env.Config.Agents.DeepSeekKey = config.Keys{{Secret: "sk-or-v1-test"}}, "sk-test"
+	m.env.Config.Agents.OpenRouterKey = config.Keys{{Secret: "sk-or-v1-test"}, {Secret: "sk-or-v1-spent"}}
 	m.agents.servicesAt = time.Now()
 	m.agents.services = []agents.Service{
 		{ID: "openrouter", Name: "OpenRouter", Label: "sk-or-v1-abc...123", HaveSpend: true, Today: 0.0042, Week: 3.1, Month: 12.4, AllTime: 25.75,
 			HaveLimit: true, Limit: 50, Remaining: 4.25, Reset: "monthly", HaveCredits: true, Bought: 100.5, Used: 25.75, FreeUsed: 12, FreeLimit: 1000},
-		{ID: "deepseek", Name: "DeepSeek", Balances: []agents.Balance{{Currency: "CNY", Total: 110, Granted: 10}}, Blocked: true},
+		{ID: "openrouter", Name: "OpenRouter", N: 1, Tail: "pent", HaveSpend: true, Month: 2, Blocked: true},
 	}
 }
 
@@ -291,7 +291,7 @@ var screens = map[string]func(m *Model){
 	"service-refused": func(m *Model) {
 		newTabs(m)
 		services(m)
-		m.agents.services[1] = agents.Service{ID: "deepseek", Name: "DeepSeek", Err: "the key was refused"}
+		m.agents.services[1] = agents.Service{ID: "openrouter", Name: "OpenRouter", N: 1, Err: "the key was refused"}
 		m.switchTab(tabAgents)
 	},
 	"agent":        func(m *Model) { newTabs(m); m.switchTab(tabAgents); m.openItem(tabAgents, "agent:claude") },
@@ -529,7 +529,7 @@ func TestAppsAreItems(t *testing.T) {
 		t.Error("an app is one row, whatever its containers")
 	}
 	// What's down comes first.
-	if rows := m.appsTables()[0].Rows; rows[0].Level == design.Calm {
+	if rows := m.appRows(); rows[0].row.Level == design.Calm {
 		t.Errorf("first is %+v", rows[0])
 	}
 }
@@ -543,7 +543,7 @@ func TestContainerActionsFitState(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := labels("ctr:web"); got != "Logs,Shell,Restart,Stop" {
+	if got := labels("ctr:web"); got != "Restart,Logs,Shell,Stop" {
 		t.Errorf("running container: %s", got)
 	}
 	if got := labels("ctr:worker"); got != "Start,Logs,Remove" {
@@ -816,13 +816,13 @@ func TestVitalServicesCantBeStopped(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := labels("unit:ssh.service"); got != "Restart,Reload,Logs" {
+	if got := labels("unit:ssh.service"); got != "Logs,Reload,Restart" {
 		t.Fatalf("ssh: %s", got)
 	}
 	if got := labels("unit:cron.service"); got != "Start,Logs,Don't start at boot" {
 		t.Fatalf("cron: %s", got)
 	}
-	if f := m.detailFor("unit:docker.service").fixes[0]; !f.Danger {
+	if f := fixCalled(t, m, "unit:docker.service", "Restart"); !f.Danger {
 		t.Fatal("restarting docker should ask first")
 	}
 }
@@ -844,7 +844,7 @@ func TestProcsSortAndProtect(t *testing.T) {
 		t.Fatalf("Memory is by memory: %s", got)
 	}
 	d := m.detailFor("pid:4242")
-	if len(d.fixes) < 2 || d.fixes[0].Args["start"] != "9999" || !d.fixes[0].Danger {
+	if f := fixCalled(t, m, "pid:4242", "Stop"); f.Args["start"] != "9999" || !f.Danger {
 		t.Fatalf("fixes %+v", d.fixes)
 	}
 	if !slices.Contains(d.opens(), "ctr:site-database-with-a-long-name") {
@@ -853,7 +853,7 @@ func TestProcsSortAndProtect(t *testing.T) {
 	if d := m.detailFor("pid:1"); len(d.fixes) != 0 {
 		t.Fatal("offered to stop PID 1")
 	}
-	if d := m.detailFor("pid:5000"); d.fixes[2].Label != "Normal priority" {
+	if d := m.detailFor("pid:5000"); d.fixes[0].Label != "Normal priority" {
 		t.Fatalf("niced process: %+v", d.fixes)
 	}
 }
@@ -879,20 +879,14 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	for _, f := range m.detailFor("proj:blog").fixes {
 		labels = append(labels, f.Label)
 	}
-	if got := strings.Join(labels, ","); got != "Logs,Shell,Restart,Update,Rebuild,Open folder,Backups,Stop" {
+	if got := strings.Join(labels, ","); got != "Logs,Shell,Open folder,Backups,Restart,Update,Rebuild,Stop" {
 		t.Fatalf("actions %s", got)
 	}
 	// The container's row opens the project too.
 	m.width, m.height = 45, 60
 	m.switchTab(tabServices)
-	frame := m.render()
-	row := -1
-	for i, line := range strings.Split(frame, "\n") {
-		if strings.Contains(ansi.Strip(line), "  blog ") {
-			row = i
-		}
-	}
-	m.handleMouse(tea.MouseClickMsg{X: 5, Y: row, Button: tea.MouseLeft})
+	x, y := find(t, m.render(), "  blog ")
+	m.handleMouse(tea.MouseClickMsg{X: x + 3, Y: y, Button: tea.MouseLeft})
 	if m.modal == nil || m.modal.key != "proj:blog" {
 		t.Fatalf("tap opened %+v", m.modal)
 	}
@@ -951,18 +945,29 @@ func TestButtonArrowsFollowLayout(t *testing.T) {
 	}
 }
 
+// fixCalled is the fix with that label.
+func fixCalled(t *testing.T, m *Model, key, label string) health.Fix {
+	t.Helper()
+	fixes := m.detailFor(key).fixes
+	i := slices.IndexFunc(fixes, func(f health.Fix) bool { return f.Label == label })
+	if i < 0 {
+		t.Fatalf("%s has no %q: %+v", key, label, fixes)
+	}
+	return fixes[i]
+}
+
 func TestDangerNeverStartsFocused(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 100, 40
 	m.switchTab(tabCPU)
 	m.openItem(tabCPU, "pid:4242")
 	m.render()
-	if b := litButton(m); b.danger {
+	if b := litButton(m); b.tone != design.Usual || m.modal.link != "" {
 		t.Fatalf("opened with %q focused", b.label)
 	}
 	// Choose Stop on purpose: the question still starts on Cancel, and
 	// digits can't skip past it.
-	m.modal.focus, m.modal.link = 0, ""
+	m.modal.focus = slices.IndexFunc(openButtons(m), func(b button) bool { return b.label == "Stop" })
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.render()
 	if !asks(m) {
@@ -1322,10 +1327,10 @@ func TestBackups(t *testing.T) {
 	for _, f := range d.fixes {
 		labels = append(labels, f.Label)
 	}
-	if !strings.HasPrefix(strings.Join(labels, ","), "Back up now,Back up without stopping,") || !strings.Contains(strings.Join(labels, ","), "encrypted") {
+	if !strings.HasPrefix(strings.Join(labels, ","), "Back up now,") || !strings.Contains(strings.Join(labels, ","), "encrypted") {
 		t.Fatalf("fixes %v", labels)
 	}
-	if !d.fixes[0].Danger || d.fixes[0].Args["stop"] != "1" || d.fixes[1].Args["stop"] != "" {
+	if !d.fixes[0].Danger || d.fixes[0].Args["stop"] != "1" || fixCalled(t, m, "backup:site", "Back up without stopping").Args["stop"] != "" {
 		t.Error("stopping the app has to be confirmed")
 	}
 	for _, f := range d.fixes {
@@ -1337,7 +1342,7 @@ func TestBackups(t *testing.T) {
 	// An encrypted backup without its key here asks for it, then confirms.
 	m.modal = &modal{key: "bfile:" + lockedFile}
 	d = m.detailFor(m.modal.key)
-	restore := d.fixes[0]
+	restore := fixCalled(t, m, m.modal.key, "Restore")
 	if restore.Op != "backup.restore" || restore.Input == nil || !restore.Input.Secret || !restore.Danger {
 		t.Fatalf("restore %+v", restore)
 	}
@@ -1369,9 +1374,8 @@ func TestBackups(t *testing.T) {
 		t.Fatalf("encrypt_to is %q", newPublic)
 	}
 	m.bk.b.List[1].Recipient = newPublic
-	d = m.detailFor("bfile:" + lockedFile)
-	if d.fixes[0].Input != nil || d.fixes[0].Args["keyfile"] != m.env.Paths.BackupKey() {
-		t.Errorf("restore with key file %+v", d.fixes[0])
+	if f := fixCalled(t, m, "bfile:"+lockedFile, "Restore"); f.Input != nil || f.Args["keyfile"] != m.env.Paths.BackupKey() {
+		t.Errorf("restore with key file %+v", f)
 	}
 	if info, err := os.Stat(m.env.Paths.BackupKey()); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("key file %v %v", info, err)
@@ -1552,7 +1556,7 @@ func TestServicesOnAgentsTab(t *testing.T) {
 	m.switchTab(tabAgents)
 	// With no keys, the tab offers to add each service.
 	ids := strings.Join(m.items(tabAgents), " ")
-	if !strings.Contains(ids, "set:agents.openrouter_key") || !strings.Contains(ids, "set:agents.deepseek_key") {
+	if !strings.Contains(ids, "set:agents.openrouter_key") {
 		t.Fatalf("items %s", ids)
 	}
 	m.openItem(tabAgents, "set:agents.openrouter_key")
@@ -1562,17 +1566,17 @@ func TestServicesOnAgentsTab(t *testing.T) {
 	m.modal = nil
 	services(m)
 	ids = strings.Join(m.items(tabAgents), " ")
-	if strings.Contains(ids, "set:agents.deepseek_key") || !strings.Contains(ids, "service:openrouter") || !strings.Contains(ids, "service:deepseek") {
+	if !strings.Contains(ids, "set:agents.openrouter_key") || !strings.Contains(ids, "service:openrouter ") || !strings.Contains(ids, "service:openrouter#2") {
 		t.Fatalf("items with keys: %s", ids)
 	}
 	page := ansi.Strip(m.render()) + rowsText(m.tables(tabAgents))
-	for _, want := range []string{"$4.25 left of $50.00", "¥110.00 left, but requests are refused"} {
+	for _, want := range []string{"$4.25 left of $50.00", "nothing left: requests are refused"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
 	// The key itself is never drawn.
-	if strings.Contains(page, "sk-or-v1-test") || strings.Contains(page, "sk-test") {
+	if strings.Contains(page, "sk-or-v1-test") || strings.Contains(page, "sk-or-v1-spent") {
 		t.Error("a key is on the page")
 	}
 	d := m.detailFor("service:openrouter")
@@ -1639,7 +1643,7 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 		t.Fatalf("the refused key isn't on the checklist: %+v", m.results)
 	}
 	ids := strings.Join(m.items(tabAgents), " ")
-	for _, want := range []string{"service:openrouter ", "service:openrouter#2", "set:agents.openrouter_key", "set:agents.deepseek_key"} {
+	for _, want := range []string{"service:openrouter ", "service:openrouter#2", "set:agents.openrouter_key"} {
 		if !strings.Contains(ids+" ", want) {
 			t.Errorf("items lack %q: %s", want, ids)
 		}

@@ -112,7 +112,7 @@ func (s *Server) registerReadTools() {
 
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:        "agents_usage",
-		Description: "Report AI coding agent usage on this server (Claude Code, Codex, Antigravity) and configured API key spending (OpenRouter, DeepSeek).",
+		Description: "Report AI coding agent usage on this server (Claude Code, Codex, Antigravity) and configured API key spending (OpenRouter).",
 		Annotations: readOnlyAnnotations("AI Agents Usage & Spend", true),
 	}, s.toolAgentsUsage)
 

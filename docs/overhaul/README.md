@@ -64,11 +64,21 @@ The owner says "theme" for what the code calls a *design*.
 | *owner* | Blocks first and whole, then Ribbon, then Horizon | "Properly", and slowly |
 | *owner* | The old look goes entirely: its colours, its themes, its settings, its drawing | Done. Don't bring it back, also not as an option |
 | *owner* | The ten pages in [BEHAVIOUR.md](BEHAVIOUR.md), with Updates and Backups inside Settings | Agreed page by page |
-| *owner* | On a phone: four tabs along the bottom, the rest behind "≡ Menu" | Their idea |
+| *owner* | On a phone: four tabs along the bottom, the rest behind "Other" | Their idea |
 | *owner* | No details beside the list: they read as a context menu. Lists have the whole width | Said of the built pages, 2026-12-19. The reference and its pictures still show them beside it |
 | *owner* | Room round things: nothing crammed against an edge or a chart | The same day |
 | *owner* | Nothing over the charts | Of Overview's title, 2026-12-19 |
-| *owner* | A phone's tabs have signs, as the menu does, and the menu is no wider than it needs | The same day |
+| *owner* | A phone's bar has names only, the menu too, and nothing in it moves or grows when it's lit | Signs were asked for and built the same day, and "a bad idea" |
+| *owner* | Every page is headed by a chart, or on Services by tiles | 2026-12-19. Settings has none, as it has nothing that's measured |
+| *owner* | Services has a live tile for each app, in a colour worked out from its name, no two alike, in place of a chart and a list | Charts of all apps' CPU were built first and "need an overhaul" |
+| *owner* | Every row of tiles has the same number of them, at any size, by a logic that adapts, never a fixed number of columns | "Each row should have equal number of tiles, regardless of the terminal size". Full rows of 3, 3, 3 and 4 were built first and weren't good enough |
+| | Two sums, *All apps* and *System*, join the tiles when the number doesn't divide | 13 only goes into rows of one, and the owner has 13 apps |
+| *owner* | Information is there when a page opens: see [When things come in](BEHAVIOUR.md#when-things-come-in) | "Way too late throughout the app" |
+| *owner* | The first **button** of a popup is always lit | "By first item, I meant the first button", not the first link |
+| *owner* | Buttons are in order, and coloured, by how important or destructive they are, and so is the question. From one table of what things do, never button by button | "No hard coding here, structure based changes as always" |
+| *owner* | The phone's menu is called Other, and its pages are plain rows | Charts behind them were "awful" |
+| *owner* | Agents' charts are Claude Code, Codex and Antigravity, alike; OpenRouter only fills in. No DeepSeek | "OpenRouter is enough" |
+| *owner* | Agents are in their companies' colours | The same day |
 | *owner* | Popup on a desktop, full page on a phone, no imitation of rounded corners | See above |
 | *owner* | Changing the backend for this is fine | For example recording what each app used |
 | *owner* | A design must be removable by anyone, without reading the rest | So a design is one folder and two lines, and tests hold it to that |

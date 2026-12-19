@@ -221,9 +221,6 @@ func (m *Model) accountsSay() string {
 	if len(a.OpenRouterKey) > 0 {
 		out = append(out, "OpenRouter")
 	}
-	if a.DeepSeekKey != "" {
-		out = append(out, "DeepSeek")
-	}
 	if len(out) == 0 {
 		return "no accounts"
 	}

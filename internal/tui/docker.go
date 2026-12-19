@@ -17,9 +17,9 @@ import (
 	"github.com/aloglu/opsie/internal/registry"
 )
 
-// dockerEvery is how often the containers are read while they're shown.
-// `docker stats` takes about two seconds to measure, so faster wouldn't
-// help.
+// dockerEvery is how often the containers are listed while they're shown.
+// What they use is read as often as the server's own use, which costs the
+// helper next to nothing.
 const dockerEvery = 5 * time.Second
 
 type dockerState struct {
@@ -32,8 +32,10 @@ type dockerState struct {
 	// unused are the images no container uses, as measured with df.
 	unused []priv.UnusedImage
 
-	busy bool
-	gen  int
+	// The list, what the containers use and the room Docker takes are read
+	// apart, so none waits for a slower one.
+	busy, statsBusy, dfBusy bool
+	gen, statsGen           int
 
 	preflight map[string]preflightState
 
@@ -51,15 +53,19 @@ type (
 	dockerMsg struct {
 		containers []priv.Container
 		listErr    error
-		stats      []priv.Stats
-		statsErr   error
-		df         []priv.DiskUsage
-		unused     []priv.UnusedImage
-		haveDF     bool
 		apps       []appFolder
-		haveApps   bool
 	}
 	dockerDueMsg int
+	statsMsg     struct {
+		list []priv.Stats
+		err  error
+	}
+	statsDueMsg int
+	dfMsg       struct {
+		df     []priv.DiskUsage
+		unused []priv.UnusedImage
+		err    error
+	}
 	preflightMsg struct {
 		project string
 		p       priv.Preflight
@@ -73,33 +79,62 @@ func (m *Model) wantsDocker() bool {
 	return m.tab == tabServices || m.tab == tabNetwork || m.tab == tabStorage
 }
 
+// pollDocker reads everything about Docker now.
 func (m *Model) pollDocker() tea.Cmd {
-	if m.dock.busy || m.admin == nil || !m.admin.Alive() || m.facts.NoDocker {
+	return tea.Batch(m.pollContainers(), m.pollStats(), m.pollDF())
+}
+
+// noDocker is whether Docker can't be asked now.
+func (m *Model) noDocker() bool {
+	return m.admin == nil || !m.admin.Alive() || m.facts.NoDocker
+}
+
+func (m *Model) pollContainers() tea.Cmd {
+	if m.dock.busy || m.noDocker() {
 		return nil
 	}
 	m.dock.busy = true
-	admin := m.admin
-	wantDF := time.Since(m.dock.dfAt) > time.Minute
-	appsDir := m.appsDir()
+	admin, appsDir := m.admin, m.appsDir()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var msg dockerMsg
+		msg.listErr = admin.Call(ctx, "docker.list", nil, &msg.containers)
+		msg.apps, _ = readApps(appsDir)
+		return msg
+	}
+}
+
+func (m *Model) pollStats() tea.Cmd {
+	if m.dock.statsBusy || m.noDocker() {
+		return nil
+	}
+	m.dock.statsBusy = true
+	admin := m.admin
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var msg statsMsg
+		msg.err = admin.Call(ctx, "docker.stats", nil, &msg.list)
+		return msg
+	}
+}
+
+// pollDF measures the room Docker takes, at most once a minute: it's slow.
+func (m *Model) pollDF() tea.Cmd {
+	if m.dock.dfBusy || time.Since(m.dock.dfAt) < time.Minute || m.noDocker() {
+		return nil
+	}
+	m.dock.dfBusy = true
+	admin := m.admin
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var msg dfMsg
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); msg.listErr = admin.Call(ctx, "docker.list", nil, &msg.containers) }()
-		go func() { defer wg.Done(); msg.statsErr = admin.Call(ctx, "docker.stats", nil, &msg.stats) }()
-		if wantDF {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				msg.haveDF = admin.Call(ctx, "docker.df", nil, &msg.df) == nil
-				_ = admin.Call(ctx, "docker.unused", nil, &msg.unused)
-			}()
-		}
-		var appsErr error
-		msg.apps, appsErr = readApps(appsDir)
-		msg.haveApps = appsErr == nil
+		go func() { defer wg.Done(); msg.err = admin.Call(ctx, "docker.df", nil, &msg.df) }()
+		go func() { defer wg.Done(); _ = admin.Call(ctx, "docker.unused", nil, &msg.unused) }()
 		wg.Wait()
 		return msg
 	}
@@ -111,34 +146,7 @@ func (m *Model) dockerUpdated(msg dockerMsg) tea.Cmd {
 	if msg.listErr == nil {
 		m.facts.Containers, m.facts.DockerErr = msg.containers, ""
 	}
-	if msg.statsErr == nil {
-		if d.stats == nil {
-			d.stats, d.cpu = map[string]priv.Stats{}, map[string]*series{}
-		}
-		seen := map[string]bool{}
-		for _, s := range msg.stats {
-			d.stats[s.Name] = s
-			seen[s.Name] = true
-			if d.cpu[s.Name] == nil {
-				d.cpu[s.Name] = &series{}
-			}
-			d.cpu[s.Name].push(s.CPU)
-		}
-		for name := range d.stats {
-			if !seen[name] {
-				delete(d.stats, name) // stopped since
-			}
-		}
-		d.trackNet(msg.stats, time.Now())
-	}
-	if msg.haveDF {
-		d.df, d.dfAt, d.unused = msg.df, time.Now(), msg.unused
-	}
-	if msg.haveApps {
-		d.apps = msg.apps
-	} else {
-		d.apps = nil
-	}
+	d.apps = msg.apps
 	m.evaluate()
 	if !m.wantsDocker() {
 		return nil
@@ -146,6 +154,47 @@ func (m *Model) dockerUpdated(msg dockerMsg) tea.Cmd {
 	d.gen++
 	gen := d.gen
 	return tea.Tick(dockerEvery, func(time.Time) tea.Msg { return dockerDueMsg(gen) })
+}
+
+func (m *Model) statsUpdated(msg statsMsg) tea.Cmd {
+	d := &m.dock
+	d.statsBusy = false
+	if msg.err == nil {
+		if d.cpu == nil {
+			d.cpu = map[string]*series{}
+		}
+		// Only the ones running now: the rest stopped since.
+		d.stats = map[string]priv.Stats{}
+		for _, s := range msg.list {
+			d.stats[s.Name] = s
+			if d.cpu[s.Name] == nil {
+				d.cpu[s.Name] = &series{}
+			}
+			d.cpu[s.Name].push(s.CPU)
+		}
+		d.trackNet(msg.list, time.Now())
+	}
+	if !m.wantsDocker() {
+		return nil
+	}
+	every := m.refreshEvery()
+	for _, s := range msg.list {
+		if n, ok := d.net[s.Name]; ok && !n.ready {
+			every = time.Second // speeds need a second reading
+		}
+	}
+	d.statsGen++
+	gen := d.statsGen
+	return tea.Tick(every, func(time.Time) tea.Msg { return statsDueMsg(gen) })
+}
+
+func (m *Model) dfUpdated(msg dfMsg) {
+	d := &m.dock
+	d.dfBusy = false
+	if msg.err == nil {
+		d.df, d.dfAt, d.unused = msg.df, time.Now(), msg.unused
+		m.evaluate()
+	}
 }
 
 func (m *Model) preflight(project string) tea.Cmd {
@@ -550,7 +599,7 @@ func (m *Model) updateFixes(name string, args map[string]string, pullWarn, build
 		return out
 	}
 	return []health.Fix{
-		{Label: "Update", Op: "compose.update", Args: with("pull"), Danger: true, Done: "Updated " + name, Confirm: pullWarn},
+		{Label: "Update", Op: "compose.update", Args: with("pull"), Danger: true, Wanted: len(m.newIn(name)) > 0, Done: "Updated " + name, Confirm: pullWarn},
 		{Label: "Rebuild", Op: "compose.update", Args: with("build"), Danger: true, Done: "Rebuilt " + name, Confirm: buildWarn},
 	}
 }

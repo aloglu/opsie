@@ -4,7 +4,6 @@
 package agents
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,7 +16,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -79,22 +77,6 @@ type Agent struct {
 	LimitsSource string
 }
 
-// Read finds the agents installed for the user whose home this is and
-// adds up their logs.
-func Read(home string, now time.Time) []Agent {
-	var out []Agent
-	if dir := filepath.Join(home, ".claude"); isDir(dir) {
-		out = append(out, readClaude(dir, now))
-	}
-	if dir := filepath.Join(home, ".codex"); isDir(dir) {
-		out = append(out, readCodex(dir, now))
-	}
-	if dirs := antigravityDirs(home); len(dirs) > 0 {
-		out = append(out, readAntigravity(home, dirs, now))
-	}
-	return out
-}
-
 func isDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
@@ -133,103 +115,122 @@ func recentLogs(dir string, now time.Time) []string {
 	return files
 }
 
-var lineReaderPool = sync.Pool{
-	New: func() any { return bufio.NewReaderSize(nil, 256<<10) },
-}
-
-// eachLine calls fn with every line of a file, however long.
-func eachLine(path string, fn func(line []byte)) {
-	f, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	r := lineReaderPool.Get().(*bufio.Reader)
-	r.Reset(f)
-	defer func() {
-		r.Reset(nil)
-		lineReaderPool.Put(r)
-	}()
-	for {
-		line, err := r.ReadBytes('\n')
-		if len(line) > 0 {
-			fn(line)
-		}
-		if err != nil {
-			return
-		}
-	}
-}
-
 // --- Claude Code ---
 
-func readClaude(dir string, now time.Time) Agent {
+// claudeLine keeps the usage of a model's answer.
+func claudeLine(f *fileLog, line []byte) {
+	// Only the model's answers carry usage; skip the rest unparsed.
+	if !bytes.Contains(line, []byte(`"usage"`)) || !bytes.Contains(line, []byte(`"assistant"`)) {
+		return
+	}
+	var row struct {
+		Type      string    `json:"type"`
+		Timestamp time.Time `json:"timestamp"`
+		RequestID string    `json:"requestId"`
+		SessionID string    `json:"sessionId"`
+		Version   string    `json:"version"`
+		Message   struct {
+			ID    string `json:"id"`
+			Model string `json:"model"`
+			Usage *struct {
+				Input      uint64 `json:"input_tokens"`
+				Output     uint64 `json:"output_tokens"`
+				CacheRead  uint64 `json:"cache_read_input_tokens"`
+				CacheWrite uint64 `json:"cache_creation_input_tokens"`
+			} `json:"usage"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &row) != nil || row.Type != "assistant" || row.Message.Usage == nil {
+		return
+	}
+	if strings.HasPrefix(row.Message.Model, "<") {
+		return // a made-up answer, not a model's
+	}
+	key := row.Message.ID + "/" + row.RequestID
+	if key == "/" {
+		key = ""
+	}
+	u := row.Message.Usage
+	f.add(row.Timestamp, key, row.Message.Model, row.SessionID, row.Version,
+		Tokens{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite})
+}
+
+// count adds one answer to what an agent used in the last Days days, and
+// reports whether it's recent enough to count.
+func (a *Agent) count(e event, model string, now time.Time) (day int, ok bool) {
+	day = dayIndex(e.At, now)
+	if day < 0 {
+		return day, false
+	}
+	total := e.Tokens.Total()
+	a.Week.add(e.Tokens)
+	a.Daily[day] += total
+	if model != "" {
+		a.Models[model] += total
+	}
+	if day == Days-1 {
+		a.Today.add(e.Tokens)
+	}
+	if e.At.After(a.LastActive) {
+		a.LastActive = e.At
+		if model != "" {
+			a.Model = model
+		}
+	}
+	return day, true
+}
+
+func readClaude(files []*fileLog, now time.Time) Agent {
 	a := Agent{ID: "claude", Name: "Claude Code", Models: map[string]uint64{},
 		LogSource:  "~/.claude/projects",
 		LimitsNote: "Claude Code doesn't write its plan limits to disk."}
-	seen := map[string]bool{}
+	seen := map[uint64]bool{}
 	sessToday, sessWeek := map[string]bool{}, map[string]bool{}
-	for _, path := range recentLogs(filepath.Join(dir, "projects"), now) {
-		eachLine(path, func(line []byte) {
-			// Only the model's answers carry usage; skip the rest unparsed.
-			if !bytes.Contains(line, []byte(`"usage"`)) || !bytes.Contains(line, []byte(`"assistant"`)) {
-				return
-			}
-			var row struct {
-				Type      string    `json:"type"`
-				Timestamp time.Time `json:"timestamp"`
-				RequestID string    `json:"requestId"`
-				SessionID string    `json:"sessionId"`
-				Version   string    `json:"version"`
-				Message   struct {
-					ID    string `json:"id"`
-					Model string `json:"model"`
-					Usage *struct {
-						Input      uint64 `json:"input_tokens"`
-						Output     uint64 `json:"output_tokens"`
-						CacheRead  uint64 `json:"cache_read_input_tokens"`
-						CacheWrite uint64 `json:"cache_creation_input_tokens"`
-					} `json:"usage"`
-				} `json:"message"`
-			}
-			if json.Unmarshal(line, &row) != nil || row.Type != "assistant" || row.Message.Usage == nil {
-				return
-			}
+	for _, f := range files {
+		for _, e := range f.Events {
 			// An answer is written once per part, with the same usage each
-			// time.
-			if key := row.Message.ID + "/" + row.RequestID; key != "/" {
-				if seen[key] {
-					return
+			// time, and again in a session that goes on from another.
+			if e.Key != 0 {
+				if seen[e.Key] {
+					continue
 				}
-				seen[key] = true
+				seen[e.Key] = true
 			}
-			if strings.HasPrefix(row.Message.Model, "<") {
-				return // a made-up answer, not a model's
+			last := e.At.After(a.LastActive)
+			day, ok := a.count(e, f.Names[e.Model], now)
+			if !ok {
+				continue
 			}
-			day := dayIndex(row.Timestamp, now)
-			if day < 0 {
-				return
-			}
-			u := row.Message.Usage
-			tok := Tokens{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
-			a.Week.add(tok)
-			a.Daily[day] += tok.Total()
-			a.Models[row.Message.Model] += tok.Total()
-			sessWeek[row.SessionID] = true
+			sessWeek[f.Names[e.Session]] = true
 			if day == Days-1 {
-				a.Today.add(tok)
-				sessToday[row.SessionID] = true
+				sessToday[f.Names[e.Session]] = true
 			}
-			if row.Timestamp.After(a.LastActive) {
-				a.LastActive, a.Model = row.Timestamp, row.Message.Model
-				if row.Version != "" {
-					a.Version = row.Version
-				}
+			if v := f.Names[e.Version]; last && v != "" {
+				a.Version = v
 			}
-		})
+		}
 	}
 	a.SessionsToday, a.SessionsWeek = len(sessToday), len(sessWeek)
 	return a
+}
+
+// countFiles adds up the files of an agent that keeps each session in its
+// own.
+func (a *Agent) countFiles(files []*fileLog, now time.Time) {
+	for _, f := range files {
+		today, week := false, false
+		for _, e := range f.Events {
+			day, ok := a.count(e, f.Names[e.Model], now)
+			week = week || ok
+			today = today || day == Days-1
+		}
+		if today {
+			a.SessionsToday++
+		}
+		if week {
+			a.SessionsWeek++
+		}
+	}
 }
 
 // ClaudeLimits asks Anthropic for the plan limits Claude Code's /usage
@@ -310,111 +311,100 @@ func parseClaudeLimits(body []byte) ([]Window, error) {
 
 // --- Codex ---
 
-func readCodex(dir string, now time.Time) Agent {
-	a := Agent{ID: "codex", Name: "Codex", Models: map[string]uint64{},
-		LogSource: "~/.codex/sessions"}
-	sessToday, sessWeek := 0, 0
-	for _, path := range recentLogs(filepath.Join(dir, "sessions"), now) {
-		// A session counts its tokens up from zero, so each reading is
-		// the difference from the one before.
-		var prev Tokens
-		model := ""
-		today, week := false, false
-		eachLine(path, func(line []byte) {
-			switch {
-			case bytes.Contains(line, []byte(`"token_count"`)):
-			case bytes.Contains(line, []byte(`"turn_context"`)), bytes.Contains(line, []byte(`"session_meta"`)):
-			default:
-				return
-			}
-			var row struct {
-				Timestamp time.Time `json:"timestamp"`
-				Type      string    `json:"type"`
-				Payload   struct {
-					Type    string `json:"type"`
-					Model   string `json:"model"`
-					Version string `json:"cli_version"`
-					Info    *struct {
-						Total struct {
-							Input     uint64 `json:"input_tokens"`
-							Cached    uint64 `json:"cached_input_tokens"`
-							CacheMade uint64 `json:"cache_write_input_tokens"`
-							Output    uint64 `json:"output_tokens"`
-						} `json:"total_token_usage"`
-					} `json:"info"`
-					Limits *struct {
-						Primary   *codexWindow `json:"primary"`
-						Secondary *codexWindow `json:"secondary"`
-						Plan      string       `json:"plan_type"`
-					} `json:"rate_limits"`
-				} `json:"payload"`
-			}
-			if json.Unmarshal(line, &row) != nil {
-				return
-			}
-			switch {
-			case row.Type == "session_meta":
-				if row.Payload.Version != "" && !row.Timestamp.Before(a.LastActive) {
-					a.Version = row.Payload.Version
-				}
-				return
-			case row.Type == "turn_context":
-				if row.Payload.Model != "" {
-					model = row.Payload.Model
-				}
-				return
-			case row.Type != "event_msg" || row.Payload.Type != "token_count":
-				return
-			}
-			if l := row.Payload.Limits; l != nil && l.Primary != nil && row.Timestamp.After(a.LimitsAt) {
-				a.LimitsAt, a.Limits = row.Timestamp, nil
-				for _, w := range []*codexWindow{l.Primary, l.Secondary} {
-					if w != nil {
-						a.Limits = append(a.Limits, w.window(now))
-					}
-				}
-				if l.Plan != "" {
-					a.Plan = l.Plan
-				}
-			}
-			if row.Payload.Info == nil {
-				return
-			}
-			t := row.Payload.Info.Total
-			// Codex counts cached input as input too.
-			cur := Tokens{Input: t.Input - min(t.Cached, t.Input), Output: t.Output, CacheRead: t.Cached, CacheWrite: t.CacheMade}
-			delta := Tokens{Input: over(cur.Input, prev.Input), Output: over(cur.Output, prev.Output),
-				CacheRead: over(cur.CacheRead, prev.CacheRead), CacheWrite: over(cur.CacheWrite, prev.CacheWrite)}
-			prev = cur
-			day := dayIndex(row.Timestamp, now)
-			if day < 0 || delta.Total() == 0 {
-				return
-			}
-			a.Week.add(delta)
-			a.Daily[day] += delta.Total()
-			if model != "" {
-				a.Models[model] += delta.Total()
-			}
-			week = true
-			if day == Days-1 {
-				a.Today.add(delta)
-				today = true
-			}
-			if row.Timestamp.After(a.LastActive) {
-				a.LastActive = row.Timestamp
-				if model != "" {
-					a.Model = model
-				}
-			}
-		})
-		if today {
-			sessToday++
+// codexLine keeps what a session used since its last count, and the plan's
+// limits, which Codex writes down with it.
+func codexLine(f *fileLog, line []byte) {
+	switch {
+	case bytes.Contains(line, []byte(`"token_count"`)):
+	case bytes.Contains(line, []byte(`"turn_context"`)), bytes.Contains(line, []byte(`"session_meta"`)):
+	default:
+		return
+	}
+	var row struct {
+		Timestamp time.Time `json:"timestamp"`
+		Type      string    `json:"type"`
+		Payload   struct {
+			Type    string `json:"type"`
+			Model   string `json:"model"`
+			Version string `json:"cli_version"`
+			Info    *struct {
+				Total struct {
+					Input     uint64 `json:"input_tokens"`
+					Cached    uint64 `json:"cached_input_tokens"`
+					CacheMade uint64 `json:"cache_write_input_tokens"`
+					Output    uint64 `json:"output_tokens"`
+				} `json:"total_token_usage"`
+			} `json:"info"`
+			Limits *struct {
+				Primary   *codexWindow `json:"primary"`
+				Secondary *codexWindow `json:"secondary"`
+				Plan      string       `json:"plan_type"`
+			} `json:"rate_limits"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &row) != nil {
+		return
+	}
+	switch {
+	case row.Type == "session_meta":
+		if row.Payload.Version != "" && !row.Timestamp.Before(f.VersionAt) {
+			f.Version, f.VersionAt = row.Payload.Version, row.Timestamp
 		}
-		if week {
-			sessWeek++
+		return
+	case row.Type == "turn_context":
+		if row.Payload.Model != "" {
+			f.Model = row.Payload.Model
+		}
+		return
+	case row.Type != "event_msg" || row.Payload.Type != "token_count":
+		return
+	}
+	if l := row.Payload.Limits; l != nil && l.Primary != nil && row.Timestamp.After(f.LimitsAt) {
+		f.LimitsAt, f.Limits = row.Timestamp, nil
+		for _, w := range []*codexWindow{l.Primary, l.Secondary} {
+			if w != nil {
+				f.Limits = append(f.Limits, *w)
+			}
+		}
+		if l.Plan != "" {
+			f.Plan = l.Plan
 		}
 	}
-	a.SessionsToday, a.SessionsWeek = sessToday, sessWeek
+	if row.Payload.Info == nil {
+		return
+	}
+	t := row.Payload.Info.Total
+	// A session counts its tokens up from zero, so each reading is the
+	// difference from the one before. Codex counts cached input as input
+	// too.
+	cur := Tokens{Input: t.Input - min(t.Cached, t.Input), Output: t.Output, CacheRead: t.Cached, CacheWrite: t.CacheMade}
+	delta := Tokens{Input: over(cur.Input, f.Prev.Input), Output: over(cur.Output, f.Prev.Output),
+		CacheRead: over(cur.CacheRead, f.Prev.CacheRead), CacheWrite: over(cur.CacheWrite, f.Prev.CacheWrite)}
+	f.Prev = cur
+	if delta.Total() > 0 {
+		f.add(row.Timestamp, "", f.Model, "", "", delta)
+	}
+}
+
+func readCodex(files []*fileLog, now time.Time) Agent {
+	a := Agent{ID: "codex", Name: "Codex", Models: map[string]uint64{},
+		LogSource: "~/.codex/sessions"}
+	a.countFiles(files, now)
+	var version, plan time.Time
+	for _, f := range files {
+		if f.Version != "" && !f.VersionAt.Before(version) {
+			a.Version, version = f.Version, f.VersionAt
+		}
+		if f.LimitsAt.After(a.LimitsAt) {
+			a.LimitsAt, a.Limits = f.LimitsAt, nil
+			for _, w := range f.Limits {
+				a.Limits = append(a.Limits, w.window(now))
+			}
+		}
+		if f.Plan != "" && f.LimitsAt.After(plan) {
+			a.Plan, plan = f.Plan, f.LimitsAt
+		}
+	}
 	if len(a.Limits) == 0 {
 		a.LimitsNote = "Codex writes its limits down as it's used; it hasn't been used in the last week."
 	}

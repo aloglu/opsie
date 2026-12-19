@@ -6,11 +6,11 @@ opsie opens on **Overview**. The charts are at the top. The line under them says
 
 **Tomorrow** (`z`, in a warning's details) puts it off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
 
-**The charts** are the last 24 hours of CPU, memory, network and drive, each with its reading. A tap on a name, or the number beside it, goes to its page. `←` `→` move through the day, and `[` `]` go to when something happened: the readings, **CPU by app** and what's marked under **Today** are then of that time, so you can see what a spike was. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Past its warning line a column is amber, and past the problem line red.
+**The charts** are the last 24 hours of CPU, memory, network and drive, each with its reading. A tap on a name, or the number beside it, goes to its page. `←` `→` move through the day, and `[` `]` go to when something happened: the readings, **CPU by app** and what's marked under **Last 24 hours** are then of that time, so you can see what a spike was. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Past its warning line a column is amber, and past the problem line red.
 
-**CPU by app** has the apps that used the most at that time. **Today** lists the last day's restarts, warnings, backups and the busiest stretch; opening one goes to when it was.
+**CPU by app** has the apps that used the most at that time. **Last 24 hours** lists the last day's restarts, warnings, backups and the busiest stretch; opening one goes to when it was.
 
-**Worth knowing** is news that needs nothing from you, like a newer image or who can log in. **Everything that happened** has all that **Today** had no room for, and **Everything that's fine** names the checks that found nothing, with what each one saw.
+**Worth knowing** is news that needs nothing from you, like a newer image or who can log in. **Everything that happened** has all that **Last 24 hours** had no room for, and **Everything that's fine** names the checks that found nothing, with what each one saw.
 
 ## The checks
 

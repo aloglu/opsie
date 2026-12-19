@@ -166,11 +166,7 @@ const (
 )
 
 func (m *Model) openLogsList() tea.Cmd {
-	source := m.logs.source
-	if source == "" {
-		source = ownLog
-	}
-	m.modal = &modal{key: logsList, arrived: true, link: logRow + source, seek: true}
+	m.modal = &modal{key: logsList}
 	return m.modalOpened()
 }
 

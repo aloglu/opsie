@@ -1,0 +1,110 @@
+package design
+
+import (
+	"hash/fnv"
+	"math"
+	"slices"
+)
+
+// Colors for things that have none of their own, such as apps: which one a
+// name gets is worked out from the name, and no two are alike.
+
+// LCH is a color by its lightness (0 to 1), how much color there is in it
+// (0 to about .3) and its hue in degrees, in OKLCH: the same steps look the
+// same size all the way round. What a screen can't show loses some color.
+func LCH(l, c, hue float64) RGB {
+	for ; ; c -= .005 {
+		sin, cos := math.Sincos(hue * math.Pi / 180)
+		a, b := max(c, 0)*cos, max(c, 0)*sin
+		x, y, z := l+.3963377774*a+.2158037573*b, l-.1055613458*a-.0638541728*b, l-.0894841775*a-1.2914855480*b
+		x, y, z = x*x*x, y*y*y, z*z*z
+		light := [3]float64{4.0767416621*x - 3.3077115913*y + .2309699292*z, -1.2684380046*x + 2.6097574011*y - .3413193965*z, -.0041960863*x - .7034186147*y + 1.7076147010*z}
+		if c > 0 && (slices.Min(light[:]) < 0 || slices.Max(light[:]) > 1) {
+			continue
+		}
+		var out RGB
+		for i, v := range light {
+			if v = Clamp(v); v <= .0031308 {
+				v *= 12.92
+			} else {
+				v = 1.055*math.Pow(v, 1/2.4) - .055
+			}
+			out[i] = uint8(math.Round(v * 255))
+		}
+		return out
+	}
+}
+
+// light is a color's channels as light, as screens have it.
+func (c RGB) light() (out [3]float64) {
+	for i, v := range c {
+		if f := float64(v) / 255; f <= .04045 {
+			out[i] = f / 12.92
+		} else {
+			out[i] = math.Pow((f+.055)/1.055, 2.4)
+		}
+	}
+	return out
+}
+
+// Apart is how different two colors look: 0 is the same, .05 is told apart
+// side by side, and black and white are 1.
+func Apart(a, b RGB) float64 {
+	lab := func(c RGB) [3]float64 {
+		v := c.light()
+		l := math.Cbrt(.4122214708*v[0] + .5363325363*v[1] + .0514459929*v[2])
+		m := math.Cbrt(.2119034982*v[0] + .6806995451*v[1] + .1073969566*v[2])
+		s := math.Cbrt(.0883024619*v[0] + .2817188376*v[1] + .6299787005*v[2])
+		return [3]float64{.2104542553*l + .7936177850*m - .0040720468*s, 1.9779984951*l - 2.4285922050*m + .4505937099*s, .0259040371*l + .7827717662*m - .8086757660*s}
+	}
+	x, y := lab(a), lab(b)
+	return math.Sqrt((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2]))
+}
+
+// Contrast is how well one color reads on another, 1 to 21, as WCAG counts
+// it: text needs 4.5.
+func Contrast(a, b RGB) float64 {
+	shine := func(c RGB) float64 {
+		v := c.light()
+		return .2126*v[0] + .7152*v[1] + .0722*v[2]
+	}
+	x, y := shine(a), shine(b)
+	return (max(x, y) + .05) / (min(x, y) + .05)
+}
+
+// InkOn is the one of some colors that reads best on another.
+func InkOn(back RGB, inks ...RGB) RGB {
+	return slices.MaxFunc(inks, func(a, b RGB) int {
+		return int(math.Copysign(1, Contrast(a, back)-Contrast(b, back)))
+	})
+}
+
+// Distinct gives each name one of the colors in from. A name starts at the
+// color its letters add up to, and goes on to the next until there's one
+// that's well apart from those given before: so an app keeps its color as
+// far as it can when others come and go. None is given twice, unless there
+// are more names than colors.
+func Distinct(names []string, from []RGB) map[string]RGB {
+	names = slices.Clone(names)
+	slices.Sort(names)
+	out := map[string]RGB{}
+	var taken []RGB
+	for _, n := range slices.Compact(names) {
+		h := fnv.New32a()
+		h.Write([]byte(n))
+		start := int(h.Sum32() % uint32(len(from)))
+		out[n] = from[start]
+	search:
+		for least := .2; least > .001; least *= .8 {
+			for i := range from {
+				c := from[(start+i)%len(from)]
+				if !slices.ContainsFunc(taken, func(t RGB) bool { return Apart(t, c) < least }) {
+					out[n] = c
+					break search
+				}
+			}
+		}
+		taken = append(taken, out[n])
+	}
+	return out
+}

@@ -32,6 +32,8 @@ Pictures: `images/horizon-*.png`. Reference: `reference/horizon.js` (`H`), and t
 | **SKY**, high up, 00:00 to 24:00 every two hours | `#0a1020` `#0a1020` `#0b1124` `#141838` `#24396a` `#2b5a8c` `#2f6c9c` `#32709f` `#2f6797` `#2d4f82` `#2a2c5e` `#12162f` `#0a1020` |
 | **LOW**, near the ground, the same | `#16233a` `#18253d` `#262a4c` `#8a5570` `#e0a07e` `#9fc3cc` `#a6cfd6` `#b0d2cf` `#d8c596` `#e58f62` `#80456a` `#242848` `#16233a` |
 
+The agents' companies (Claude, OpenAI, Google, OpenRouter) need a ramp each too, round their own colours: see [BEHAVIOUR.md](BEHAVIOUR.md#agents). Work them out when this design is built.
+
 Colour says how much it *really* is, not who comes first. For CPU: `√(percent / 70)` along its ramp, so 4% is calm green even at the top of the list. The others: their part.
 
 Roles in text: Ink ink, Soft soft, Faint `mix(ground, soft, .7)`, Link `#9adbe8`, Good `#8cc084`, Warn warn, Bad bad.
@@ -91,7 +93,7 @@ Title in cream, bold. In the same row, in *soft*: `its day` (or `its week`) over
 
 ## Overview's lower half
 
-Three rankings beside each other: title in cream, name 9 columns, figure right-aligned to column 19, a meter. Then *Today* in two columns.
+Three rankings beside each other: title in cream, name 9 columns, figure right-aligned to column 19, a meter. Then *Last 24 hours* in two columns.
 
 ## A log line
 
@@ -101,11 +103,15 @@ Time in soft, source in soft, bold, text in ink, from column 21 (phone 15). A wa
 
 On *side*. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
 
-Buttons on *button*; the lit one is cream with ground. The question's first row is *warn*, flat.
+Buttons on *button*; the lit one is cream with ground. The owner wants buttons and questions coloured by what they do ([BEHAVIOUR.md](BEHAVIOUR.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) a colour to pick, as the reference has none, apart from cream, *warn* and *bad*. The question's first row is in its tone, flat.
 
 ## The phone's menu
 
-The day as a landscape at the top, with the server's name and time on the sky. Under it five rows for each page: name, what there is to say, figure at the right in its ramp at .85, and its own day line. The selected one is lit.
+Plain rows, as the owner wants them in every design: no picture and no day lines. Name, figure at the right, and what there is to say under it. The selected one is lit.
+
+## Tiles
+
+Not in the reference: Services has one for each app, each in a colour of its own (see [BEHAVIOUR.md](BEHAVIOUR.md#services) and Blocks'). Work out how they look when this design is built, and how narrow one can be (`TileWidth`); the rows they go in come from that, and all have as many tiles. The two sums (`Tile.Sum`) need a quiet surface that's nobody's colour.
 
 ## Don't
 

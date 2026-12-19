@@ -54,3 +54,110 @@ func usageUsec(stat []byte) (uint64, bool) {
 	}
 	return 0, false
 }
+
+// ContainerUse is what a container uses now, read from its control group.
+type ContainerUse struct {
+	// CPU is the CPU time it has used since it started, in microseconds.
+	CPU uint64
+	// Mem is the memory it holds, without the files the kernel only keeps
+	// in case they're read again, as Docker counts it. Limit is the most
+	// it may have, or 0 when nothing but the server limits it.
+	Mem, Limit uint64
+	// Read and Written are bytes from and to the disks.
+	Read, Written uint64
+	PIDs          int
+	// PID is one of its processes, for reading its network.
+	PID int
+}
+
+// ReadContainer reads a container's control group. It knows version 2 of
+// control groups; ok is false on version 1, and for a container that has
+// stopped.
+func ReadContainer(id string) (u ContainerUse, ok bool) {
+	for _, dir := range []string{
+		filepath.Join(cgroupRoot, "system.slice", "docker-"+id+".scope"),
+		filepath.Join(cgroupRoot, "docker", id),
+	} {
+		mem, ok := readNumber(filepath.Join(dir, "memory.current"))
+		if !ok {
+			continue
+		}
+		stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+		if err != nil {
+			continue
+		}
+		if u.CPU, ok = usageUsec(stat); !ok {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, "memory.stat")); err == nil {
+			idle := field(data, "inactive_file")
+			mem -= min(idle, mem)
+		}
+		u.Mem = mem
+		u.Limit, _ = readNumber(filepath.Join(dir, "memory.max")) // "max" isn't a number: no limit
+		pids, _ := readNumber(filepath.Join(dir, "pids.current"))
+		u.PIDs = int(pids)
+		if data, err := os.ReadFile(filepath.Join(dir, "io.stat")); err == nil {
+			u.Read, u.Written = ioBytes(data)
+		}
+		u.PID = firstPID(dir)
+		return u, true
+	}
+	return u, false
+}
+
+func readNumber(path string) (uint64, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(bytes.TrimSpace(data)), 10, 64)
+	return n, err == nil
+}
+
+// field is the number after a name in a file of "name number" lines.
+func field(data []byte, want string) uint64 {
+	for line := range bytes.Lines(data) {
+		if name, val, ok := bytes.Cut(bytes.TrimSpace(line), []byte{' '}); ok && string(name) == want {
+			n, _ := strconv.ParseUint(string(val), 10, 64)
+			return n
+		}
+	}
+	return 0
+}
+
+// ioBytes adds up io.stat, which has a line for each disk.
+func ioBytes(data []byte) (read, written uint64) {
+	for _, f := range bytes.Fields(data) {
+		name, val, ok := bytes.Cut(f, []byte{'='})
+		if !ok {
+			continue
+		}
+		n, _ := strconv.ParseUint(string(val), 10, 64)
+		switch string(name) {
+		case "rbytes":
+			read += n
+		case "wbytes":
+			written += n
+		}
+	}
+	return read, written
+}
+
+// firstPID is a process in the group, or in a group inside it, which is
+// where containers that run systemd keep theirs.
+func firstPID(dir string) int {
+	if data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil {
+		if f := bytes.Fields(data); len(f) > 0 {
+			n, _ := strconv.Atoi(string(f[0]))
+			return n
+		}
+	}
+	inside, _ := filepath.Glob(filepath.Join(dir, "*", "cgroup.procs"))
+	for _, path := range inside {
+		if pid := firstPID(filepath.Dir(path)); pid != 0 {
+			return pid
+		}
+	}
+	return 0
+}

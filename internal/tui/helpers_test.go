@@ -67,6 +67,13 @@ func rowsText(tables []design.Table) string {
 
 // rowOf is the row an item has on a page.
 func rowOf(m *Model, tab tabID, id string) (design.Line, bool) {
+	if tab == tabServices {
+		for _, a := range m.appRows() {
+			if a.row.ID == id {
+				return a.row, true
+			}
+		}
+	}
 	for _, t := range m.tables(tab) {
 		for _, r := range t.Rows {
 			if r.ID == id {

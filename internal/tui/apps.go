@@ -77,6 +77,10 @@ type appUse struct {
 	cpu  float64
 	mem  uint64
 	have bool
+	// rx and tx are how fast it receives and sends, once Docker has said it
+	// twice.
+	rx, tx  float64
+	haveNet bool
 }
 
 func (m *Model) useOf(list []priv.Container) appUse {
@@ -85,12 +89,216 @@ func (m *Model) useOf(list []priv.Container) appUse {
 		if st, ok := m.dock.stats[c.Name]; ok {
 			u.cpu, u.mem, u.have = u.cpu+st.CPU, u.mem+st.MemUsed, true
 		}
+		if n, ok := m.dock.net[c.Name]; ok && n.ready {
+			u.rx, u.tx, u.haveNet = u.rx+n.rxRate, u.tx+n.txRate, true
+		}
 	}
 	return u
 }
 
-// appsTables are the apps that are here, and the folders of ones that
-// weren't started.
+// barsShown is how many of the biggest have a bar of their own in a chart.
+const barsShown = 6
+
+// servicesCharts is what a server without apps has in the place of their
+// tiles: the memory of its biggest system services.
+func (m *Model) servicesCharts() []design.Chart {
+	if len(m.appRows()) > 0 || !m.haveFacts && !m.facts.NoDocker {
+		return nil
+	}
+	mems := map[string]float64{}
+	for _, u := range m.svc.units {
+		if u.Running() && u.HaveMemory {
+			mems[u.Short()] = float64(u.Memory)
+		}
+	}
+	if len(mems) == 0 {
+		return nil
+	}
+	return []design.Chart{biggest(design.Memory, "Memory by service", mems, memFloor, func(v float64) string { return human.Bytes(uint64(v)) })}
+}
+
+// tiles are the items a page has side by side: on Services the apps, with
+// what each uses now.
+func (m *Model) tiles(tab tabID) []design.Tile {
+	if tab != tabServices {
+		return nil
+	}
+	var out []design.Tile
+	for _, a := range m.appRows() {
+		t := design.Tile{ID: a.row.ID, Name: a.row.Name, Level: a.row.Level, State: a.row.Side}
+		if s := a.row.Tag.Text; s != "" {
+			t.State = s
+		}
+		u := m.useOf(a.list)
+		switch {
+		case u.have:
+			useTile(&t, u)
+		case countUp(a.list) == 0:
+			t.Say = "not running"
+		default:
+			t.Say = "running"
+		}
+		out = append(out, t)
+	}
+	// Every row has as many as the next, so there may have to be more.
+	sums := m.sumTiles(len(out))
+	return append(out, sums[:design.TileSpares(m.design(), m.width, out, len(sums))]...)
+}
+
+// useTile puts what something uses on its tile.
+func useTile(t *design.Tile, u appUse) {
+	t.Figure, t.Unit = figure(cpuPct(u.cpu))
+	t.Of = "CPU"
+	t.Facts = []design.Fact{{Name: "memory", Value: human.Bytes(u.mem)}}
+	if u.haveNet {
+		t.Facts = append(t.Facts, design.Fact{Value: "↓ " + human.Rate(u.rx)}, design.Fact{Value: "↑ " + human.Rate(u.tx)})
+	}
+}
+
+// The tiles that sum up others, which join the apps' where their number
+// doesn't make equal rows.
+const (
+	allApps    = "sum:apps"
+	restOfThem = "sum:system"
+)
+
+// sumTiles are what all apps use together, and what everything else on the
+// server does.
+func (m *Model) sumTiles(apps int) []design.Tile {
+	all := design.Tile{ID: allApps, Name: "All apps", State: fmt.Sprint(apps), Say: "reading…", Sum: true}
+	rest := design.Tile{ID: restOfThem, Name: "System", State: "the rest", Say: "reading…", Sum: true}
+	u := m.useOf(m.facts.Containers)
+	if u.have {
+		useTile(&all, u)
+	}
+	if u.have && m.haveSnap {
+		useTile(&rest, appUse{
+			cpu: max(m.snap.CPU*float64(m.snap.Cores)-u.cpu, 0),
+			mem: m.snap.Mem.Used - min(u.mem, m.snap.Mem.Used),
+		})
+	}
+	return []design.Tile{all, rest}
+}
+
+// sumDetail is what such a tile opens to: what it sums up, the most first.
+func (m *Model) sumDetail(key string, b *detailBuilder) detail {
+	if key == restOfThem {
+		b.text("Everything on the server that isn't in a container, such as its own services and what you run yourself. Memory is what's in use less what the apps hold.", m.th.subtle)
+		return detail{title: "System", headline: state{text: "what isn't an app"}, body: b.body, tables: m.unitsTables()}
+	}
+	list := m.appRows()
+	use := map[string]appUse{}
+	var cpus, mems []float64
+	for _, a := range list {
+		u := m.useOf(a.list)
+		use[a.row.ID] = u
+		cpus, mems = append(cpus, u.cpu), append(mems, float64(u.mem))
+	}
+	sort.SliceStable(list, func(i, j int) bool { return use[list[i].row.ID].cpu > use[list[j].row.ID].cpu })
+	cpu, mem := scaled(cpuFloor, cpus...), scaled(memFloor, mems...)
+	t := design.Table{Title: "Apps", Note: "busiest first", Cols: []string{"CPU", "Memory"}}
+	for _, a := range list {
+		if u := use[a.row.ID]; u.have {
+			a.row.Main = cpuAmount(u.cpu, cpu)
+			a.row.Also = memAmount(u.mem, mem)
+		}
+		a.row.Sub = ""
+		t.Rows = append(t.Rows, a.row)
+	}
+	return detail{title: "All apps", headline: state{text: human.Plural(len(list), "app", "apps")}, body: b.body, tables: []design.Table{t}}
+}
+
+// alongTiles selects the next tile, or the one before. It stops at the
+// first and the last.
+func (m *Model) alongTiles(step int) {
+	n := len(m.tiles(m.tab))
+	at := m.lists[m.tab].sel
+	if to := at + step; at < n && to >= 0 && to < n {
+		m.move(step)
+	}
+}
+
+// rowOfTiles is how many items ↑ or ↓ goes: among tiles it's to the one
+// above or below, and everywhere else to the next.
+func (m *Model) rowOfTiles(down bool) int {
+	tiles := m.tiles(m.tab)
+	n, at := len(tiles), m.lists[m.tab].sel
+	if n == 0 || at > n || at == n && down {
+		return 1
+	}
+	cols := len(design.TileRows(m.design(), m.width, tiles)[0])
+	switch {
+	case down:
+		return min(cols, n-at) // past the last row it's the list under them
+	case at < cols:
+		return 0
+	}
+	return cols
+}
+
+// biggest is a chart with a bar for each of the biggest in a list, and one
+// for the rest of them together.
+func biggest(k design.Kind, name string, list map[string]float64, least float64, show func(float64) string) design.Chart {
+	c := design.Chart{Kind: k, Name: name}
+	names := byMost(list)
+	var values []float64
+	if n := len(names); n > barsShown+1 {
+		rest := 0.0
+		for _, s := range names[barsShown:] {
+			rest += list[s]
+		}
+		names = append(names[:barsShown:barsShown], fmt.Sprintf("%d more", n-barsShown))
+		for _, s := range names[:barsShown] {
+			values = append(values, list[s])
+		}
+		values = append(values, rest)
+	} else {
+		for _, s := range names {
+			values = append(values, list[s])
+		}
+	}
+	part := scaled(least, values...)
+	for i, s := range names {
+		c.Parts = append(c.Parts, design.Part{Name: s, Value: show(values[i]), Part: part(values[i])})
+	}
+	return c
+}
+
+// anApp is an app's row, and its containers.
+type anApp struct {
+	row  design.Line
+	list []priv.Container
+}
+
+// appRows are the apps that are here. What's down comes first, then what
+// has a new version, then the rest.
+func (m *Model) appRows() []anApp {
+	var out []anApp
+	for _, p := range m.projects() {
+		if p.name != "" {
+			out = append(out, anApp{m.appRow("proj:"+p.name, p.name, p.containers), p.containers})
+			continue
+		}
+		for _, c := range p.containers {
+			list := []priv.Container{c}
+			out = append(out, anApp{m.appRow("ctr:"+c.Name, c.Name, list), list})
+		}
+	}
+	order := func(a anApp) int {
+		switch {
+		case a.row.Level != design.Calm:
+			return 2 - int(a.row.Level)
+		case a.row.Tag.Text != "":
+			return 2
+		}
+		return 3
+	}
+	sort.SliceStable(out, func(i, j int) bool { return order(out[i]) < order(out[j]) })
+	return out
+}
+
+// appsTables are what there is to say about apps besides their tiles: why
+// there are none, and the folders of ones that weren't started.
 func (m *Model) appsTables() []design.Table {
 	t := design.Table{Title: "Apps"}
 	switch {
@@ -102,65 +310,14 @@ func (m *Model) appsTables() []design.Table {
 	case m.facts.DockerErr != "" && len(m.facts.Containers) == 0:
 		return locked("Apps", "Docker can only be read with admin access")
 	}
-	type app struct {
-		id, name string
-		list     []priv.Container
-	}
-	var apps []app
-	for _, p := range m.projects() {
-		if p.name != "" {
-			apps = append(apps, app{"proj:" + p.name, p.name, p.containers})
-			continue
-		}
-		for _, c := range p.containers {
-			apps = append(apps, app{"ctr:" + c.Name, c.Name, []priv.Container{c}})
-		}
-	}
-	var cpus, mems []float64
-	for _, a := range apps {
-		u := m.useOf(a.list)
-		cpus, mems = append(cpus, u.cpu), append(mems, float64(u.mem))
-	}
-	cpu, mem := scaled(cpuFloor, cpus...), scaled(memFloor, mems...)
-	// What's down comes first, then what has a new version, then the rest.
-	order := map[string]int{}
-	down := 0
-	for _, a := range apps {
-		row := m.appRow(a.id, a.name, a.list)
-		u := m.useOf(a.list)
-		switch {
-		case u.have:
-			row.Main, row.Also = cpuAmount(u.cpu, cpu), memAmount(u.mem, mem)
-		case countUp(a.list) == 0:
-			row.Main, row.Wide = &design.Amount{Kind: design.CPU, Value: "not running", Off: true}, true
-		default:
-			row.Text = "running"
-		}
-		switch {
-		case row.Level != design.Calm:
-			order[row.ID] = 2 - int(row.Level)
-			down++
-		case row.Tag.Text != "":
-			order[row.ID] = 2
-		default:
-			order[row.ID] = 3
-		}
-		t.Rows = append(t.Rows, row)
-	}
-	sort.SliceStable(t.Rows, func(i, j int) bool { return order[t.Rows[i].ID] < order[t.Rows[j].ID] })
-	t.Cols = []string{"CPU", "Memory"}
-	t.Note = fmt.Sprint(len(apps))
-	if down > 0 {
-		t.Note += fmt.Sprintf(", %d in trouble", down)
-	}
-	t.Note = m.asItIsNow(t.Note)
+	var out []design.Table
 	if len(m.facts.Containers) == 0 {
 		// Nothing runs here: a new server, perhaps, with backups to bring
 		// its apps back from.
-		t.Note, t.Cols = "nothing runs here yet", nil
+		t.Note = "nothing runs here yet"
 		t.Rows = append(t.Rows, adding("restoreall", "Restore apps from backups"))
+		out = append(out, t)
 	}
-	out := []design.Table{t}
 	if idle := m.idleApps(); len(idle) > 0 {
 		n := design.Table{Title: "Not started", Note: "in " + tildePath(m.appsDir())}
 		for _, a := range idle {

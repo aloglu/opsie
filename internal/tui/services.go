@@ -95,7 +95,7 @@ type scheduled struct {
 // servicesTables are the apps, the server's own services, and what runs at
 // its times. The room Docker takes is on Storage.
 func (m *Model) servicesTables() []design.Table {
-	out := m.appsTables()
+	out := m.appsTables() // what there's to say besides the tiles
 	out = append(out, m.unitsTables()...)
 	if t := m.scheduledTable(); len(t.Rows) > 0 {
 		out = append(out, t)

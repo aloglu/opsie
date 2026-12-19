@@ -51,19 +51,15 @@ type Agents struct {
 	// ClaudeLimits lets opsie ask Anthropic for the Claude plan's limits
 	// with the login Claude Code keeps.
 	ClaudeLimits bool `toml:"claude_limits"`
-	// OpenRouterKey and DeepSeekKey are API keys for those services; with
-	// one set, the Agents tab asks the service what the key has spent.
-	// OpenRouter can have several.
-	OpenRouterKey Keys   `toml:"openrouter_key"`
-	DeepSeekKey   string `toml:"deepseek_key"`
+	// OpenRouterKey are API keys for it; with one set, the Agents page asks
+	// what the key has spent.
+	OpenRouterKey Keys `toml:"openrouter_key"`
 	// Check has the keys asked about in the background too, so running
 	// low shows on the checklist and in alerts.
 	Check bool `toml:"check"`
 	// LowPercent is how much of a key's limit, or of the account's
-	// credits, can be left before it counts as low. LowBalance is the
-	// same for an account that only has a balance, in its currency.
+	// credits, can be left before it counts as low.
 	LowPercent float64 `toml:"low_percent"`
-	LowBalance float64 `toml:"low_balance"`
 }
 
 // Key is an API key, and a name for it if it was given one. In the file
@@ -124,7 +120,7 @@ func (k *Keys) UnmarshalTOML(v any) error {
 
 // Keys are the services' keys, for asking them.
 func (a Agents) Keys() agents.Keys {
-	keys := agents.Keys{DeepSeek: a.DeepSeekKey}
+	keys := agents.Keys{}
 	for _, k := range a.OpenRouterKey {
 		keys.OpenRouter = append(keys.OpenRouter, agents.Key{Name: k.Name, Secret: k.Secret})
 	}
@@ -337,7 +333,7 @@ func Default() Config {
 		Notify:  Notify{Level: "warn", RepeatHours: 12, Logins: "new"},
 		Sites:   Sites{Check: true, SlowSeconds: 5, VisitMinutes: 2, AlertAfterMinutes: 2},
 		Images:  Images{Check: true},
-		Agents:  Agents{Check: true, LowPercent: 10, LowBalance: 1},
+		Agents:  Agents{Check: true, LowPercent: 10},
 		AppsDir: "~/apps",
 		Backup:  Backup{Keep: 5, At: "03:30", Stop: true, EveryDays: 1},
 		MCP:     MCP{Listen: "127.0.0.1:7337"},
@@ -406,9 +402,6 @@ func (c *Config) clamp() {
 	}
 	if c.Agents.LowPercent < 0 || c.Agents.LowPercent > 100 {
 		c.Agents.LowPercent = d.Agents.LowPercent
-	}
-	if c.Agents.LowBalance < 0 {
-		c.Agents.LowBalance = d.Agents.LowBalance
 	}
 	n := &c.Notify
 	if n.Level != "warn" && n.Level != "crit" {

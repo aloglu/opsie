@@ -240,6 +240,17 @@ var digits = map[rune]string{
 	'8': "####.#####.####", '9': "####.####..####", '.': "....#", '$': ".#.##.###.##.#.",
 }
 
+// BigWidth is how wide Big writes something, with the column after it.
+func BigWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		if dots, ok := digits[r]; ok {
+			w += len(dots)/5 + 1
+		}
+	}
+	return w
+}
+
 // Big writes a figure three rows tall and returns where it ended.
 func (c *Canvas) Big(x, y int, s string, color RGB) int {
 	for _, r := range s {

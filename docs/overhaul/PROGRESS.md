@@ -1,19 +1,19 @@
 # Progress
 
-<!-- handoff: code=f19442baefb92a85 entries=7 -->
+<!-- handoff: code=68d572c6ca6f328d entries=12 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
 - **Working on:** nothing half-way. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** none until the owner has looked at Logs (question 1). Then 6.1. Don't change the layout before that.
+- **Next step:** 6.1, memory and network of each app, recorded.
 - **Half done:** nothing. What's marked *(stage 6)* in [BEHAVIOUR.md](BEHAVIOUR.md) isn't there yet, and nothing in the app pretends it is.
 - **Broken:** nothing known.
 
 ### Questions for the owner
 
-1. **Logs, done over** (2026-12-19). The owner found the new layout "pretty good", but Logs "terribly designed", and asked for nothing over the graphs, the filter typed where its key is, keys from one popup to the next, and a better bar on a phone. All of it is built: is Logs right now?
+None open. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -68,6 +68,36 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, equal rows of tiles, buttons by what they do
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the owner's two corrections to the entry below. *Equal rows*: `TileRows` gives every row the same number; *All apps* and *System* (`Tile.Sum`, `sumTiles`, `sumDetail` in `apps.go`) join when the number doesn't divide (`TileSpares`), as the owner's 13 apps only go into rows of one. `TileNext` is gone. *Buttons*: the first button is lit, not the first link (`arrive`). One table says what everything opsie can do does to the server (`internal/health/effect.go`), and the order (`health.Arrange`), the colours (`toneOf`, `design.Tone`, `Palette.Tone`) and those of the question (`toneOfDoing`, `Ask.Tone`) follow from it. A view marks what's called for with `Fix.Wanted`. The palette has `Main` and `OnMain`. Also: a phone's question had a lighter patch behind its text.
+- **Checked:** `make check`. New tests: `TestEveryFixHasAnEffect`, `TestArrange`, `TestEffectOf`, `TestFirstButtonIsLit` (in place of `TestFirstIsLit`), `TestButtonsGoFromHarmless`; `TestPalettesRead` has the tones, lit and not; `TestTileRows` and `TestTilesAreAGrid` hold the new rows. Tests that named buttons in their old order, or by their place, have the new order or go by name (`fixCalled`): `TestContainerActionsFitState`, `TestVitalServicesCantBeStopped`, `TestSingleContainerProjectIsOneItem`, `TestProcsSortAndProtect`, `TestBackups`. `TestDangerNeverStartsFocused` expects a harmless button lit, where it was a link. Looked at: Services with the owner's 13 apps at 200×50 (2 rows of 7), 160×45 (3 of 5), 120×40 and 80×24 (5 of 3), 46×44 (7 of 2); details and questions at 100×36 and 46×44. No action was run on the server.
+- **Left:** nothing half-way. The owner said "looks good", and it was committed with the entries below.
+
+### 2026-12-19, quicker everywhere, full rows of tiles, the first thing lit
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the owner's next three notes. *Quicker* (see "When things come in" in BEHAVIOUR.md): what containers use comes from control groups (`priv/containers.go`, `metrics.ReadContainer`) in place of `docker stats`; Docker's list, use and room are separate messages, and so are the agents' logs, limits and services; the agents' logs are read on from where the last reading stopped, several files at once, and remembered (`agents/reader.go`); every page's data is read at launch and kept for the next (`lastseen.go`, version 2); the first frame waits up to 250 ms to be whole (`early`); the history is decoded on all cores. *Rows*: `TileRows`, `TileSpan`, `TileNext` in `design/tiles.go` and `TileWidth` in the interface, in place of `TileColumns`. *First thing lit*: `arrive` in `detail.go`, with `safeButton` gone; also the list of logs and the phone's menu, which used to open on where you are.
+- **Checked:** `make check`. New tests: `TestTileRows`, `TestTileNext`, `TestTileWidth`, `TestFirstIsLit`, `TestReaderGoesOn`, `TestReadContainer`, `TestDockerSize`, `TestEveryPageIsRemembered`, `TestMeasuringKeepsTheLast`. Two tests held the old rule and changed with it, as the owner asked for the new one: `TestLogsList` (the open log was lit) and `TestDangerNeverStartsFocused` (a link is lit; Stop is chosen on purpose). `TestTilesAreAGrid` has the new rows, and `TestSingleContainerProjectIsOneItem` taps the tile where it's drawn. On the owner's server: the agents' counts are the same as the old reader's, containers' numbers match `docker stats`, and the times in BEHAVIOUR.md. Looked at: Services at 200×50, 160×45, 120×40, 80×24 and 46×44. Not checked: a server with version 1 control groups, which still uses `docker stats`.
+- **Left:** on the very first launch ever, the agents' logs take as long as they're big (1.7 s for 1.3 GB) and the folders a second or so. With Services open opsie uses about 11% of one core, where it was 8%, as what containers use is now read every two seconds. Not committed, nor are the entries below.
+
+### 2026-12-19, tiles on Services, three agents, a plain menu
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the owner's next notes. Services has a live tile for each app in place of the charts of the entry below and of the list: `Tile`, `TileColumns`, `Tiles` in the design interface, `tiles`, `alongTiles` and `rowOfTiles` in `apps.go`, and each app's own colour in `distinct.go`. Services has no time of its own any more (`timed`); its details do, so a spike on Overview still opens an app at that time. Agents' charts are the three, alike, with OpenRouter filling in (`agentsCharts`, `spentChart`). DeepSeek is gone, with `deepseek_key` and `low_balance`, which are skipped in an old config.toml. The phone's menu is called Other and has plain rows (`Page.Figure` in place of `Page.Chart`). Find is 20 rows at most.
+- **Checked:** `make check`. New tests: `TestServicesTiles`, `TestTilesAreAGrid`, `TestAgentsCharts`, `TestEveryDesignDrawsTiles`, `TestDistinctColors`, `TestContrast`, `TestTilesRead`. `TestServicesCharts` went with its charts. `TestArrowsNeverLoop` counts a row of tiles as one step, as ↓ now goes by rows there; `TestTilesAreAGrid` has the rest. Looked at with real data: Services at 120×40, 80×24 and 46×44, Agents and the menu, Find. Not looked at: OpenRouter's chart, as this server has no key.
+- **Left:** not committed, nor is the entry below.
+
+### 2026-12-19, docs after the last entry
+- **Who:** Claude Code, Opus 5.5
+- **Did:** three places in the docs still had the menu's sign, or Services without charts (`design.md`, `README.md` and `PLAN.md` here). No code.
+- **Checked:** `make check`.
+- **Left:** nothing new.
+
+### 2026-12-19, charts on Services, agents' colours, the phone's bar again
+- **Who:** Claude Code, Opus 5.5
+- **Did:** what the owner asked for after Logs. Services has charts (`servicesCharts`, `biggest` in `apps.go`). Five new kinds, one a company (`content.go`, `agentKind` in `agents.go`), with their colours in Blocks; a phone's menu shows all agents' tokens together (`allTokens`). The phone's bar has names only, three rows, and stays put: `Page.Icon`, `navRowsShort` and the menu's other names are gone. "Today" on Overview is "Last 24 hours", which it always was. Everything before this is committed (`bf68701`); this isn't.
+- **Checked:** `make check`. New tests: `TestServicesCharts`, `TestAgentsAreToldApart`, `TestPhoneBarStaysPut`. Looked at with real data: Overview, Network, Services, Agents and the menu at 46×44, Agents and Services at 120×40. Not looked at: the colours of OpenRouter and DeepSeek, as this server has no keys for them.
+- **Left:** OpenRouter's colour is from memory, not from its brand page.
 
 ### 2026-12-19, Logs done over, jumping, the phone's bar
 - **Who:** Claude Code, Opus 5.5

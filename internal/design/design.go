@@ -38,6 +38,13 @@ type Design interface {
 	Behind(p *Pen, y int, o *Overview) int
 	Also(p *Pen, y int, o *Overview) int
 
+	// Tiles are items in rows (see TileRows), each row over the whole width
+	// and each tile in a color of its own. TileWidth is the least one can
+	// be on a page w wide: room for the longest readings and for nearly
+	// all of the names. It can't depend on the readings themselves, or the
+	// tiles would move with them.
+	Tiles(p *Pen, y int, rows [][]Tile) int
+	TileWidth(w int, list []Tile) int
 	// Table is a table, with an empty row above it.
 	Table(p *Pen, y int, t *Table) int
 	// LogLine draws a line of the log that's rows tall, all but its text.
@@ -69,6 +76,9 @@ type Palette struct {
 	// them, and WarnText and BadText are the levels as text.
 	Warn, Bad, OnLevel RGB
 	WarnText, BadText  RGB
+	// Main is the surface of what's called for now, and OnMain the text on
+	// it.
+	Main, OnMain RGB
 	// Kinds are the kinds of readings as text.
 	Kinds [Kinds]RGB
 }
@@ -82,6 +92,32 @@ func (p Palette) Level(l Level, calm RGB) RGB {
 		return p.Bad
 	}
 	return calm
+}
+
+// Tone is a button of some tone: lit it's the color itself, and otherwise
+// a dark one of it. key is the color of its letter.
+func (p Palette) Tone(t Tone, lit bool) (back, key, ink RGB) {
+	color, on := p.Pick, p.OnPick
+	switch t {
+	case Main:
+		color, on = p.Main, p.OnMain
+	case Careful:
+		color, on = p.Warn, p.OnLevel
+	case Drastic:
+		color, on = p.Bad, p.OnLevel
+	}
+	switch {
+	case lit:
+		return color, on, on
+	case t == Usual:
+		return p.Button, p.Soft, p.Ink
+	}
+	// A dark one of the same hue, with as much of it as the text allows.
+	share := .6
+	for share > 0 && Contrast(p.Ink, Mix(p.Ground, color, share)) < 5 {
+		share -= .02
+	}
+	return Mix(p.Ground, color, share), Mix(color, p.Ink, .65), p.Ink
 }
 
 // Do is what a tap does.

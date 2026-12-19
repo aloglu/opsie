@@ -2,10 +2,12 @@ package tui
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/priv"
 )
@@ -57,5 +59,53 @@ func TestLastSeenIgnoresOtherFiles(t *testing.T) {
 	m.loadLastSeen()
 	if m.haveFacts || m.oldFacts {
 		t.Fatal("read a file of another version")
+	}
+}
+
+// The launch after shows what every page showed, not only the checks: what
+// containers use, the services, the agents, the backups and the folders.
+func TestEveryPageIsRemembered(t *testing.T) {
+	m := testModel(t)
+	newTabs(m)
+	m.facts.At = time.Now()
+	m.agents.limits = map[string]liveLimits{"claude": {at: time.Now(), source: "Anthropic", plan: "max", limits: []agents.Window{{Name: "Week", Used: 12}}}}
+	m.agents.reader = nil
+	m.saveLastSeen()()
+	fresh := New(m.env)
+	fresh.loadLastSeen()
+	for what, pair := range map[string][2]any{
+		"container use": {m.dock.stats, fresh.dock.stats},
+		"services":      {len(m.svc.units), len(fresh.svc.units)},
+		"agents":        {len(m.agents.list), len(fresh.agents.list)},
+		"limits":        {m.agents.limits["claude"].limits, fresh.agents.limits["claude"].limits},
+		"clean-up":      {m.clean.c, fresh.clean.c},
+		"backups":       {len(m.bk.b.List), len(fresh.bk.b.List)},
+		"folders":       {len(m.du), len(fresh.du)},
+	} {
+		if !reflect.DeepEqual(pair[0], pair[1]) {
+			t.Errorf("%s: %v became %v", what, pair[0], pair[1])
+		}
+	}
+	// Limits asked for a moment ago aren't asked for again.
+	if cmd := fresh.askLimits("claude", "Anthropic", false, nil); cmd != nil {
+		t.Error("the limits are asked for at every launch")
+	}
+	// What's old is never saved over something newer.
+	if fresh.saveLastSeen() != nil {
+		t.Error("saved what it had only read")
+	}
+}
+
+// Measuring a folder again leaves the last measurement in sight.
+func TestMeasuringKeepsTheLast(t *testing.T) {
+	m := testModel(t)
+	m.admin = &priv.Client{}
+	m.du = map[string]duEntry{"/": {at: time.Now().Add(-time.Hour), u: priv.DirUsage{Path: "/", Size: 5 << 30}}}
+	if e := m.du["/"]; e.waiting() {
+		t.Fatal("waiting for something it has")
+	}
+	m.loadDu("/")
+	if e := m.du["/"]; e.waiting() || e.u.Size != 5<<30 {
+		t.Errorf("%+v", e)
 	}
 }

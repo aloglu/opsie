@@ -7,7 +7,7 @@
 package blocks
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aloglu/opsie/internal/design"
@@ -37,6 +37,7 @@ var (
 	straw  = design.Hex("#f6d58a")
 	sky    = design.Hex("#86c5ff")
 	mint   = design.Hex("#7ff0d4")
+	pine   = design.Hex("#06302a")
 	black  = design.Hex("#000000")
 )
 
@@ -51,6 +52,11 @@ var hues = [design.Kinds]hue{
 	design.Disk:    {design.Hex("#7a3217"), design.Hex("#c9602b"), design.Hex("#ffc08a"), design.Hex("#4b2417")},
 	design.Tokens:  {design.Hex("#3f5a14"), design.Hex("#6f9a20"), design.Hex("#d3f07a"), design.Hex("#2b3a17")},
 	design.Seen:    {design.Hex("#3a3f52"), design.Hex("#667091"), design.Hex("#c9d2ea"), design.Hex("#2b2e3d")},
+	// Clay, black and white, blue and indigo.
+	design.Claude:     {design.Hex("#8a4029"), design.Hex("#cb6544"), design.Hex("#ffc2a8"), design.Hex("#4a281e")},
+	design.OpenAI:     {design.Hex("#4a4a4e"), design.Hex("#85858a"), design.Hex("#f4f4f4"), design.Hex("#343437")},
+	design.Google:     {design.Hex("#1d4a9e"), design.Hex("#3d7cec"), design.Hex("#a8cbff"), design.Hex("#1b3159")},
+	design.OpenRouter: {design.Hex("#3a3c9a"), design.Hex("#6467f2"), design.Hex("#c3c4ff"), design.Hex("#292a5c")},
 }
 
 func (Design) Name() string { return "blocks" }
@@ -61,6 +67,7 @@ func (Design) Palette() design.Palette {
 		Ink: white, Idle: idle, Soft: soft, Faint: design.Mix(ground, soft, .78),
 		Link: sky, Good: mint,
 		Pick: cream, OnPick: ground, Button: raised,
+		Main: mint, OnMain: pine,
 		Warn: amber, Bad: coral, OnLevel: ember, WarnText: amber, BadText: pale,
 	}
 	for k, u := range hues {
@@ -128,67 +135,60 @@ func (Design) Nav(p *design.Pen, y int, s *design.Screen) {
 	}
 }
 
-// phoneNav is a tab a page, its sign over its name, and the menu as one
-// more. They share the width out evenly: what's left over goes round all of
-// them.
+// phoneNav is a tab a page, and the menu as one more. They share the width
+// out evenly. Nothing in it depends on what's open or lit, so that nothing
+// moves: the menu is always called Other, and only its color says the rest.
 func phoneNav(p *design.Pen, y int, s *design.Screen) {
 	type tab struct {
-		icon, name string
-		on         bool
-		level      design.Level
-		do         design.Do
-		id         string
+		name  string
+		on    bool
+		level design.Level
+		do    design.Do
+		id    string
 	}
 	var tabs []tab
-	menu := tab{icon: "≡", name: "Menu", on: s.Menu, do: design.OpenMenu}
-	waiting := 0
+	menu := tab{name: "Other", on: s.Menu, do: design.OpenMenu}
 	for _, pg := range s.Pages {
 		if pg.Main {
-			tabs = append(tabs, tab{pg.Icon, pg.Name, pg.On && !s.Menu, pg.Level, design.Go, pg.ID})
+			tabs = append(tabs, tab{pg.Name, pg.On && !s.Menu, pg.Level, design.Go, pg.ID})
 			continue
 		}
 		menu.level = max(menu.level, pg.Level)
-		if pg.Level != design.Calm {
-			waiting++
-		}
-		if pg.On {
-			menu.name, menu.on = pg.Name, true
-		}
-	}
-	switch {
-	case s.Menu:
-		menu.icon, menu.name = "✕", "Close"
-	case !menu.on && waiting > 0:
-		menu.icon = fmt.Sprintf("≡ %d", waiting)
+		menu.on = menu.on || pg.On
 	}
 	tabs = append(tabs, menu)
 	left := p.W
 	for _, t := range tabs {
 		left -= design.Width(t.name)
 	}
-	if last := &tabs[len(tabs)-1]; left < len(tabs) {
-		left += design.Width(last.name) - design.Width(last.icon)
-		last.name, last.icon = last.icon, ""
+	// Each needs a column apart from the next; the longest name gives it.
+	for left < len(tabs) {
+		long := 0
+		for i, t := range tabs {
+			if design.Width(t.name) > design.Width(tabs[long].name) {
+				long = i
+			}
+		}
+		n := design.Width(tabs[long].name)
+		if n < 3 {
+			break
+		}
+		tabs[long].name = design.Fit(tabs[long].name, n-1)
+		left++
 	}
-	h := 4
-	if p.Short {
-		h = 3
-	}
+	const h = 3
 	p.Rect(0, y, p.W, h, panel)
 	x := 0
 	for i, t := range tabs {
 		pad := max(left, 0) / (len(tabs) - i)
 		left -= pad
 		w := design.Width(t.name) + pad
-		color, sign := said(t.level, idle), said(t.level, soft)
+		color := said(t.level, idle)
 		if t.on {
 			p.Rect(x, y, w, h, cream)
-			color, sign = ground, ground
+			color = ground
 		}
-		p.Text(x+(w-design.Width(t.name))/2, y+h/2, design.Fit(t.name, w), color, true)
-		if !p.Short {
-			p.Text(x+(w-design.Width(t.icon))/2, y+1, t.icon, sign, true)
-		}
+		p.Text(x+pad/2, y+1, t.name, color, true)
 		p.Tap(x, y, w, h, t.do, t.id)
 		x += w
 	}
@@ -204,46 +204,23 @@ func (Design) Menu(p *design.Pen, y, end int, s *design.Screen) {
 			rest = append(rest, pg)
 		}
 	}
+	// A row each, like those of a table, only tall enough for a thumb.
+	h := min((end-y)/len(rest), 4)
 	for i, pg := range rest {
-		top, bottom := y+i*(end-y)/len(rest), y+(i+1)*(end-y)/len(rest)
-		h := bottom - top
-		// Each page is a block of its own color, with its day in it.
-		field, say, figure := zebra(i), idle, ""
-		if c := pg.Chart; c != nil {
-			u := hues[c.Kind]
-			field, say, figure = u.field, u.bright, c.Figure+c.Unit
-			p.Rect(0, top, p.W, h, field)
-			low := design.Columns(c.Values, p.W)
-			for i := range low {
-				low[i] *= .8
-			}
-			area(p, 0, top, p.W, h, low, u, 0, 0)
-		} else {
-			p.Rect(0, top, p.W, h, field)
-		}
+		top := y + i*h
+		back, name, say := zebra(i), said(pg.Level, white), said(pg.Level, soft)
 		if pg.ID == s.MenuPage {
-			p.Rect(0, top, 1, h, cream)
+			back, name, say = cream, ground, tan
 		}
+		p.Rect(0, top, p.W, h, back)
 		row := top + max(h-2, 0)/2
-		words := design.Fit(pg.Say, p.W-6)
-		name := p.Text(3, row, pg.Name, white, true)
-		at, wr := 3, row+1
-		if h < 2 {
-			// One row has to do for both.
-			at, wr = name+2, row
-			words = design.Fit(pg.Say, p.W-at-design.Width(figure)-4)
+		p.Right(p.W-2, row, pg.Figure, name, true)
+		at := p.Text(2, row, pg.Name, name, true)
+		if h >= 2 {
+			p.Text(2, row+1, design.Fit(pg.Say, p.W-4), say, false)
+		} else {
+			p.Text(at+2, row, design.Fit(pg.Say, p.W-at-design.Width(pg.Figure)-6), say, false)
 		}
-		if words != "" {
-			if pg.Level != design.Calm {
-				p.Rect(at-1, wr, design.Width(words)+2, 1, amber)
-				if pg.Level == design.Bad {
-					p.Rect(at-1, wr, design.Width(words)+2, 1, coral)
-				}
-				say = ember
-			}
-			p.Text(at, wr, words, say, pg.Level != design.Calm)
-		}
-		p.Right(p.W-2, row, figure, white, true)
 		p.Tap(0, top, p.W, h, design.Go, pg.ID)
 	}
 }
@@ -295,11 +272,29 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 			rows := h
 			if n := len(c.Parts); n > 0 {
 				rows = n + 3
+				if len(list) > 2 {
+					rows--
+				}
 			}
 			tile(p, 0, y, p.W, rows, c, m, i == last)
 			y += rows
 		}
 		return y
+	}
+	if !slices.ContainsFunc(list, func(c design.Chart) bool { return len(c.Parts) == 0 }) {
+		// Alike, so they're as wide as each other.
+		h := 0
+		for _, c := range list {
+			h = max(h, len(c.Parts)+3)
+		}
+		if p.Short {
+			h--
+		}
+		for i, c := range list {
+			x := i * p.W / len(list)
+			tile(p, x, y, (i+1)*p.W/len(list)-x, h, c, m, true)
+		}
+		return y + h
 	}
 	if len(list) > 2 {
 		for i := 0; i < len(list); i += 2 {
@@ -496,7 +491,7 @@ func parts(p *design.Pen, x, y, w, h int, c design.Chart) {
 	u := hues[c.Kind]
 	p.Rect(x, y, w, h, design.Mix(u.field, black, .45))
 	row, at := 0, 0
-	if h >= len(c.Parts)+3 {
+	if h >= len(c.Parts)+2 {
 		row = 1
 	}
 	nameW, valueW := 0, 0
@@ -505,7 +500,12 @@ func parts(p *design.Pen, x, y, w, h int, c design.Chart) {
 	}
 	nameW = min(nameW, w/3)
 	if h > len(c.Parts) {
-		p.Text(x+2, y+row, design.Fit(c.Name, w-4), u.bright, true)
+		figure := c.Figure + c.Unit
+		end := p.Text(x+2, y+row, design.Fit(c.Name, w-5-design.Width(figure)), u.bright, true) + 2
+		p.Right(x+w-2, y+row, figure, white, true)
+		if room := x + w - 4 - design.Width(figure) - end; design.Width(c.Note) <= room {
+			p.Text(end, y+row, c.Note, u.bright, false)
+		}
 		at = row + 1
 		if h >= len(c.Parts)+row+3 {
 			at++
@@ -539,6 +539,152 @@ func filled(part float64, w int) int {
 		return 0
 	}
 	return max(int(design.Clamp(part)*float64(w)+.5), 1)
+}
+
+// --- tiles ---
+
+// own are the colors an app can get: round the whole circle in three tones,
+// but none that could be taken for a warning, a problem or what's selected.
+var own = func() (out []design.RGB) {
+	tones := [3][2]float64{{.43, .115}, {.71, .12}, {.51, .13}}
+	for i := range 108 {
+		t := tones[i%3]
+		c := design.LCH(t[0], t[1], float64(i)*360/108)
+		if design.Apart(c, amber) > .15 && design.Apart(c, coral) > .13 && design.Apart(c, cream) > .1 {
+			out = append(out, c)
+		}
+	}
+	return out
+}()
+
+// shades are what goes with an app's color: the darker part of its tile, and
+// its text, which is white or dark, whichever reads best.
+func shades(field design.RGB) (label, ink, quiet design.RGB) {
+	if ink = design.InkOn(field, white, ground); ink == ground {
+		return design.Mix(field, black, .14), ink, design.Mix(ink, field, .05)
+	}
+	return design.Mix(field, black, .3), ink, design.Mix(ink, field, .1)
+}
+
+// Tiles are a block each, like a reading's, with the figure on a darker
+// part.
+func (Design) Tiles(p *design.Pen, y int, rows [][]design.Tile) int {
+	var names []string
+	for _, row := range rows {
+		for _, t := range row {
+			if !t.Sum {
+				names = append(names, t.Name)
+			}
+		}
+	}
+	colors := design.Distinct(names, own)
+	h, top, digits := 7, 1, 3
+	switch {
+	case p.Short:
+		h, top, digits = 5, 0, 1
+	case p.Phone:
+		h, digits = 6, 2
+	}
+	for _, row := range rows {
+		for i, t := range row {
+			x, w := design.TileSpan(p.W, len(row), i)
+			field := colors[t.Name]
+			if t.Sum {
+				field = raised
+			}
+			appTile(p, x, y, w, h, top, digits, t, field)
+		}
+		y += h
+	}
+	return y
+}
+
+// The longest readings a tile has to have room for: CPU on its left part,
+// and the memory and the network's speeds on the other.
+const (
+	fullFigure  = "100"
+	phoneFigure = "10"
+	longestRate = "↓ 1023K/s"
+)
+
+// TileWidth is the two parts of a tile beside each other, each as wide as
+// the longest it ever says, or more when most of the names need it.
+func (Design) TileWidth(w int, list []design.Tile) int {
+	figure := fullFigure
+	if design.IsPhone(w) {
+		figure = phoneFigure
+	}
+	least := 2 + design.BigWidth(figure) + 1 + 1 + design.Width(longestRate) + 1
+	var needs []int
+	for _, t := range list {
+		// "up 9h" has the room of "up 19h" already, so the tiles don't
+		// move as time goes by.
+		state := max(design.Width(shorter(t.State)), len("up 999d"))
+		needs = append(needs, 2+design.Width(t.Name)+2+state+1)
+	}
+	// Names alone never take more than half as much again: past that
+	// they're cut short.
+	return max(least, min(design.Most(needs), least*3/2))
+}
+
+// shorter is how something is in fewer words: "up 19h" says enough of
+// "up 19h 47m", and "1 of 2" of "1 of 2 up".
+func shorter(state string) string {
+	if f := strings.Fields(state); len(f) > 2 && f[0] == "up" {
+		return f[0] + " " + f[1]
+	}
+	return strings.TrimSuffix(state, " up")
+}
+
+// appTile is one of Tiles; tile is one of Charts.
+func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field design.RGB) {
+	label, ink, quiet := shades(field)
+	head := ink
+	switch t.Level {
+	case design.Warn:
+		label, head = amber, ember
+	case design.Bad:
+		label, head = coral, ember
+	}
+	if p.Item(t.ID, x, y, w, h) {
+		field, label, ink, head, quiet = cream, design.Mix(cream, tan, .18), ground, ground, tan
+	}
+	// The figure's part is as wide as a full figure, and grows with the
+	// tile.
+	n := max(min(17, w*6/10), w*2/5)
+	p.Rect(x, y, n, h, label)
+	p.Rect(x+n, y, w-n, h, field)
+
+	// The name and how it is start their parts. A longer name goes on over
+	// the other part, as far as how it is leaves it room.
+	state := t.State
+	if design.Width(state) > w-n-2 || design.Width(t.Name)+design.Width(state)+5 > w {
+		state = shorter(state)
+	}
+	state = design.Fit(state, w-n-2)
+	end := x + w - 1
+	if state != "" {
+		at := max(x+n+1, min(x+2+design.Width(t.Name)+2, x+w-1-design.Width(state)))
+		p.Text(at, y+top, state, ink, t.Level != design.Calm)
+		end = at - 2
+	}
+	p.Text(x+2, y+top, design.Fit(t.Name, end-x-2), head, true)
+
+	if t.Figure == "" {
+		p.Text(x+2, y+digits+1, design.Fit(t.Say, n-3), head, false)
+		return
+	}
+	end = p.Big(x+2, y+digits, t.Figure, head)
+	p.Text(end, y+digits, design.Fit(t.Unit, x+n-end), head, true)
+	if design.Width(t.Of) < x+n-end {
+		p.Text(end, y+digits+2, t.Of, head, false)
+	}
+	for j, f := range t.Facts[:min(len(t.Facts), 3)] {
+		end := p.Text(x+n+1, y+digits+j, design.Fit(f.Value, w-n-2), ink, true)
+		if f.Name != "" && design.Width(f.Name)+2 <= x+w-end {
+			p.Text(end+1, y+digits+j, f.Name, quiet, false)
+		}
+	}
 }
 
 // --- tables ---
@@ -860,7 +1006,7 @@ func ranking(p *design.Pen, x, y, w int, r design.Ranking, o *design.Overview) i
 }
 
 func events(p *design.Pen, x, y, w int, o *design.Overview) int {
-	p.Text(x+2, y, "Today", cream, true)
+	p.Text(x+2, y, "Last 24 hours", cream, true)
 	y++
 	if len(o.Events) == 0 {
 		p.Text(x+2, y, design.Fit("Nothing happened in the last 24 hours.", w-3), soft, false)

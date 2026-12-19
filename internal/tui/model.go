@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/design"
@@ -61,6 +62,7 @@ type Model struct {
 	now           time.Time
 
 	collector *metrics.Collector
+	started   time.Time
 	snap      metrics.Snapshot
 	haveSnap  bool
 	cpu, mem  series
@@ -159,6 +161,7 @@ func New(env *app.Env) *Model {
 		env:       env,
 		th:        newTheme(),
 		now:       time.Now(),
+		started:   time.Now(),
 		collector: metrics.NewCollector(),
 	}
 	m.loadSnoozes()
@@ -215,14 +218,53 @@ type (
 )
 
 func (m *Model) Init() tea.Cmd {
+	// The first frame waits a moment for what's read in no time, so it's
+	// whole instead of filling in bit by bit.
+	first := m.early(250*time.Millisecond, m.loadHistory(), m.sampleNow())
 	return tea.Batch(
-		m.loadLastSeen(),
-		m.sampleNow(),
+		first,
 		startAdmin(),
 		clockTick(),
 		m.checkUpdate(),
-		m.loadHistory(),
+		// Every page's own readings start now, so each is full by the time
+		// it's opened. The ones that need admin access start with it.
+		m.pollServices(),
+		m.pollProcs(),
+		m.networkPoll(),
+		m.readAgents(false),
 	)
+}
+
+// early runs commands now and takes in what they find, for at most so
+// long; what isn't back by then comes in later as usual.
+func (m *Model) early(most time.Duration, cmds ...tea.Cmd) tea.Cmd {
+	last := m.loadLastSeen()
+	got := make([]chan tea.Msg, 0, len(cmds))
+	for _, cmd := range cmds {
+		if cmd == nil {
+			continue
+		}
+		c := make(chan tea.Msg, 1)
+		go func() { c <- cmd() }()
+		got = append(got, c)
+	}
+	then := []tea.Cmd{last}
+	enough := time.After(most)
+	late := false
+	for _, c := range got {
+		if !late {
+			select {
+			case msg := <-c:
+				_, cmd := m.update(msg)
+				then = append(then, cmd)
+				continue
+			case <-enough:
+				late = true
+			}
+		}
+		then = append(then, func() tea.Msg { return <-c })
+	}
+	return tea.Batch(then...)
 }
 
 func clockTick() tea.Cmd {
@@ -234,11 +276,20 @@ func (m *Model) refreshEvery() time.Duration {
 	return time.Duration(m.env.Config.RefreshSeconds * float64(time.Second))
 }
 
+// settled is how long the server's own use is watched before it's shown.
+const settled = 80 * time.Millisecond
+
+// firstGap is between the first two readings of something that needs two.
+const firstGap = 300 * time.Millisecond
+
 func (m *Model) sampleNow() tea.Cmd {
-	c := m.collector
+	c, started := m.collector, m.started
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		// Not right after the reading the collector started with: what was
+		// used in a few milliseconds says little.
+		time.Sleep(time.Until(started.Add(settled)))
 		return sampleMsg(c.Collect(ctx))
 	}
 }
@@ -368,7 +419,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setFlash("Admin access unlocked", flashOK, 3*time.Second)
 		}
 		m.gathering = false
-		return m, tea.Batch(m.gather(), m.tabPoll())
+		if msg.err == nil {
+			// What was locked until now is read again.
+			m.cron = cronState{tab: m.cron.tab}
+			if m.bk.err != "" {
+				m.bk = backupsState{}
+			}
+			if m.clean.err != "" {
+				m.clean = cleanState{}
+			}
+		}
+		var disk tea.Cmd
+		if _, ok := m.du["/"]; !ok && msg.err == nil {
+			disk = m.loadDu("/") // never measured: it takes a while
+		}
+		return m, tea.Batch(m.gather(), m.tabPoll(), m.pollDocker(), m.loadCron(), m.loadBackups(false), disk)
 
 	case factsDueMsg:
 		if time.Time(msg).Equal(m.nextFacts) {
@@ -454,7 +519,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case speedMsg:
 		return m, m.speedDone(msg)
 	case agentsMsg:
-		m.agentsUpdated(msg)
+		return m, m.agentsUpdated(msg)
+	case agentsDueMsg:
+		if int(msg) == m.agents.gen && m.tab == tabAgents {
+			return m, m.agentsPoll(false)
+		}
+		return m, nil
+	case limitsMsg:
+		m.limitsUpdated(msg)
+		return m, nil
+	case spendMsg:
+		m.agents.asking = false
+		m.agents.services, m.agents.servicesAt = []agents.Service(msg), time.Now()
 		m.evaluate()
 		return m, nil
 	case copyDoneMsg:
@@ -469,8 +545,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case dockerDueMsg:
 		if int(msg) == m.dock.gen && m.wantsDocker() {
-			return m, m.pollDocker()
+			return m, m.pollContainers()
 		}
+		return m, nil
+
+	case statsMsg:
+		return m, m.statsUpdated(msg)
+
+	case statsDueMsg:
+		if int(msg) == m.dock.statsGen && m.wantsDocker() {
+			return m, tea.Batch(m.pollStats(), m.pollDF())
+		}
+		return m, nil
+
+	case dfMsg:
+		m.dfUpdated(msg)
 		return m, nil
 
 	case preflightMsg:
@@ -618,5 +707,5 @@ func (m *Model) quit() tea.Cmd {
 	if m.admin != nil {
 		m.admin.Close()
 	}
-	return tea.Quit
+	return tea.Sequence(m.saveLastSeen(), tea.Quit)
 }

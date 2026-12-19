@@ -217,6 +217,47 @@ func TestEveryDesignDrawsTables(t *testing.T) {
 }
 
 // Details say the same wherever they are, and every button is there.
+// Tiles are all there, in their order, beside each other as many as the
+// arrows think there are, with all they say.
+func TestEveryDesignDrawsTiles(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := tiles()
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			out := design.Draw(d, w, 150, s, design.View{})
+			fits(t, at, out.Text, w, 150)
+			var got []design.Target
+			for _, g := range out.Targets {
+				if g.Do == design.Open {
+					got = append(got, g)
+				}
+			}
+			starts := map[int]bool{}
+			at0 := 0
+			rows := design.TileRows(d, w, s.Sheet.Tiles)
+			for _, row := range rows {
+				if len(row) != len(rows[0]) {
+					t.Errorf("%s: rows of %d and of %d", at, len(rows[0]), len(row))
+				}
+				starts[at0] = true
+				at0 += len(row)
+				if last := got[min(at0, len(got))-1]; last.X+last.W != w {
+					t.Errorf("%s: the row up to %s doesn't reach the end", at, last.ID)
+				}
+			}
+			for i, tile := range s.Sheet.Tiles {
+				if i >= len(got) || got[i].ID != tile.ID {
+					t.Fatalf("%s: tile %d isn't %s", at, i, tile.ID)
+				}
+				if !starts[i] && (got[i].Y != got[i-1].Y || got[i].X != got[i-1].X+got[i-1].W) || starts[i] && (got[i].X != 0 || i > 0 && got[i].Y <= got[i-1].Y) {
+					t.Errorf("%s: %s isn't where the arrows think it is", at, tile.ID)
+				}
+			}
+			has(t, at, ansi.Strip(out.Text), []string{"photos", "chat", "12M", "↓ 1.2K/s", "down", "Services"}, w)
+		}
+	}
+}
+
 func TestEveryDesignDrawsDetails(t *testing.T) {
 	for _, d := range Designs {
 		for _, w := range widths {
@@ -234,7 +275,7 @@ func TestEveryDesignDrawsDetails(t *testing.T) {
 					links = append(links, g.ID)
 				}
 			}
-			if want := []string{"l", "r", "m", "s", design.CloseKey}; !slices.Equal(keys, want) {
+			if want := []string{"l", "m", "r", "s", design.CloseKey}; !slices.Equal(keys, want) {
 				t.Errorf("%s: the buttons are %v, not %v", at, keys, want)
 			}
 			if links = slices.Compact(links); !slices.Equal(links, []string{"site:photos", "in:a", "in:b", "ctr:a", "ctr:b"}) {
@@ -428,7 +469,20 @@ func TestPalettesRead(t *testing.T) {
 			}
 		}
 		reads("what's selected", p.OnPick, p.Pick, 7)
-		reads("a button", p.Ink, p.Button, 4.5)
+		// Each tone of button is one of its own, lit or not.
+		seen := map[design.RGB]string{}
+		for _, tone := range []design.Tone{design.Usual, design.Main, design.Careful, design.Drastic} {
+			for _, lit := range []bool{false, true} {
+				back, key, ink := p.Tone(tone, lit)
+				at := fmt.Sprintf("a button of tone %d, lit: %v", tone, lit)
+				reads(at, ink, back, 4.5)
+				reads("the letter of "+at, key, back, 3)
+				if other := seen[back]; other != "" {
+					t.Errorf("%s: %s is like %s", d.Name(), at, other)
+				}
+				seen[back] = at
+			}
+		}
 		reads("text on a warning", p.OnLevel, p.Warn, 4.5)
 		reads("text on a problem", p.OnLevel, p.Bad, 4.5)
 	}

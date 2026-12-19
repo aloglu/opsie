@@ -25,6 +25,10 @@ type duEntry struct {
 	at      time.Time
 }
 
+// waiting is whether there's nothing to show yet; while a folder is
+// measured again, the last measurement stays.
+func (e duEntry) waiting() bool { return e.loading && e.at.IsZero() }
+
 type cleanState struct {
 	loading bool
 	c       priv.Cleanable
@@ -61,10 +65,17 @@ func (m *Model) loadDu(path string) tea.Cmd {
 		return nil
 	}
 	if m.admin == nil || !m.admin.Alive() {
+		if !m.du[path].at.IsZero() {
+			return nil // the last measurement still says more
+		}
 		m.du[path] = duEntry{err: "Measuring every folder needs admin access, which is locked.", at: time.Now()}
 		return nil
 	}
-	m.du[path] = duEntry{loading: true}
+	e := duEntry{loading: true}
+	if was := m.du[path]; was.err == "" {
+		e.u, e.at = was.u, was.at
+	}
+	m.du[path] = e
 	admin := m.admin
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -148,7 +159,7 @@ func (m *Model) duDetail(path string, b *detailBuilder) detail {
 		}
 	}
 	switch {
-	case !ok || e.loading:
+	case !ok || e.waiting():
 		b.text("Measuring every folder… this can take a minute.", t.dim)
 		return detail{title: title, headline: headline(t, health.Info, "measuring", ""), body: b.body, fixes: append(fixes, m.upFix(path)...)}
 	case e.err != "":
@@ -207,7 +218,7 @@ func (m *Model) cleanDetail(b *detailBuilder) detail {
 		b.text(c.err, t.dangerText)
 		return detail{title: "Free up space", body: b.body}
 	}
-	if c.at.IsZero() || c.loading {
+	if c.at.IsZero() {
 		b.text("Looking for what can go…", t.dim)
 		return detail{title: "Free up space", body: b.body}
 	}

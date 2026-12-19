@@ -25,6 +25,12 @@ const (
 	// lines written.
 	Tokens
 	Seen
+	// The companies behind the agents and the services paid by use, each in
+	// its own color as far as a design can: see docs/overhaul/BEHAVIOUR.md.
+	Claude
+	OpenAI
+	Google
+	OpenRouter
 	// Kinds is how many there are.
 	Kinds
 )
@@ -65,12 +71,9 @@ type Page struct {
 	Level         Level
 	// Main pages are along the bottom of a phone; the rest are in its menu.
 	Main bool
-	// Icon is a sign of one cell for it, which a phone shows over its name.
-	Icon string
-	// Say is a few words on how things are there, or "", and Chart its
-	// reading, if it has one. A phone's menu shows them.
-	Say   string
-	Chart *Chart
+	// Say is a few words on how things are there, and Figure its reading,
+	// like "58%"; or "". A phone's menu shows them.
+	Say, Figure string
 }
 
 // Hint is a key that works now. While what it asks for is being typed, Input
@@ -178,7 +181,7 @@ type Share struct {
 	Level           Level
 }
 
-// Event is something that happened today.
+// Event is something that happened in the last 24 hours.
 type Event struct {
 	ID, When, Say string
 	Level         Level
@@ -192,13 +195,31 @@ type Row struct {
 	Level         Level
 }
 
-// Sheet is a page of tables, under its charts.
+// Sheet is a page of tables, under its charts or its tiles.
 type Sheet struct {
 	Charts []Chart
+	// Tiles are items side by side, in rows that are all full: see TileRows.
+	Tiles  []Tile
 	Moment Moment
 	// Note is the one thing to know about the page, or "".
 	Note   Note
 	Tables []Table
+}
+
+// Tile is one of many things alike, such as an app, with what it uses now.
+// A design gives each a color of its own, by its name: see Distinct.
+type Tile struct {
+	ID, Name string
+	Level    Level
+	// State is how it is in a word or two, like "up 3h" or "down".
+	State string
+	// Figure and Unit are what it's about, named Of, and Facts what else is
+	// measured, the most telling first, with no name where the value says it. Without a figure there's only Say.
+	Figure, Unit, Of string
+	Facts            []Fact
+	// Sum is set when it sums up others. It has no color of its own.
+	Sum bool
+	Say string
 }
 
 // Table is a title and the rows under it.
@@ -313,7 +334,24 @@ const (
 )
 
 // Button is something to press, with the letter that presses it.
-type Button struct{ Key, Label string }
+type Button struct {
+	Key, Label string
+	Tone       Tone
+}
+
+// Tone is what the color of a button says about what it does.
+type Tone int
+
+const (
+	// Usual is a button like any other.
+	Usual Tone = iota
+	// Main is what's called for now.
+	Main
+	// Careful is what interrupts something or could shut you out, and
+	// Drastic what ends something or can't be undone.
+	Careful
+	Drastic
+)
 
 // Ask is a question that has to be answered first.
 type Ask struct {
@@ -326,7 +364,10 @@ type Ask struct {
 	// No and Yes are the answers, and Other, if it isn't "", a second way
 	// to go ahead.
 	No, Other, Yes string
-	Picked         Reply
+	// Tone is what going ahead does. A question that's harmless is Usual;
+	// its answer is then what's called for.
+	Tone   Tone
+	Picked Reply
 }
 
 // Reply is an answer to a question.

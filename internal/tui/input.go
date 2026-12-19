@@ -40,9 +40,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "/", "ctrl+k":
 		return m.openFind()
 	case "up", "k":
-		m.move(-1)
+		m.move(-m.rowOfTiles(false))
 	case "down", "j":
-		m.move(1)
+		m.move(m.rowOfTiles(true))
 	case "home", "g":
 		m.move(-1 << 30)
 	case "end", "G":
@@ -53,10 +53,13 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.move(pageRows)
 	case "enter":
 		return m.openSelected()
-	case "left":
-		m.travel(at - 2)
-	case "right":
-		m.travel(at + 2)
+	case "left", "right":
+		step := map[string]int{"left": -1, "right": 1}[key]
+		if len(m.tiles(m.tab)) > 0 {
+			m.alongTiles(step)
+			return nil
+		}
+		m.travel(at + 2*step)
 	case "[", "]":
 		if m.timed() {
 			m.nextEvent(key == "]")

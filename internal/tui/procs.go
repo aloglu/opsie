@@ -22,6 +22,7 @@ const procsFew = 20
 type procState struct {
 	sampler *metrics.ProcSampler
 	list    []metrics.Proc
+	at      time.Time
 	loaded  bool
 	all     bool
 	busy    bool
@@ -43,13 +44,14 @@ func (m *Model) pollProcs() tea.Cmd {
 	}
 	p.busy = true
 	sampler := p.sampler
-	first := !p.loaded
+	again := time.Since(p.at) > 3*m.refreshEvery()
 	return func() tea.Msg {
-		if first {
-			// CPU use needs two readings; take the first one now so the
-			// list doesn't open with everything at zero.
+		if again {
+			// CPU use is what was used between two readings. After a while
+			// on another page that would be the use of all that time, so
+			// take the first of two now.
 			sampler.Sample()
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(firstGap)
 		}
 		return procsMsg(sampler.Sample())
 	}
@@ -57,7 +59,7 @@ func (m *Model) pollProcs() tea.Cmd {
 
 func (m *Model) procsUpdated(msg procsMsg) tea.Cmd {
 	p := &m.procs
-	p.busy, p.loaded, p.list = false, true, []metrics.Proc(msg)
+	p.busy, p.loaded, p.list, p.at = false, true, []metrics.Proc(msg), time.Now()
 	m.syncLists()
 	p.gen++
 	gen := p.gen

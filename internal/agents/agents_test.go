@@ -115,37 +115,30 @@ func TestServices(t *testing.T) {
 			fmt.Fprint(w, `{"data":{"label":"sk-or-v1-abc...123","usage":25.75,"usage_daily":0.42,"usage_weekly":3.1,"usage_monthly":12.4,"limit":50,"limit_remaining":24.25,"limit_reset":"monthly","is_free_tier":false,"free_model_daily_requests":{"used":12,"limit":1000,"remaining":988}}}`)
 		case "/or/credits":
 			w.WriteHeader(403) // not a management key
-		case "/ds/user/balance":
-			fmt.Fprint(w, `{"is_available":false,"balance_infos":[{"currency":"USD","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"}]}`)
 		}
 	}))
 	defer srv.Close()
-	oldOR, oldDS := openRouterURL, deepSeekURL
-	openRouterURL, deepSeekURL = srv.URL+"/or", srv.URL+"/ds"
-	defer func() { openRouterURL, deepSeekURL = oldOR, oldDS }()
+	old := openRouterURL
+	openRouterURL = srv.URL + "/or"
+	defer func() { openRouterURL = old }()
 
 	if list := Services(context.Background(), Keys{}); len(list) != 0 || len(sent) != 0 {
 		t.Fatalf("no keys, nothing to ask: %+v %v", list, sent)
 	}
-	list := Services(context.Background(), Keys{OpenRouter: []Key{{Secret: "or-key"}}, DeepSeek: "ds-key"})
-	if len(list) != 2 {
+	list := Services(context.Background(), Keys{OpenRouter: []Key{{Secret: "or-key"}}})
+	if len(list) != 1 {
 		t.Fatalf("got %+v", list)
 	}
 	or := list[0]
 	if or.Err != "" || or.Today != 0.42 || or.Month != 12.4 || !or.HaveLimit || or.Limit != 50 || or.Remaining != 24.25 || or.Reset != "monthly" || or.HaveCredits || or.FreeUsed != 12 || or.Blocked {
 		t.Errorf("openrouter %+v", or)
 	}
-	ds := list[1]
-	if ds.Err != "" || len(ds.Balances) != 1 || ds.Balances[0].Currency != "USD" || !ds.Blocked {
-		t.Errorf("deepseek %+v", ds)
-	}
-	// Each key went only to its own service.
-	if sent["/or/key"] != "Bearer or-key" || sent["/ds/user/balance"] != "Bearer ds-key" {
+	if sent["/or/key"] != "Bearer or-key" {
 		t.Errorf("sent %v", sent)
 	}
 	// Several OpenRouter keys are each asked, and come back in order.
-	many := Services(context.Background(), Keys{OpenRouter: []Key{{Secret: "wrong-key-1234"}, {Name: "work", Secret: "or-key"}}, DeepSeek: "ds-key"})
-	if len(many) != 3 || many[0].ID != "openrouter" || many[0].N != 0 || many[0].Err == "" || many[1].N != 1 || many[1].Err != "" || many[1].Month != 12.4 || many[2].ID != "deepseek" ||
+	many := Services(context.Background(), Keys{OpenRouter: []Key{{Secret: "wrong-key-1234"}, {Name: "work", Secret: "or-key"}}})
+	if len(many) != 2 || many[0].ID != "openrouter" || many[0].N != 0 || many[0].Err == "" || many[1].N != 1 || many[1].Err != "" || many[1].Month != 12.4 ||
 		!many[0].Refused() || many[0].Tail != "1234" || many[0].Ref() != "openrouter" || many[1].KeyName != "work" || many[1].Ref() != "openrouter#2" {
 		t.Errorf("several keys: %+v", many)
 	}

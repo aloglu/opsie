@@ -73,6 +73,9 @@ type Fix struct {
 	Done string `json:"done,omitempty"`
 	// Input, when set, asks for a value first, which goes into Args.
 	Input *Input `json:"input,omitempty"`
+	// Wanted is set on what's called for now, such as an update that's out.
+	// It leads what else can be done: see Arrange.
+	Wanted bool `json:"wanted,omitempty"`
 }
 
 // Input is a value a fix asks for before running.
@@ -162,7 +165,7 @@ func Evaluate(in Readings) []Result {
 			ID: "update", Status: Info, Title: "opsie " + in.Update + " is out",
 			Summary: "update",
 			Detail:  []string{"A new version of opsie is available. Updating shows what changed, then restarts opsie."},
-			Fixes:   []Fix{{Label: "Update opsie", Special: "update"}},
+			Fixes:   []Fix{{Label: "Update opsie", Special: "update", Wanted: true}},
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Status > out[j].Status })

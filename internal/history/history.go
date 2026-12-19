@@ -4,11 +4,13 @@
 package history
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/aloglu/opsie/internal/metrics"
@@ -131,21 +133,44 @@ func Read(dir string, since time.Time) ([]Sample, error) {
 }
 
 func read(path string, since time.Time) ([]Sample, error) {
-	f, err := os.Open(path)
+	return readLines(path, since, func(s *Sample) time.Time { return s.At })
+}
+
+// readLines reads a file of JSON lines, oldest first, leaving out what's
+// from before since. The history is the first thing opsie shows, so its
+// lines are decoded on every core.
+func readLines[T any](path string, since time.Time, at func(*T) time.Time) ([]T, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	var out []Sample
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		var s Sample
-		if json.Unmarshal(sc.Bytes(), &s) != nil || s.At.Before(since) {
-			continue
+	parts := make([][]T, max(min(runtime.GOMAXPROCS(0), len(data)>>16), 1))
+	var wg sync.WaitGroup
+	for i := range parts {
+		// Each takes its share, to the end of a line.
+		part := data
+		if left := len(parts) - i; left > 1 {
+			cut := len(data) / left
+			if j := bytes.IndexByte(data[cut:], '\n'); j >= 0 {
+				cut += j + 1
+			} else {
+				cut = len(data)
+			}
+			part, data = data[:cut], data[cut:]
 		}
-		out = append(out, s)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for line := range bytes.Lines(part) {
+				var s T
+				if json.Unmarshal(line, &s) == nil && !at(&s).Before(since) {
+					parts[i] = append(parts[i], s)
+				}
+			}
+		}()
 	}
-	return out, sc.Err()
+	wg.Wait()
+	return slices.Concat(parts...), nil
 }
 
 // Bucket is the samples in one stretch of time.

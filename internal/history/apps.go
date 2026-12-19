@@ -1,7 +1,6 @@
 package history
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"math"
@@ -122,22 +121,7 @@ func ReadApps(dir string, since time.Time) ([]AppSample, error) {
 }
 
 func readApps(path string, since time.Time) ([]AppSample, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var out []AppSample
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		var s AppSample
-		if json.Unmarshal(sc.Bytes(), &s) != nil || s.At.Before(since) {
-			continue
-		}
-		out = append(out, s)
-	}
-	return out, sc.Err()
+	return readLines(path, since, func(s *AppSample) time.Time { return s.At })
 }
 
 // AppSamples are one app's minutes as samples, with its CPU where the

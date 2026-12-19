@@ -92,10 +92,8 @@ var settingGroups = []settingGroup{
 	{"Agents", []setting{
 		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Reads Claude Code's login in ~/.claude to ask Anthropic for the plan's limits, at most every five minutes. The login is never changed, stored or sent elsewhere."},
 		{key: "agents.openrouter_key", label: "OpenRouter keys", kind: "list", secret: true, optional: true, placeholder: "sk-or-v1-…", help: "Shows each key's spending and limit; a management key also shows credits. Name one as name=key. Sent only to openrouter.ai."},
-		{key: "agents.deepseek_key", label: "DeepSeek key", kind: "text", secret: true, optional: true, placeholder: "sk-…", help: "Shows the balance. Sent only to api.deepseek.com."},
 		{key: "agents.check", label: "Watch spending", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Checks every fifteen minutes in the background and alerts when spending runs low. Off, only while Agents is open."},
 		{key: "agents.low_percent", label: "Spending low at", kind: "number:0:100", help: "Percent of a limit or of credits left before a warning."},
-		{key: "agents.low_balance", label: "Balance low at", kind: "number:0:100000", help: "For accounts with only a balance, like DeepSeek. 0 warns only once requests are refused."},
 	}},
 	{"Apps", []setting{
 		{key: "apps_dir", label: "Apps folder", kind: "text", placeholder: "~/apps", help: "One folder per app, each with a compose file."},

@@ -120,7 +120,13 @@ type Collector struct {
 // meaningful.
 func NewCollector() *Collector {
 	_, _ = cpu.Percent(0, true)
-	return &Collector{}
+	c := &Collector{}
+	// Speeds are what changed between two readings: this is the first, so
+	// the first snapshot already has them.
+	now := time.Now()
+	c.diskIO(now)
+	c.network(context.Background(), now)
+	return c
 }
 
 // Collect takes a snapshot. Readings that fail are left at zero rather than

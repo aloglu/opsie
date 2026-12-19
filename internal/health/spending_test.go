@@ -22,10 +22,9 @@ func TestSpending(t *testing.T) {
 	offline.Err = "couldn't reach the service"
 	credits := or(5, "ffff")
 	credits.HaveCredits, credits.Bought, credits.Used = true, 100, 95
-	deepseek := agents.Service{ID: "deepseek", Name: "DeepSeek", Tail: "gggg", Balances: []agents.Balance{{Currency: "USD", Total: 0.4}}}
 
 	got := map[string]Result{}
-	for _, r := range spending(Spending{Services: []agents.Service{fine, low, out, refused, offline, credits, deepseek}, LowPercent: 10, LowBalance: 1}) {
+	for _, r := range spending(Spending{Services: []agents.Service{fine, low, out, refused, offline, credits}, LowPercent: 10}) {
 		got[r.ID] = r
 	}
 	for id, want := range map[string]struct {
@@ -36,14 +35,13 @@ func TestSpending(t *testing.T) {
 		"spend:openrouter:cccc": {Crit, "OpenRouter key ••••cccc", "nothing left"},
 		"spend:openrouter:dddd": {Warn, "OpenRouter key ••••dddd", "refused"},
 		"spend:openrouter:ffff": {Warn, "OpenRouter key ••••ffff", "$5.00 of credits left"},
-		"spend:deepseek:gggg":   {Warn, "DeepSeek key", "balance is low"},
 	} {
 		if r := got[id]; r.Status != want.st || r.Title != want.title || r.Summary != want.summary {
 			t.Errorf("%s: %v %q %q", id, r.Status, r.Title, r.Summary)
 		}
 	}
 	// The fine one and the one that wasn't reached say nothing on their own.
-	if len(got) != 5 {
+	if len(got) != 4 {
 		t.Errorf("results: %+v", got)
 	}
 	if got["spend:openrouter:bbbb"].Fixes[0].Special != "open:agents:service:openrouter#2" {
@@ -56,7 +54,7 @@ func TestSpending(t *testing.T) {
 		t.Errorf("all fine: %+v", all)
 	}
 	// Zero turns the warnings off, but not running out.
-	if off := spending(Spending{Services: []agents.Service{low, out, deepseek}}); len(off) != 1 || off[0].Status != Crit {
+	if off := spending(Spending{Services: []agents.Service{low, out}}); len(off) != 1 || off[0].Status != Crit {
 		t.Errorf("thresholds off: %+v", off)
 	}
 	if none := spending(Spending{}); none != nil {

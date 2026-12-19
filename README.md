@@ -27,7 +27,7 @@ More ways to install, and how to remove it, are in **[docs](docs/installing.md)*
 - **Storage:** every disk, what's using the space folder by folder, and what's safe to free.
 - **Network:** traffic, every site with how fast it answers, your Cloudflare Tunnel, open ports, and a speed test.
 - **Security and updates:** who can log in, who's trying to, the firewall, and pending updates.
-- **AI agents:** how much Claude Code, Codex and Antigravity have been used on the server, and what OpenRouter or DeepSeek keys have spent.
+- **AI agents:** how much Claude Code, Codex and Antigravity have been used on the server, and what OpenRouter keys have spent.
 - **MCP server:** optional read-only-by-default AI agent access over OAuth 2.1 (Cloudflare Tunnel or Tailscale Serve) or local/SSH stdio.
 - **Background checks:** an optional service that watches while you're away and alerts through ntfy, Telegram or a webhook.
 - **Phone and desktop:** the layout follows the screen, nothing needs Ctrl or Alt, and everything can be tapped. It's drawn in the full color of a modern terminal.
