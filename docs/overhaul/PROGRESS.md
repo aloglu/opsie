@@ -1,14 +1,14 @@
 # Progress
 
-<!-- handoff: code=84c7379d51c16463 entries=24 -->
+<!-- handoff: code=fee09025ce6d801e entries=25 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
 - **Working on:** nothing half-way. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** 6.4, one log of everything.
-- **Half done:** nothing. What's marked *(stage 6)* in [BEHAVIOUR.md](BEHAVIOUR.md) isn't there yet, and nothing in the app pretends it is.
+- **Next step:** 7, Blocks finished: go through every page once more with [BEHAVIOUR.md](BEHAVIOUR.md) and [BLOCKS.md](BLOCKS.md), then ask the owner for the yes. Ribbon (8) doesn't start before it.
+- **Half done:** nothing. 6.4 isn't committed yet: the owner hasn't seen it.
 - **Broken:** nothing known.
 
 ### Questions for the owner
@@ -45,11 +45,11 @@ Asked for when it comes up: what hurts about how running actions are shown (issu
   - [x] 5.3 `motd.go`, `installed.go`
   - [x] 5.4 Tests
   - [x] 5.5 Docs
-- [ ] 6. The backend
+- [x] 6. The backend
   - [x] 6.1 Memory and network of each app, recorded; CPU and memory of the system's services
   - [x] 6.2 Sites' answer times, kept
   - [x] 6.3 Kills for running out of memory
-  - [ ] 6.4 One log of everything
+  - [x] 6.4 One log of everything
 - [ ] 7. Blocks, finished; **the owner says yes**
 - [ ] 8. Ribbon; **the owner says yes**
 - [ ] 9. Horizon; **the owner says yes**
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, step 6.4
+- **Who:** Claude Code, Opus 5.5
+- **Did:** One log of everything. `logs.read` in `internal/priv/logs.go` reads the journal and every container at once and merges them; every log on the page comes from it now (`docker.logs` and `unit.logs` stay for details and MCP). Logs opens on everything, with who wrote each line; it polls only what's new, reads further back as you go down, adds opsie's own, and keeps what belongs together together. Firewall and sudo lines are put in words, and what strangers cause isn't an error. `enter` opens what wrote a line over Logs, `esc` goes back to everything. The source's column is 17 wide from 120 columns on.
+- **Checked:** `make check`, and the tests with another home folder. On a real server with 17 containers: 2,000 lines in 0.1 s, 20,000 in 0.9 s, what's new in 0.07 s; in a terminal, going down read 8,000 and 20,000 lines, and following those takes 6% of a core and 130 MB. Looked at 160, 100 and 46 columns with real logs. Not tried: a server without Docker, a container that logs to the journal, and a container with a terminal (that one only in a test).
+- **Left:** 7 is next.
 
 ### 2026-12-19, logs newest first
 - **Who:** Claude Code, Opus 5.5

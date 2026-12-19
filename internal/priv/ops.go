@@ -65,6 +65,7 @@ var ops = map[string]func(ctx context.Context, args map[string]string) (any, err
 	"docker.log-limit":     opLogLimit,
 	"docker.log-truncate":  opLogTruncate,
 	"memory.kills":         opMemoryKills,
+	"logs.read":            opLogsRead,
 	"journal.vacuum":       opJournalVacuum,
 	"backup.create":        opBackupCreate,
 	"backup.restore":       opBackupRestore,

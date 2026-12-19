@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"slices"
@@ -13,29 +14,49 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/design"
+	"github.com/aloglu/opsie/internal/priv"
+	"github.com/aloglu/opsie/internal/systemd"
 )
 
-// The Logs page: one log at a time, newest first, following the newest
-// line. What was done from opsie is a log like the rest, and the first one.
+// The Logs page: everything that was written on the server in one list,
+// newest first, following the newest line, or one log of it. What was done
+// from opsie is a log like the rest.
 
 const (
 	logsEvery = 2 * time.Second
-	logsTail  = "1000"
+	// logsFirst is how many lines are read at first, and logsMost how many
+	// at most; in between there are logsMore times as many each time you
+	// get near the oldest.
+	logsFirst = 2000
+	logsMore  = 4
+	logsMost  = priv.MaxLogEntries
+	// logsOverlap is how far back what's new is read again: what's written
+	// at the same moment doesn't all get into a log at that moment.
+	logsOverlap = 3 * time.Second
+	// traceGap is how long after a line the ones that go on with it come at
+	// most.
+	traceGap = 2 * time.Second
 	// ownLog is the source that's what was done from opsie.
 	ownLog = "own"
-	// tooMany is how many lines have to repeat to be one.
-	tooMany = 2
 )
 
 // logState is what the page shows. source is whose log it is, as sourceOf
-// names them, or "" for opsie's own.
+// names them, or "" for everything.
 type logState struct {
 	source string
 	lines  []logLine
 	err    string
-	loaded bool
-	busy   bool
-	gen    int
+	// missing says whose lines aren't there, because they can't be read.
+	missing string
+	loaded  bool
+	busy    bool
+	// gen is another with every reading, and rev with every one that brought
+	// something new.
+	gen, rev int
+	// want is how many lines are asked for, and more is set when there are
+	// older ones than those.
+	want int
+	more bool
 
 	// typing is set while what's looked for is being typed.
 	typing bool
@@ -58,39 +79,45 @@ type logState struct {
 // of opsie's own.
 type shownLine struct {
 	design.LogLine
-	at  time.Time
-	run int64
-	// part is set on a line that goes on with what the one before it says,
-	// such as those of a stack trace.
-	part bool
+	at     time.Time
+	run    int64
+	source string
+	// before is when it was written the other times, if it was.
+	before []time.Time
 }
 
 // is reports whether it's the same line, in a list made again.
 func (l shownLine) is(o shownLine) bool {
-	return l.at.Equal(o.at) && l.Say == o.Say && l.Mark == o.Mark
+	return l.at.Equal(o.at) && l.Say == o.Say && l.Mark == o.Mark && l.Who == o.Who
 }
 
 type logLine struct {
 	at   time.Time
 	text string
+	// source is whose log it's in, if any, and who wrote it.
+	source, who string
+	priority    int
+	// drawn is how it's drawn, worked out once, when it was read.
+	drawn design.LogLine
 }
 
 type (
 	logsMsg struct {
-		source string
-		text   string
-		err    error
+		source  string
+		lines   []logLine
+		missing string
+		// since is set when it's only what's new.
+		since time.Time
+		more  bool
+		err   error
 	}
 	logsDueMsg int
 )
 
 // openLog goes to the Logs page with one log on it.
 func (m *Model) openLog(source string) tea.Cmd {
-	if source == ownLog {
-		source = ""
-	}
 	if source != m.logs.source || m.tab != tabLogs {
-		m.logs = logState{source: source, gen: m.logs.gen + 1}
+		m.logs = logState{source: source, gen: m.logs.gen + 1, rev: m.logs.rev + 1}
 	}
 	return m.switchTab(tabLogs)
 }
@@ -111,21 +138,55 @@ func (m *Model) openLogOf(id string) tea.Cmd {
 	return nil
 }
 
+// fetchLogs reads what's on the page, or only what's new if it was read
+// before.
 func (m *Model) fetchLogs() tea.Cmd {
 	v := &m.logs
-	if v.source == "" || v.busy || m.admin == nil || !m.admin.Alive() {
+	if v.source == ownLog || v.busy || m.admin == nil || !m.admin.Alive() {
 		return nil
 	}
+	v.want = max(v.want, logsFirst)
+	var since time.Time
+	if n := len(v.lines); v.loaded && n > 0 && !v.lines[n-1].at.IsZero() {
+		since = v.lines[n-1].at.Add(-logsOverlap).Truncate(time.Second)
+	}
+	return m.readLogs(since)
+}
+
+func (m *Model) readLogs(since time.Time) tea.Cmd {
+	v := &m.logs
 	v.busy = true
 	admin, source := m.admin, v.source
-	op, args := readLog(source, logsTail)
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var text string
-		err := admin.Call(ctx, op, args, &text)
-		return logsMsg{source: source, text: text, err: err}
+	args := map[string]string{"of": source, "lines": strconv.Itoa(v.want)}
+	if !since.IsZero() {
+		args["since"] = since.Format(time.RFC3339Nano)
 	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var got priv.LogRead
+		err := admin.Call(ctx, "logs.read", args, &got)
+		return logsMsg{source: source, lines: logEntries(got.Lines), missing: got.Missing, since: since, more: got.More, err: err}
+	}
+}
+
+// logEntries are the helper's lines, with how each is drawn.
+func logEntries(list []priv.LogEntry) []logLine {
+	out := make([]logLine, 0, len(list))
+	for _, e := range list {
+		if strings.TrimSpace(e.Text) == "" {
+			continue
+		}
+		l := logLine{at: e.At, text: plainText(e.Text), source: e.Of, who: e.Who, priority: e.Priority}
+		if who, say, ok := firewallLine(l.text); ok {
+			l.who, l.text, l.priority = who, say, 0
+		} else if e.Of == "" && strings.Contains(l.text, "COMMAND=") {
+			l.text = sudoLine(l.text)
+		}
+		l.drawn = drawLine(l)
+		out = append(out, l)
+	}
+	return out
 }
 
 func (m *Model) logsUpdated(msg logsMsg) tea.Cmd {
@@ -134,14 +195,61 @@ func (m *Model) logsUpdated(msg logsMsg) tea.Cmd {
 		return nil
 	}
 	v.busy, v.loaded = false, true
+	v.gen++
 	if msg.err != nil {
 		v.err = msg.err.Error()
 	} else {
-		v.err, v.lines = "", parseLogs(msg.text)
-		v.gen++
+		v.err, v.missing = "", msg.missing
+		v.take(msg)
 	}
 	gen := v.gen
 	return tea.Tick(logsEvery, func(time.Time) tea.Msg { return logsDueMsg(gen) })
+}
+
+// take puts what was read with what was there.
+func (v *logState) take(msg logsMsg) {
+	same := func(a, b logLine) bool { return a.at.Equal(b.at) && a.text == b.text && a.who == b.who }
+	if msg.since.IsZero() || msg.more {
+		// All of it, or so much is new that some of what came in between
+		// isn't there: it starts again from the newest.
+		v.more = msg.more
+		if !slices.EqualFunc(v.lines, msg.lines, same) {
+			v.lines = msg.lines
+			v.rev++
+		}
+		return
+	}
+	from := len(v.lines)
+	for from > 0 && !v.lines[from-1].at.Before(msg.since) {
+		from--
+	}
+	if slices.EqualFunc(v.lines[from:], msg.lines, same) {
+		return
+	}
+	v.lines = append(v.lines[:from:from], msg.lines...)
+	if over := len(v.lines) - logsMost; over > 0 {
+		v.lines, v.more = v.lines[over:], true
+	}
+	v.rev++
+}
+
+// olderLogs reads further back once you're near the oldest line there is,
+// which is also when what's looked for leaves few.
+func (m *Model) olderLogs() tea.Cmd {
+	v := &m.logs
+	if m.tab != tabLogs || v.source == ownLog || !v.loaded || !v.more || v.busy || v.err != "" || v.want >= logsMost || m.admin == nil || !m.admin.Alive() {
+		return nil
+	}
+	list := m.logLines()
+	at := m.lists[tabLogs].scroll + m.height
+	if v.held {
+		at = max(at, v.sel)
+	}
+	if at+m.height < len(list) {
+		return nil
+	}
+	v.want = min(v.want*logsMore, logsMost)
+	return m.readLogs(time.Time{})
 }
 
 // keepPlace keeps what you're reading where it is while new lines come in
@@ -205,10 +313,87 @@ func parseLogs(text string) []logLine {
 				l.at, line = at, rest
 			}
 		}
-		l.text = strings.ReplaceAll(ansi.Strip(strings.TrimRight(line, "\r")), "\t", "    ")
+		l.text = plainText(line)
+		l.drawn = drawLine(l)
 		out = append(out, l)
 	}
 	return out
+}
+
+func plainText(s string) string {
+	s = strings.TrimRight(s, "\r")
+	if strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x9b }) {
+		s = strings.ReplaceAll(ansi.Strip(s), "\t", "    ")
+	}
+	return s
+}
+
+var (
+	firewallRe = regexp.MustCompile(`^\[UFW ([A-Z ]+)\] `)
+	fieldRe    = regexp.MustCompile(`\b(IN|SRC|DPT|PROTO)=(\S+)`)
+)
+
+// firewallLine says what a line of the firewall's does, which is the
+// kernel's with everything about a packet in it. It's the firewall at work,
+// and not something wrong, whatever the kernel calls it.
+func firewallLine(text string) (who, say string, ok bool) {
+	did := firewallRe.FindStringSubmatch(text)
+	if did == nil {
+		return "", "", false
+	}
+	f := map[string]string{}
+	for _, m := range fieldRe.FindAllStringSubmatch(text, -1) {
+		f[m[1]] = m[2]
+	}
+	if f["SRC"] == "" {
+		return "", "", false
+	}
+	verb := map[string]string{"BLOCK": "Blocked", "LIMIT BLOCK": "Blocked, too many tries:", "ALLOW": "Let in", "AUDIT": "Saw"}[did[1]]
+	if verb == "" {
+		verb = "UFW " + strings.ToLower(did[1]) + ":"
+	}
+	say = verb + " " + f["SRC"]
+	if f["DPT"] != "" {
+		say += " on port " + f["DPT"]
+	}
+	if f["PROTO"] != "" {
+		say += ", " + strings.ToLower(f["PROTO"])
+	}
+	if f["IN"] != "" {
+		say += " through " + f["IN"]
+	}
+	return "firewall", say, true
+}
+
+// sudoRe is what sudo writes of a command it ran, and not of one it
+// refused, which has the reason before the TTY.
+var sudoRe = regexp.MustCompile(`^\s*(\S+) : (?:TTY=\S+ ; )?PWD=.*? ; USER=(\S+) ; (?:\S+=\S* ; )*?COMMAND=(.+)$`)
+
+// sudoLine says who ran what.
+func sudoLine(text string) string {
+	if f := sudoRe.FindStringSubmatch(text); f != nil {
+		return f[1] + " ran " + f[3] + " as " + f[2]
+	}
+	return strings.TrimSpace(text) // it starts with spaces, as what goes on does
+}
+
+// strangerRe is what sshd says of those who didn't get as far as logging
+// in. It calls that an error, but anyone on the internet can make it say
+// so; who tries to get in is on Security.
+var strangerRe = regexp.MustCompile(`\[preauth\]$|^error: kex_|^error: maximum authentication attempts`)
+
+// lineLevel is how bad a line is: what the program calls it, or if it only
+// calls it a message, what's in it.
+func lineLevel(l logLine) design.Level {
+	switch {
+	case l.who == "firewall", strangerRe.MatchString(l.text):
+		return design.Calm
+	case l.priority >= 1 && l.priority <= 3:
+		return design.Bad
+	case l.priority == 4:
+		return max(design.Warn, logLevel(l.text))
+	}
+	return logLevel(l.text)
 }
 
 // logLevel picks out lines that look like errors or warnings.
@@ -225,27 +410,33 @@ func logLevel(text string) design.Level {
 	return design.Calm
 }
 
-// drawnLog is a log as it's drawn: the same line again and again is one,
-// and a time isn't said twice.
+// drawLine is a line as it's drawn. A time isn't said twice.
+func drawLine(l logLine) design.LogLine {
+	d := design.LogLine{Who: l.who, Say: l.text, Level: lineLevel(l), Times: 1}
+	if !l.at.IsZero() {
+		d.When = l.at.Local().Format("15:04:05")
+		if rest := ownStamp.ReplaceAllString(l.text, ""); rest != "" {
+			d.Say = rest
+		}
+	}
+	if say, level, leveled, ok := plainJSON(d.Say); ok {
+		d.Say, d.Rest = say, len([]rune(say))
+		if at := strings.Index(say, "  "); at >= 0 {
+			d.Rest = len([]rune(say[:at]))
+		}
+		if leveled {
+			d.Level = level
+		}
+	}
+	return d
+}
+
+// drawnLog is a log as it's drawn, where the same line again and again is
+// one.
 func drawnLog(lines []logLine) []design.LogLine {
 	var out []design.LogLine
 	for _, l := range lines {
-		d := design.LogLine{Say: l.text, Level: logLevel(l.text), Times: 1}
-		if !l.at.IsZero() {
-			d.When = l.at.Local().Format("15:04:05")
-			if rest := ownStamp.ReplaceAllString(l.text, ""); rest != "" {
-				d.Say = rest
-			}
-		}
-		if say, level, leveled, ok := plainJSON(d.Say); ok {
-			d.Say, d.Rest = say, len([]rune(say))
-			if at := strings.Index(say, "  "); at >= 0 {
-				d.Rest = len([]rune(say[:at]))
-			}
-			if leveled {
-				d.Level = level
-			}
-		}
+		d := l.drawn
 		if n := len(out); n > 0 && out[n-1].Say == d.Say {
 			out[n-1].Times++
 			out[n-1].When = d.When
@@ -256,9 +447,53 @@ func drawnLog(lines []logLine) []design.LogLine {
 	return out
 }
 
+// entry is what was written at once: a line, or one with those that go on
+// with it.
+type entry struct {
+	lines []shownLine
+	text  string
+	gone  bool
+}
+
+// entriesOf puts lines that belong together in one entry, oldest first.
+// Others can write in between, so it's per log: a line goes on with the one
+// before it in its own log, and the same line again in that log is one.
+func entriesOf(lines []logLine, named bool) []*entry {
+	out := make([]*entry, 0, len(lines))
+	last := map[string]*entry{}
+	for _, l := range lines {
+		d := shownLine{at: l.at, source: l.source, LogLine: l.drawn}
+		if !named {
+			d.Who = ""
+		}
+		whose := l.source + "|" + l.who
+		was := last[whose]
+		if was != nil {
+			end := &was.lines[len(was.lines)-1]
+			switch {
+			case goesOn(l.text) && l.at.Sub(end.at) <= traceGap:
+				was.lines = append(was.lines, d)
+				continue
+			case was.text == l.text && len(was.lines) == 1:
+				// It's where it was written last.
+				d.Times = end.Times + 1
+				d.before = append(end.before, end.at)
+				was.gone = true
+			}
+		}
+		e := &entry{lines: []shownLine{d}, text: l.text}
+		last[whose] = e
+		out = append(out, e)
+	}
+	return slices.DeleteFunc(out, func(e *entry) bool { return e.gone })
+}
+
 // sourceName is what a source is called.
 func sourceName(source string) string {
-	if source == "" || source == ownLog {
+	switch source {
+	case "":
+		return "Everything"
+	case ownLog:
 		return "opsie's own"
 	}
 	_, name, _ := strings.Cut(source, ":")
@@ -341,43 +576,55 @@ func byDay(list []shownLine, now time.Time) []shownLine {
 func (m *Model) logLines() []shownLine {
 	v := &m.logs
 	want := strings.Fields(strings.ToLower(v.input.Value()))
-	key := strings.Join([]string{v.source, strconv.Itoa(v.gen), strconv.Itoa(len(v.lines)), strconv.FormatBool(v.errors), strings.Join(want, " ")}, "|")
-	if v.source != "" && v.shownFor == key {
+	var own []shownLine
+	if v.source == ownLog || v.source == "" && (v.loaded || m.locked()) {
+		own = m.ownLines()
+	}
+	lately := ""
+	if n := len(own); n > 0 {
+		lately = own[n-1].Say
+	}
+	key := strings.Join([]string{v.source, strconv.Itoa(v.rev), strconv.Itoa(len(own)), lately, strconv.FormatBool(v.errors), m.now.Local().Format(time.DateOnly), strings.Join(want, " ")}, "|")
+	if v.shownFor == key {
 		return v.shown
 	}
-	var all []shownLine
-	if v.source == "" {
-		all = m.ownLines()
-	} else {
-		lines := v.lines
-		for i := 0; i < len(lines); {
-			// The same thing again and again is one line.
-			n := i + 1
-			for n < len(lines) && lines[n].text == lines[i].text {
-				n++
-			}
-			if n-i < tooMany {
-				n = i + 1
-			}
-			d := drawnLog(lines[i:n])[0]
-			all = append(all, shownLine{at: lines[n-1].at, LogLine: d, part: goesOn(lines[i].text)})
-			i = n
+	all := entriesOf(v.lines, v.source == "")
+	if v.source == "" && v.more && len(v.lines) > 0 {
+		// From before the oldest of the rest, they'd look as if nothing else
+		// was written then.
+		from := v.lines[0].at
+		own = slices.DeleteFunc(own, func(l shownLine) bool { return l.at.Before(from) })
+	}
+	for _, l := range own {
+		if v.source == "" {
+			l.Who = "opsie"
 		}
+		all = append(all, &entry{lines: []shownLine{l}})
+	}
+	if len(own) > 0 {
+		slices.SortStableFunc(all, func(a, b *entry) int { return a.lines[0].at.Compare(b.lines[0].at) })
 	}
 	var out []shownLine
 	v.within = nil
-	for _, l := range newestFirst(all, func(l shownLine) bool { return l.part }) {
-		text := strings.ToLower(l.Say)
-		if slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(text, w) }) {
-			continue
-		}
-		v.within = append(v.within, l)
-		if !v.errors || l.Level == design.Bad {
-			out = append(out, l)
+	for _, e := range slices.Backward(all) {
+		for _, l := range e.lines {
+			text := strings.ToLower(l.Who + " " + l.Say)
+			if slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(text, w) }) {
+				continue
+			}
+			v.within = append(v.within, l)
+			if !v.errors || l.Level == design.Bad {
+				out = append(out, l)
+			}
 		}
 	}
 	v.shown, v.shownFor = byDay(out, m.now), key
 	return v.shown
+}
+
+// locked reports whether logs can't be read, for want of admin access.
+func (m *Model) locked() bool {
+	return !m.logs.loaded && (m.admin == nil && m.adminErr != nil || m.admin != nil && !m.admin.Alive())
 }
 
 // newestOf is the first line that isn't a day's name.
@@ -438,9 +685,9 @@ func (m *Model) logPage() *design.Log {
 	}
 
 	switch {
-	case v.source != "" && (m.admin == nil || !m.admin.Alive()) && !v.loaded:
+	case v.source != ownLog && m.locked():
 		out.Empty = "Logs can only be read with admin access."
-	case v.source != "" && !v.loaded:
+	case v.source != ownLog && !v.loaded:
 		out.Empty = "Reading the log…"
 	case v.err != "" && len(v.lines) == 0:
 		out.Empty = "Couldn't read the log: " + v.err
@@ -448,7 +695,7 @@ func (m *Model) logPage() *design.Log {
 		out.Empty = "No line has that in it."
 	case v.errors:
 		out.Empty = "No errors here."
-	case v.source == "":
+	case v.source == ownLog:
 		out.Empty = "Nothing was done from opsie yet."
 	default:
 		out.Empty = "The log is empty."
@@ -478,6 +725,8 @@ func (m *Model) logsHints() []hint {
 	}
 	if v.input.Value() != "" || v.errors {
 		out = append(out, hint{key: "esc", label: "show all", press: press("esc")})
+	} else if v.source != "" && !v.held {
+		out = append(out, hint{key: "esc", label: "everything", press: press("esc")})
 	}
 	return append(out, hint{key: "ctrl+k", label: "find", press: func(m *Model) tea.Cmd { return m.openFind() }})
 }
@@ -508,6 +757,8 @@ func (m *Model) logsKey(key string) (cmd tea.Cmd, done bool) {
 			m.stopTyping()
 		case v.errors:
 			return m.logsNarrow("errors"), true
+		case !v.held && v.source != "":
+			return m.openLog(""), true
 		default:
 			v.held = false
 			m.lists[tabLogs].follow = true
@@ -644,6 +895,7 @@ func (m *Model) tapLogLine(i int) tea.Cmd {
 // or whatever wrote it.
 func (m *Model) openLogLine() tea.Cmd {
 	l, ok := m.logLine()
+	l.source = cmp.Or(l.source, m.logs.source)
 	switch {
 	case !ok || l.Mark:
 		return nil
@@ -652,12 +904,24 @@ func (m *Model) openLogLine() tea.Cmd {
 		m.pickLine(newestOf(m.logLines()), m.logLines())
 		m.logs.held = true
 		return nil
-	case m.logs.source != "":
-		return m.visit(tabServices, m.logs.source)
 	case l.run != 0:
 		m.modal = &modal{key: runKey(l.run)}
-	default:
+	case l.Who == "opsie" || m.logs.source == ownLog:
 		m.modal = &modal{key: "audit"}
+	case !m.hasLogOf(l.source):
+		return m.setFlash("There's nothing more about "+cmp.Or(l.Who, "it"), flashInfo, 4*time.Second)
+	default:
+		m.modal = &modal{key: l.source}
 	}
-	return nil
+	return m.entered()
+}
+
+// hasLogOf reports whether what writes a log can be opened.
+func (m *Model) hasLogOf(source string) bool {
+	if name, ok := strings.CutPrefix(source, "ctr:"); ok {
+		_, there := m.container(name)
+		return there
+	}
+	name, ok := strings.CutPrefix(source, "unit:")
+	return ok && slices.ContainsFunc(m.svc.units, func(u systemd.Unit) bool { return u.Name == name })
 }

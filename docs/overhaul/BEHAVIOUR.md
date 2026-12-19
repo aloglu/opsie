@@ -2,7 +2,7 @@
 
 What's on each page, where it goes, and what keys and taps do. It's the same in every design. Where the app's made-up figures appear below (photos, 512M…) they're the reference's.
 
-It's built, in `internal/tui` and the frame in `internal/design`, but for what's marked *(stage 6)*: that needs something recorded or read that isn't yet. The rules behind it, each with its test, are in [docs/design.md](../design.md).
+It's all built, in `internal/tui` and the frame in `internal/design`. The rules behind it, each with its test, are in [docs/design.md](../design.md).
 
 ## Sizes
 
@@ -112,15 +112,22 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 ### Logs
 
-**One log at a time**, **newest at the top** with today over it (the owner's rule), following the newest. The chart above it still runs from left to right, with now at its right end. What was written over several lines, such as a stack trace, reads down all the same (`TestTracesReadDown`), and what you're reading stays where it is when new lines come in over it (`TestLogsFollowAndScroll`). It opens on opsie's own: what was done from it, and what came of it. Everything merged into one list comes in *(stage 6)*, step 6.4. Like every page: a chart, then what it's about.
+**Everything that was written on the server, in one list**: the system's journal, every container's log, and what was done from opsie. Or one log of those. **Newest at the top** with today over it (the owner's rule), following the newest. The chart above it still runs from left to right, with now at its right end. What was written over several lines, such as a stack trace, reads down all the same (`TestTracesReadDown`), and what you're reading stays where it is when new lines come in over it (`TestLogsFollowAndScroll`). Like every page: a chart, then what it's about.
 
-- **Chart**: when the lines that are there were written, with the errors among them. Its name is the log's, its figure how many errors, its note `in 1000 lines`. With a filter it counts only lines with that; with only errors listed it still counts all. The needle is at the selected line; `←` `→` and a tap on it go to what was written then.
-- **A line between**: which lines these are ("What it wrote", "What was done from opsie", "Only errors", "Lines with “job”"), and at the right `following the newest` or `line 581 of 591`. On a phone, which has no hints, buttons in its place: `Logs`, `Errors`, `Filter` (or what's filtered by), and `Newest` when it isn't following.
+- **How far back**: the newest 2,000 lines at first, and 8,000 and then 20,000 as you get near the oldest, or when what's looked for leaves few; 20,000 is the most. The note says `reading further back…` meanwhile. While the page is open, what's new is read every two seconds. It's read once at the start too, so the page is full when you open it. Nothing of it is kept on disk. If one log has older lines that weren't read, nothing from before its oldest is listed, as that would look like it was quiet then (`TestMergeLogs`).
+- **Who wrote it** is before each line, when there are several: the container, the service, or what the journal calls it; for what systemd says of a service, that service. `/` looks in it too, so `/ caddy` is everything of and about caddy.
+- **What belongs together stays together** though others wrote in between: a stack trace, and the same line again and again from the same log, which is one line at the last time it was written. The chart counts each at its own time (`TestEverythingInOneLog`).
+- **Left out**, as it's there already: what's in the journal of a container's log, and sudo's two lines on opening and closing after the one that says what ran.
+- **Put in words**: the firewall's (`Blocked 203.0.113.9 on port 23, tcp through eth0`) and sudo's (`me ran /usr/bin/true as root`).
+- **What's an error**: what the program calls one, or if it only calls it a message, a line with *error*, *fatal*, *panic* or *exception* in it. Not the firewall at work, nor sshd about those who didn't get in: anyone on the internet can cause those, and they're on Security.
+- **Without admin access** there's only what was done from opsie, and the note says why. If one of the logs can't be read, it says which.
+- **Chart**: when the lines that are there were written, with the errors among them. Its name is the log's, its figure how many errors, its note `in 2000 lines`. With a filter it counts only lines with that; with only errors listed it still counts all. The needle is at the selected line; `←` `→` and a tap on it go to what was written then.
+- **A line between**: which lines these are ("What everything wrote", "What it wrote", "What was done from opsie", "Only errors", "Lines with “job”"), and at the right `following the newest` or `line 581 of 591`. On a phone, which has no hints, buttons in its place: `Logs`, `Errors`, `Filter` (or what's filtered by), and `Newest` when it isn't following.
 - **The lines**: the time (`23:59:06`, `23:59` on a phone) and what. A time that's the same as the one over it isn't said again, so what was written together reads as one. Days have their name over them, with an empty row before it, and can't be selected. The same thing again and again is one line with how many: `×7`. A time the program writes itself isn't said twice. What's filtered by is marked in them.
 - **JSON** is written out: the message, then its other fields as `name=value`, quieter, those that are the same on every line (`service`, `pid`…) last. Its own level counts, and not the words in it.
-- **While it follows, no line is lit** and each is one row. `enter`, `↓`, a tap or `e` lights one, which is then whole, over as many rows as it needs. `enter` again opens what it's about: the action with its steps, or whatever wrote it. `g` follows again, as it goes to the top everywhere.
+- **While it follows, no line is lit** and each is one row. `enter`, `↓`, a tap or `e` lights one, which is then whole, over as many rows as it needs. `enter` again opens what it's about, over Logs: the action with its steps, or the container or service that wrote it, with a button to its page. Where there's nothing to open, such as for the kernel, it says so. `g` follows again, as it goes to the top everywhere.
 - **`/` types in the hints**, right where `/ filter` is; on a phone where the buttons are. `enter` keeps it, and the hint says what it is; `esc` clears it.
-- **`s`** opens the list of logs, as details: opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere but on a phone; the head says which one is open.
+- **`s`** opens the list of logs, as details: everything, opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere but on a phone; the head says which one is open. `esc` goes from one log back to everything, once there's nothing else to clear.
 
 ### Security
 

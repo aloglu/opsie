@@ -115,9 +115,6 @@ func (f *frame) log(top, end int) {
 			if r := []rune(s); !lit && line.Rest > 0 && line.Rest < len(r) {
 				body.Text(tx+Width(string(r[:line.Rest])), row-from+j, string(r[line.Rest:]), f.pal.Soft, false)
 			}
-			if r := []rune(s); !lit && line.Rest > 0 && line.Rest < len(r) {
-				body.Text(tx+Width(string(r[:line.Rest])), row-from+j, string(r[line.Rest:]), f.pal.Soft, false)
-			}
 			f.mark(body, tx, row-from+j, s, want, lit)
 		}
 		body.Right(f.W-2, row-from, line.times(), ink, true)

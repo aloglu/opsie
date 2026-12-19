@@ -1063,6 +1063,8 @@ func (Design) LogLine(p *design.Pen, y, rows int, l *design.LogLine, on bool) (i
 	gutter, who := 12, 11
 	if p.Phone {
 		gutter, who = 9, 7
+	} else if p.W >= 120 {
+		who = 17
 	}
 	side, when, source, ink := even, soft, idle, white
 	switch l.Level {

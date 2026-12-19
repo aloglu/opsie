@@ -322,6 +322,10 @@ var screens = map[string]func(m *Model){
 	},
 	"docker-last": func(m *Model) { m.switchTab(tabServices); m.move(1 << 20) },
 	"logs":        func(m *Model) { m.openLog(ownLog) },
+	"logs-everything": func(m *Model) {
+		m.openLog("")
+		m.Update(logsMsg{lines: logEntries(madeUpLog(m.now)), missing: "a-container-with-quite-a-long-name's", more: true})
+	},
 	"logs-container": func(m *Model) {
 		logOfWeb(m, "2026-11-10T13:00:00.000000000Z GET / 200 "+strings.Repeat("very long line ", 20)+"\n2026-11-10T13:00:01Z ERROR something broke\nno timestamp here\n")
 	},
@@ -377,7 +381,7 @@ var screens = map[string]func(m *Model){
 // logOfWeb shows the log of a container on the Logs page.
 func logOfWeb(m *Model, text string) {
 	m.openLog("ctr:web")
-	m.Update(logsMsg{source: "ctr:web", text: text})
+	m.Update(logsMsg{source: "ctr:web", lines: parseLogs(text)})
 }
 
 func TestEveryScreenFitsEverySize(t *testing.T) {
@@ -647,7 +651,7 @@ func TestLogsFollowAndScroll(t *testing.T) {
 	}
 	_, was := find(t, shown(m), "line 98")
 	text.WriteString(line(100))
-	m.Update(logsMsg{source: "ctr:web", text: text.String()})
+	m.Update(logsMsg{source: "ctr:web", lines: parseLogs(text.String())})
 	if l, _ := m.logLine(); l.Say != "line 98" {
 		t.Fatalf("a new line moved the selection to %q", l.Say)
 	}
@@ -667,12 +671,12 @@ func TestLogsFollowAndScroll(t *testing.T) {
 	}
 	_, was = find(t, shown(m), "line 88")
 	text.WriteString(line(101))
-	m.Update(logsMsg{source: "ctr:web", text: text.String()})
+	m.Update(logsMsg{source: "ctr:web", lines: parseLogs(text.String())})
 	if _, y := find(t, shown(m), "line 88"); y != was {
 		t.Errorf("a new line moved what's scrolled to from row %d to %d", was, y)
 	}
 	// What another source says doesn't land here.
-	m.Update(logsMsg{source: "ctr:worker", text: line(5)})
+	m.Update(logsMsg{source: "ctr:worker", lines: parseLogs(line(5))})
 	if len(m.logs.lines) != 102 {
 		t.Error("another log's lines came in")
 	}
@@ -835,6 +839,7 @@ func TestServicesGroupByState(t *testing.T) {
 
 func TestVitalServicesCantBeStopped(t *testing.T) {
 	m := testModel(t)
+	m.tab = tabServices
 	labels := func(key string) string {
 		var out []string
 		for _, f := range m.detailFor(key).fixes {

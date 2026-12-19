@@ -25,8 +25,12 @@ func logWindow(list []shownLine) (from, to time.Time) {
 		if l.at.IsZero() {
 			continue
 		}
-		if from.IsZero() || l.at.Before(from) {
-			from = l.at
+		first := l.at
+		if len(l.before) > 0 {
+			first = l.before[0]
+		}
+		if from.IsZero() || first.Before(from) {
+			from = first
 		}
 		if l.at.After(to) {
 			to = l.at
@@ -46,7 +50,7 @@ const logColumns = 160
 // what's looked for, also while only errors are listed.
 func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 	v := &m.logs
-	c := &design.Chart{Kind: design.Seen, Name: sourceName(v.source), Values: make([]float64, logColumns), Errors: make([]float64, logColumns)}
+	c := &design.Chart{Kind: design.Seen, Name: sourceName(m.shownSource()), Values: make([]float64, logColumns), Errors: make([]float64, logColumns)}
 	lines, bad := 0, 0
 	from, to := logWindow(v.within)
 	span := to.Sub(from)
@@ -58,10 +62,12 @@ func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 		if l.at.IsZero() {
 			continue
 		}
-		i := min(int(float64(l.at.Sub(from))/float64(span)*logColumns), logColumns-1)
-		c.Values[i] += float64(l.Times)
-		if l.Level == design.Bad {
-			c.Errors[i] += float64(l.Times)
+		for _, when := range append(slices.Clip(l.before), l.at) {
+			i := min(int(float64(when.Sub(from))/float64(span)*logColumns), logColumns-1)
+			c.Values[i]++
+			if l.Level == design.Bad {
+				c.Errors[i]++
+			}
 		}
 	}
 	if most := slices.Max(c.Values); most > 0 {
@@ -81,6 +87,15 @@ func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 		at.Live, at.At, at.When = false, design.Clamp(float64(line.at.Sub(from))/float64(span)), line.When
 	}
 	return c, at
+}
+
+// shownSource is whose lines there are: without admin access, only
+// opsie's own.
+func (m *Model) shownSource() string {
+	if m.logs.source == "" && m.locked() {
+		return ownLog
+	}
+	return m.logs.source
 }
 
 // logTicks are times on the clock under the chart, about six of them,
@@ -172,9 +187,11 @@ func (m *Model) openLogsList() tea.Cmd {
 
 func (m *Model) logsListDetail(_ *detailBuilder) detail {
 	d := detail{title: "Logs", headline: state{text: sourceName(m.logs.source) + " is open"}}
-	own := design.Table{Title: "opsie", Rows: []design.Line{{ID: logRow + ownLog, Name: sourceName(""), Text: "what was done from here"}}}
+	own := design.Table{Title: "All together", Rows: []design.Line{
+		{ID: logRow, Name: sourceName(""), Text: "the system, every container, and opsie"},
+		{ID: logRow + ownLog, Name: sourceName(ownLog), Text: "what was done from here"}}}
 	if last := m.lastAction(); last != "" {
-		own.Rows[0].Text = "what was done from here, " + last
+		own.Rows[1].Text = "what was done from here, " + last
 	}
 	var ctrs, units design.Table
 	ctrs.Title, units.Title = "Containers", "System services"
@@ -215,8 +232,11 @@ func (m *Model) logsListDetail(_ *detailBuilder) detail {
 func (m *Model) logTitle() string {
 	v := &m.logs
 	what := "What it wrote"
-	if v.source == "" {
+	switch {
+	case v.source == ownLog, v.source == "" && m.locked():
 		what = "What was done from opsie"
+	case v.source == "":
+		what = "What everything wrote"
 	}
 	if v.errors {
 		what = "Only errors"
@@ -236,10 +256,16 @@ func (m *Model) logNote(list []shownLine) string {
 	if v.err != "" && len(v.lines) > 0 {
 		return "can't be read now"
 	}
-	if len(list) == 0 {
+	switch {
+	case v.source == "" && m.locked():
+		return "the rest needs admin access"
+	case v.busy && v.more && v.want > max(len(v.lines), logsFirst):
+		return "reading further back…"
+	case v.missing != "":
+		return "can't read " + v.missing
+	case len(list) == 0:
 		return ""
-	}
-	if !v.held {
+	case !v.held:
 		return "following the newest"
 	}
 	at, all := 0, 0

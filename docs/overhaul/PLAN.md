@@ -113,7 +113,7 @@ Around ninety kinds of details build their text with styles (`t.subtle`, `t.warn
 | **Built**: memory and network of each app, beside CPU, and CPU and memory of the system's services | `AppSample` in `internal/history/apps.go`, in `apps.jsonl` and `services.jsonl`; `appUse` and `serviceUse` in `internal/daemon/daemon.go`; control groups in `internal/metrics/cgroup.go` (`ReadContainer`, `ReadServices`), network from the container's own namespace (`priv.ContainerNet`) | Who was behind it, at any time; apps' charts |
 | **Built**: sites' answer times, kept | `sites.jsonl`, `internal/history/sites.go`; the daemon visits them already | Sites at a moment |
 | **Built**: kills for running out of memory | the kernel's log of the last week, through the helper (`memory.kills`, `internal/priv/kills.go`), read again every five minutes; `internal/tui/kills.go`. Nothing is recorded: the journal keeps it. Docker's `oom` events aren't needed, as the kernel names the container | Memory, Overview's last day |
-| One log of everything | `journalctl` and `docker logs` through the helper, merged by time, read in pages, with opsie's own runs and audit log | Logs |
+| **Built**: one log of everything | `logs.read` in `internal/priv/logs.go`: the journal with `journalctl`, the containers from Docker's socket, merged by time; `fetchLogs`, `take`, `olderLogs` and `entriesOf` in `internal/tui/logs.go`, which add opsie's own runs and audit log | Logs |
 | How old a file's format may be | a missing field reads as "not recorded", never as 0 | Updating without losing history |
 
 Each needs: a test with a recorded sample of the real thing, no noticeable load (the daemon runs on small servers: measure, write it in the log), and to work without root by saying what it can't see.

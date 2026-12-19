@@ -382,6 +382,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the same item, not the same place.
 		m.syncLists()
 	}
+	if older := m.olderLogs(); older != nil {
+		cmd = tea.Batch(cmd, older)
+	}
 	return model, cmd
 }
 
@@ -438,7 +441,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, ok := m.du["/"]; !ok && msg.err == nil {
 			disk = m.loadDu("/") // never measured: it takes a while
 		}
-		return m, tea.Batch(m.gather(), m.tabPoll(), m.pollDocker(), m.loadCron(), m.loadBackups(false), disk)
+		return m, tea.Batch(m.gather(), m.tabPoll(), m.pollDocker(), m.loadCron(), m.loadBackups(false), m.fetchLogs(), disk)
 
 	case factsDueMsg:
 		if time.Time(msg).Equal(m.nextFacts) {

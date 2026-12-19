@@ -9,7 +9,7 @@ make preview W=45 H=32          # print one frame at a size, with live data
 make preview W=45 H=32 SCREEN=cpu        # any page, with an item open: services:ctr:NAME,
                                          # settings:set:keys; overview:21:25 is at that time;
                                          # also menu, help, find:TEXT, explore:/,
-                                         # logs:CONTAINER, logs:unit:NAME
+                                         # logs:CONTAINER, logs:unit:NAME, logs:own
 ```
 
 `OPSIE_DESIGN=<name>` previews a [design](../internal/design/README.md) without choosing it, and `OPSIE_HISTORY=/var/lib/opsie` uses the installed opsie's history, in the dashboard of a development build too.

@@ -80,9 +80,10 @@ func Preview(env *app.Env, width, height int, screen string) string {
 		}
 		runAll(m.explore(arg, false))
 	case "logs":
-		// logs:chat is a container's log, logs:unit:docker.service a service's.
-		source := ownLog
-		if strings.HasPrefix(arg, "unit:") {
+		// logs:chat is a container's log, logs:unit:docker.service a service's,
+		// and logs:own opsie's.
+		source := ""
+		if arg == ownLog || strings.HasPrefix(arg, "unit:") {
 			source = arg
 		} else if arg != "" {
 			source = "ctr:" + arg

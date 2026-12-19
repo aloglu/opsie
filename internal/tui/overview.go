@@ -308,18 +308,18 @@ func (m *Model) openOverview(id string) tea.Cmd {
 	return m.entered()
 }
 
-// homeFix goes to the page something on Overview is about, with it lit
-// there. It's for what was opened on Overview; anywhere else you're there
+// homeFix goes to the page something on Overview or Logs is about, with it
+// lit there. It's for what was opened on one of those; anywhere else you're there
 // already, or came by a link and go back to where you were.
 func (m *Model) homeFix(key string) (health.Fix, bool) {
-	if m.tab != tabNow {
+	if m.tab != tabNow && m.tab != tabLogs {
 		return health.Fix{}, false
 	}
 	tab := tabNow
 	switch kind, name, _ := strings.Cut(key, ":"); kind {
 	case "result":
 		tab = resultTab(name)
-	case "proj", "ctr":
+	case "proj", "ctr", "unit":
 		tab = tabServices
 	}
 	if tab == tabNow {

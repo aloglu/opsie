@@ -718,6 +718,7 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"s", "all the logs, to open another"},
 		{"⏎", "open what wrote the line"},
 		{"g", "follow the newest"},
+		{"esc", "show all lines again, and then everything"},
 	})
 	return detail{title: "Keys", body: b.body}
 }

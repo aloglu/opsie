@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/aloglu/opsie/internal/design"
+	"github.com/aloglu/opsie/internal/priv"
 )
 
 // JSON is for programs: its message comes first, then its fields, and its
@@ -23,7 +24,7 @@ func TestJSONLinesArePlain(t *testing.T) {
 		`{"msg":"two"} {"msg":""}`: {Say: `{"msg":"two"} {"msg":""}`},
 		`plain {braces}`:           {Say: `plain {braces}`},
 	} {
-		got := drawnLog([]logLine{{text: line}})[0]
+		got := drawnLog(parseLogs(line))[0]
 		if got.Say != want.Say || got.Level != want.Level {
 			t.Errorf("%s\n is %q at %d\nnot %q at %d", line, got.Say, got.Level, want.Say, want.Level)
 		}
@@ -120,10 +121,10 @@ func TestLogsList(t *testing.T) {
 	busyLog(m)
 	press(m, "s")
 	m.render()
-	if m.modal == nil || m.modal.key != logsList || m.modal.link != "log:own" {
+	if m.modal == nil || m.modal.key != logsList || m.modal.link != "log:" {
 		t.Fatalf("s opened %+v", m.modal)
 	}
-	hasAll(t, shown(m), "opsie's own", "worker", "Containers", "System services")
+	hasAll(t, shown(m), "Everything", "opsie's own", "worker", "Containers", "System services")
 	m.modal.link, m.modal.arrived = "log:ctr:worker", true
 	m.modalKey("enter")
 	if m.modal != nil || m.tab != tabLogs || m.logs.source != "ctr:worker" {
@@ -148,4 +149,100 @@ func TestTracesReadDown(t *testing.T) {
 	if s := strings.Join(got, "|"); s != "Today|started again|ERROR it broke {|at one|at two|}|started" {
 		t.Errorf("it reads %s", s)
 	}
+}
+
+// madeUpLog is a bit of everything, oldest first.
+func madeUpLog(now time.Time) []priv.LogEntry {
+	at := func(s float64) time.Time { return now.Add(time.Duration(s * float64(time.Second))) }
+	return []priv.LogEntry{
+		{At: at(-60), Of: "ctr:web", Who: "web", Text: "GET / 200"},
+		{At: at(-50), Of: "ctr:worker", Who: "worker", Text: "ERROR it broke"},
+		{At: at(-49.9), Of: "ctr:web", Who: "web", Text: "GET / 200"},
+		{At: at(-49.8), Of: "ctr:worker", Who: "worker", Text: "    at one"},
+		{At: at(-45), Who: "sudo", Priority: 5, Text: "   me : TTY=pts/1 ; PWD=/home/me ; USER=root ; COMMAND=/usr/bin/true"},
+		{At: at(-40), Who: "kernel", Priority: 4, Text: "[UFW BLOCK] IN=eth0 OUT= MAC=00 SRC=203.0.113.9 DST=192.0.2.1 LEN=40 PROTO=TCP SPT=1 DPT=23 WINDOW=1"},
+		{At: at(-30), Of: "unit:ssh.service", Who: "ssh", Priority: 3, Text: "error: kex_exchange_identification: Connection closed by remote host"},
+		{At: at(-20), Of: "unit:ssh.service", Who: "ssh", Priority: 3, Text: "no more room"},
+	}
+}
+
+func saysAll(m *Model) string {
+	var got []string
+	for _, l := range m.logLines() {
+		if !l.Mark {
+			got = append(got, l.Who+": "+strings.TrimSpace(l.Say)+map[bool]string{true: " x" + fmt.Sprint(l.Times)}[l.Times > 1])
+		}
+	}
+	return strings.Join(got, "|")
+}
+
+// Everything is in one list: who wrote each line, what belongs together
+// together though others wrote in between, and an error only where
+// something is wrong.
+func TestEverythingInOneLog(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 120, 40
+	m.openLog("")
+	m.Update(logsMsg{lines: logEntries(madeUpLog(m.now))})
+	if got, want := saysAll(m), "ssh: no more room|ssh: error: kex_exchange_identification: Connection closed by remote host|"+
+		"firewall: Blocked 203.0.113.9 on port 23, tcp through eth0|sudo: me ran /usr/bin/true as root|web: GET / 200 x2|worker: ERROR it broke|worker: at one"; got != want {
+		t.Errorf("it says\n%s\nnot\n%s", got, want)
+	}
+	if l := m.logPage(); l.Chart.Figure != "2" || l.Chart.Name != "Everything" {
+		t.Errorf("the chart is %+v", l.Chart)
+	}
+	// Who wrote it can be looked for too.
+	m.logs.input.SetValue("worker")
+	if got := saysAll(m); got != "worker: ERROR it broke|worker: at one" {
+		t.Errorf("with worker in it: %s", got)
+	}
+	m.logs.input.SetValue("")
+	// enter opens what wrote it, over Logs, and esc at the top leads from
+	// one log to everything.
+	m.pickLine(6, m.logLines())
+	m.openLogLine()
+	if m.tab != tabLogs || m.modal == nil || m.modal.key != "ctr:worker" {
+		t.Errorf("enter opened %+v on %d", m.modal, m.tab)
+	}
+	m.modal = nil
+	press(m, "o")
+	if m.logs.source != ownLog {
+		t.Errorf("o went to %q", m.logs.source)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.logs.source != "" {
+		t.Errorf("esc went to %q", m.logs.source)
+	}
+}
+
+// What's new is put after what was there, with the overlap in it once; so
+// much that some is missing starts the list again.
+func TestLogsTakeWhatsNew(t *testing.T) {
+	m := testModel(t)
+	m.openLog("")
+	made := logEntries(madeUpLog(m.now))
+	m.Update(logsMsg{lines: made[:5], more: true})
+	rev := m.logs.rev
+	m.Update(logsMsg{lines: made[3:5], since: made[3].at})
+	if len(m.logs.lines) != 5 || m.logs.rev != rev {
+		t.Errorf("nothing new made it %d lines", len(m.logs.lines))
+	}
+	m.Update(logsMsg{lines: made[3:], since: made[3].at})
+	if len(m.logs.lines) != len(made) || !m.logs.more {
+		t.Errorf("there are %d lines", len(m.logs.lines))
+	}
+	m.Update(logsMsg{lines: made[7:], since: made[3].at, more: true})
+	if len(m.logs.lines) != 1 {
+		t.Errorf("after a gap there are %d lines", len(m.logs.lines))
+	}
+}
+
+// Without admin access the page has what was done from opsie, and says why
+// there's no more.
+func TestLogsWithoutAdmin(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 120, 40
+	m.admin, m.adminErr = nil, priv.ErrNeedsPassword
+	m.openLog("")
+	hasAll(t, shown(m), "What was done from opsie", "the rest needs admin access")
 }

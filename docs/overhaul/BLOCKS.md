@@ -136,7 +136,7 @@ On a selected row the line is *fill* and the figure ground. What's more about it
 
 ## A log line
 
-The times are in a **gutter**, 12 columns wide (phone 9), and that's where a line's level is: a solid block is found at a glance while the text stays easy to read. Text starts a column after it, on ground, without taking turns. A source, where a log has several, is 11 columns (phone 7) before the text, bold.
+The times are in a **gutter**, 12 columns wide (phone 9), and that's where a line's level is: a solid block is found at a glance while the text stays easy to read. Text starts a column after it, on ground, without taking turns. A source, where a log has several, is 11 columns (17 from 120 columns on, phone 7) before the text, bold.
 
 | | Gutter | Time (column 2) | Source | Text |
 |---|---|---|---|---|

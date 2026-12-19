@@ -31,11 +31,11 @@ Each button shows its letter before its name, and an action has the same letter 
 
 Details open with the first button selected. Buttons go from harmless to drastic, after the one that's called for now, if there is one: that's green. Amber ones interrupt something, such as a restart, and red ones stop or delete something. The question that follows has the same colours. Anything that changes the server asks first with **Cancel** selected, and there the letters are ignored, so a stray key or a double Enter can't go ahead by accident.
 
-**Logs** shows one log at a time, the newest line at the top, and follows it. It opens on what was done from opsie; `s` lists every container's and service's. The chart is when its lines were written, errors in red: `←` `→` or a tap goes to a time. Moving down stops following and lights a line, which is shown whole however long it is; `g` goes back to the newest. Lines written as JSON are put as text, the message first.
+**Logs** is everything that was written on the server in one list, the newest line at the top, and follows it: the system's journal, every container, and what was done from opsie, with who wrote each line before it. `s` lists them, to open only one, and `esc` goes back to everything. It starts with the newest 2,000 lines and reads further back as you go down, to 20,000. The chart is when its lines were written, errors in red: `←` `→` or a tap goes to a time. Moving down stops following and lights a line, which is shown whole however long it is; `g` goes back to the newest. Lines written as JSON are put as text, the message first.
 
 | Key | On Logs |
 |---|---|
-| `/` | only lines with what you type; `esc` clears it |
+| `/` | only lines with what you type, or from who you type; `esc` clears it |
 | `v` | only errors |
 | `e` `E` | the next error / the one before (`]` `[` too) |
 | `s` | all the logs, to open another |

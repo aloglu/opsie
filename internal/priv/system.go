@@ -72,18 +72,7 @@ func JournalText(out []byte) string {
 		if json.Unmarshal(line, &e) != nil {
 			continue
 		}
-		var msg string
-		if json.Unmarshal(e.Message, &msg) != nil {
-			// Messages that aren't valid UTF-8 come as byte arrays.
-			var raw []byte
-			var nums []int
-			if json.Unmarshal(e.Message, &nums) == nil {
-				for _, n := range nums {
-					raw = append(raw, byte(n))
-				}
-			}
-			msg = strings.ToValidUTF8(string(raw), "�")
-		}
+		msg := journalMessage(e.Message)
 		micros, _ := strconv.ParseInt(e.Time, 10, 64)
 		for _, part := range strings.Split(strings.TrimRight(msg, "\n"), "\n") {
 			b.WriteString(time.UnixMicro(micros).UTC().Format(time.RFC3339Nano))
