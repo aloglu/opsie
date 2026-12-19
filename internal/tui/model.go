@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"image/color"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -107,6 +108,12 @@ type Model struct {
 	// grow is how many rows the charts gain when the screen has height
 	// to spare.
 	grow int
+	// moment is the time the first page shows in a design, or zero for now.
+	moment time.Time
+	// menu is set while a phone's menu is open in a design, and menuPage is
+	// the page selected in it.
+	menu     bool
+	menuPage string
 	// pad is how many more rows a card's charts take to match a taller
 	// card beside it.
 	pad int
@@ -168,6 +175,9 @@ func New(env *app.Env) *Model {
 	m.loadSnoozes()
 	for i := range m.lists {
 		m.lists[i].follow = true
+	}
+	if name := env.Config.Design; !slices.Contains(designNames(), name) {
+		m.setFlash("There's no design called "+name+", so this is "+classic, flashWarn, 8*time.Second)
 	}
 	if env.ConfigErr != nil {
 		m.setFlash("Config has an error, using defaults: "+env.ConfigErr.Error(), flashError, 10*time.Second)

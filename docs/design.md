@@ -2,6 +2,17 @@
 
 These hold for every page and every size. A change that breaks one needs a very good reason, written down here as an exception, with a test.
 
+## Designs
+
+opsie is moving to designs: looks that share everything but how it's drawn. [internal/design/README.md](../internal/design/README.md) says what a design is, how to add one and how to remove one. They draw the first page so far. Where the rules below are about how something looks (the rail, the theme's colours, no gradients, the banner of what needs you as one item), they're the classic look's; the ones about how opsie behaves hold for every design.
+
+On the first page of a design:
+
+- **Each thing that needs you is an item**, and opens its own details; `esc` comes back to the page. The worst five are there, and a sixth item opens the list of them all (`TestDesignedItemsOpen`).
+- **The page has a time.** `←` `→`, or a tap on a chart, moves it through the last 24 hours; `[` and `]` go from event to event, and opening an event goes to when it was. The figures and what was behind them are of that time. `esc` goes back to now, and so does leaving the page (`TestTimeMachine`).
+- **`↑` `↓` go through the items in one order**, the same in every design and at every size.
+- **A phone has a menu** (`m`, or ≡) with the pages that aren't along the bottom (`TestDesignedTaps`).
+
 ## Inconsistency is the enemy
 
 Every interaction gives the result you expect, wherever you are. The same key, tap or gesture does the same thing on every page, for every item, at every size. Something that behaves one way here and another way there is a bug, even when each behaviour makes sense on its own.

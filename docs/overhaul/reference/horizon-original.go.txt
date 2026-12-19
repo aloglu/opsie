@@ -1,0 +1,489 @@
+package main
+
+import (
+	"math"
+	"strings"
+)
+
+// Horizon is built around one picture: the server's day as a landscape.
+// The sky is the hour it was, the hills are the CPU, the far range is
+// memory, and what came and went over the network is the water.
+
+var skyTop = scale("#0a1020", "#0a1020", "#0b1124", "#141838", "#24396a", "#2b5a8c", "#2f6c9c", "#32709f", "#2f6797", "#2d4f82", "#2a2c5e", "#12162f", "#0a1020")
+var skyLow = scale("#16233a", "#18253d", "#262a4c", "#8a5570", "#e0a07e", "#9fc3cc", "#a6cfd6", "#b0d2cf", "#d8c596", "#e58f62", "#80456a", "#242848", "#16233a")
+
+func (a *App) panorama(b *Buf, h int) {
+	l, w := a.look(), a.world
+	W := b.W
+	sky := h * 3 / 4
+	sea := h - sky
+	cur := int(math.Round(a.At * float64(W-1)))
+	r := rnd(4242)
+	for x := 0; x < W; x++ {
+		hr := math.Mod(nowHour+24*float64(x)/float64(W), 24) / 24
+		top, low := skyTop.at(hr), skyLow.at(hr)
+		px := func(p float64) Px {
+			c := mix(top, low, math.Pow(p, 2.1))
+			return mix(c, l.Ground, .3)
+		}
+		for y := 0; y < sky; y++ {
+			b.two(x, y, px((float64(y)+.25)/float64(sky)), px((float64(y)+.75)/float64(sky)))
+		}
+		// Stars, where it's night.
+		if night := hr < .24 || hr > .8; night {
+			if v := r.f(); v < .2 {
+				y := 1 + int(r.f()*float64(sky)*.5)
+				b.text(x, y, "·", mix(b.at(x, y).ground(), l.Text, .25+.4*r.f()), false)
+			}
+		}
+		for y := 0; y < sea; y++ {
+			at := func(p float64) Px { return mix(mix(low, l.Ground, .62), l.Ground, p) }
+			b.two(x, sky+y, at((float64(y)+.25)/float64(sea)), at((float64(y)+.75)/float64(sea)))
+		}
+	}
+	grow := func(v []float64, k, lag float64) []float64 {
+		for i := range v {
+			v[i] *= k * clamp(a.rise*(1+lag)-lag, 0, 1.06)
+		}
+		return v
+	}
+	room := sky - 3
+	if sky < 9 {
+		room = sky - 2
+	}
+	y0 := sky - room
+	// Far range: memory, hazy, taking its colour from the sky behind it.
+	mem := grow(along(soften(w.Mem, 3), W), .78, .2)
+	hue := func(x int) Px {
+		hr := math.Mod(nowHour+24*float64(x)/float64(W), 24) / 24
+		return skyLow.at(hr)
+	}
+	b.ridge(0, y0, W, room, mem, func(i int, at, top float64) Px {
+		return mix(mix(hex("#2a3d5c"), hue(i), .3), l.Ground, .25+.35*(1-at/math.Max(.01, top)))
+	}, false)
+	// The hills: CPU, each height in its own colour.
+	cpu := grow(hills(along(w.CPU, W)), 1, .6)
+	b.ridge(0, y0, W, room, cpu, func(i int, at, top float64) Px {
+		return mix(l.Ground, heat.at(at*1.02+.04), .5+.5*math.Pow(at/math.Max(.01, top), .7))
+	}, false)
+	// The water: network, hanging from the shore.
+	net := grow(hills(along(w.Net, W)), .95, .4)
+	b.ridge(0, sky, W, sea, net, func(i int, at, top float64) Px {
+		return mix(l.Ground, water.at(1-at*.6), .75-.45*at)
+	}, true)
+	// Where you're looking.
+	if a.Sel == "day" || a.At < 1 {
+		for y := 2; y < h; y++ {
+			c, k := b.at(cur, y), .08+.3*float64(y)/float64(h)
+			c.F, c.B = mix(c.F, l.Text, k), mix(c.B, l.Text, k)
+		}
+	}
+	// What happened, where it happened.
+	if !a.phone() && y0 > 2 {
+		for _, e := range w.Events {
+			x := min(W-2, int(e.At*float64(W)))
+			f := l.Text
+			if e.Tone > 0 {
+				f = l.tone(e.Tone)
+			}
+			b.text(x, y0-1, "▾", f, true)
+		}
+	}
+	a.items = append(a.items, item{id: "day", w: W, h: h + 1, do: func() { a.show(w.CPUd) }})
+}
+
+func (a *App) reading(b *Buf, y int) {
+	l, w := a.look(), a.world
+	W := b.W
+	i := int(a.At * 287)
+	hr := math.Mod(nowHour+24*a.At, 24)
+	when := "now"
+	if a.At < 1 {
+		when = strings.Replace(clock(hr), " ", "", -1)
+	}
+	m := 3
+	if a.phone() {
+		m = 2
+	}
+	x := b.text(m, y, when, l.Accent, true)
+	if !a.phone() {
+		x = m + 8
+	} else {
+		x += 2
+	}
+	cpu, mem, net := w.CPU[i], w.Mem[i], w.Net[i]
+	if a.At >= 1 {
+		cpu, mem, net = .12, .55, .03
+	}
+	put := func(n, v string, c Px) {
+		if !a.phone() {
+			b.text(x, y, "■", c, false)
+			x = b.text(x+2, y, n, l.Soft, false) + 1
+		} else {
+			x = b.text(x, y, string([]rune(n)[:3]), l.Soft, false) + 1
+		}
+		x = b.text(x, y, v, l.Text, true) + 3
+		if a.phone() {
+			x -= 1
+		}
+	}
+	put("CPU", pct(cpu), heat.at(cpu*1.02+.1))
+	put("Memory", pct(mem), hex("#6c86b5"))
+	put("Network", rate(net), water.at(.8))
+	if a.phone() {
+		return
+	}
+	// The nearest thing that happened, if it's near.
+	best, what := .03, ""
+	tone := 0
+	for _, e := range w.Events {
+		if d := math.Abs(e.At - a.At); d < best && a.At < 1 {
+			best, what, tone = d, e.When+"  "+e.What, e.Tone
+		}
+	}
+	f := l.Text
+	if tone > 0 {
+		f = l.tone(tone)
+	}
+	if what == "" && a.At >= 1 {
+		what, f = "← → look back through the day", l.Faint
+		if b.W < 100 {
+			what = "← → look back"
+		}
+	}
+	b.right(W-3, y, fit(what, W-x-4), f, false)
+}
+
+func (a *App) horizon(b *Buf) int {
+	l, w := a.look(), a.world
+	m := 3
+	if a.phone() {
+		m = 2
+	}
+	W := b.W - 2*m
+	if a.Page != "now" {
+		// Other pages keep a strip of the same sky, at this hour.
+		for x := 0; x < b.W; x++ {
+			hr := math.Mod(nowHour+24*float64(x)/float64(b.W), 24) / 24
+			for y := 0; y < 5; y++ {
+				c := func(p float64) Px {
+					return mix(mix(skyTop.at(hr), skyLow.at(hr), .35+.5*p/5), l.Ground, .35+.65*math.Pow(p/5, 1.1))
+				}
+				b.two(x, y, c(float64(y)), c(float64(y)+.5))
+			}
+		}
+		say, sub, tone := "11 apps, all answering", "Each line is a day, coloured by load", 0
+		if a.Bad {
+			say, tone = "One of 11 apps is down", 2
+		}
+		if a.Page == "storage" {
+			say, sub, tone = "58G free on /", "Bigger holds more, warmer grows faster", 0
+			if a.Bad {
+				say, tone = "4 days until / is full", 1
+			}
+		}
+		_ = tone
+		b.text(m, 1, say, l.Text, true)
+		b.text(m, 2, fit(sub, W), mix(l.Soft, l.Text, .4), false)
+		if !a.phone() {
+			b.right(b.W-m, 1, "harbor  01:14", l.Soft, false)
+		}
+		if a.Page == "apps" {
+			return a.appList(b, m-1, 5, W+2, heat)
+		}
+		return a.storagePage(b, m, 5, W, true)
+	}
+	h := max(10, min(26, a.H-20))
+	if a.phone() {
+		h = 15
+	}
+	a.panorama(b, h)
+	b.text(m, 1, w.Say, l.Text, true)
+	if a.H >= 30 {
+		b.text(m, 2, fit(w.Sub, W), mix(l.Soft, l.Text, .55), false)
+	}
+	b.right(b.W-m, 1, "harbor  01:14", mix(l.Soft, l.Text, .4), false)
+	a.hours(b, m, h, W)
+	y := h + 2
+	a.reading(b, y)
+	y += 2
+	colW, x2 := W+2, m-1
+	if b.W >= 100 {
+		colW = 72
+		x2 = m + colW + 4
+	}
+	y0 := y
+	if len(w.Needs) > 0 {
+		for _, n := range w.Needs {
+			a.needCard(b, m-1, y, colW, n, true)
+			y += 4
+		}
+	} else {
+		for _, v := range []struct {
+			n, r, note string
+			f          float64
+			sc         *Scale
+			d          *Detail
+		}{{"CPU", "12%", "peak 83% at 18:45", .12, heat, w.CPUd}, {"Memory", "55%", "5.2G free", .55, mist, w.Memd}, {"Disk", "41%", "room for over a year", .41, heat, w.Diskd}} {
+			id := "vital:" + v.n
+			on := a.Sel == id
+			s := l.Surface
+			if on {
+				s = l.Raised
+			}
+			b.slab(m-1, y, colW, 4, func(i int) Px { return s })
+			if on {
+				b.text(m-1, y+1, "▌", l.Accent, false)
+				b.text(m-1, y+2, "▌", l.Accent, false)
+			}
+			b.text(m+2, y+1, v.n, l.Text, true)
+			b.text(m+11, y+1, v.note, l.Soft, false)
+			b.right(m+colW-4, y+1, v.r, v.sc.at(v.f+.15), true)
+			b.meter(m+2, y+2, colW-6, v.f*a.rise, v.sc.at, mix(s, l.Faint, .4))
+			a.items = append(a.items, item{id: id, x: m - 1, y: y, w: colW, h: 4, do: func() { a.show(v.d) }})
+			y += 4
+		}
+	}
+	qw := b.W - m - x2
+	qy := y + 1
+	if x2 > m {
+		qy = y0 + 1
+	} else {
+		x2 = m + 1
+		qw = W - 1
+	}
+	for _, q := range w.Quiet {
+		b.text(x2, qy, q[0], l.Soft, false)
+		b.right(x2+qw, qy, fit(q[1], qw-15), l.Faint, false)
+		qy++
+	}
+	qy++
+	for i := len(w.Events) - 1; i >= 0; i-- {
+		e := w.Events[i]
+		f := l.Soft
+		if e.Tone > 0 {
+			f = mix(l.tone(e.Tone), l.Ground, .15)
+		}
+		b.text(x2, qy, e.When, l.Faint, false)
+		b.text(x2+7, qy, fit(e.What, qw-7), f, false)
+		qy++
+	}
+	return max(y, qy) + 1
+}
+
+func (a *App) horizonDock(b *Buf) {
+	l := a.look()
+	w := b.W
+	x := 0
+	if b.W >= 72 {
+		w = min(b.W-4, 84)
+		x = (b.W - w) / 2
+		b.rect(0, b.H-3, b.W, 3, func(int) Px { return l.Ground })
+		b.slab(x, b.H-3, w, 3, func(int) Px { return l.Surface })
+	} else {
+		b.rect(0, b.H-3, b.W, 3, func(int) Px { return l.Surface })
+	}
+	a.bar(b, b.H-2, x, w, 3)
+}
+
+// ---- Pages both designs have ----
+
+func (a *App) appList(b *Buf, x, y, w int, sc *Scale) int {
+	l := a.look()
+	ph := a.phone()
+	nw := 13
+	rx := x + 3 + nw
+	rw := w - nw - 3 - 24
+	if ph {
+		rw = w - nw - 3 - 8
+	}
+	for i := range a.world.Apps {
+		p := &a.world.Apps[i]
+		id := "app:" + p.Name
+		on := a.Sel == id
+		h := 2
+		if p.Down {
+			h = 3
+		}
+		if on || p.Down {
+			s, t, k := l.Raised, l.Accent, .05
+			if p.Down {
+				t, k = l.Bad, .25
+				if !on {
+					s = l.Surface
+				}
+			}
+			b.slab(x, y-1, w, h+1, func(i int) Px { q := 1 - float64(i)/float64(w); return mix(s, t, k*q*q) })
+			if on {
+				c := l.Accent
+				if p.Down {
+					c = l.Bad
+				}
+				for j := 0; j < h-1; j++ {
+					b.text(x, y+j, "▌", c, false)
+				}
+			}
+		}
+		name := l.Text
+		if p.Down {
+			name = l.Bad
+		}
+		b.text(x+3, y, fit(p.Name, nw-1), name, on || p.Down)
+		ribbon(b, rx, y, rw, p.Heat, sc, a.rise, p.Down)
+		cc := mix(l.Soft, sc.at(.6), .3)
+		if p.Down {
+			cc = l.Bad
+		}
+		b.right(rx+rw+7, y, p.CPU, cc, p.Down)
+		if !ph {
+			b.right(rx+rw+14, y, p.Mem, l.Soft, false)
+			b.meter(rx+rw+16, y, 6, p.MemV*a.rise, func(float64) Px { return mist.at(.6) }, mix(l.Ground, l.Faint, .4))
+		}
+		if p.Down {
+			b.text(x+3, y+1, p.Note, mix(l.Soft, l.Text, .5), false)
+		} else if p.New && !ph {
+			b.text(x+3+width(p.Name)+1, y, "↑", l.Accent, true)
+		}
+		a.items = append(a.items, item{id: id, x: x, y: y, w: w, h: h, do: func() { a.show(p.D) }})
+		y += h
+	}
+	a.hours(b, rx, y, rw)
+	// The key to the colours is the scale itself.
+	if !ph {
+		e := b.text(x+3, y+2, "idle ", l.Faint, false)
+		for i := 0; i < 18; i++ {
+			b.text(e+i, y+2, "▄", sc.at(float64(i)/17), false)
+		}
+		e = b.text(e+19, y+2, "flat out", l.Faint, false)
+		b.text(e+3, y+2, "↑", l.Accent, true)
+		b.text(e+5, y+2, "a newer image", l.Faint, false)
+		y += 2
+	}
+	return y + 2
+}
+
+func (a *App) storagePage(b *Buf, x, y, w int, map2d bool) int {
+	l, d := a.look(), a.world.Diskd
+	id := "disk"
+	on := a.Sel == id
+	ch := 8
+	if a.H < 30 {
+		ch = 5
+	}
+	if on {
+		for j := 0; j < ch; j++ {
+			b.text(x-1, y+j, "▌", l.Accent, false)
+		}
+	}
+	pop := a.pop
+	a.pop = a.rise
+	a.chartOf(b, d, x+1, y, w-1, ch)
+	a.pop = pop
+	a.items = append(a.items, item{id: id, x: 0, y: y, w: b.W, h: ch + 1, do: func() { a.show(d) }})
+	y += ch + 2
+	grow := scale("#24455a", "#2f7f83", "#e0b25c", "#e8674f")
+	if a.Design == 0 {
+		grow = scale("#33427f", "#5a7fd6", "#e8bf6d", "#ee6f66")
+	}
+	if map2d {
+		h := 14
+		if a.H < 30 {
+			h = 11
+		}
+		blocks(a.world.Blocks, 0, 0, float64(w), float64(h*2), func(k Block, fx, fy, fw, fh float64) {
+			x0, x1 := x+int(math.Round(fx)), x+int(math.Round(fx+fw))
+			y0, y1 := int(math.Round(fy)), int(math.Round(fy+fh))
+			bid := "block:" + k.Name
+			sel := a.Sel == bid
+			c := mix(l.Ground, grow.at(k.Grew*a.rise), .78)
+			if sel {
+				c = mix(c, l.Text, .25)
+			}
+			// Gaps are half a row and one column, so they look the same width.
+			for yy := y0; yy < y1-1; yy++ {
+				for xx := x0; xx < x1-1; xx++ {
+					t := float64(yy-y0) / float64(max(1, y1-y0))
+					cell := b.at(xx, y+yy/2)
+					if cell == nil {
+						continue
+					}
+					if cell.R != '▀' {
+						*cell = Cell{R: '▀', F: cell.ground(), B: cell.ground()}
+					}
+					p := mix(c, l.Ground, t*.22)
+					if yy%2 == 0 {
+						cell.F = p
+					} else {
+						cell.B = p
+					}
+				}
+			}
+			iw := x1 - x0 - 3
+			ty := y + (y0+1)/2
+			if (y1-y0)/2 >= 4 {
+				ty++
+			}
+			if iw >= 3 {
+				b.text(x0+1, ty, fit(k.Name, iw), l.Text, true)
+				if (y1-y0)/2 >= 3 {
+					b.text(x0+1, ty+1, fit(strings.TrimSuffix(k.Size+", "+k.Note, ", "), iw), mix(b.at(x0+1, ty+1).ground(), l.Text, .75), false)
+				}
+			}
+			a.items = append(a.items, item{id: bid, x: x0, y: y + y0/2, w: max(1, x1-x0), h: max(1, (y1-y0)/2), do: func() { a.Toast = k.Name + ": its details aren't drawn yet" }})
+		})
+		y += h + 1
+		e := b.text(x, y, "still ", l.Faint, false)
+		for i := 0; i < 14; i++ {
+			b.text(e+i, y, "▄", mix(l.Ground, grow.at(float64(i)/13), .78), false)
+		}
+		b.text(e+15, y, "growing fast", l.Faint, false)
+		return y + 2
+	}
+	a.title(b, x+1, y, w-1, "What takes the space", "colour is how fast it grows", 1)
+	y += 2
+	for _, k := range a.world.Blocks {
+		bid := "block:" + k.Name
+		if a.Sel == bid {
+			b.slab(x, y-1, w, 3, func(int) Px { return l.Raised })
+			b.text(x, y, "▌", l.Accent, false)
+		}
+		b.text(x+3, y, k.Name, l.Text, a.Sel == bid)
+		b.right(x+20, y, k.Size, l.Soft, false)
+		mw := w - 24 - 16
+		if a.phone() {
+			mw = w - 24
+		}
+		b.meter(x+22, y, mw, k.G/30*a.rise, func(float64) Px { return grow.at(k.Grew + .1) }, mix(l.Ground, l.Faint, .25))
+		if !a.phone() {
+			b.text(x+w-15, y, k.Note, l.Faint, false)
+		}
+		a.items = append(a.items, item{id: bid, x: x, y: y, w: w, h: 2, do: func() { a.Toast = k.Name + ": its details aren't drawn yet" }})
+		y += 2
+	}
+	return y + 1
+}
+
+// blocks lays things out by size: halve the list by weight, cut the longer side.
+func blocks(l []Block, x, y, w, h float64, f func(Block, float64, float64, float64, float64)) {
+	if len(l) == 1 {
+		f(l[0], x, y, w, h)
+		return
+	}
+	tot := 0.0
+	for _, b := range l {
+		tot += b.G
+	}
+	sum, i := 0.0, 0
+	for i < len(l)-1 && (i == 0 || sum+l[i].G/2 < tot/2) {
+		sum += l[i].G
+		i++
+	}
+	t := sum / tot
+	if w >= h*1.1 {
+		blocks(l[:i], x, y, w*t, h, f)
+		blocks(l[i:], x+w*t, y, w*(1-t), h, f)
+	} else {
+		blocks(l[:i], x, y, w, h*t, f)
+		blocks(l[i:], x, y+h*t, w, h*(1-t), f)
+	}
+}

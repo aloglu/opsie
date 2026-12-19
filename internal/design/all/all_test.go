@@ -1,0 +1,516 @@
+package all
+
+import (
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/aloglu/opsie/internal/design"
+)
+
+// No design is named in these tests: they hold for whichever there are.
+
+const module = "github.com/aloglu/opsie/"
+
+func itemIDs(o *design.Overview) (ids, names []string) {
+	for _, n := range o.Needs {
+		ids, names = append(ids, n.ID), append(names, n.Name, n.Say)
+	}
+	for _, r := range o.Behind {
+		for _, s := range r.Rows {
+			ids, names = append(ids, s.ID), append(names, s.Name, s.Value)
+		}
+	}
+	for _, e := range o.Events {
+		ids, names = append(ids, e.ID), append(names, e.When, e.Say)
+	}
+	for _, r := range o.Also {
+		ids, names = append(ids, r.ID), append(names, r.Name, r.Say)
+	}
+	return ids, names
+}
+
+var widths = []int{30, 45, 75, 76, 80, 103, 104, 130, 220}
+
+func fits(t *testing.T, name, frame string, w, h int) {
+	t.Helper()
+	lines := strings.Split(frame, "\n")
+	if len(lines) != h {
+		t.Fatalf("%s: %d rows, not %d", name, len(lines), h)
+	}
+	for i, l := range lines {
+		if got := ansi.StringWidth(l); got != w {
+			t.Fatalf("%s: row %d is %d wide, not %d: %q", name, i, got, w, ansi.Strip(l))
+		}
+	}
+}
+
+func TestEveryDesignDrawsEverything(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := sample()
+			ids, names := itemIDs(s.Overview)
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			// Tall enough for all of it at once.
+			out := design.Draw(d, w, 150, s, design.View{})
+			fits(t, at, out.Text, w, 150)
+			var drawn []string
+			pages, travels := map[string]bool{}, 0
+			for _, g := range out.Targets {
+				switch g.Do {
+				case design.Open:
+					drawn = append(drawn, g.ID)
+				case design.Go:
+					pages[g.ID] = true
+				case design.Travel:
+					travels++
+				}
+			}
+			if !slices.Equal(drawn, ids) {
+				t.Errorf("%s: items are\n%v, not\n%v", at, drawn, ids)
+			}
+			if travels == 0 {
+				t.Errorf("%s: a tap on the charts goes nowhere", at)
+			}
+			text := ansi.Strip(out.Text)
+			for _, c := range s.Overview.Charts {
+				names = append(names, c.Name)
+			}
+			names = append(names, s.Overview.Moment.When)
+			for _, n := range names {
+				// A narrow screen may cut the end of what's said.
+				if r := []rune(n); design.IsPhone(w) && len(r) > 6 {
+					n = string(r[:6])
+				}
+				if !strings.Contains(text, n) {
+					t.Errorf("%s: %q isn't there", at, n)
+				}
+			}
+			// Every page is in the nav, or in a phone's menu.
+			s.Menu, s.MenuPage = true, "Storage"
+			if design.IsPhone(w) {
+				menu := design.Draw(d, w, 40, s, design.View{})
+				fits(t, at+" menu", menu.Text, w, 40)
+				for _, g := range menu.Targets {
+					if g.Do == design.Go {
+						pages[g.ID] = true
+					}
+				}
+			}
+			for _, p := range s.Pages {
+				if !pages[p.ID] {
+					t.Errorf("%s: no way to the page %s", at, p.ID)
+				}
+			}
+		}
+	}
+}
+
+// Every size fits, the selected item is in sight, and no tap is off the
+// screen; with everything there, and with nothing yet.
+func TestEveryDesignFitsEverySize(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			for _, h := range []int{10, 24, 31, 32, 50} {
+				at := fmt.Sprintf("%s at %dx%d", d.Name(), w, h)
+				s := sample()
+				ids, _ := itemIDs(s.Overview)
+				s.Flash = design.Note{Text: strings.Repeat("a long message ", 20), Level: design.Warn}
+				s.Job = design.Note{Text: strings.Repeat("a long job ", 20)}
+				scroll := 0
+				for _, id := range ids {
+					s.Selected = id
+					out := design.Draw(d, w, h, s, design.View{Scroll: scroll, Follow: true})
+					scroll = out.Scroll
+					fits(t, at, out.Text, w, h)
+					seen := false
+					for _, g := range out.Targets {
+						seen = seen || g.Do == design.Open && g.ID == id
+						if g.X < 0 || g.Y < 0 || g.X+g.W > w || g.Y+g.H > h {
+							t.Errorf("%s: a tap is off the screen: %+v", at, g)
+						}
+					}
+					if !seen {
+						t.Errorf("%s: %s is selected but not in sight", at, id)
+					}
+				}
+				empty := &design.Screen{Pages: s.Pages, Overview: &design.Overview{Title: "Looking around…", Moment: design.Moment{Live: true, Fixed: true}}}
+				fits(t, at+" empty", design.Draw(d, w, h, empty, design.View{Scroll: 99}).Text, w, h)
+			}
+		}
+	}
+}
+
+// What a page of tables says, and the IDs of its items in order.
+func sheetSays(s *design.Sheet) (ids, says []string) {
+	for _, t := range s.Tables {
+		says = append(says, t.Title, t.Empty)
+		for _, r := range t.Rows {
+			ids, says = append(ids, r.ID), append(says, r.Name)
+			if r.Main != nil {
+				says = append(says, r.Main.Value)
+			}
+			if r.Also != nil {
+				says = append(says, r.Also.Value)
+			}
+		}
+	}
+	return ids, says
+}
+
+func has(t *testing.T, at, text string, says []string, w int) {
+	t.Helper()
+	for _, n := range says {
+		if k := design.Width(n); k > 6 && (design.IsPhone(w) || k > 16) {
+			n = ansi.Truncate(n, 6, "")
+		}
+		if !strings.Contains(text, n) {
+			t.Errorf("%s: %q isn't there", at, n)
+		}
+	}
+}
+
+func TestEveryDesignDrawsTables(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := sheet()
+			s.Detail = nil
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			ids, says := sheetSays(s.Sheet)
+			for _, c := range s.Sheet.Charts {
+				says = append(says, c.Name)
+				for _, p := range c.Parts {
+					says = append(says, p.Value)
+				}
+			}
+			out := design.Draw(d, w, 150, s, design.View{})
+			fits(t, at, out.Text, w, 150)
+			var drawn []string
+			for _, g := range out.Targets {
+				if g.Do == design.Open {
+					drawn = append(drawn, g.ID)
+				}
+			}
+			if !slices.Equal(drawn, ids) {
+				t.Errorf("%s: items are\n%v, not\n%v", at, drawn, ids)
+			}
+			text := ansi.Strip(out.Text)
+			has(t, at, text, append(says, s.Sheet.Note.Text), w)
+			if !design.IsPhone(w) {
+				has(t, at, text, []string{"new version", "down", "chat", "Part of"}, w)
+			}
+		}
+	}
+}
+
+// Details say the same wherever they are, and every button is there.
+func TestEveryDesignDrawsDetails(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := open(sheet())
+			s.Detail.Steps = running().Detail.Steps
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			out := design.Draw(d, w, 90, s, design.View{})
+			fits(t, at, out.Text, w, 90)
+			var keys, links []string
+			for _, g := range out.Targets {
+				switch g.Do {
+				case design.PressButton:
+					keys = append(keys, g.ID)
+				case design.FollowLink:
+					links = append(links, g.ID)
+				}
+			}
+			if want := []string{"l", "r", "m", "s", design.CloseKey}; !slices.Equal(keys, want) {
+				t.Errorf("%s: the buttons are %v, not %v", at, keys, want)
+			}
+			if links = slices.Compact(links); !slices.Equal(links, []string{"site:photos"}) {
+				t.Errorf("%s: the links are %v", at, links)
+			}
+			has(t, at, ansi.Strip(out.Text), []string{"Killed 3", "CPU", "Memory", "2.4.1", "photos.example.org", "~/apps/photos", "Pull the new image", "12s", "It last wrote", "server listening", "×14", "Raise limit", "Close"}, w)
+			if out.Most != 0 {
+				t.Errorf("%s: it all fits, but %d rows are out of sight", at, out.Most)
+			}
+		}
+	}
+}
+
+func TestEveryDesignDrawsTheLog(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := logs()
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			out := design.Draw(d, w, 150, s, design.View{Follow: true})
+			fits(t, at, out.Text, w, 150)
+			var lines, want, chips []string
+			for _, g := range out.Targets {
+				switch g.Do {
+				case design.ReadLine:
+					lines = append(lines, g.ID)
+				case design.Narrow:
+					chips = append(chips, g.ID)
+				}
+			}
+			for i := range s.Log.Lines {
+				want = append(want, strconv.Itoa(i))
+			}
+			if !slices.Equal(lines, want) {
+				t.Errorf("%s: the lines are %v", at, lines)
+			}
+			if w >= 45 && !slices.Equal(chips, []string{"all", "err", "own"}) {
+				t.Errorf("%s: the chips are %v", at, chips)
+			}
+			// The selected line is whole, over as many rows as it takes.
+			text := strings.Join(strings.Fields(ansi.Strip(out.Text)), " ")
+			if n := strings.Count(text, "and so on"); design.IsPhone(w) && n < 9 {
+				t.Errorf("%s: the selected line isn't whole: %d of 9", at, n)
+			}
+		}
+	}
+}
+
+// Every screen fits every size, with no tap off it and the selected thing in
+// sight; and while there's a question, there's nothing else to press.
+func TestEveryScreenFitsEverySize(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			for _, h := range []int{10, 16, 24, 31, 32, 50} {
+				for _, sc := range screens {
+					s := sc.make()
+					at := fmt.Sprintf("%s, %s at %dx%d", d.Name(), sc.name, w, h)
+					out := design.Draw(d, w, h, s, design.View{Follow: true})
+					fits(t, at, out.Text, w, h)
+					answers, line := 0, false
+					for _, g := range out.Targets {
+						if g.X < 0 || g.Y < 0 || g.X+g.W > w || g.Y+g.H > h {
+							t.Errorf("%s: a tap is off the screen: %+v", at, g)
+						}
+						switch g.Do {
+						case design.Answer:
+							answers++
+						case design.Stay, design.Press, design.Dismiss:
+						case design.ReadLine:
+							line = line || g.ID == strconv.Itoa(s.Log.Selected)
+						default:
+							if s.Ask != nil {
+								t.Errorf("%s: %+v can be pressed behind a question", at, g)
+							}
+						}
+					}
+					if s.Ask != nil && answers != 3 {
+						t.Errorf("%s: %d ways to answer", at, answers)
+					}
+					if s.Log != nil && !line {
+						t.Errorf("%s: the selected line isn't in sight", at)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Text reads on everything it's written on.
+func TestPalettesRead(t *testing.T) {
+	light := func(c design.RGB) float64 {
+		out := 0.0
+		for i, k := range []float64{.2126, .7152, .0722} {
+			v := float64(c[i]) / 255
+			if v <= .03928 {
+				v /= 12.92
+			} else {
+				v = math.Pow((v+.055)/1.055, 2.4)
+			}
+			out += k * v
+		}
+		return out
+	}
+	contrast := func(a, b design.RGB) float64 {
+		x, y := light(a), light(b)
+		return (max(x, y) + .05) / (min(x, y) + .05)
+	}
+	for _, d := range Designs {
+		p := d.Palette()
+		reads := func(name string, ink, back design.RGB, least float64) {
+			if c := contrast(ink, back); c < least {
+				t.Errorf("%s: %s has a contrast of %.1f, under %.1f", d.Name(), name, c, least)
+			}
+		}
+		for at, back := range map[string]design.RGB{"the page": p.Ground, "a popup": p.Panel, "details": p.Side} {
+			reads("text on "+at, p.Ink, back, 7)
+			reads("idle text on "+at, p.Idle, back, 4.5)
+			reads("quiet text on "+at, p.Soft, back, 4.5)
+			reads("faint text on "+at, p.Faint, back, 3)
+			reads("a link on "+at, p.Link, back, 4.5)
+			reads("what's fine on "+at, p.Good, back, 4.5)
+			reads("a warning on "+at, p.WarnText, back, 4.5)
+			reads("a problem on "+at, p.BadText, back, 4.5)
+			for k, c := range p.Kinds {
+				reads(fmt.Sprintf("kind %d on %s", k, at), c, back, 4.5)
+			}
+		}
+		reads("what's selected", p.OnPick, p.Pick, 7)
+		reads("a button", p.Ink, p.Button, 4.5)
+		reads("text on a warning", p.OnLevel, p.Warn, 4.5)
+		reads("text on a problem", p.OnLevel, p.Bad, 4.5)
+	}
+}
+
+func TestDesignNames(t *testing.T) {
+	seen := map[string]bool{"classic": true, "": true}
+	for _, d := range Designs {
+		if seen[d.Name()] {
+			t.Errorf("two designs are called %q", d.Name())
+		}
+		seen[d.Name()] = true
+	}
+}
+
+func root(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// folders are the designs' folders.
+func folders(t *testing.T) []string {
+	t.Helper()
+	list, err := os.ReadDir("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range list {
+		if e.IsDir() && e.Name() != "all" {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// Each design is its folder and its lines in all.go, and nothing else.
+func TestDesignsKeepToThemselves(t *testing.T) {
+	names := Names()
+	slices.Sort(names)
+	if dirs := folders(t); !slices.Equal(names, dirs) {
+		t.Fatalf("the designs are %v but the folders are %v", names, dirs)
+	}
+	dir := root(t)
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if e.IsDir() && path != dir && strings.HasPrefix(e.Name(), ".") {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(dir, path)
+		rel = filepath.ToSlash(rel)
+		if e.IsDir() || !strings.HasSuffix(rel, ".go") || rel == "internal/design/all/all.go" {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		own := ""
+		if rest, ok := strings.CutPrefix(rel, "internal/design/"); ok {
+			if name, _, inside := strings.Cut(rest, "/"); inside && name != "all" {
+				own = name
+			}
+		}
+		for _, im := range f.Imports {
+			p, _ := strconv.Unquote(im.Path.Value)
+			p, ours := strings.CutPrefix(p, module)
+			if own != "" && ours && p != "internal/design" && !strings.HasPrefix(p, "internal/design/"+own) {
+				t.Errorf("%s imports %s: a design only knows internal/design", rel, p)
+			}
+			for _, n := range names {
+				if n != own && (p == "internal/design/"+n || strings.HasPrefix(p, "internal/design/"+n+"/")) {
+					t.Errorf("%s imports the design %s: only all.go may", rel, n)
+				}
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if l, ok := n.(*ast.BasicLit); ok && l.Kind == token.STRING {
+				if s, _ := strconv.Unquote(l.Value); s != own && slices.Contains(names, s) {
+					t.Errorf("%s names the design %q: only its own folder may", rel, s)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// opsie, with its tests, compiles without each design: what README.md says
+// to delete is all there is to delete.
+func TestEachDesignCanBeRemoved(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds opsie")
+	}
+	dir := root(t)
+	for _, name := range folders(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			gone := map[string]string{}
+			files, err := filepath.Glob(filepath.Join(dir, "internal/design", name, "*.go"))
+			if err != nil || len(files) == 0 {
+				t.Fatal("no files", err)
+			}
+			for _, f := range files {
+				gone[f] = ""
+			}
+			list := filepath.Join(dir, "internal/design/all/all.go")
+			text, err := os.ReadFile(list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept []string
+			cut := 0
+			for _, l := range strings.Split(string(text), "\n") {
+				if strings.Contains(l, "/design/"+name+`"`) || strings.HasPrefix(strings.TrimSpace(l), name+".") {
+					cut++
+					continue
+				}
+				kept = append(kept, l)
+			}
+			if cut != 2 {
+				t.Fatalf("all.go has %d lines about %s, not 2", cut, name)
+			}
+			without := filepath.Join(tmp, "all.go")
+			if err := os.WriteFile(without, []byte(strings.Join(kept, "\n")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gone[list] = without
+			data, _ := json.Marshal(map[string]any{"Replace": gone})
+			overlay := filepath.Join(tmp, "overlay.json")
+			if err := os.WriteFile(overlay, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("go", "vet", "-overlay", overlay, "./cmd/opsie", "./internal/tui", "./internal/design/all", "./internal/design")
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("opsie doesn't build without %s: %v\n%s", name, err, out)
+			}
+		})
+	}
+}

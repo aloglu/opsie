@@ -8,6 +8,7 @@ The **Settings** page changes everything below from inside opsie: pick a theme, 
 ```toml
 refresh_seconds = 2     # how often live stats update
 check_seconds = 30      # how often the health checks run
+design = "classic"      # how everything is drawn; Settings lists the designs
 theme = "dusk"          # dusk, or one of your own; see below
 background = "auto"     # auto asks the terminal; or say dark or light
 apps_dir = "~/apps"     # where your apps' folders are

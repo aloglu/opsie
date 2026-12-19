@@ -390,6 +390,8 @@ func TestWrapKeepsStyle(t *testing.T) {
 }
 
 func init() {
+	// The made-up server's times are UTC, wherever the tests run.
+	time.Local = time.UTC
 	screens["now-last"] = func(m *Model) { m.move(1 << 20) }
 	screens["events"] = func(m *Model) { m.openItem(tabNow, "events") }
 	screens["fine"] = func(m *Model) { m.openItem(tabNow, "fine") }
@@ -864,7 +866,7 @@ func TestCustomizeIsTheLook(t *testing.T) {
 		for _, e := range s.entries {
 			keys = append(keys, e.id)
 		}
-		want := []string{"set:theme", "set:background", "set:charts.style", "set:charts.cpu", "set:charts.memory", "set:charts.network", "set:charts.disk", "set:charts.levels"}
+		want := []string{"set:design", "set:theme", "set:background", "set:charts.style", "set:charts.cpu", "set:charts.memory", "set:charts.network", "set:charts.disk", "set:charts.levels"}
 		if !slices.Equal(keys, want) {
 			t.Errorf("Customize: %v", keys)
 		}

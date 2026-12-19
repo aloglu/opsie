@@ -1,0 +1,174 @@
+// Package design is what opsie's looks have in common: what there is to
+// draw (content.go), what it's drawn on (canvas.go) and the frame around a
+// page (frame.go).
+//
+// Each look is a folder of its own beside this file, and internal/design/all
+// lists them. A look only draws: what's said, in what order, and what the
+// keys do is the same in all of them. README.md in this folder says what
+// belongs where, and how to remove a look or add one.
+package design
+
+// Design is one look. Each method draws one part of the screen from row y
+// down and returns the row after it. They're handed everything they may
+// show, and must show all of it: every item, in order, each marked with
+// Pen.Item so it can be selected and tapped.
+//
+// What has to work the same everywhere, such as popups, questions and
+// buttons, the frame draws itself, in the design's Palette.
+type Design interface {
+	// Name is what the setting calls it.
+	Name() string
+	// Palette colors what the frame draws itself.
+	Palette() Palette
+
+	// Nav is the pages: a row across the top, or three along the bottom of
+	// a phone. Menu is a phone's other pages, between rows y and end.
+	Nav(p *Pen, y int, s *Screen)
+	Menu(p *Pen, y, end int, s *Screen)
+
+	// Title says the one thing to know and, away from now, what time it is
+	// and what happened then.
+	Title(p *Pen, y int, say Note, m Moment) int
+	// Charts are the one, two or four at the top of a page.
+	Charts(p *Pen, y int, list []Chart, m Moment) int
+
+	// Needs, Behind and Also are the rest of the first page. Behind is the
+	// rankings and, under or beside them, the events.
+	Needs(p *Pen, y int, o *Overview) int
+	Behind(p *Pen, y int, o *Overview) int
+	Also(p *Pen, y int, o *Overview) int
+
+	// Table is a table, with an empty row above it.
+	Table(p *Pen, y int, t *Table) int
+	// LogLine draws a line of the log that's rows tall, all but its text.
+	// It returns the column the text goes in, and its color.
+	LogLine(p *Pen, y, rows int, l *LogLine, on bool) (x int, ink RGB)
+
+	// Heading is a title within details. Strip is the bar over them, and
+	// returns the color of the text on it. Inside is their charts, in about
+	// as many rows as there are to spare.
+	Heading(p *Pen, y int, title string) int
+	Strip(p *Pen, x, y, w, h int, l Level) (ink RGB)
+	Inside(p *Pen, y, rows int, list []Chart, m Moment) int
+}
+
+// Palette is the colors of what every design has and the frame draws.
+type Palette struct {
+	// Ground is behind everything, Panel behind what's over the page, and
+	// Side behind details beside a list.
+	Ground, Panel, Side RGB
+	// Ink is text, and Idle, Soft and Faint are ever quieter.
+	Ink, Idle, Soft, Faint RGB
+	// Link is text that opens something, and Good what's fine.
+	Link, Good RGB
+	// Pick is behind what's selected, and OnPick the text on it.
+	Pick, OnPick RGB
+	// Button is behind a button that isn't lit.
+	Button RGB
+	// Warn and Bad are the levels as surfaces, with OnLevel as the text on
+	// them, and WarnText and BadText are the levels as text.
+	Warn, Bad, OnLevel RGB
+	WarnText, BadText  RGB
+	// Kinds are the kinds of readings as text.
+	Kinds [Kinds]RGB
+}
+
+// Level is the color of how bad something is, with calm for what's fine.
+func (p Palette) Level(l Level, calm RGB) RGB {
+	switch l {
+	case Warn:
+		return p.Warn
+	case Bad:
+		return p.Bad
+	}
+	return calm
+}
+
+// Do is what a tap does.
+type Do int
+
+const (
+	// Open opens the item ID.
+	Open Do = iota
+	// Go goes to the page ID.
+	Go
+	// Travel moves the page to At, 0 to 1 along the charts.
+	Travel
+	// Now goes back to now.
+	Now
+	// OpenMenu opens a phone's menu, or closes it.
+	OpenMenu
+	// OpenJob opens the job in the nav.
+	OpenJob
+	// Press presses the key ID, from the hints.
+	Press
+	// Dismiss clears the message.
+	Dismiss
+	// PressButton presses the button ID of the details, and FollowLink opens
+	// the link ID in them.
+	PressButton
+	FollowLink
+	// Close closes what's open. Stay does nothing: it's the rest of a popup.
+	Close
+	Stay
+	// Answer answers the question: ID is "yes" or "no".
+	Answer
+	// Narrow presses the log's chip ID, and Filter starts typing.
+	Narrow
+	Filter
+	// ReadLine selects the log's line ID, which is its number.
+	ReadLine
+	// PickFound opens ID, which was found.
+	PickFound
+)
+
+// Target is a rectangle that can be tapped.
+type Target struct {
+	X, Y, W, H int
+	Do         Do
+	ID         string
+	At         float64
+}
+
+// Pen is what a design draws with: a canvas that remembers what can be
+// tapped, and knows what's selected.
+type Pen struct {
+	*Canvas
+	// Phone is the narrow layout, and Short a screen without rows to spare.
+	Phone, Short bool
+	// Beside is set when the selected item's details are in view beside the
+	// list, and Away when they have the keys.
+	Beside, Away bool
+
+	pal      Palette
+	selected string
+	targets  []Target
+	// picked is where the selected item was drawn: its first row and the
+	// row after it.
+	picked [2]int
+}
+
+// Picked reports whether an item is the selected one, before it's drawn.
+func (p *Pen) Picked(id string) bool { return id == p.selected }
+
+// Item marks a rectangle as an item, and says whether it's selected.
+func (p *Pen) Item(id string, x, y, w, h int) bool {
+	p.targets = append(p.targets, Target{X: x, Y: y, W: w, H: h, Do: Open, ID: id})
+	if id != p.selected {
+		return false
+	}
+	p.picked = [2]int{y, y + h}
+	return true
+}
+
+// Tap marks a rectangle as something to tap that isn't an item.
+func (p *Pen) Tap(x, y, w, h int, do Do, id string) {
+	p.targets = append(p.targets, Target{X: x, Y: y, W: w, H: h, Do: do, ID: id})
+}
+
+// Timeline marks a chart's rectangle: a tap on a column goes to its time.
+func (p *Pen) Timeline(x, y, w, h int) {
+	for i := range w {
+		p.targets = append(p.targets, Target{X: x + i, Y: y, W: 1, H: h, Do: Travel, At: float64(i) / float64(max(w-1, 1))})
+	}
+}

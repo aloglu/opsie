@@ -1,0 +1,241 @@
+package tui
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/aloglu/opsie/internal/config"
+	"github.com/aloglu/opsie/internal/design/all"
+	"github.com/aloglu/opsie/internal/health"
+	"github.com/aloglu/opsie/internal/history"
+)
+
+// These hold for every design there is, and name none.
+
+// eachDesign runs a test on a server with a day behind it, in every design.
+func eachDesign(t *testing.T, test func(t *testing.T, m *Model)) {
+	for _, name := range all.Names() {
+		t.Run(name, func(t *testing.T) {
+			m := testModel(t)
+			m.width, m.height = 130, 60
+			m.env.Config.Design = name
+			m.hist = histState{at: m.now}
+			spike := m.now.Add(-6 * time.Hour)
+			for i := 24*60 - 1; i >= 0; i-- {
+				at := m.now.Add(-time.Duration(i) * time.Minute)
+				s, apps := history.Sample{At: at, CPU: 5, Mem: 50, Rx: 1000, IO: []float64{10, 10}}, map[string]float64{"site": 2, "worker": 1}
+				if d := at.Sub(spike).Abs(); d <= 10*time.Minute {
+					s.CPU, apps["worker"] = 90, 400
+				}
+				m.hist.samples = append(m.hist.samples, s)
+				m.hist.apps = append(m.hist.apps, history.AppSample{At: at, CPU: apps})
+			}
+			m.runsRead = true
+			m.runs = []runRecord{{ID: 7, Title: "Restart web", Done: "Restarted web", State: "done", Started: spike, Ended: spike.Add(time.Second)}}
+			m.evaluate()
+			m.syncLists()
+			test(t, m)
+		})
+	}
+}
+
+func shown(m *Model) string { return ansi.Strip(m.render()) }
+
+func hasAll(t *testing.T, frame string, want ...string) {
+	t.Helper()
+	for _, s := range want {
+		if !strings.Contains(frame, s) {
+			t.Errorf("%q isn't there:\n%s", s, frame)
+		}
+	}
+}
+
+func TestDesignFitsEverySize(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		for _, s := range sizes {
+			m.width, m.height = s[0], s[1]
+			checkFrame(t, "overview", m.render(), s[0], s[1])
+		}
+		if f := os.Getenv("OPSIE_FRAMES"); f != "" {
+			for name, s := range map[string][2]int{"wide": {130, 50}, "phone": {45, 44}} {
+				m.width, m.height = s[0], s[1]
+				os.WriteFile(f+"/need-"+name+"-"+m.env.Config.Design+".txt", []byte(m.render()), 0o600)
+			}
+		}
+	})
+}
+
+// Moving in time changes the figures and who was behind them, and the
+// charts and everything else stay.
+func TestTimeMachine(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		if o := m.overview(); !o.Moment.Live || o.Charts[0].Figure != "37" || o.Behind[0].Rows[0].Name != "site" {
+			t.Fatalf("now is %+v, %s%%, %s", o.Moment, o.Charts[0].Figure, o.Behind[0].Rows[0].Name)
+		}
+		press(m, "[")
+		o := m.overview()
+		if o.Moment.Live || o.Moment.Event.Text != "Restarted web" {
+			t.Fatalf("[ went to %+v", o.Moment)
+		}
+		if c := o.Charts[0]; c.Figure != "90" || c.Level == 0 {
+			t.Errorf("the CPU then is %s, level %d", c.Figure, c.Level)
+		}
+		if r := o.Behind[0].Rows[0]; r.Name != "worker" || r.Value != "400%" || r.Part != 1 {
+			t.Errorf("behind it was %+v", r)
+		}
+		hasAll(t, shown(m), o.Moment.When, "Restarted web", "400%")
+
+		// It stays at its time while the clock goes on.
+		when := o.Moment.When
+		m.Update(clockMsg(m.now.Add(17 * time.Minute)))
+		if got := m.overview().Moment.When; got != when {
+			t.Errorf("the moment moved from %s to %s", when, got)
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		if !m.overview().Moment.Live {
+			t.Error("esc doesn't go back to now")
+		}
+		// The ends are ends.
+		m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+		if !m.overview().Moment.Live {
+			t.Error("→ went past now")
+		}
+		for range daySteps {
+			m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+		}
+		if at := m.overview().Moment.At; at != 0 {
+			t.Errorf("← stops at %v", at)
+		}
+	})
+}
+
+// Without a recorded day there's no time to move through, and it says why.
+func TestNoDayNoTimeMachine(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		m.hist = histState{at: m.now}
+		m.runs = nil
+		m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+		if o := m.overview(); !o.Moment.Live || !o.Moment.Fixed || len(o.Charts[0].Values) == 0 {
+			t.Errorf("%+v", o.Moment)
+		}
+		hasAll(t, shown(m), "background checks record")
+	})
+}
+
+// Every item opens with enter, and going back comes back to it.
+func TestDesignedItemsOpen(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		ids := m.items(tabNow)
+		if len(ids) < 8 {
+			t.Fatalf("only %v", ids)
+		}
+		for i, id := range ids {
+			if m.selectedID() != id {
+				t.Fatalf("item %d is %s, not %s", i, m.selectedID(), id)
+			}
+			m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if strings.HasPrefix(id, "event:") {
+				if m.modal != nil || m.live() {
+					t.Errorf("%s doesn't go to when it was", id)
+				}
+				m.travel(daySteps - 1)
+			} else {
+				if m.modal == nil {
+					t.Fatalf("%s opens nothing", id)
+				}
+				if f := shown(m); strings.Contains(f, "isn't there any more") {
+					t.Errorf("%s opens %s:\n%s", id, m.modal.key, f)
+				}
+				key := m.modal.key
+				m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+				if m.modal != nil {
+					t.Fatalf("esc from %s stops at %s", id, m.modal.key)
+				}
+				if m.openItem(tabNow, id); m.modal == nil || m.modal.key != key {
+					t.Errorf("%s opens something else the second time", id)
+				}
+				m.modal = nil
+			}
+			if m.selectedID() != id {
+				t.Errorf("back from %s is on %s", id, m.selectedID())
+			}
+			m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		}
+		if m.selectedID() != ids[len(ids)-1] {
+			t.Error("↓ goes past the end")
+		}
+	})
+}
+
+func TestDesignedTaps(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		tap := func(text string) {
+			t.Helper()
+			x, y := find(t, shown(m), text)
+			m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		}
+		tap("1.0%") // the worker's line
+		if m.modal == nil || m.modal.key != "ctr:worker" {
+			t.Fatal("a tap on an app doesn't open it")
+		}
+		m.modal = nil
+		tap("Restarted web")
+		if m.live() {
+			t.Error("a tap on an event stays at now")
+		}
+		tap("Security")
+		if m.tab != tabSecurity {
+			t.Errorf("a tap on a page went to %d", m.tab)
+		}
+		m.switchTab(tabNow)
+		if !m.live() {
+			t.Error("the page doesn't start at now")
+		}
+
+		// A phone has the rest of the pages in its menu.
+		m.width, m.height = 45, 40
+		tap("Menu")
+		if !m.menu {
+			t.Fatal("no menu")
+		}
+		tap("Security")
+		if m.tab != tabSecurity || m.menu {
+			t.Errorf("the menu went to %d, open: %v", m.tab, m.menu)
+		}
+		m.switchTab(tabNow)
+		press(m, "m")
+		m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if m.tab != tabNetwork {
+			t.Errorf("the menu's second page is %d", m.tab)
+		}
+	})
+}
+
+// The setting takes effect at once, and a design that's gone is classic.
+func TestDesignSetting(t *testing.T) {
+	for _, name := range append(all.Names(), classic) {
+		m := testModel(t)
+		m.width, m.height = 130, 50
+		m.saveSetting(health.Fix{Special: "config:set", Args: map[string]string{"key": "design", "value": name}})
+		d, ok := m.designed()
+		if ok != (name != classic) || ok && d.Name() != name {
+			t.Errorf("after choosing %s: %v %v", name, d, ok)
+		}
+		cfg, err := config.Load(m.env.Paths.ConfigFile())
+		if err != nil || cfg.Design != name {
+			t.Errorf("the file says %q, %v", cfg.Design, err)
+		}
+	}
+	m := testModel(t)
+	m.env.Config.Design = "one-that-was-removed"
+	m = New(m.env)
+	if _, ok := m.designed(); ok || !strings.Contains(m.flash.text, "one-that-was-removed") {
+		t.Errorf("%v %q", ok, m.flash.text)
+	}
+}

@@ -11,7 +11,6 @@ import (
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/health"
-	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
@@ -45,15 +44,14 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	m.Update(factsMsg(f))
 	m.Update(onlineMsg(f))
 	m.Update(m.readWatcher()())
+	// OPSIE_DESIGN draws it in a design without choosing it. It comes after
+	// the config has been read again.
+	if name := os.Getenv("OPSIE_DESIGN"); name != "" {
+		m.env.Config.Design = name
+	}
 	m.width, m.height = width, height
 	m.hist = histState{}
-	// OPSIE_HISTORY draws another copy's history, such as the installed
-	// one's, so a development build can be seen with a week of it.
-	if dir := os.Getenv("OPSIE_HISTORY"); dir != "" {
-		s, err := history.Read(dir, time.Now().Add(-7*24*time.Hour))
-		apps, _ := history.ReadApps(dir, time.Now().Add(-24*time.Hour))
-		m.Update(histMsg{samples: s, apps: apps, err: err})
-	} else if msg := m.loadHistory(); msg != nil {
+	if msg := m.loadHistory(); msg != nil {
 		m.Update(msg())
 	}
 
@@ -85,6 +83,16 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	name, arg, _ := strings.Cut(screen, ":")
 	switch name {
 	case "", "now":
+		// now:21:45 is the page at that time, in a design.
+		if at, err := time.ParseInLocation("15:04", arg, m.now.Location()); err == nil {
+			y, mo, d := m.now.Date()
+			if at = at.AddDate(y, int(mo)-1, d-1); at.After(m.now) {
+				at = at.AddDate(0, 0, -1)
+			}
+			m.travel(m.stepOf(at))
+		}
+	case "menu":
+		m.toggleMenu()
 	case "explore":
 		if arg == "" {
 			arg = "/"

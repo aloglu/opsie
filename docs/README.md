@@ -25,4 +25,4 @@ opsie is a dashboard for your server that lives in the terminal. These pages go 
 - [MCP server (AI agents)](mcp.md): read-only by default MCP access over Cloudflare Tunnel, Tailscale Serve, or stdio.
 - [Configuration](configuration.md): `config.toml`, every setting, and the themes.
 
-For developers: [Development](development.md) and [Design rules](design.md).
+For developers: [Development](development.md) and [Design rules](design.md), and [the overhaul](overhaul/README.md) that's under way.

@@ -3,6 +3,7 @@ package tui
 import (
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -110,6 +111,9 @@ func (l *list) pick(id string, ids []string) {
 func (m *Model) items(tab tabID) []string {
 	switch tab {
 	case tabNow:
+		if _, ok := m.designed(); ok {
+			return m.overviewItems()
+		}
 		return m.nowItems()
 	case tabApps:
 		return m.appItems()
@@ -154,6 +158,11 @@ func itemKey(tab tabID, id string) string {
 
 // openItem shows an item's detail view.
 func (m *Model) openItem(tab tabID, id string) tea.Cmd {
+	if tab == tabNow && slices.Contains(m.items(tab), id) {
+		if _, ok := m.designed(); ok {
+			return m.openOverview(id)
+		}
+	}
 	m.lists[tab].pick(id, m.items(tab))
 	switch id {
 	case "procs:sort":
@@ -214,6 +223,7 @@ func (m *Model) switchTab(tab tabID) tea.Cmd {
 	}
 	m.tab = tab
 	m.modal, m.logs, m.find = nil, nil, nil
+	m.menu, m.moment = false, time.Time{}
 	m.lists[tab].follow = true
 	m.lists[tab].sync(m.items(tab))
 	return m.tabPoll()

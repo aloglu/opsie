@@ -40,8 +40,9 @@ type settingGroup struct {
 }
 
 var settingGroups = []settingGroup{
-	// Customize is how opsie looks: its theme and its charts.
+	// Customize is how opsie looks: its design, its theme and its charts.
 	{"Customize", []setting{
+		{key: "design", label: "Design", kind: "choice", options: designNames(), help: "How everything is drawn. The new designs draw the first page so far; the rest is still classic."},
 		{key: "theme", label: "Theme", kind: "choice", options: config.Themes, help: "dusk is opsie's own. For your own, copy a theme into the themes folder beside config.toml and change it. `opsie themes` lists them."},
 		{key: "background", label: "Background", kind: "choice", options: config.Backgrounds, help: "auto asks the terminal. If the colors look washed out, choose dark or light."},
 		{key: "charts.style", label: "Chart style", kind: "choice", options: config.ChartStyles, help: "bars, braille (a dotted line), line, or dense (bars at twice the detail)."},
@@ -595,6 +596,14 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"t", "Network: speed test; Settings: send a test alert"},
 		{"a", "Security: add an SSH key"},
 	})
+	if _, ok := m.designed(); ok {
+		group("On the first page", [][2]string{
+			{"← →  h l", "move through the last 24 hours"},
+			{"[  ]", "the event before, or the next one"},
+			{"esc", "back to now"},
+			{"m", "on a phone, the menu"},
+		})
+	}
 	group("In details", [][2]string{
 		{"a letter", "choose the action with that letter; one that changes the server asks first"},
 		{"← →  ↑ ↓", "choose along a row, or the row above or below; with one row, ↑ ↓ scroll"},

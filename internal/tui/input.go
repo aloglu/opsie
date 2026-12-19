@@ -36,6 +36,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.logs != nil {
 		return m.logsKey(key, page)
 	}
+	if cmd, ok := m.designKey(key); ok {
+		return cmd
+	}
 	if key == "f5" {
 		return m.refresh()
 	}

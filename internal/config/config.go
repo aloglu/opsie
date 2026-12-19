@@ -23,6 +23,9 @@ type Config struct {
 	RefreshSeconds float64 `toml:"refresh_seconds"`
 	// CheckSeconds is how often the slower health checks run.
 	CheckSeconds int `toml:"check_seconds"`
+	// Design is how everything is drawn. The dashboard knows which there
+	// are, and falls back to classic for one it doesn't have.
+	Design string `toml:"design"`
 	// Theme is the color scheme, one of Themes.
 	Theme string `toml:"theme"`
 	// Background is "dark" or "light" to say what the terminal's is, or
@@ -406,6 +409,7 @@ func Default() Config {
 		Sites:      Sites{Check: true, SlowSeconds: 5, VisitMinutes: 2, AlertAfterMinutes: 2},
 		Images:     Images{Check: true},
 		Agents:     Agents{Check: true, LowPercent: 10, LowBalance: 1},
+		Design:     "classic",
 		Theme:      "dusk",
 		Background: "auto",
 		Charts:     Charts{Style: "bars", CPU: "same", Memory: "same", Network: "same", Disk: "same", Levels: true},

@@ -13,9 +13,15 @@ make preview W=45 H=32 SCREEN=detail     # also help, find[:TEXT], apps, system,
                                          # storage, network, agents, settings, explore:/
 ```
 
+`OPSIE_DESIGN=<name>` previews a [design](../internal/design/README.md) without choosing it, and `OPSIE_HISTORY=/var/lib/opsie` uses the installed opsie's history, in the dashboard of a development build too.
+
 Builds from a checkout are development builds. They keep their own settings and audit log in `~/.config/opsie-dev` and `~/.local/state/opsie-dev`, say **dev** in the header, never update themselves, and never install background services (`opsie.service` or `opsie-mcp.service`): `make daemon` runs it by hand, keeping its status in `/run/opsie-dev` where the dev dashboard looks, so working on opsie never touches the copy you installed from a release.
 
 The tests render every screen at sizes from 30×10 up to 200×60 and fail if any line is wider or taller than the terminal, so the phone layout can't quietly break.
+
+## The overhaul
+
+While the interface is being rebuilt, [docs/overhaul](overhaul/README.md) has the plan, the specs and the progress log. `make check` ends with a check that the log describes the code as it is: bring [PROGRESS.md](overhaul/PROGRESS.md) up to date and run `make handoff`.
 
 ## Releasing
 

@@ -85,6 +85,9 @@ func (m *Model) render() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center,
 			lipgloss.NewStyle().Width(m.width).Align(lipgloss.Center).Render(msg))
 	}
+	if d, ok := m.drawn(); ok {
+		return m.drawDesign(d)
+	}
 	w, h := m.contentW(), m.bodyHeight()
 	lines := append(m.header(w), m.body(w, h)...)
 	if m.narrow() {

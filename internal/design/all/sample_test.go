@@ -1,0 +1,245 @@
+package all
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/aloglu/opsie/internal/design"
+)
+
+// A made-up server, for the tests of every design and for looking at them:
+//
+//	FRAMES=/tmp/frames go test ./internal/design/all -run TestFrames
+//
+// writes each of these screens, in each design and at each size, to a file
+// to print in a terminal.
+
+func curve(n int, base float64, spells ...[3]float64) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		x := float64(i) / float64(n)
+		v := base * (1 + .35*math.Sin(x*61)*math.Sin(x*23))
+		for _, s := range spells {
+			v += s[2] * math.Exp(-math.Pow((x-s[0])/s[1], 2))
+		}
+		out[i] = design.Clamp(v)
+	}
+	return out
+}
+
+func hours() (out []design.Tick) {
+	for h := 1; h < 8; h++ {
+		out = append(out, design.Tick{At: float64(h)/8 - .05, Text: fmt.Sprintf("%02d", h*3)})
+	}
+	return out
+}
+
+var (
+	busy  = curve(288, .12, [3]float64{.1, .012, .5}, [3]float64{.5, .03, .25}, [3]float64{.73, .015, .6})
+	level = curve(288, .31, [3]float64{.74, .03, .05})
+	quiet = curve(288, .03, [3]float64{.1, .012, .85}, [3]float64{.74, .02, .3})
+	drive = curve(288, .04, [3]float64{.1, .015, .6}, [3]float64{.5, .04, .2})
+	now   = design.Moment{Live: true}
+	then  = design.Moment{At: .73, When: "18:45", Event: design.Note{Text: "chat held the CPU over 60%", Level: design.Warn}}
+)
+
+// sample is the first page, with some of everything on it.
+func sample() *design.Screen {
+	o := &design.Overview{
+		Title: "One problem and a warning.",
+		Needs: []design.Need{
+			{ID: "need:a", Name: "photos", Say: "not answering since 00:21", Level: design.Bad},
+			{ID: "need:b", Name: "Storage", Say: "full on Tuesday", Level: design.Warn},
+		},
+		Charts: []design.Chart{
+			{Kind: design.CPU, Name: "CPU", Figure: "97", Unit: "%", Note: "6 cores", Level: design.Bad, Values: busy, Warn: .8, Bad: .95, Page: "CPU", Key: "2", Ticks: hours()},
+			{Kind: design.Memory, Name: "Memory", Figure: "3.5", Unit: "G", Note: "of 11.5G", Values: level, Warn: .9, Bad: .97, Page: "Memory", Key: "3", Ticks: hours()},
+			{Kind: design.Network, Name: "Network", Figure: "1023", Unit: "K/s", Note: "top is 26M/s", Values: quiet, Page: "Network", Key: "4", Ticks: hours()},
+			{Kind: design.Disk, Name: "Drive", Figure: "9.5", Unit: "M/s", Note: "top is 116M/s", Values: drive, Page: "Storage", Key: "5", Ticks: hours()},
+		},
+		Moment: then,
+		Behind: []design.Ranking{{Kind: design.CPU, Title: "CPU", Rows: []design.Share{
+			{ID: "app:chat", Name: "chat", Value: "169%", Part: 1}, {ID: "app:写真", Name: "写真", Value: "2.6%", Part: .02}, {ID: "app:wiki", Name: "wiki", Value: "0.0%"}}}},
+		Events: []design.Event{{ID: "event:1", When: "23:33", Say: "photos was killed", Level: design.Bad}, {ID: "event:2", When: "18:45", Say: "chat held the CPU", Level: design.Warn, Here: true}},
+		Also:   []design.Row{{ID: "also:1", Name: "SSH keys", Say: "1 key"}, {ID: "also:2", Name: "New images", Say: "2 images"}, {ID: "also:3", Name: "Sudo", Say: "on", Level: design.Warn}},
+	}
+	s := base("Overview")
+	s.Selected, s.Overview = "need:a", o
+	return s
+}
+
+func base(page string) *design.Screen {
+	s := &design.Screen{Host: "harbor", Clock: "01:14",
+		Hints: []design.Hint{{Key: "↑↓", Label: "select"}, {Key: "⏎", Label: "open"}, {Key: "/", Label: "find"}, {Key: "?", Label: "keys"}}}
+	for i, n := range []string{"Overview", "CPU", "Memory", "Network", "Storage", "Services", "Logs", "Security", "Agents", "Settings"} {
+		p := design.Page{ID: n, Key: fmt.Sprint((i + 1) % 10), Name: n, On: n == page, Main: i < 2 || i == 5 || i == 6}
+		switch n {
+		case "Memory":
+			p.Say, p.Chart = "of 11.5G", &design.Chart{Kind: design.Memory, Figure: "3.5", Unit: "G", Values: level}
+		case "Network":
+			p.Say, p.Chart = "coming in", &design.Chart{Kind: design.Network, Figure: "1.7", Unit: "M/s", Values: quiet}
+		case "Storage":
+			p.Level, p.Say, p.Chart = design.Warn, "full on Tuesday", &design.Chart{Kind: design.Disk, Figure: "74", Unit: "%", Values: curve(96, .74)}
+		case "Services":
+			p.Level = design.Bad
+		case "Security":
+			p.Say, p.Chart = "failed logins, nobody got in", &design.Chart{Kind: design.Seen, Figure: "444", Values: drive}
+		case "Agents":
+			p.Say, p.Chart = "Claude's week", &design.Chart{Kind: design.Tokens, Figure: "41", Unit: "%", Values: busy}
+		case "Settings":
+			p.Level, p.Say = design.Warn, "3 updates, 1 backup not copied"
+		}
+		s.Pages = append(s.Pages, p)
+	}
+	return s
+}
+
+func amount(k design.Kind, v string, part float64) *design.Amount {
+	return &design.Amount{Kind: k, Value: v, Part: part}
+}
+
+// sheet is a page of tables with each kind of row in it.
+func sheet() *design.Screen {
+	s := base("CPU")
+	row := func(name string, cpu, mem float64, of string) design.Line {
+		return design.Line{ID: "pid:" + name, Name: name, Main: amount(design.CPU, fmt.Sprintf("%.1f%%", cpu), cpu/3), Also: amount(design.Memory, fmt.Sprintf("%.0fM", mem), mem/352),
+			Side: of, Sub: "the command of " + name, Day: busy}
+	}
+	photos := row("photos", 1.9, 96, "")
+	photos.Level, photos.Tag = design.Bad, design.Note{Text: "down", Level: design.Bad}
+	wiki := row("wiki", .4, 90, "")
+	wiki.Tag = design.Note{Text: "new version", Level: design.Warn}
+	s.Sheet = &design.Sheet{
+		Charts: []design.Chart{
+			{Kind: design.CPU, Name: "CPU", Figure: "13", Unit: "%", Note: "load 1.0 of 6", Values: busy, Warn: .9, Ticks: hours()},
+			{Kind: design.CPU, Name: "Cores", Parts: []design.Part{{Name: "1", Value: "10%", Part: .1}, {Name: "2", Value: "18%", Part: .18}, {Name: "3", Value: "8%", Part: .08},
+				{Name: "4", Value: "99%", Part: .99, Level: design.Bad}, {Name: "5", Value: "16%", Part: .16}, {Name: "6", Value: "0%"}}},
+		},
+		Moment: now,
+		Note:   design.Note{Text: "photos was killed 3 times at its own limit", Level: design.Warn},
+		Tables: []design.Table{
+			{Title: "Processes", Note: "busiest first", Cols: []string{"CPU", "Memory", "Part of"}, Rows: []design.Line{photos, row("synapse", 2.5, 352, "chat"), row("navidrome", 1.5, 180, "music"), row("写真サーバー", 1.2, 29, "photos"), wiki, row("restic", 0, 0, "backup")}},
+			{Title: "Limits", Cols: []string{"Used", "", "Starts over"}, Rows: []design.Line{
+				{ID: "limit:a", Name: "Claude Code", Main: amount(design.Tokens, "91% of week", .91), Wide: true, Level: design.Warn, Side: "Mon 19:00"},
+				{ID: "site:a", Name: "photos site", Main: &design.Amount{Kind: design.Network, Value: "no answer", Off: true}, Also: amount(design.Disk, "9.1G", .8), Level: design.Bad}}},
+			{Title: "Keys", Note: "2 keys", Rows: []design.Line{{ID: "key:a", Name: "laptop", Text: "ed25519, used 28m ago"}, {ID: "key:b", Name: "Debian", Text: "7 packages", New: true, Side: "today"}, {ID: "key:add", Name: "Add a key", Add: true}}},
+			{Title: "Who got in", Empty: "Nobody but you."},
+		},
+	}
+	s.Selected = "pid:photos"
+	s.Detail = detail()
+	return s
+}
+
+func detail() *design.Detail {
+	return &design.Detail{ID: "pid:photos", Title: "photos", State: "not answering since 00:21", Level: design.Bad, Moment: now,
+		About: []string{"Killed 3 times since 23:33 for reaching " + design.Caution.Say("its 512M memory limit") + ". Nothing has answered on its port since 00:21."},
+		Charts: []design.Chart{
+			{Kind: design.CPU, Name: "CPU", Figure: "1.9", Unit: "%", Note: "top is 100%", Values: busy, Ticks: hours()},
+			{Kind: design.Memory, Name: "Memory", Figure: "96", Unit: "M", Note: "limit is 512M", Values: level, Ticks: hours()}},
+		Facts:    []design.Fact{{Name: "Version", Value: "2.4.1"}, {Name: "Site", Value: "photos.example.org", ID: "site:photos"}, {Name: "Backup", Value: "every night at 03:00"}},
+		Text:     []string{design.Quiet.Say("Made by Compose in ") + design.Link.Say("~/apps/photos")},
+		LogTitle: "It last wrote",
+		Log: []design.LogLine{{When: "00:19:05", Who: "docker", Say: "photos exited with 137, starting it again", Level: design.Warn}, {When: "00:19:24", Who: "photos", Say: "server listening on :2283"},
+			{When: "00:52:00", Who: "docker", Say: "health check failed, connect ECONNREFUSED 127.0.0.1:2283", Level: design.Bad, Times: 14}},
+		Buttons: []design.Button{{Key: "l", Label: "Logs"}, {Key: "r", Label: "Restart"}, {Key: "m", Label: "Raise limit to 1G"}, {Key: "s", Label: "Stop"}},
+	}
+}
+
+func open(s *design.Screen) *design.Screen {
+	s.Detail.Open = true
+	return s
+}
+
+func running() *design.Screen {
+	s := open(sheet())
+	s.Detail.Charts, s.Detail.Log = nil, nil
+	s.Detail.Steps = []design.Step{{Say: "Pull the new image", Took: "12s", State: design.Done}, {Say: "Start it", Took: "4s", Last: "Container photos Starting", State: design.Running},
+		{Say: "Check that its site answers"}, {Say: "Clean up", State: design.Skipped}, {Say: "Copy it", State: design.Failed}}
+	return s
+}
+
+func asked(s *design.Screen) *design.Screen {
+	s.Ask = &design.Ask{Title: "photos: raise limit to 1G?", Say: []string{"Restarts photos, allowed 1G of memory. The server has 7G to spare."}, No: "Cancel", Yes: "Raise limit to 1G"}
+	return s
+}
+
+func typed() *design.Screen {
+	s := asked(open(sheet()))
+	s.Ask.Input = &design.Input{Value: "512 MB or so", At: 12, Error: "Say a number, like 512M or 1G."}
+	s.Ask.Wait = "Wait 3 seconds."
+	s.Ask.Sure = true
+	return s
+}
+
+func logs() *design.Screen {
+	s := base("Logs")
+	l := &design.Log{Moment: now, Follow: "following", Selected: 70, Empty: "Nothing matches. esc clears it.",
+		Chart: &design.Chart{Kind: design.Seen, Name: "Every log", Figure: "326", Note: "lines, errors red", Values: curve(96, .3, [3]float64{.1, .01, .3}, [3]float64{.97, .02, .6}), Errors: curve(96, 0, [3]float64{.97, .02, .5}), Ticks: hours()},
+		Chips: []design.Chip{{ID: "all", Label: "All", On: true}, {ID: "err", Label: "Errors"}, {ID: "own", Label: "opsie's own"}}}
+	for i := range 80 {
+		a := design.LogLine{When: fmt.Sprintf("00:%02d:%02d", i/2, i%2*30), Who: "feeds", Say: "refreshed 52 feeds, 7 new entries"}
+		switch i % 7 {
+		case 2:
+			a = design.LogLine{When: a.When, Who: "docker", Say: "photos exited with 137 (killed at its memory limit), starting it again", Level: design.Warn}
+		case 4, 5:
+			a = design.LogLine{When: a.When, Who: "docker", Say: "photos: health check failed, connect ECONNREFUSED 127.0.0.1:2283", Level: design.Bad, Times: i}
+		case 0:
+			a = design.LogLine{When: a.When, Who: "proxy-with-a-name", Say: "GET photos.example.org/api/entries?limit=50 502 1ms, upstream refused the connection " + strings.Repeat("and so on ", 9)}
+		}
+		l.Lines = append(l.Lines, a)
+	}
+	s.Log = l
+	return s
+}
+
+func found() *design.Screen {
+	s := sheet()
+	s.Selected = "find:2"
+	s.Find = &design.Find{Input: design.Input{Value: "pho", At: 3}, Empty: "Nothing like that.", Groups: []design.Group{
+		{Title: "Do", Rows: []design.Row{{ID: "find:1", Name: "Restart photos", Say: "photos"}}},
+		{Title: "Go to", Rows: []design.Row{{ID: "find:2", Name: "photos", Say: "not answering", Level: design.Bad}, {ID: "find:3", Name: "photos.example.org", Say: "Network"}}}}}
+	return s
+}
+
+// screens are all of them.
+var screens = []struct {
+	name string
+	make func() *design.Screen
+}{
+	{"overview", sample},
+	{"menu", func() *design.Screen { s := sample(); s.Menu, s.MenuPage = true, "Network"; return s }},
+	{"sheet", sheet},
+	{"past", func() *design.Screen { s := sheet(); s.Sheet.Moment, s.Detail.Moment = then, then; return s }},
+	{"open", func() *design.Screen { return open(sheet()) }},
+	{"running", running},
+	{"ask", func() *design.Screen { return asked(open(sheet())) }},
+	{"typed", typed},
+	{"logs", logs},
+	{"find", found},
+}
+
+func TestFrames(t *testing.T) {
+	dir := os.Getenv("FRAMES")
+	if dir == "" {
+		t.Skip("FRAMES isn't set")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range Designs {
+		for _, size := range [][2]int{{120, 40}, {80, 24}, {46, 44}, {30, 20}, {104, 28}, {180, 50}} {
+			for _, s := range screens {
+				name := fmt.Sprintf("%s-%d-%s.txt", d.Name(), size[0], s.name)
+				out := design.Draw(d, size[0], size[1], s.make(), design.View{Follow: true})
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(out.Text+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}

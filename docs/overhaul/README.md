@@ -1,0 +1,112 @@
+# The overhaul
+
+opsie is getting a new look: three **designs** (Blocks, Ribbon, Horizon) in place of the one it has, which goes away entirely. Several AI agents take turns on this. Each starts knowing only what's in this repository, so this folder holds everything: what's wanted, how it's built, how every design looks to the cell, and how far it is.
+
+## Read in this order
+
+1. **[PROGRESS.md](PROGRESS.md)**: where it stands and what's next. Always first.
+2. This page: what the owner wants, and the rules for every agent.
+3. **[PLAN.md](PLAN.md)**: the stages, the architecture, and what each stage must do to be done.
+4. **[BEHAVIOUR.md](BEHAVIOUR.md)**: what's on each page, the sizes, the keys, what opens how. The same in every design.
+5. The design you're working on: **[BLOCKS.md](BLOCKS.md)**, **[RIBBON.md](RIBBON.md)** or **[HORIZON.md](HORIZON.md)**.
+6. [internal/design/README.md](../../internal/design/README.md): what belongs to a design and what's shared, and how to add or remove one.
+
+## Rules for every agent
+
+These aren't advice. `make check` and CI fail without 3.
+
+1. **Read before you write.** PROGRESS.md, then what it points to. If the code and the docs disagree, find out which is right, fix the other one, and say so in the log.
+2. **One step at a time.** Work on the step PROGRESS.md gives as next. Don't start another design, or a stage further on, while one is unfinished.
+3. **Leave it so that a stranger can go on.** Every time you stop (finished, interrupted, out of room, or about to ask the owner something), and after every step of the checklist:
+   1. Update **Where it stands** and the checklist in PROGRESS.md. Say what's half done and what's broken. "Nothing" is a fine answer; leaving it out isn't.
+   2. Add an entry at the top of the log.
+   3. Run `make check`, then `make handoff`, which stamps the log as describing the code as it is now. When the code changed after the stamp, `make check` and CI fail.
+   
+   Don't leave this for the end: an agent can be cut off without warning. Update PROGRESS.md *before* starting something long, too.
+4. **Docs change with the code, in the same step.** A changed colour, key, size, page or type changes its spec here. A behaviour that changed changes [design.md](../design.md) and the guide it's in. Nothing in the docs may describe something that's no longer so.
+5. **Decisions are written down**, with their reason, under [Decisions](#decisions). Only the owner overrules the ones marked *owner*. If you think one is wrong, ask; don't work around it.
+6. **Say what you checked, and what you didn't.** "Looks right" means you looked at a rendered frame at 120×40, 80×24 and 46×44. Never report a test as passing that you didn't run, or that you made pass by weakening it.
+7. **Ask the owner rather than guess** when something about the look or the pages is open and not covered here. Write the question under **Questions for the owner** in PROGRESS.md as well.
+8. **Change only what the step needs.** Don't drop or restyle something nobody mentioned; if a step does drop something, list it in the log.
+9. **Don't commit or push unless the owner says so.** The work is on the branch `designs`.
+
+Safety, learned the hard way:
+
+- **Never call `Preview()` or `priv.Start` from a Go test.** They start a root helper with `sudo` by running the program's own binary again, which in a test is the test itself: it multiplies, as root.
+- Don't print `config.toml` or the output of `opsie paths`' files: they hold real tokens.
+- The server you're on is real. Previews and `make run` read it; don't run its actions (restart, update, clean up, block, remove) to try something out. Tests have a made-up server (`testModel`).
+- opsie rereads `config.toml` while it runs, so a setting changed only in memory is lost.
+
+## What the owner wants
+
+In their own words, shortened, oldest first:
+
+- "Ugly, bland, and like a generic terminal app" was the verdict on the first tries. "Too little changed from the current opsie."
+- "Something expressive, but that doesn't mean something loud."
+- "Charts to be beautiful, coloured on a scale where warranted. Use the full colour space of a modern terminal. I couldn't care less if it looks bad on some vanilla terminal."
+- "A proper hierarchy between sections in a page."
+- "A nice popup on desktop; on mobile a separate page. TUI modals are naturally bad and unusable on mobile."
+- On a later try: "Way over the top. It concerns itself too much with looking good and not enough with the utility. This is, in essence, a sysadmin tool used to manage a VPS. But it also wants to look nice and play nice." Going through dozens of lines of logs has to be comfortable.
+- "Graphs look cool. The time machine is a good idea: quickly glance at what happened in a CPU, RAM, network or drive spike."
+- "You're taking the graph design and slapping it on a more traditional UI. That's unacceptable. A good design is coherent with shared language."
+- "I hate those corners with a tile or two missing, supposedly trying to give the feeling of rounded corners. Adapt to the medium, properly."
+- Standing rule of the project: **"Inconsistency is the enemy."** The same thing done the same way gives the same result everywhere.
+- On this stage: "I don't want the current theme of opsie to remain. **Blocks will be the default, the other two will be the options.** Build Blocks to be the default, properly, then we can work on the other two."
+- On the future: "Maybe very soon I may need to discard a theme, so any AI agent should be able to figure out what to discard and what not to."
+
+The owner says "theme" for what the code calls a *design*.
+
+## Decisions
+
+| | What | Why |
+|---|---|---|
+| *owner* | Three designs: Blocks, Ribbon, Horizon. A fourth from the demos, "One picture", is discarded | Chosen from demos. Don't bring it back |
+| *owner* | Blocks first and whole, then Ribbon, then Horizon | "Properly", and slowly |
+| *owner* | The old look goes entirely: its colours, its themes, its settings, its drawing | It's called *classic* in the code and these docs until it's gone |
+| *owner* | The ten pages in [BEHAVIOUR.md](BEHAVIOUR.md), with Updates and Backups inside Settings | Agreed page by page |
+| *owner* | On a phone: four tabs along the bottom, the rest behind "≡ Menu" | Their idea |
+| *owner* | Popup on a desktop, full page on a phone, no imitation of rounded corners | See above |
+| *owner* | Changing the backend for this is fine | For example recording what each app used |
+| *owner* | A design must be removable by anyone, without reading the rest | So a design is one folder and two lines, and tests hold it to that |
+| | A design only draws. What's said, its order, and what keys do are shared | Otherwise every page is written three times, and they drift apart |
+| | Text has a *role* (quiet, warning, key), never a colour; a design's palette gives the role its colour | The details of 90-odd things are built as styled text; this keeps them all, for every design |
+| | Designs paint their own dark ground, whatever the terminal's background | They're built on it. Light versions are for later, if asked for |
+| | Old settings (`theme`, `background`, `[charts]`) are ignored without a complaint | Nobody's opsie should break or nag on an update |
+| | The reference drawings are not the spec where [BLOCKS.md](BLOCKS.md) lists a difference | Those were improved after looking at real data |
+
+## The reference
+
+`reference/` is the demo the owner approved: the source of every drawing here, with a made-up server. It's JavaScript, and only for looking at; none of it ships. When a spec leaves something open, the reference decides.
+
+```bash
+cd docs/overhaul/reference
+node render.mjs blocks over               # prints a page in colour, 120×40
+node render.mjs ribbon svc 120x40 down m  # press down, then m: the question before an action
+node render.mjs horizon svc 46x44 enter   # a phone, with an item open
+node render.mjs blocks over 46x44 menu    # a phone's menu
+node render.mjs blocks mem --plain        # only the text
+```
+
+| File | What |
+|---|---|
+| `blocks.js`, `ribbon.js`, `horizon.js` | The designs. Each part is one function: `nav`, `tile`/`charts`, `needs`, `who`, `table`, `line`, `detail`, `menu` |
+| `app.js` | Sizes, keys, taps, the list beside its details, popup, question, buttons |
+| `shared.js` | The pages across the top and bottom, hour labels, the lower half of Overview |
+| `server.js` | The made-up server, and what each page says (`look`) |
+| `cells.js` | The canvas: colour mixing, filled charts, big digits |
+| `horizon-original.go.txt`, `horizon-paint.go.txt` | Horizon as first drawn, in Go. The same picture; use it for how to do it in Go |
+
+`images/` has the same as pictures, for agents that can't run it. Each is a sheet of frames, left to right, top to bottom:
+
+| File | Frames |
+|---|---|
+| `<design>-wide-1.png` | 120×40: Overview now, Overview three events back, CPU, Memory |
+| `<design>-wide-2.png` | 120×40: Network, Storage, Services, the question before an action |
+| `<design>-wide-3.png` | 120×40: Logs, Security, Agents, Settings |
+| `<design>-phone-1.png` | 46×44: Overview, the menu, CPU, Services, an item open, the question |
+| `<design>-phone-2.png` | 46×44: Network, Storage, Logs, Security, Agents, Settings |
+| `<design>-small.png` | 80×24: Services, an item open as a popup |
+
+## When it's all done
+
+Delete this folder, the `handoff` targets in the `Makefile`, the step in `.github/workflows/ci.yml` and the part of `AGENTS.md` about it. By then, what's here that still matters must be in `internal/design/README.md` and `docs/design.md`. Ask the owner first.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,15 @@ type histMsg struct {
 	err     error
 }
 
+// historyDir is where the background checks record. A development build has
+// none of its own running, so OPSIE_HISTORY points it at another copy's.
+func (m *Model) historyDir() string {
+	if dir := os.Getenv("OPSIE_HISTORY"); m.env.Dev && dir != "" {
+		return dir
+	}
+	return m.env.Paths.Service
+}
+
 // loadHistory reads what the background checks recorded, at most once a
 // minute.
 func (m *Model) loadHistory() tea.Cmd {
@@ -39,7 +49,7 @@ func (m *Model) loadHistory() tea.Cmd {
 		return nil
 	}
 	m.hist.loading = true
-	dir := m.env.Paths.Service
+	dir := m.historyDir()
 	return func() tea.Msg {
 		s, err := history.Read(dir, time.Now().Add(-7*24*time.Hour))
 		apps, _ := history.ReadApps(dir, time.Now().Add(-24*time.Hour))
