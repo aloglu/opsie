@@ -122,3 +122,55 @@ func TestLinesRead(t *testing.T) {
 		}
 	}
 }
+
+// What needs you goes from edge to edge like the lists under it, has the
+// sign of how bad it is, and is cream all over when it's selected. No list
+// is as wide as the page while others are beside each other.
+func TestOverviewLinesUp(t *testing.T) {
+	list := func(id string) design.Ranking {
+		return design.Ranking{Title: id, Rows: []design.Share{{ID: id, Name: "app", Value: "1%", Part: 1}}}
+	}
+	for w := 76; w <= 240; w++ {
+		for _, behind := range []int{0, 1, 2, 3} {
+			o := &design.Overview{Title: "One warning.", Moment: design.Moment{Live: true}, Needs: []design.Need{{ID: "need", Name: "Swap", Say: "79% used", Level: design.Warn}},
+				Events: []design.Event{{ID: "event", When: "10:00", Say: "Restarted web"}}}
+			for i := range behind {
+				o.Behind = append(o.Behind, list(fmt.Sprint("by", i)))
+			}
+			for i := range 9 {
+				o.Also = append(o.Also, design.Row{ID: fmt.Sprint("also", i), Name: "SSH keys", Say: "1 key"})
+			}
+			out := design.Draw(Design{}, w, 60, &design.Screen{Overview: o, Selected: "need"}, design.View{})
+			rows := map[int]int{} // where each row of lists ends
+			most, least := 0, w
+			for _, g := range out.Targets {
+				switch {
+				case g.Do != design.Open:
+				case g.ID == "need":
+					if g.X != 0 || g.W != w || g.H != 3 {
+						t.Fatalf("%d wide: the warning is %+v", w, g)
+					}
+				default:
+					rows[g.Y] = max(rows[g.Y], g.X+g.W)
+					most, least = max(most, g.W), min(least, g.W)
+				}
+			}
+			if most > least+1 {
+				t.Errorf("%d wide, %d rankings: lists are %d to %d wide", w, behind, least, most)
+			}
+			if least < 37 {
+				t.Errorf("%d wide, %d rankings: a list has %d columns", w, behind, least)
+			}
+			right := false
+			for _, end := range rows {
+				right = right || end == w
+			}
+			if !right {
+				t.Errorf("%d wide, %d rankings: no list ends where the warning does", w, behind)
+			}
+			if !strings.Contains(ansi.Strip(out.Text), "⚠") {
+				t.Fatalf("%d wide: no sign", w)
+			}
+		}
+	}
+}

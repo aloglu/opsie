@@ -76,7 +76,8 @@ type (
 // wantsDocker reports whether what's on the screen shows what containers
 // use.
 func (m *Model) wantsDocker() bool {
-	return m.tab == tabServices || m.tab == tabNetwork || m.tab == tabStorage
+	return m.tab == tabServices || m.tab == tabNetwork || m.tab == tabStorage ||
+		(m.modal != nil && (strings.HasPrefix(m.modal.key, "proj:") || strings.HasPrefix(m.modal.key, "ctr:")))
 }
 
 // pollDocker reads everything about Docker now.

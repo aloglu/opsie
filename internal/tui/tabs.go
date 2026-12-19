@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/aloglu/opsie/internal/design"
-	"github.com/aloglu/opsie/internal/health"
 )
 
 type tabID int
@@ -148,8 +147,8 @@ func (m *Model) items(tab tabID) []string {
 	return ids
 }
 
-// tables are what's on a page made of them: first what needs you there, so
-// that the color of its name is explained, and then what it's about.
+// tables are what's on a page made of them: first what needs you there,
+// and then what it's about.
 func (m *Model) tables(tab tabID) []design.Table {
 	var out []design.Table
 	if t := m.needsTable(tab); len(t.Rows) > 0 {
@@ -333,21 +332,6 @@ func (m *Model) switchTab(tab tabID) tea.Cmd {
 	m.lists[tab].follow = true
 	m.lists[tab].sync(m.items(tab), m.firstItem(tab))
 	return m.tabPoll()
-}
-
-// tabStatus is the worst thing the checks found on a tab, so trouble shows
-// from any of them.
-func (m *Model) tabStatus(tab tabID) health.Status {
-	worst := health.OK
-	if tab == tabNow || !m.haveFacts {
-		return worst
-	}
-	for _, r := range m.results {
-		if resultTab(r.ID) == tab && r.Status > worst && !m.snoozed(r) {
-			worst = r.Status
-		}
-	}
-	return worst
 }
 
 // resultTab is the tab where a checklist result's subject lives, or

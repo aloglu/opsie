@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=7fef36f93a72d288 entries=22 -->
+<!-- handoff: code=779c25929fa1030f entries=23 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -13,9 +13,7 @@ The line above is written by `make handoff`; don't edit it. Rules: [README.md](R
 
 ### Questions for the owner
 
-**Waiting for the owner** (2026-12-19, on 1.3.0): something about what needs you, under Overview's charts, isn't to their liking. It was gone before they could look; they'll describe it when it's back. Don't guess at it.
-
-None else open. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
+None open. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -70,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, the owner's six notes
+- **Who:** Claude Code, Opus 5.5
+- **Did:** What needs you is a block as wide as the lists under it, with a sign, and cream when it's selected (that was what bothered the owner before). Overview's rankings, *Last 24 hours* and *Worth knowing* are sections that fill their rows (`design.Sections`; `Behind` and `Also` became `Below`). The pages' names show no trouble any more (`Page.Level` is gone). What's opened on Overview opens there, with a button to its page (`homeFix`, the `page:` action). Agents' limits have a row an agent (`Line.Limits`, `limitsTable`). The scroll bar is there for three seconds after scrolling (`scrollbar.go`). All in BEHAVIOUR.md, BLOCKS.md, RIBBON.md, design.md, the guides and the decisions.
+- **Checked:** `make check`, and the tests with another HOME. Overview looked at 46, 100, 147 and 200 columns with one warning, three and sixteen things; Agents at 46, 100 and 160; popups of a warning and an app, also on a phone, all with made-up data. Not looked at: the scroll bar in a real terminal, only by its test.
+- **Left:** 6.4 is next. Apps on Overview opening there, not on Services, wasn't asked for in words: it follows from the owner's rule that the same key does the same everywhere. They were told.
 
 ### 2026-12-19, step 6.3, what was killed for running out of memory
 - **Who:** Claude Code, Opus 5.5

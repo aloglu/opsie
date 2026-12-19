@@ -2,7 +2,7 @@
 
 opsie opens on **Overview**. The charts are at the top. The line under them says how things are, like "One problem and two warnings." When the main disk is filling up fast enough to be full within two weeks, the line under it says when.
 
-**What needs you** is under it, worst first: each failed service, unhealthy container or pending restart on a row of its own, red for a problem and amber for a warning, with what's wrong. Five are there, and the last row opens the rest. Open one for what it means and what you can do about it, like **Restart** for a failed service or **Install 2 updates**; anything that changes the server asks first. It opens on the page it belongs to, and `esc` comes back. When you've dealt with one, it's gone at the next check. 
+**What needs you** is under it, worst first: each failed service, unhealthy container or pending restart on a row of its own, red for a problem and amber for a warning, with what's wrong. Five are there, and the last row opens the rest. Open one for what it means and what you can do about it, like **Restart** for a failed service or **Install 2 updates**; anything that changes the server asks first. It opens right there; **Open Memory**, or whichever page it belongs to, goes to that page. When you've dealt with one, it's gone at the next check. 
 
 **Tomorrow** (`z`, in a warning's details) puts it off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
 

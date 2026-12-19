@@ -46,7 +46,7 @@ Roles in text: Ink white, Soft soft, Faint `mix(ground, soft, .7)`, Link `#86c5f
 
 ## The pages across the top, and along a phone's bottom
 
-A row of *panel*. Names in *idle*, 3 columns apart (1 under 100 columns), the first at column 2 (1). The page you're on is a cream block, 2 columns (1) wider than its name on each side, with the name in ground, bold. A page with a warning is amber and bold, with a problem pale and bold. At the right `harbor  01:14` in *idle*, or a running action in cream, bold.
+A row of *panel*. Names in *idle*, 3 columns apart (1 under 100 columns), the first at column 2 (1). The page you're on is a cream block, 2 columns (1) wider than its name on each side, with the name in ground, bold. Nothing on it shows that something is wrong. At the right `harbor  01:14` in *idle*, or a running action in cream, bold.
 
 On a phone: three rows of *panel*, the names in the middle one in *idle*, bold. The menu is a tab like the others. What's left of the width goes round all five evenly; where there isn't a column for each, the longest names are cut. The page you're on is a cream block, all of it, in the place it has anyway.
 
@@ -88,7 +88,7 @@ A warning has an amber left part and a problem a coral one, with ember text, as 
 
 ## What needs you
 
-A solid block over the whole width. Each item is on the colour of its own level (amber, coral), with a row of the first one's colour over it and of the last one's under it. Text in ember: name bold; what's wrong; more about it in a column after the longest of those, from column 42 at the earliest, and only where 12 columns are left for it. A phone gives each two rows: the name, and under it what's wrong and more about it.
+A block each, from edge to edge like the lists under it, with nothing between them. The first 5 columns are the darker part, `mix(level, black, .14)`, with the sign at column 2: `⚠` a warning, `✕` a problem. The rest is the colour of its level (amber, coral), every other one mixed .07 with black. Text in ember from column 7: name bold; what's wrong; more about it in a column after the longest of those, where 12 columns are left for it. One or two are 3 rows tall, with the text in the middle; more of them, or a short screen, 1. On a phone there's a second row of text, for what's wrong and more about it. **Selected**: all but the sign's part is cream, with ground and tan, like everything that's selected, and `⏎ open` is at the right end. It was ember between two rows of amber once, which the owner found wrong.
 
 Selected: the row is *ember*, its text its level's colour mixed .6 with white, and `⏎ open` at the right end.
 
@@ -124,11 +124,15 @@ The tag is pale for a problem, straw for anything else; side text is soft.
 
 On a selected row the line is *fill* and the figure ground. What's more about it is in tan, in its column or, where there's none, in a second row of cream under it.
 
+**Limits** (`limits`, `meter`): the agent's name; then, in columns of the same width, the figure (4 columns, right-aligned, white, bold), after 1 column a line of `━` as long as its part, in `mix(fill, bright, .25)` of the agent's colour, on a track of `━` in `mix(row, soft, .3)` that's the whole limit, and in *soft* when it starts over. From a warning on, line and figure are amber, then coral and pale. Columns' names are over them in *soft*. Selected: cream, the track `mix(cream, tan, .3)`. This is the one line with something behind it: a limit has an end, and other amounts don't.
+
 ## Overview's lower half
 
-**Who was behind it**: three rankings beside each other (until there are three, *Last 24 hours* is beside them, but on a phone), 2 columns apart, 5 rows; under each other on a phone, 4 rows. A title ("CPU", "CPU at 18:45"), then rows as in a table with one amount. Names of things that are down are pale.
+**Sections** are beside each other, 2 columns apart, as many as can be 39 columns wide (so 2 at 80, 3 at 121, 4 at 162), and the last one ends at the screen's edge: the rankings, *Last 24 hours*, and *Worth knowing* in the columns that are left. What's empty says so in *soft*, over as many rows as it needs.
 
-**Last 24 hours**: rows with the time in *soft* at column 2 and what happened at column 9. The event at the moment is on *raised*, bold. **Worth knowing**: rows in two columns from 100 columns on, name left, what there is to say at the right end.
+**Who was behind it**: a ranking each. A title ("CPU", "CPU at 18:45"), then rows as in a table with one amount. Names of things that are down are pale.
+
+**Last 24 hours**: rows with the time in *soft* at column 2 and what happened at column 9. The event at the moment is on *raised*, bold. **Worth knowing**: rows in as many columns as it got, name left, what there is to say at the right end.
 
 ## A log line
 
@@ -161,7 +165,7 @@ Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from
 
 ## The phone's menu
 
-Rows like a table's, 4 tall or less where they don't fit, taking turns between *even* and *odd*: the name in white, bold, at column 2, its figure at the right end, white, bold, and under it what there is to say in *soft*. Amber or pale when something's the matter. The selected one is a block of cream with ground and tan.
+Rows like a table's, 4 tall or less where they don't fit, taking turns between *even* and *odd*: the name in white, bold, at column 2, its figure at the right end, white, bold, and under it what there is to say in *soft*. The selected one is a block of cream with ground and tan.
 
 ## Different from the reference
 

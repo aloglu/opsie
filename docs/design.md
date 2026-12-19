@@ -17,8 +17,11 @@ Exceptions are extremely rare. Each one is listed below with its reason. If it i
 - **Every page starts at its top** when you come to it, with the first row of its lists lit, though on a phone nothing. Tiles are only lit by going to them (`TestServicesStartsOnItsList`). Coming back from details goes back to the item you opened (`TestPagesStartAtTheTop`).
 - **The selection stays on its item** when what's listed changes under it (`TestSelectionFollowsItsItem`).
 - **Charts are at the top, and nothing is over them** (`TestChartsAreAtTheTop`). Services has its apps there, a tile each, and no list of them besides (`TestServicesTiles`). Every row has the same number of tiles, at any width and with any number of apps; where that can't be, *All apps* and *System* join them (`TestTileRows`).
+- **Sections beside each other are as wide as each other and fill their rows**, whatever the width and however many there are (`TestSections`, `TestOverviewLinesUp`).
+- **The pages' names never show that something is wrong there**: that's what Overview is for (`TestTabsStayCalm`).
+- **The scroll bar is only there while you scroll**, and for three seconds after. Nothing moves for it (`TestScrollBarComesAndGoes`).
 - **Nothing in a phone's bar moves** when something is lit or opened (`TestPhoneBarStaysPut`).
-- **What needs you comes first** after them, worst first, on Overview and on the page it's about, and each thing is an item of its own. Overview has the worst five and one more item that opens the list of them all (`TestOverviewListsWhatNeedsYou`, `TestDesignedItemsOpen`).
+- **What needs you comes first** after them, worst first, on Overview and on the page it's about, and each thing is an item of its own. Overview has the worst five and one more item that opens the list of them all. What you open on Overview opens there, with a button to the page it's about (`TestOverviewListsWhatNeedsYou`, `TestOpenPage`, `TestDesignedItemsOpen`).
 - **Every app has a colour of its own**, from its name, and no two are alike (`TestDistinctColors`).
 - **A page has a time.** `←` `→`, or a tap on a chart, moves it; `[` `]` go from event to event. The figures are of that time. `esc`, or leaving the page, goes back to now (`TestTimeMachine`). Without a recorded day there's no time to move through, and it says why (`TestNoDayNoTimeMachine`).
 - **Every page is in reach on a phone**: along the bottom or in the menu (`m`), and what keys do elsewhere can be done from Settings (`TestPhoneReachesEverything`).

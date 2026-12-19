@@ -24,6 +24,9 @@ type View struct {
 	Seek   bool
 	// Ask is how far the question is scrolled.
 	Ask int
+	// Bar shows where you are in what doesn't all fit. It's only there for
+	// a while after you scrolled.
+	Bar bool
 }
 
 // Drawing is a screen that's been drawn.
@@ -134,7 +137,7 @@ func (f *frame) page(top, end int) {
 			if len(o.Needs) > 0 {
 				y = f.d.Needs(p, y+air, o)
 			}
-			return f.d.Also(p, f.d.Behind(p, y, o), o)
+			return f.d.Below(p, y, o)
 		}
 	case s != nil:
 		head = func(p *Pen) int {
@@ -232,9 +235,9 @@ func firstItem(list []Target) Target {
 }
 
 // bar shows how much of something there is and where you are in it, if it
-// doesn't all fit.
+// doesn't all fit. It's over what's there, so nothing moves for it.
 func (f *frame) bar(x, y, room, length, at int) {
-	if most := length - room; most > 0 && room > 0 {
+	if most := length - room; f.v.Bar && most > 0 && room > 0 {
 		thumb := max(room*room/length, 1)
 		f.Tint(x, y+(room-thumb)*at/most, 1, thumb, f.pal.Ink, .2)
 	}

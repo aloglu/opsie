@@ -71,7 +71,12 @@ func (m *Model) render() string {
 	case m.modal != nil:
 		v.Inside, v.Seek, v.Ask = m.modal.scroll, m.modal.seek, m.modal.askScroll
 	}
+	v.Bar = m.bar.shown()
 	out := design.Draw(m.design(), m.width, m.height, s, v)
+	if m.bar.drawn(m.barPlace(), out) && !v.Bar {
+		v.Scroll, v.Follow, v.Inside, v.Seek, v.Ask, v.Bar = out.Scroll, false, out.Inside, false, out.Ask, true
+		out = design.Draw(m.design(), m.width, m.height, s, v)
+	}
 	l.scroll, l.follow = out.Scroll, false
 	switch {
 	case m.find != nil:
@@ -164,7 +169,7 @@ func (m *Model) screen() *design.Screen {
 	host, _, _ := strings.Cut(m.snap.Host.Hostname, ".")
 	s := &design.Screen{Host: host, Clock: m.now.Format("15:04"), Selected: m.selectedID(), Menu: m.menu, MenuPage: m.menuPage}
 	for _, tb := range tabs {
-		p := design.Page{ID: tb.name, Key: tb.key, Name: tb.name, On: tb.id == m.tab, Level: levelOf(m.tabStatus(tb.id)), Main: tb.main}
+		p := design.Page{ID: tb.name, Key: tb.key, Name: tb.name, On: tb.id == m.tab, Main: tb.main}
 		if m.menu && !tb.main {
 			p.Say, p.Figure = m.pageSay(tb.id)
 		}

@@ -36,7 +36,7 @@ func (e Effect) Acts() bool { return e >= Starts }
 // (TestEveryFixHasAnEffect).
 var effects = map[string]Effect{
 	// Specials.
-	"logs": Opens, "shell": Opens, "folder": Opens, "open": Opens, "tab": Opens, "link": Opens,
+	"logs": Opens, "shell": Opens, "folder": Opens, "open": Opens, "page": Opens, "tab": Opens, "link": Opens,
 	"explore": Opens, "clean": Opens, "backup": Opens, "backupfile": Opens, "backupkey:show": Opens, "mcp:copysecret": Opens,
 	"span": Checks, "explore!": Checks, "agents:refresh": Checks, "sites:recheck": Checks, "speedtest:run": Checks, "update:check": Checks,
 	"snooze": Checks, "unsnooze": Checks, "notify": Checks, "quit": Checks,

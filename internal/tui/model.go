@@ -42,6 +42,8 @@ type Model struct {
 	clean cleanState
 	// hist is what the background checks recorded.
 	hist histState
+	// bar is when the scroll bar is there.
+	bar scrollBar
 	// cron is what the crontabs hold, read with the Services page.
 	cron cronState
 	// bk is what's in the backup folder.
@@ -367,6 +369,10 @@ func (m *Model) checkUpdate() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseMsg:
+		m.bar.touched = true
+	}
 	model, cmd := m.update(msg)
 	switch msg.(type) {
 	case tea.KeyPressMsg, tea.MouseMsg:
@@ -390,7 +396,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case clockMsg:
 		m.now = time.Time(msg)
-		return m, clockTick()
+		return m, tea.Batch(clockTick(), m.bar.hideLater())
 
 	case sampleMsg:
 		s := metrics.Snapshot(msg)

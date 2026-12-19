@@ -53,7 +53,7 @@ Ramps: pink for tables with amounts, *Last 24 hours* and the log in details; Net
 
 ## The pages
 
-Across the top: the row's background is `mix(ground, pink(x/w), .28)` a cell. Names in *idle*; a page that needs you in bad or warn, bold; the page you're on is a block of ink with ground, bold. On a phone the same over three rows.
+Across the top: the row's background is `mix(ground, pink(x/w), .28)` a cell. Names in *idle*, also when something is wrong there (the owner's rule); the page you're on is a block of ink with ground, bold. On a phone the same over three rows.
 
 ## Charts
 
@@ -84,7 +84,7 @@ A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), 
 
 ## What needs you
 
-A heading `Needs you` in hot with how many at its right. Then a row each (two on a phone): `●` in its level's colour; the name in the same, bold; what's wrong in ink at column 12; more about it in *soft* at column 42. `⏎ open` at the right end of the selected one.
+A heading `Needs you` in hot with how many at its right. Then a row each (two on a phone): `●` in its level's colour; the name in the same, bold; what's wrong in ink at column 12; more about it in *soft* at column 42. `⏎ open` at the right end of the selected one. What's under it is in sections as [BEHAVIOUR.md](BEHAVIOUR.md) says, with `design.Sections`.
 
 ## Tables
 
@@ -118,7 +118,7 @@ Buttons are on *button*; the lit one is ink with ground. The owner wants buttons
 
 ## The phone's menu
 
-Plain rows, as the owner wants them in every design: no charts, no ramps. Its name with the figure at the right, and what there is to say under it, in *warn* when something's the matter. Server's name at the top in pink. The selected one has the glow behind all of its rows.
+Plain rows, as the owner wants them in every design: no charts, no ramps. Its name with the figure at the right, and what there is to say under it. Server's name at the top in pink. The selected one has the glow behind all of its rows.
 
 ## Tiles
 

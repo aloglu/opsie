@@ -13,7 +13,9 @@ It's built, in `internal/tui` and the frame in `internal/design`, but for what's
 
 **Short** is under 32 rows: charts are smaller and scroll away with the page, and the empty rows round them go. Otherwise charts stay in sight above a list that scrolls, if they leave it a third of the page.
 
-**Empty rows**, where the screen isn't short: one over a page's first line or charts; one over its note, which on Overview is the title, and one over what needs you; on Logs one over and under the line between the chart and the log. A table has one over its title at every size. Text stays two columns from both edges, so also from the scrollbar.
+**Empty rows**, where the screen isn't short: one over a page's first line or charts; one over its note, which on Overview is the title, and one over what needs you; on Logs one over and under the line between the chart and the log. A table has one over its title at every size. Text stays two columns from both edges, so also from the scroll bar.
+
+**The scroll bar** is only there while you scroll: it comes when a key or the wheel moved what's on the screen, and goes three seconds after the last time. It's over what's there, so nothing moves for it. Opening a page, or a log that follows its newest line, doesn't show it (`View.Bar`, `internal/tui/scrollbar.go`, `TestScrollBarComesAndGoes`).
 
 These numbers are in `frame.go`. (The reference has phones under 72; ten names need 76.)
 
@@ -34,7 +36,7 @@ Everything must fit from 30×10 to 200×60 without a line too wide or too many (
 | `9` | `agents` | Agents | menu | none |
 | `0` | `settings` | Settings | menu | none |
 
-A page's name takes the colour of the worst thing on it that needs you (warning or problem), and is bold then. On a phone the menu is one more tab, always called `Other`: it takes the colour of the pages behind it, and is lit while it's open or you're on one of them. **Nothing in the row depends on what's open or lit**, so nothing moves or grows (`TestPhoneBarStaysPut`). No signs: the owner tried them and didn't want them.
+**A page's name never shows that something is wrong there** (the owner's rule): Overview says that (`TestTabsStayCalm`). On a phone the menu is one more tab, always called `Other`: it's lit while it's open or you're on one of the pages behind it. **Nothing in the row depends on what's open or lit**, so nothing moves or grows (`TestPhoneBarStaysPut`). No signs: the owner tried them and didn't want them.
 
 A page is **charts**, then at most one **note** (what matters, such as "Full on Tuesday at this pace, 30G is safe to free"; it wraps where it must), then **tables**. The first table is *Needs you* when something on the page does: the same items as on Overview, each opening the same details. Only Overview and Logs are more than that.
 
@@ -53,10 +55,12 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 1. **Four charts**: CPU, Memory, Network, Drive. 24 hours. Each leads to its page. **Nothing is ever over them** (the owner's rule).
 2. **The title**, right under them ("One problem and two warnings.", "All is well."). When the main disk is full within two weeks at this pace, that's a line of its own under it, as a warning ("/ is full on Wednesday at this pace."), and the title of a server with nothing else is "Nothing needs you yet.". Away from now, the time and what happened then are in their place, in as many rows, so nothing moves.
-3. **What needs you**, worst first: the name, what's wrong, more about it. Five at most, then one item for the rest. Nothing at all when all is well.
-4. **Who was behind it** at that moment: three lists beside each other, *CPU by app*, *Memory by app* and *Network by app* (in and out together), six apps each, the most first. Now it's the last minute recorded; another moment is the most each reached in its five minutes. A row opens the app. Without a record it says why: the background checks are off, or they're from an opsie that only kept the CPU (*Not recorded yet.*). `TestBehindItHasAll`.
+3. **What needs you**, worst first: a sign of how bad it is, the name, what's wrong, more about it. Five at most, then one item for the rest. Nothing at all when all is well.
+4. **Who was behind it** at that moment: three lists beside each other, *CPU by app*, *Memory by app* and *Network by app* (in and out together), six apps each, the most first. Now it's the last minute recorded; another moment is the most each reached in its five minutes. A row opens the app, here. Without a record it says why: the background checks are off, or they're from an opsie that only kept the CPU (*Not recorded yet.*). `TestBehindItHasAll`.
 5. **Last 24 hours**: what happened, newest first. Something killed for running out of memory is there as a warning; what's killed again within the hour is one line ("worker was killed for running out of memory, 2 times").
 6. **Worth knowing**: what isn't a warning, and which checks are fine.
+
+**4, 5 and 6 are sections beside each other**, as many as are wide enough in this design, all as wide as each other. *Worth knowing* takes the columns that are left in the last row, or a row of its own if none are, with its rows in as many columns. So there's no list as wide as the page while others aren't, at any width and with any number of them (`design.Sections`, `TestSections`, `TestOverviewLinesUp`). On a phone they're under each other.
 
 ### CPU
 
@@ -142,7 +146,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
   | `OpenRouter` | OpenRouter | indigo, `#6467f2` (from memory, not checked) |
 
   An agent that has none yet is of the kind `Tokens`.
-- *Limits*: one wide amount (`91% of week`), and when it starts over.
+- *Limits*: a row for each agent, with *5 hours* and *Week* as columns beside each other. Each is what's used (`91%`), a line as long as that on a track that's the whole limit, and when it starts over (`in 3h 10m`, `Sat 07:20`). Models with a limit of their own have a row of their own (`Claude Code, Opus`). In the agent's colour, a warning from 70% and a problem from 90%. How old it is, if that's over ten minutes, is at the end. Where the columns don't fit, and on a phone, each limit has a row under the agent's name (`Line.Limits`, `TestLimitsTable`).
 - *This week*: tokens and the model used the most.
 - *Money*: OpenRouter's keys, this month. "+ Add a key".
 
@@ -232,7 +236,7 @@ Opening an item shows its **details**. What they hold is the same wherever they'
 | Desktop | A popup over the dimmed page, the same on every page: 100 columns wide, or what there is less 12 (less 4 under 100 columns), as tall as it needs to be up to all but two rows at each end (short: one), and a third of what's left over it. The hints stay bright: they're the keys that work in it |
 | Phone | A full page, with the tabs along the bottom |
 
-An item of Overview goes to **its own page with it open**; `esc` comes back to Overview, to the item, at the same time of day. The same goes for any link from one page to another. A link in details to something of the same page opens in their place, and `esc` goes back a step.
+An item of Overview opens **right there**, over Overview, and never takes you to another page by itself (the owner's rule). If it belongs on another page there's a button to that, `Open Memory`, which goes there with the item lit (`homeFix`, `TestOverviewListsWhatNeedsYou`, `TestOpenPage`). What Find finds goes to its own page with it open; `esc` comes back to where you were, at the same time of day. A link in details to something of the same page opens in their place, and `esc` goes back a step.
 
 **The next one**: `[` and `]`, or a tap on `‹` and `›` round `12 of 51` in the head, go straight to the details of the item before or after: of the page under them, or of the details they were opened from (a section's settings). They stop at the ends, and leave out what only does something ("+ Add a key") or only moves the page (an event). Closing lands on the last one shown. In `jump.go`.
 

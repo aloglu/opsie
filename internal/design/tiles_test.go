@@ -67,3 +67,22 @@ func TestTileRows(t *testing.T) {
 		}
 	}
 }
+
+// Sections fill every row: as many columns as fit, and the last section
+// takes what the others leave of the last one.
+func TestSections(t *testing.T) {
+	for n := 1; n <= 8; n++ {
+		for fit := 0; fit <= 10; fit++ {
+			cols, rest := Sections(n, fit, true)
+			if cols < 1 || cols > max(fit, 1) || rest < 1 || rest > cols || (n+rest)%cols != 0 {
+				t.Errorf("%d where %d fit: %d columns, %d for the last", n, fit, cols, rest)
+			}
+			if cols < min(fit, n+1) {
+				t.Errorf("%d where %d fit: only %d columns", n, fit, cols)
+			}
+			if cols, rest = Sections(n, fit, false); n%cols != 0 || rest != 0 {
+				t.Errorf("%d where %d fit, alone: %d columns, %d left", n, fit, cols, rest)
+			}
+		}
+	}
+}

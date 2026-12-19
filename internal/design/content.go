@@ -68,7 +68,6 @@ type Screen struct {
 type Page struct {
 	ID, Key, Name string
 	On            bool
-	Level         Level
 	// Main pages are along the bottom of a phone; the rest are in its menu.
 	Main bool
 	// Say is a few words on how things are there, and Figure its reading,
@@ -262,6 +261,19 @@ type Line struct {
 	Day []float64
 	// Add is set on a row that adds something.
 	Add bool
+	// Limits, in place of all amounts, are how much is used of each, one for
+	// every column of the table. Sub then is how old that is.
+	Limits []Limit
+}
+
+// Limit is how much of a limit is used, 0 to 1, and when it starts over.
+// Without a name it's a column this row has nothing in.
+type Limit struct {
+	Kind        Kind
+	Name, Value string
+	Part        float64
+	Level       Level
+	Till        string
 }
 
 // Amount is a value and how much that is, 0 to 1.

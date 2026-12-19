@@ -219,6 +219,9 @@ func statusWord(s health.Status) string {
 // top.
 func (m *Model) detailFor(key string) detail {
 	d := m.withJobs(key, m.detailOf(key))
+	if f, ok := m.homeFix(key); ok {
+		d.fixes = append(d.fixes[:len(d.fixes):len(d.fixes)], f)
+	}
 	d.fixes = health.Arrange(d.fixes, d.headline.status >= health.Warn)
 	return d
 }

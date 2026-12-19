@@ -82,6 +82,12 @@ The owner says "theme" for what the code calls a *design*.
 | *owner* | The phone's menu is called Other, and its pages are plain rows | Charts behind them were "awful" |
 | *owner* | Agents' charts are Claude Code, Codex and Antigravity, alike; OpenRouter only fills in. No DeepSeek | "OpenRouter is enough" |
 | *owner* | Agents are in their companies' colours | The same day |
+| *owner* | Overview's sections are beside each other, all as wide, and fill their rows | "We have full row for last 24 hours. I do not like this", 2026-12-19 |
+| *owner* | What needs you is as wide as what's under it, has a sign, and is selected as everything is | The same day |
+| *owner* | The pages' names never show that something is wrong | "We already inform the user in Overview", the same day |
+| *owner* | What's opened on Overview opens there, with a button to its page | "It shouldn't kick me into the relevant section", the same day. Asked for warnings; apps do the same, as the same key should do the same everywhere |
+| *owner* | An agent's limits are beside each other on one row, and not tiles | "I don't need something fancy like tiles", the same day |
+| *owner* | The scroll bar is only there for three seconds after scrolling, and nothing moves for it | The same day |
 | *owner* | Popup on a desktop, full page on a phone, no imitation of rounded corners | See above |
 | *owner* | Changing the backend for this is fine | For example recording what each app used |
 | *owner* | A design must be removable by anyone, without reading the rest | So a design is one folder and two lines, and tests hold it to that |

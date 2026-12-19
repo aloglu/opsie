@@ -540,6 +540,7 @@ func TestAppsAreItems(t *testing.T) {
 
 func TestContainerActionsFitState(t *testing.T) {
 	m := testModel(t)
+	m.tab = tabServices
 	labels := func(key string) string {
 		var out []string
 		for _, f := range m.detailFor(key).fixes {
@@ -872,6 +873,7 @@ func TestOpenLinksSwitchTabs(t *testing.T) {
 
 func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	m := testModel(t)
+	m.tab = tabServices
 	m.facts.Containers = append(m.facts.Containers, priv.Container{Name: "blog-app", State: "running", Image: "ghost:5", Project: "blog", Service: "app",
 		WorkingDir: "/home/debian/apps/blog", ConfigFiles: "/home/debian/apps/blog/compose.yaml", Started: time.Now().Add(-time.Hour)})
 	m.dock.preflight["blog"] = preflightState{p: priv.Preflight{Free: 20 << 30, Images: 1 << 30, MemAvailable: 2 << 30}}

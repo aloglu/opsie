@@ -83,15 +83,13 @@ func base(page string) *design.Screen {
 		case "Network":
 			p.Say, p.Figure = "coming in", "1.7M/s"
 		case "Storage":
-			p.Level, p.Say, p.Figure = design.Warn, "full on Tuesday", "74%"
-		case "Services":
-			p.Level = design.Bad
+			p.Say, p.Figure = "full on Tuesday", "74%"
 		case "Security":
 			p.Say, p.Figure = "failed logins, nobody got in", "444"
 		case "Agents":
 			p.Say, p.Figure = "Claude's week", "41%"
 		case "Settings":
-			p.Level, p.Say = design.Warn, "3 updates, 1 backup not copied"
+			p.Say = "3 updates, 1 backup not copied"
 		}
 		s.Pages = append(s.Pages, p)
 	}
@@ -117,6 +115,21 @@ func tiles() *design.Screen {
 		{ID: "sum:system", Name: "System", State: "the rest", Say: "reading…", Sum: true}},
 		Tables: []design.Table{{Title: "Services", Rows: []design.Line{{ID: "unit:ssh", Name: "ssh", Text: "running"}}}}}
 	s.Selected = "app:wiki"
+	return s
+}
+
+// limits is a page with a table of them: one with all, one with a column
+// that's empty, and one with none.
+func limits() *design.Screen {
+	s := base("Agents")
+	limit := func(name string, part float64, l design.Level, till string) design.Limit {
+		return design.Limit{Kind: design.Claude, Name: name, Value: fmt.Sprintf("%.0f%%", part*100), Part: part, Level: l, Till: till}
+	}
+	s.Sheet = &design.Sheet{Moment: now, Tables: []design.Table{{Title: "Limits", Note: "used, and when it starts over", Cols: []string{"5 hours", "Week"}, Rows: []design.Line{
+		{ID: "agent:a", Name: "Claude Code", Limits: []design.Limit{limit("5 hours", .42, design.Calm, "in 3h 10m"), limit("Week", .76, design.Warn, "Sat 07:20")}, Sub: "as of 2h ago"},
+		{ID: "agent:a:1", Name: "Claude Code, Opus", Limits: []design.Limit{{}, limit("Week", 1, design.Bad, "Sat 07:20")}},
+		{ID: "agent:b", Name: "Codex", Text: "none recorded yet"}}}}}
+	s.Selected = "agent:a"
 	return s
 }
 
@@ -234,6 +247,7 @@ var screens = []struct {
 	{"menu", func() *design.Screen { s := sample(); s.Menu, s.MenuPage = true, "Network"; return s }},
 	{"sheet", sheet},
 	{"tiles", tiles},
+	{"limits", limits},
 	{"past", func() *design.Screen { s := sheet(); s.Sheet.Moment, s.Detail.Moment = then, then; return s }},
 	{"open", func() *design.Screen { return sheet() }},
 	{"running", running},

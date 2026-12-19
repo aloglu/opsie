@@ -166,6 +166,9 @@ func sheetSays(s *design.Sheet) (ids, says []string) {
 			if r.Also != nil {
 				says = append(says, r.Also.Value)
 			}
+			for _, l := range r.Limits {
+				says = append(says, l.Name, l.Value, l.Till)
+			}
 		}
 	}
 	return ids, says
@@ -186,31 +189,33 @@ func has(t *testing.T, at, text string, says []string, w int) {
 func TestEveryDesignDrawsTables(t *testing.T) {
 	for _, d := range Designs {
 		for _, w := range widths {
-			s := sheet()
-			s.Detail = nil
-			at := fmt.Sprintf("%s at %d", d.Name(), w)
-			ids, says := sheetSays(s.Sheet)
-			for _, c := range s.Sheet.Charts {
-				says = append(says, c.Name)
-				for _, p := range c.Parts {
-					says = append(says, p.Value)
+			for _, make := range []func() *design.Screen{sheet, limits} {
+				s := make()
+				s.Detail = nil
+				at := fmt.Sprintf("%s, %s at %d", d.Name(), s.Sheet.Tables[0].Title, w)
+				ids, says := sheetSays(s.Sheet)
+				for _, c := range s.Sheet.Charts {
+					says = append(says, c.Name)
+					for _, p := range c.Parts {
+						says = append(says, p.Value)
+					}
 				}
-			}
-			out := design.Draw(d, w, 150, s, design.View{})
-			fits(t, at, out.Text, w, 150)
-			var drawn []string
-			for _, g := range out.Targets {
-				if g.Do == design.Open {
-					drawn = append(drawn, g.ID)
+				out := design.Draw(d, w, 150, s, design.View{})
+				fits(t, at, out.Text, w, 150)
+				var drawn []string
+				for _, g := range out.Targets {
+					if g.Do == design.Open {
+						drawn = append(drawn, g.ID)
+					}
 				}
-			}
-			if !slices.Equal(drawn, ids) {
-				t.Errorf("%s: items are\n%v, not\n%v", at, drawn, ids)
-			}
-			text := ansi.Strip(out.Text)
-			has(t, at, text, append(says, s.Sheet.Note.Text), w)
-			if !design.IsPhone(w) {
-				has(t, at, text, []string{"new version", "down", "chat", "Part of"}, w)
+				if !slices.Equal(drawn, ids) {
+					t.Errorf("%s: items are\n%v, not\n%v", at, drawn, ids)
+				}
+				text := ansi.Strip(out.Text)
+				has(t, at, text, append(says, s.Sheet.Note.Text), w)
+				if !design.IsPhone(w) && len(s.Sheet.Charts) > 0 {
+					has(t, at, text, []string{"new version", "down", "chat", "Part of"}, w)
+				}
 			}
 		}
 	}

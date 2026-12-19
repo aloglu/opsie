@@ -174,6 +174,16 @@ func (p *cell) under() RGB {
 	}
 }
 
+// Wrapped writes text over as many rows of w columns as it needs, and
+// returns the row after it.
+func (c *Canvas) Wrapped(x, y, w int, s string, color RGB) int {
+	for _, l := range Wrap(s, w) {
+		c.Text(x, y, l, color, false)
+		y++
+	}
+	return y
+}
+
 // Right writes s so that it ends just before x.
 func (c *Canvas) Right(x, y int, s string, color RGB, bold bool) {
 	c.Text(x-Width(s), y, s, color, bold)

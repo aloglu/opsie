@@ -49,7 +49,7 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 
 | Method | Draws |
 |---|---|
-| `Needs`, `Behind`, `Also` | Overview's parts |
+| `Needs`, `Below` | Overview's parts: what needs you, and the sections under it (`design.Sections` says how many are beside each other) |
 | `Title(p, y, note, moment)` | The one thing to know, or the time and what happened then |
 | `Charts(p, y, charts, moment)` | The charts of any page: 1 to 4, timelines or parts |
 | `Tiles(p, y, rows)` | Rows of as many tiles each, over the whole width (`TileSpan`), each tile in a colour of its own (`distinct.go`), but for a `Sum` |

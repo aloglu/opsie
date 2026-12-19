@@ -50,6 +50,18 @@ func perRow(n, fit int) int {
 	return 1
 }
 
+// Sections is how many columns to put n sections of a page in, when fit are
+// wide enough, and how many of those are left for one last section that can
+// be as wide as it likes: the rest of the last row, or a row of its own. With
+// no such section every row is full.
+func Sections(n, fit int, last bool) (cols, rest int) {
+	if !last {
+		return perRow(n, fit), 0
+	}
+	cols = min(max(fit, 1), n+1)
+	return cols, cols - n%cols
+}
+
 // TileSpan is where the i-th of n tiles in a row w wide starts, and how
 // wide it is.
 func TileSpan(w, n, i int) (x, width int) {

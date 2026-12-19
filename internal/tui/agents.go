@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -386,7 +387,6 @@ func (m *Model) agentsTables() []design.Table {
 	if len(list) == 0 {
 		return []design.Table{{Title: "Agents", Empty: "None found. opsie looks for Claude Code, Codex and Antigravity in your home folder."}, m.moneyTable()}
 	}
-	limits := design.Table{Title: "Limits", Cols: []string{"Used", "", "Starts over"}}
 	week := design.Table{Title: "This week", Note: "tokens in 7 days", Cols: []string{"Tokens", "", "Model"}}
 	var totals []float64
 	for _, a := range list {
@@ -394,27 +394,6 @@ func (m *Model) agentsTables() []design.Table {
 	}
 	part := scaled(1, totals...)
 	for _, a := range list {
-		for i, w := range a.Limits {
-			row := design.Line{ID: "agent:" + a.ID, Name: a.Name, Wide: true, Level: limitLevel(w.Used),
-				Main: &design.Amount{Kind: agentKind(a.ID), Value: fmt.Sprintf("%.0f%% of %s", w.Used, strings.ToLower(w.Name)), Part: design.Clamp(w.Used / 100)},
-				Side: strings.TrimPrefix(m.resetsIn(w), "starts over ")}
-			if i > 0 {
-				row.ID += fmt.Sprintf(":%d", i)
-			}
-			if m.now.Sub(a.LimitsAt) > 10*time.Minute {
-				row.Sub = "as of " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
-			}
-			limits.Rows = append(limits.Rows, row)
-		}
-		if len(a.Limits) == 0 {
-			note := "none recorded yet"
-			if a.ID == "claude" && !m.env.Config.Agents.ClaudeLimits {
-				note = "opsie can ask Anthropic"
-			} else if a.LimitsNote != "" {
-				note = strings.TrimSuffix(a.LimitsNote, ".")
-			}
-			limits.Rows = append(limits.Rows, design.Line{ID: "agent:" + a.ID, Name: a.Name, Text: note})
-		}
 		row := design.Line{ID: "tokens:" + a.ID, Name: a.Name, Wide: true, Main: &design.Amount{Kind: agentKind(a.ID), Value: tokens(a.Week.Total()), Part: part(float64(a.Week.Total()))},
 			Side: a.Model, Sub: human.Plural(a.SessionsWeek, "session", "sessions")}
 		if !a.LastActive.IsZero() {
@@ -422,7 +401,76 @@ func (m *Model) agentsTables() []design.Table {
 		}
 		week.Rows = append(week.Rows, row)
 	}
-	return []design.Table{limits, week, m.moneyTable()}
+	return []design.Table{m.limitsTable(list), week, m.moneyTable()}
+}
+
+// period is what a limit's name says it is of, such as "Week", and which
+// models it's for, if it isn't for all of them: the agents write that as
+// "Week, Opus" or "Gemini, 5h".
+func period(name string) (of, models string) {
+	of, models, _ = strings.Cut(name, ", ")
+	if strings.HasSuffix(models, "5h") || models == "Week" {
+		of, models = models, of
+	}
+	if of == "5h" {
+		of = "5 hours"
+	}
+	return of, models
+}
+
+// limitsTable is a row for each agent, or for each group of its models that
+// has limits of its own, and a column for each time a limit is of.
+func (m *Model) limitsTable(list []agents.Agent) design.Table {
+	t := design.Table{Title: "Limits", Note: "used, and when it starts over"}
+	for _, want := range []string{"5 hours", "Week"} {
+		if slices.ContainsFunc(list, func(a agents.Agent) bool {
+			return slices.ContainsFunc(a.Limits, func(w agents.Window) bool { of, _ := period(w.Name); return of == want })
+		}) {
+			t.Cols = append(t.Cols, want)
+		}
+	}
+	for _, a := range list {
+		for _, w := range a.Limits {
+			if of, _ := period(w.Name); !slices.Contains(t.Cols, of) {
+				t.Cols = append(t.Cols, of)
+			}
+		}
+	}
+	for _, a := range list {
+		if len(a.Limits) == 0 {
+			note := "none recorded yet"
+			if a.ID == "claude" && !m.env.Config.Agents.ClaudeLimits {
+				note = "opsie can ask Anthropic"
+			} else if a.LimitsNote != "" {
+				note = strings.TrimSuffix(a.LimitsNote, ".")
+			}
+			t.Rows = append(t.Rows, design.Line{ID: "agent:" + a.ID, Name: a.Name, Text: note})
+			continue
+		}
+		rows := map[string]int{}
+		for _, w := range a.Limits {
+			of, models := period(w.Name)
+			i, ok := rows[models]
+			if !ok {
+				i = len(t.Rows)
+				row := design.Line{ID: "agent:" + a.ID, Name: a.Name, Limits: make([]design.Limit, len(t.Cols))}
+				if n := len(rows); n > 0 {
+					row.ID += fmt.Sprintf(":%d", n)
+				}
+				if models != "" {
+					row.Name += ", " + models
+				}
+				if old := m.now.Sub(a.LimitsAt); old > 10*time.Minute {
+					row.Sub = "as of " + human.Duration(old) + " ago"
+				}
+				rows[models] = i
+				t.Rows = append(t.Rows, row)
+			}
+			t.Rows[i].Limits[slices.Index(t.Cols, of)] = design.Limit{Kind: agentKind(a.ID), Name: of, Value: fmt.Sprintf("%.0f%%", w.Used),
+				Part: design.Clamp(w.Used / 100), Level: limitLevel(w.Used), Till: strings.TrimPrefix(m.resetsIn(w), "starts over ")}
+		}
+	}
+	return t
 }
 
 // moneyTable is what each key of a service paid by use has spent and what's

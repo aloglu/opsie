@@ -1,6 +1,6 @@
 # Using opsie
 
-opsie has ten pages: **Overview**, **CPU**, **Memory**, **Network**, **Storage**, **Services**, **Logs**, **Security**, **Agents** and **Settings**. A page's name turns amber or red when something on it needs you, and that comes first on the page.
+opsie has ten pages: **Overview**, **CPU**, **Memory**, **Network**, **Storage**, **Services**, **Logs**, **Security**, **Agents** and **Settings**. **Overview** says when something needs you, and it also comes first on the page it's about.
 
 | Key | Does |
 |---|---|
@@ -48,7 +48,7 @@ Details open with the first button selected. Buttons go from harmless to drastic
 
 ## On a phone
 
-Any SSH client that passes touches through as mouse events works: Termius, Blink, JuiceSSH and others. Under 76 columns everything stacks into one scrolling column. Overview, CPU, Services and Logs are along the bottom, within reach of your thumb, and **Other** (or `m`) has the rest, each with its reading; it's marked when something on one of them needs you. Details and questions fill the screen, with buttons big enough for a thumb at the bottom, **Close** among them. The keys and **Quit opsie** are in Settings, under opsie, as they are at every size. Turn the phone sideways and the pages move to the top.
+Any SSH client that passes touches through as mouse events works: Termius, Blink, JuiceSSH and others. Under 76 columns everything stacks into one scrolling column. Overview, CPU, Services and Logs are along the bottom, within reach of your thumb, and **Other** (or `m`) has the rest, each with its reading. Details and questions fill the screen, with buttons big enough for a thumb at the bottom, **Close** among them. The keys and **Quit opsie** are in Settings, under opsie, as they are at every size. Turn the phone sideways and the pages move to the top.
 
 ## How it looks
 

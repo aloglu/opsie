@@ -284,7 +284,8 @@ func (m *Model) overviewItems() []string {
 }
 
 // openOverview opens one of the page's items: an event takes the page to
-// when it was, and anything else is opened on its own page, if it has one.
+// when it was, and anything else opens right here, with a button to the page
+// it's about: see homeFix.
 func (m *Model) openOverview(id string) tea.Cmd {
 	m.lists[tabNow].pick(id, m.items(tabNow))
 	kind, name, _ := strings.Cut(id, ":")
@@ -298,18 +299,46 @@ func (m *Model) openOverview(id string) tea.Cmd {
 		return nil
 	case "app", "appmem", "appnet":
 		if id, ok := m.appID(name); ok {
-			return m.visit(tabServices, id)
+			m.modal = &modal{key: id}
+			return m.entered()
 		}
 		return m.setFlash(name+" isn't here any more", flashInfo, 4*time.Second)
 	}
-	key := itemKey(id)
-	if kind == "need" {
-		if tab := resultTab(name); tab != tabNow && name != "attention" {
-			return m.visit(tab, key)
-		}
+	m.modal = &modal{key: itemKey(id)}
+	return m.entered()
+}
+
+// homeFix goes to the page something on Overview is about, with it lit
+// there. It's for what was opened on Overview; anywhere else you're there
+// already, or came by a link and go back to where you were.
+func (m *Model) homeFix(key string) (health.Fix, bool) {
+	if m.tab != tabNow {
+		return health.Fix{}, false
 	}
-	m.modal = &modal{key: key}
-	return m.modalOpened()
+	tab := tabNow
+	switch kind, name, _ := strings.Cut(key, ":"); kind {
+	case "result":
+		tab = resultTab(name)
+	case "proj", "ctr":
+		tab = tabServices
+	}
+	if tab == tabNow {
+		return health.Fix{}, false
+	}
+	return health.Fix{Label: "Open " + tabs[tab].name, Special: "page:" + tabs[tab].name + ":" + key}, true
+}
+
+// openPage is homeFix's action.
+func (m *Model) openPage(name, key string) tea.Cmd {
+	tab, ok := tabNamed(name)
+	if !ok {
+		return nil
+	}
+	cmd := m.switchTab(tab)
+	if !m.phone() { // nothing is lit there until you choose it
+		m.lists[tab].pick(key, m.items(tab))
+	}
+	return cmd
 }
 
 // attentionWord says how many things need you.

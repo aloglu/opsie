@@ -513,8 +513,9 @@ func TestDetailsOpenTheSameWayEverywhere(t *testing.T) {
 	}
 }
 
-// What needs you is at the top of Overview, worst first, and opens on its
-// own page; going back goes back to where you were, at the same time.
+// What needs you is at the top of Overview, worst first, and opens right
+// there, with a button to the page it's about; closing it leaves you where
+// you were, at the same time.
 func TestOverviewListsWhatNeedsYou(t *testing.T) {
 	for _, width := range []int{45, 100, 140} {
 		m := testModel(t)
@@ -536,8 +537,21 @@ func TestOverviewListsWhatNeedsYou(t *testing.T) {
 		for _, n := range needs[:needsShown] {
 			m.openItem(tabNow, n.ID)
 			id := strings.TrimPrefix(n.ID, "need:")
-			if m.modal == nil || m.modal.key != "result:"+id || m.tab != resultTab(id) {
+			if m.modal == nil || m.modal.key != "result:"+id || m.tab != tabNow {
 				t.Fatalf("%s opened %v on page %d", id, m.modal, m.tab)
+			}
+			button := ""
+			for _, f := range m.detailFor(m.modal.key).fixes {
+				if strings.HasPrefix(f.Special, "page:") {
+					button = f.Label
+				}
+			}
+			want := ""
+			if tab := resultTab(id); tab != tabNow {
+				want = "Open " + tabs[tab].name
+			}
+			if button != want {
+				t.Errorf("%s has %q, not %q", id, button, want)
 			}
 			m.modalKey("esc")
 			if m.modal != nil || m.tab != tabNow || m.selectedID() != n.ID || !m.moment.Equal(when) {

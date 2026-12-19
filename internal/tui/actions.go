@@ -54,6 +54,9 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.openLink(strings.TrimPrefix(f.Special, "link:"))
 	case f.Special == "open:prune":
 		return m.openLink("prune")
+	case strings.HasPrefix(f.Special, "page:"):
+		name, key, _ := strings.Cut(strings.TrimPrefix(f.Special, "page:"), ":")
+		return m.openPage(name, key)
 	case strings.HasPrefix(f.Special, "open:"):
 		// open:<tab>:<item>
 		name, id, _ := strings.Cut(strings.TrimPrefix(f.Special, "open:"), ":")
