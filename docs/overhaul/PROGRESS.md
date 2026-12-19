@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=963a54fce71b7872 entries=19 -->
+<!-- handoff: code=c0c8081484034083 entries=20 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, a test that only passed in /home/debian
+- **Who:** Claude Code, Opus 5.5
+- **Did:** CI failed on `main`: `TestUpdateSaysItsSteps` looked for a command that wraps when paths aren't shortened to `~`, and they're only shortened where the home folder is `/home/debian`. `testModel` sets `HOME` to that now, as its made-up server is there.
+- **Checked:** `make check`, and all tests with another `HOME`, which failed the same way before.
+- **Left:** before a push, run the tests with another `HOME` too: `HOME=/tmp/x GOCACHE=$(go env GOCACHE) GOMODCACHE=$(go env GOMODCACHE) go test ./...`
 
 ### 2026-12-19, merged to main for 1.3.0
 - **Who:** Claude Code, Opus 5.5

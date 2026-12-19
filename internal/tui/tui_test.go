@@ -37,6 +37,7 @@ import (
 
 func testModel(t *testing.T) *Model {
 	t.Helper()
+	t.Setenv("HOME", "/home/debian") // where the made-up server has its apps, whoever runs this
 	env := &app.Env{Version: "dev", Dev: true, Config: config.Default(), Paths: app.Paths{State: t.TempDir(), Config: t.TempDir(), Backups: "/home/debian/opsie-backups-dev"}}
 	m := &Model{env: env, th: newTheme(), now: time.Date(2026, 11, 10, 13, 20, 5, 0, time.UTC)}
 	snap := metrics.Snapshot{
