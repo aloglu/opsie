@@ -15,7 +15,7 @@ import (
 	"github.com/aloglu/opsie/internal/design"
 )
 
-// The Logs page: one log at a time, oldest first, following the newest
+// The Logs page: one log at a time, newest first, following the newest
 // line. What was done from opsie is a log like the rest, and the first one.
 
 const (
@@ -41,10 +41,11 @@ type logState struct {
 	typing bool
 	input  textinput.Model
 	errors bool
-	// sel is the selected line of those shown; held stops following the
-	// newest.
-	sel  int
-	held bool
+	// sel is the selected line of those shown, and on what's in it; held
+	// stops following the newest. top is the line at the top of the screen.
+	sel     int
+	on, top shownLine
+	held    bool
 
 	// shown are the lines that are left, kept until something changes.
 	// within are those that have what's looked for, before all but the
@@ -59,6 +60,14 @@ type shownLine struct {
 	design.LogLine
 	at  time.Time
 	run int64
+	// part is set on a line that goes on with what the one before it says,
+	// such as those of a stack trace.
+	part bool
+}
+
+// is reports whether it's the same line, in a list made again.
+func (l shownLine) is(o shownLine) bool {
+	return l.at.Equal(o.at) && l.Say == o.Say && l.Mark == o.Mark
 }
 
 type logLine struct {
@@ -128,23 +137,54 @@ func (m *Model) logsUpdated(msg logsMsg) tea.Cmd {
 	if msg.err != nil {
 		v.err = msg.err.Error()
 	} else {
-		was, held := m.logLine()
 		v.err, v.lines = "", parseLogs(msg.text)
 		v.gen++
-		if held && v.held {
-			// New lines push the old ones out: the selection stays on its
-			// line, not its place.
-			list := m.logLines()
-			for i := len(list) - 1; i >= 0; i-- {
-				if list[i].at.Equal(was.at) && list[i].Say == was.Say {
-					v.sel = i
-					break
-				}
-			}
-		}
 	}
 	gen := v.gen
 	return tea.Tick(logsEvery, func(time.Time) tea.Msg { return logsDueMsg(gen) })
+}
+
+// keepPlace keeps what you're reading where it is while new lines come in
+// over it. At the very top, following, there's nothing to keep: the newest
+// is what you look at.
+func (m *Model) keepPlace() {
+	v, l := &m.logs, &m.lists[tabLogs]
+	list := m.logLines()
+	was, on := l.scroll, v.top
+	if v.held {
+		was, on = v.sel, v.on
+	} else if l.scroll == 0 {
+		return
+	}
+	if was < len(list) && list[was].is(on) {
+		return
+	}
+	if i := slices.IndexFunc(list, on.is); i >= 0 {
+		l.scroll = max(l.scroll+i-was, 0)
+		if v.held {
+			v.sel = i
+		}
+	}
+}
+
+// goesOn reports whether a line goes on with the one before it.
+func goesOn(text string) bool {
+	return strings.HasPrefix(text, " ") || strings.HasPrefix(text, "Caused by: ") || text != "" && strings.Trim(text, ")]};,") == ""
+}
+
+// newestFirst turns a log round. What was written over several lines stays
+// in the order it's read in.
+func newestFirst[T any](list []T, part func(T) bool) []T {
+	out := make([]T, 0, len(list))
+	for end := len(list); end > 0; {
+		from := end - 1
+		for from > 0 && part(list[from]) {
+			from--
+		}
+		out = append(out, list[from:end]...)
+		end = from
+	}
+	return out
 }
 
 // ownStamp is the time a program starts its lines with itself.
@@ -320,13 +360,13 @@ func (m *Model) logLines() []shownLine {
 				n = i + 1
 			}
 			d := drawnLog(lines[i:n])[0]
-			all = append(all, shownLine{at: lines[n-1].at, LogLine: d})
+			all = append(all, shownLine{at: lines[n-1].at, LogLine: d, part: goesOn(lines[i].text)})
 			i = n
 		}
 	}
 	var out []shownLine
 	v.within = nil
-	for _, l := range all {
+	for _, l := range newestFirst(all, func(l shownLine) bool { return l.part }) {
 		text := strings.ToLower(l.Say)
 		if slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(text, w) }) {
 			continue
@@ -340,10 +380,15 @@ func (m *Model) logLines() []shownLine {
 	return v.shown
 }
 
+// newestOf is the first line that isn't a day's name.
+func newestOf(list []shownLine) int {
+	return max(slices.IndexFunc(list, func(l shownLine) bool { return !l.Mark }), 0)
+}
+
 // logAt is the selected line: the newest while the page follows.
 func (m *Model) logAt(list []shownLine) int {
 	if !m.logs.held {
-		return max(len(list)-1, 0)
+		return newestOf(list)
 	}
 	return min(max(m.logs.sel, 0), max(len(list)-1, 0))
 }
@@ -429,7 +474,7 @@ func (m *Model) logsHints() []hint {
 		{key: "e E", label: "next error"}, {key: "←→", label: "move in time"}}
 	if v.held {
 		out = append(out, hint{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openLogLine() }},
-			hint{key: "G", label: "follow", press: func(m *Model) tea.Cmd { m.logs.held = false; m.lists[tabLogs].follow = true; return nil }})
+			hint{key: "g", label: "follow", press: func(m *Model) tea.Cmd { m.logs.held = false; m.lists[tabLogs].follow = true; return nil }})
 	}
 	if v.input.Value() != "" || v.errors {
 		out = append(out, hint{key: "esc", label: "show all", press: press("esc")})
@@ -451,7 +496,8 @@ func (m *Model) logsKey(key string) (cmd tea.Cmd, done bool) {
 	case "s":
 		return m.logsNarrow("more"), true
 	case "e", "E", "]", "[":
-		m.nextError(key == "e" || key == "]")
+		// [ is earlier and ] later, as on every page, and earlier is down.
+		m.nextError(key == "e" || key == "[")
 		return nil, true
 	case "left", "right":
 		m.logStep(map[string]int{"left": -1, "right": 1}[key])
@@ -533,17 +579,25 @@ func (m *Model) logsMove(delta int) {
 func (m *Model) pickLine(i int, list []shownLine) {
 	v := &m.logs
 	v.sel = min(max(i, 0), max(len(list)-1, 0))
-	v.held = v.sel < len(list)-1
+	v.held = v.sel > newestOf(list)
+	if v.sel < len(list) {
+		v.on = list[v.sel]
+	}
 	m.lists[tabLogs].follow = true
 }
 
-func (m *Model) nextError(later bool) {
+// nextError goes to the next error down the list, or up it. From the newest
+// line, while it isn't lit, that can be the line itself.
+func (m *Model) nextError(down bool) {
 	list := m.logLines()
-	by := 1
-	if !later {
+	by, from := 1, m.logAt(list)
+	if !down {
 		by = -1
 	}
-	for i := m.logAt(list) + by; i >= 0 && i < len(list); i += by {
+	if m.logs.held || !down {
+		from += by
+	}
+	for i := from; i >= 0 && i < len(list); i += by {
 		if list[i].Level == design.Bad {
 			m.pickLine(i, list)
 			m.logs.held = true
@@ -595,7 +649,7 @@ func (m *Model) openLogLine() tea.Cmd {
 		return nil
 	case !m.logs.held:
 		// Nothing is lit while it follows: the newest is first.
-		m.pickLine(len(m.logLines())-1, m.logLines())
+		m.pickLine(newestOf(m.logLines()), m.logLines())
 		m.logs.held = true
 		return nil
 	case m.logs.source != "":

@@ -85,6 +85,11 @@ func (m *Model) render() string {
 		m.modal.scroll, m.modal.most, m.modal.seek = out.Inside, out.Most, false
 		m.modal.askScroll, m.modal.askMost = out.Ask, out.AskMost
 	}
+	if m.tab == tabLogs {
+		if list := m.logLines(); l.scroll < len(list) {
+			m.logs.top = list[l.scroll]
+		}
+	}
 	m.targets = out.Targets
 	return out.Text
 }

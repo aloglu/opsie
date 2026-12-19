@@ -128,11 +128,13 @@ func (m *Model) tailRead(msg tailMsg) {
 	m.tails[msg.source] = tailEntry{at: time.Now(), lines: msg.lines}
 }
 
-// tail adds the last lines an item wrote to its details.
+// tail adds the last lines an item wrote to its details, newest first as
+// on Logs.
 func (m *Model) tail(id string, b *detailBuilder) {
 	lines := drawnLog(m.tails[m.sourceOf(id)].lines)
 	if len(lines) == 0 {
 		return
 	}
-	b.body.logTitle, b.body.log = "It last wrote", lines[max(len(lines)-tailShown, 0):]
+	lines = lines[max(len(lines)-tailShown, 0):]
+	b.body.logTitle, b.body.log = "It last wrote", newestFirst(lines, func(l design.LogLine) bool { return goesOn(l.Say) })
 }

@@ -197,6 +197,9 @@ func firstLine(list []string) string {
 }
 
 func (m *Model) syncLists() {
+	if m.tab == tabLogs {
+		m.keepPlace()
+	}
 	m.lists[m.tab].sync(m.items(m.tab), m.firstItem(m.tab))
 }
 

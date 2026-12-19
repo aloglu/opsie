@@ -88,6 +88,7 @@ The owner says "theme" for what the code calls a *design*.
 | *owner* | What's opened on Overview opens there, with a button to its page | "It shouldn't kick me into the relevant section", the same day. Asked for warnings; apps do the same, as the same key should do the same everywhere |
 | *owner* | An agent's limits are beside each other on one row, and not tiles | "I don't need something fancy like tiles", the same day |
 | *owner* | The scroll bar is only there for three seconds after scrolling, and nothing moves for it | The same day |
+| *owner* | Logs are newest first; time along the charts stays left to right | "Today should be at the top", 2026-12-19 |
 | *owner* | Popup on a desktop, full page on a phone, no imitation of rounded corners | See above |
 | *owner* | Changing the backend for this is fine | For example recording what each app used |
 | *owner* | A design must be removable by anyone, without reading the rest | So a design is one folder and two lines, and tests hold it to that |

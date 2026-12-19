@@ -31,7 +31,7 @@ Each button shows its letter before its name, and an action has the same letter 
 
 Details open with the first button selected. Buttons go from harmless to drastic, after the one that's called for now, if there is one: that's green. Amber ones interrupt something, such as a restart, and red ones stop or delete something. The question that follows has the same colours. Anything that changes the server asks first with **Cancel** selected, and there the letters are ignored, so a stray key or a double Enter can't go ahead by accident.
 
-**Logs** shows one log at a time, the newest line at the bottom, and follows it. It opens on what was done from opsie; `s` lists every container's and service's. The chart is when its lines were written, errors in red: `←` `→` or a tap goes to a time. Moving up stops following and lights a line, which is shown whole however long it is; `G` goes back to the newest. Lines written as JSON are put as text, the message first.
+**Logs** shows one log at a time, the newest line at the top, and follows it. It opens on what was done from opsie; `s` lists every container's and service's. The chart is when its lines were written, errors in red: `←` `→` or a tap goes to a time. Moving down stops following and lights a line, which is shown whole however long it is; `g` goes back to the newest. Lines written as JSON are put as text, the message first.
 
 | Key | On Logs |
 |---|---|

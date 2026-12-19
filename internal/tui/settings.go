@@ -712,12 +712,12 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 	group("On Logs", [][2]string{
 		{"/", "only lines with what you type"},
 		{"v", "only errors"},
-		{"e  E", "the next error, or the one before ([ ] too)"},
+		{"e  E", "the next error down, or up; [ ] the one before, or after"},
 		{"← →", "along the chart"},
 		{"o", "what was done from opsie"},
 		{"s", "all the logs, to open another"},
 		{"⏎", "open what wrote the line"},
-		{"G", "follow the newest"},
+		{"g", "follow the newest"},
 	})
 	return detail{title: "Keys", body: b.body}
 }

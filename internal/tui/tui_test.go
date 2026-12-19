@@ -635,24 +635,45 @@ func TestLogsFollowAndScroll(t *testing.T) {
 	}
 	logOfWeb(m, text.String())
 	hasAll(t, shown(m), "line 99")
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
-	if l, _ := m.logLine(); !m.logs.held || l.Say != "line 98" {
-		t.Fatalf("↑ went to %q", l.Say)
+	// The newest is at the top, under its day.
+	_, today := find(t, shown(m), "Today")
+	_, newest := find(t, shown(m), "line 99")
+	if _, y := find(t, shown(m), "line 98"); today+1 != newest || y != newest+1 {
+		t.Errorf("Today is in row %d, line 99 in %d and line 98 in %d", today, newest, y)
 	}
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	if l, _ := m.logLine(); !m.logs.held || l.Say != "line 98" {
+		t.Fatalf("↓ went to %q", l.Say)
+	}
+	_, was := find(t, shown(m), "line 98")
 	text.WriteString(line(100))
 	m.Update(logsMsg{source: "ctr:web", text: text.String()})
 	if l, _ := m.logLine(); l.Say != "line 98" {
 		t.Fatalf("a new line moved the selection to %q", l.Say)
 	}
-	press(m, "g")
-	hasAll(t, shown(m), "line 0")
+	if _, y := find(t, shown(m), "line 98"); y != was {
+		t.Errorf("a new line moved what's read from row %d to %d", was, y)
+	}
 	press(m, "G")
+	hasAll(t, shown(m), "line 0")
+	press(m, "g")
+	hasAll(t, shown(m), "Today", "line 100")
 	if l, _ := m.logLine(); m.logs.held || l.Say != "line 100" {
-		t.Fatalf("G should follow the newest, at %q", l.Say)
+		t.Fatalf("g should follow the newest, at %q", l.Say)
+	}
+	// Scrolled down without choosing a line, it stays there too.
+	for range 5 {
+		m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	}
+	_, was = find(t, shown(m), "line 88")
+	text.WriteString(line(101))
+	m.Update(logsMsg{source: "ctr:web", text: text.String()})
+	if _, y := find(t, shown(m), "line 88"); y != was {
+		t.Errorf("a new line moved what's scrolled to from row %d to %d", was, y)
 	}
 	// What another source says doesn't land here.
 	m.Update(logsMsg{source: "ctr:worker", text: line(5)})
-	if len(m.logs.lines) != 101 {
+	if len(m.logs.lines) != 102 {
 		t.Error("another log's lines came in")
 	}
 }
@@ -703,9 +724,9 @@ func TestSlashFiltersLogs(t *testing.T) {
 	}
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	hasAll(t, shown(m), "broke", "GET /a")
-	press(m, "E")
+	press(m, "e")
 	if l, _ := m.logLine(); l.Say != "ERROR it broke" {
-		t.Errorf("E went to %q", l.Say)
+		t.Errorf("e went to %q", l.Say)
 	}
 	m.handleKey(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl})
 	if m.find == nil {

@@ -71,9 +71,17 @@ func TestLogChart(t *testing.T) {
 		t.Errorf("← went to %q", now.Say)
 	}
 	// An error in the newest line can be gone to as well, and is lit.
-	press(m, "ee")
+	press(m, "g]]e")
 	if now, _ := m.logLine(); now.Say != "line 119 ERROR" || m.logPage().Following {
 		t.Errorf("the next error is %q", now.Say)
+	}
+	press(m, "e")
+	if now, _ := m.logLine(); now.Say != "line 30 ERROR" {
+		t.Errorf("the error under it is %q", now.Say)
+	}
+	press(m, "]")
+	if now, _ := m.logLine(); now.Say != "line 119 ERROR" {
+		t.Errorf("the error after that is %q", now.Say)
 	}
 }
 
@@ -120,5 +128,24 @@ func TestLogsList(t *testing.T) {
 	m.modalKey("enter")
 	if m.modal != nil || m.tab != tabLogs || m.logs.source != "ctr:worker" {
 		t.Errorf("it went to %q, with %+v open", m.logs.source, m.modal)
+	}
+}
+
+// What was written over several lines is read down, though the log is newest
+// first.
+func TestTracesReadDown(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 120, 40
+	var text strings.Builder
+	for i, l := range []string{"started", "ERROR it broke {", "    at one", "    at two", "}", "started again"} {
+		text.WriteString(m.now.Add(time.Duration(i-10)*time.Second).Format(time.RFC3339Nano) + " " + l + "\n")
+	}
+	logOfWeb(m, text.String())
+	var got []string
+	for _, l := range m.logLines() {
+		got = append(got, strings.TrimSpace(l.Say))
+	}
+	if s := strings.Join(got, "|"); s != "Today|started again|ERROR it broke {|at one|at two|}|started" {
+		t.Errorf("it reads %s", s)
 	}
 }

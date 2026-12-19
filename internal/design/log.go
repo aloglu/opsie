@@ -1,6 +1,7 @@
 package design
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -63,6 +64,9 @@ func (f *frame) log(top, end int) {
 	if f.v.Follow {
 		at = min(at, sel)
 		at = max(at, sel+len(whole)-room)
+		if !slices.ContainsFunc(l.Lines[:sel], func(l LogLine) bool { return !l.Mark }) {
+			at = 0 // the first line brings its day's name into sight
+		}
 	}
 	at = min(max(at, 0), max(length-room, 0))
 	f.out.Scroll = at

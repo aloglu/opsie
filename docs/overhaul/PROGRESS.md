@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=779c25929fa1030f entries=23 -->
+<!-- handoff: code=84c7379d51c16463 entries=24 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, logs newest first
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner asked for it: Logs has the newest line at the top, under its day, and so has *It last wrote* in details. `newestFirst` in `internal/tui/logs.go` turns a log round but keeps a stack trace in order; `keepPlace` holds what's being read still while lines come in over it. `g`, not `G`, follows the newest. `e` goes down the list, `[` and `]` go by time as elsewhere.
+- **Checked:** `make check`. Only by tests, with made-up logs.
+- **Left:** 6.4 is next.
 
 ### 2026-12-19, the owner's six notes
 - **Who:** Claude Code, Opus 5.5

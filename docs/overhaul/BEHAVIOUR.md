@@ -112,13 +112,13 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 ### Logs
 
-**One log at a time**, oldest at the top, following the newest. It opens on opsie's own: what was done from it, and what came of it. Everything merged into one list comes in *(stage 6)*, step 6.4. Like every page: a chart, then what it's about.
+**One log at a time**, **newest at the top** with today over it (the owner's rule), following the newest. The chart above it still runs from left to right, with now at its right end. What was written over several lines, such as a stack trace, reads down all the same (`TestTracesReadDown`), and what you're reading stays where it is when new lines come in over it (`TestLogsFollowAndScroll`). It opens on opsie's own: what was done from it, and what came of it. Everything merged into one list comes in *(stage 6)*, step 6.4. Like every page: a chart, then what it's about.
 
 - **Chart**: when the lines that are there were written, with the errors among them. Its name is the log's, its figure how many errors, its note `in 1000 lines`. With a filter it counts only lines with that; with only errors listed it still counts all. The needle is at the selected line; `←` `→` and a tap on it go to what was written then.
 - **A line between**: which lines these are ("What it wrote", "What was done from opsie", "Only errors", "Lines with “job”"), and at the right `following the newest` or `line 581 of 591`. On a phone, which has no hints, buttons in its place: `Logs`, `Errors`, `Filter` (or what's filtered by), and `Newest` when it isn't following.
 - **The lines**: the time (`23:59:06`, `23:59` on a phone) and what. A time that's the same as the one over it isn't said again, so what was written together reads as one. Days have their name over them, with an empty row before it, and can't be selected. The same thing again and again is one line with how many: `×7`. A time the program writes itself isn't said twice. What's filtered by is marked in them.
 - **JSON** is written out: the message, then its other fields as `name=value`, quieter, those that are the same on every line (`service`, `pid`…) last. Its own level counts, and not the words in it.
-- **While it follows, no line is lit** and each is one row. `enter`, `↑`, a tap or `e` lights one, which is then whole, over as many rows as it needs. `enter` again opens what it's about: the action with its steps, or whatever wrote it. `G` follows again.
+- **While it follows, no line is lit** and each is one row. `enter`, `↓`, a tap or `e` lights one, which is then whole, over as many rows as it needs. `enter` again opens what it's about: the action with its steps, or whatever wrote it. `g` follows again, as it goes to the top everywhere.
 - **`/` types in the hints**, right where `/ filter` is; on a phone where the buttons are. `enter` keeps it, and the hint says what it is; `esc` clears it.
 - **`s`** opens the list of logs, as details: opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere but on a phone; the head says which one is open.
 
@@ -210,7 +210,7 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 | `r` | Check everything again |
 | `?` | All the keys |
 | `q` | Closes what's open; on a page, quits |
-| Logs | `v` only errors, `e` `E` the next error and the one before, `s` another log, `o` opsie's own, `G` follow the newest |
+| Logs | `v` only errors, `e` `E` the next error down the list and up it, `[` `]` the one before and after in time, `s` another log, `o` opsie's own, `g` follow the newest |
 | `-` `+` | Change the selected threshold |
 
 `h` and `l` aren't left and right on a page: `l` is the log. There are no letters that belong to one page but Logs' (1.2.1 had `s`, `c`, `t` and `a`): what they did is an item, or in Find.
@@ -228,7 +228,7 @@ Opening an item shows its **details**. What they hold is the same wherever they'
 3. **Charts** of it, at the page's moment. Where there's history, the button `h` goes from a day to the last hour to 7 days. Its note has the average and the highest.
 4. **Facts**: name and value. One that opens something is in the link's colour, and `↑` `↓` reach it like a row. One a row where there are under 70 columns, beside each other otherwise.
 5. The rest of its text, then tables as on a page whose rows open (a section of Settings), and links to other things.
-6. **It last wrote**: its last lines of log, up to 8. `It wrote by 18:45` away from now.
+6. **It last wrote**: its last lines of log, up to 8, newest first as on Logs. `It wrote by 18:45` away from now.
 7. **Buttons**, at the bottom on a band of their own, always in sight; what's between scrolls. With no buttons there's no band.
 
 | | Where |

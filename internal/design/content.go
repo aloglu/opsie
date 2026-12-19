@@ -401,7 +401,7 @@ type Input struct {
 	At   int
 }
 
-// Log is the page of what was written, oldest first.
+// Log is the page of what was written, newest first.
 type Log struct {
 	// Chart is when the lines were written, and Moment where in that the
 	// selected one is.
