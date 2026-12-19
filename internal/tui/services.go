@@ -308,6 +308,9 @@ func (m *Model) unitDetail(name string, b *detailBuilder) detail {
 	if priv.Vital(u.Name) {
 		b.text("The server needs this to stay reachable, so opsie only offers to restart it.", t.subtle)
 	}
+	if u.Running() {
+		m.usedCharts(m.hist.services, u.Short(), b)
+	}
 	m.tail("unit:"+u.Name, b)
 	return detail{title: u.Short(), headline: headline(t, st, word, summary), body: b.body, fixes: unitFixes(u)}
 }

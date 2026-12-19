@@ -290,7 +290,7 @@ func (m *Model) averages(r reading, s span) string {
 	if n == 0 {
 		return "nothing recorded"
 	}
-	return "avg " + r.show(avg) + " · high " + r.show(high) + " at " + s.clock(at)
+	return "avg " + r.show(avg) + " · high " + r.show(high) + " " + s.clock(at)
 }
 
 // figure parts a reading like "2.3K/s" into its number and its unit.

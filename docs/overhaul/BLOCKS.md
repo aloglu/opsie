@@ -58,7 +58,7 @@ In the label, from column 2:
 
 - the name in *bright*, bold, on row 1 (row 0 when the tile is under 5 rows), and at its right end the key of its page (`›` on a phone), on Overview only;
 - the figure in **big digits**, 3 rows tall, white, on the row under it (one further down at 9 rows or more), with its unit in plain bold white after it;
-- the note in *bright*, 4 rows under the top of the figure, when the tile is 7 rows or more. Where it doesn't fit and has two halves ("avg 5.7% · high 13% at 23:20"), they're a row each.
+- the note in *bright*, 4 rows under the top of the figure, when the tile is 7 rows or more. Where it doesn't fit and has two halves ("avg 5.7% · high 13% 23:20"), they're a row each.
 
 A reading past its warning has an amber label, past its problem line a coral one, with all its text in ember.
 

@@ -361,7 +361,7 @@ func (m *Model) containerDetail(name string, b *detailBuilder) detail {
 		b.text("A newer "+n.Ref+" is out. Update on its app installs it.", t.infoText)
 	}
 	if c.Project == "" {
-		m.appCPU(c.Name, b)
+		m.usedCharts(m.hist.apps, c.Name, b)
 	}
 	m.tail("ctr:"+c.Name, b)
 	lvl, _ := m.containerLook(c)
@@ -515,7 +515,7 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 		word, summary = m.containerInfo(first, b)
 		m.tail("proj:"+name, b)
 	}
-	m.appCPU(name, b)
+	m.usedCharts(m.hist.apps, name, b)
 	if !p.single() {
 		links = m.containerLinks(p)
 	}

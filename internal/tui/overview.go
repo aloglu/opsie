@@ -12,6 +12,7 @@ import (
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
+	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/human"
 )
 
@@ -143,42 +144,55 @@ const (
 	todayShown  = 8
 )
 
-// behindIt is what used the most at the moment shown. Only the CPU is
-// recorded for each app so far, so that's the one there is.
+// behindIt is who used the most at the moment shown, of each thing that's
+// recorded for apps.
 func (m *Model) behindIt() []design.Ranking {
 	if m.facts.NoDocker {
 		return nil
 	}
-	out := design.Ranking{Kind: design.CPU, Title: "CPU by app", Empty: "The background checks record this once they're on."}
-	if len(m.hist.apps) > 0 {
-		out.Empty = "Nothing was recorded then."
-	}
-	from, to := m.window(daySpan)
-	step := m.step()
-	most := map[string]float64{}
-	if m.live() {
-		// The step now is in may have nothing yet, so it's the last reading.
-		if n := len(m.hist.apps); n > 0 && m.now.Sub(m.hist.apps[n-1].At) < 2*daySpan.step {
-			most = m.hist.apps[n-1].CPU
+	// Now is the last minute kept: the step it's in may have nothing yet.
+	// Another moment is all of its step.
+	var then []*history.AppSample
+	if n := len(m.hist.apps); m.live() {
+		if n > 0 && m.now.Sub(m.hist.apps[n-1].At) < 2*daySpan.step {
+			then = append(then, &m.hist.apps[n-1])
 		}
-	}
-	for _, s := range m.hist.apps {
-		if s.At.Before(from) || !s.At.Before(to) {
-			continue
-		}
-		here := !m.live() && m.stepOf(s.At) == step
-		for app, v := range s.CPU {
-			if here {
-				most[app] = max(most[app], v)
+	} else {
+		from, to := m.window(daySpan)
+		step := m.step()
+		for i := range m.hist.apps {
+			if s := &m.hist.apps[i]; !s.At.Before(from) && s.At.Before(to) && m.stepOf(s.At) == step {
+				then = append(then, s)
 			}
 		}
 	}
-	names := byMost(most)
-	cpu := scaled(cpuFloor, slices.Collect(maps.Values(most))...)
-	for _, app := range names[:min(len(names), behindShown)] {
-		out.Rows = append(out.Rows, design.Share{ID: "app:" + app, Name: app, Value: cpuPct(most[app]), Part: cpu(most[app])})
+	var out []design.Ranking
+	for _, ms := range measures {
+		r := design.Ranking{Kind: ms.kind, Title: ms.name + " by app", Empty: "Nothing was recorded then."}
+		switch {
+		case len(m.hist.apps) == 0:
+			r.Empty = "The background checks record this once they're on."
+		case ms.recorded(m.hist.apps):
+		case ms.kind == design.Network && len(m.hist.apps[len(m.hist.apps)-1].Mem) > 0:
+			r.Empty = "No app has a network of its own."
+		default:
+			r.Empty = "Not recorded yet."
+		}
+		most := map[string]float64{}
+		for _, s := range then {
+			for app := range ms.of(s) {
+				v, _ := ms.pick(s, app)
+				most[app] = max(most[app], v)
+			}
+		}
+		names := byMost(most)
+		part := scaled(ms.floor, slices.Collect(maps.Values(most))...)
+		for _, app := range names[:min(len(names), behindShown)] {
+			r.Rows = append(r.Rows, design.Share{ID: ms.item + ":" + app, Name: app, Value: ms.show(most[app]), Part: part(most[app])})
+		}
+		out = append(out, r)
 	}
-	return []design.Ranking{out}
+	return out
 }
 
 // byMost are the names in a list of amounts, the biggest first.
@@ -267,7 +281,7 @@ func (m *Model) openOverview(id string) tea.Cmd {
 			}
 		}
 		return nil
-	case "app":
+	case "app", "appmem", "appnet":
 		if slices.ContainsFunc(m.projects(), func(p project) bool { return p.name == name }) {
 			return m.visit(tabServices, "proj:"+name)
 		}

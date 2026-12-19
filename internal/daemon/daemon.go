@@ -97,7 +97,7 @@ func Run(ctx context.Context, opt Options) error {
 	collector := metrics.NewCollector()
 	collector.Collect(ctx) // the first reading gives rates something to compare
 	rec := &history.Recorder{Dir: opt.StateDir}
-	apps := &history.AppRecorder{Dir: opt.StateDir}
+	apps, services := history.Apps(opt.StateDir), history.Services(opt.StateDir)
 	logf("opsie %s watching, state in %s", opt.Version, opt.StateDir)
 	nb := &nightly{opt: opt, call: priv.Local{}.Call, logf: logf}
 	var wg sync.WaitGroup
@@ -125,8 +125,15 @@ func Run(ctx context.Context, opt Options) error {
 		if err := rec.Add(history.FromSnapshot(snap)); err != nil {
 			logf("couldn't record the history: %v", err)
 		}
-		if err := apps.Add(now, appUse(f.Containers)); err != nil {
-			logf("couldn't record each app's CPU: %v", err)
+		if apps.Due(now) {
+			if err := apps.Add(now, appUse(f.Containers)); err != nil {
+				logf("couldn't record what each app uses: %v", err)
+			}
+		}
+		if services.Due(now) {
+			if err := services.Add(now, serviceUse(metrics.ReadServices())); err != nil {
+				logf("couldn't record what each service uses: %v", err)
+			}
 		}
 
 		prev := state.Clone()
@@ -216,23 +223,37 @@ func check(ctx context.Context, c *metrics.Collector, cfg config.Config, user st
 		Nightly: health.Nightly{Apps: cfg.Backup.Nightly, At: cfg.Backup.At, Every: cfg.Backup.EveryDays, Runs: runs, Running: true}, HaveNightly: true, Spending: spend}), snap, f
 }
 
-// appUse is the CPU time each running container has used, by ID, with the
-// app it's part of: its Compose project, or itself.
+// appUse is what each running container has used, by ID, with the app it's
+// part of: its Compose project, or itself. On version 1 of control groups
+// only the CPU can be had this way.
 func appUse(list []priv.Container) map[string]history.Use {
 	out := map[string]history.Use{}
 	for _, c := range list {
 		if c.State != "running" || c.ID == "" {
 			continue
 		}
-		usec, ok := metrics.ContainerCPU(c.ID)
-		if !ok {
+		use := history.Use{App: c.Project}
+		if use.App == "" {
+			use.App = c.Name
+		}
+		if u, ok := metrics.ReadContainer(c.ID); ok {
+			use.Usec, use.Mem, use.HaveMem = u.CPU, u.Mem, true
+			if u.PID > 0 {
+				use.Rx, use.Tx, use.HaveNet = priv.ContainerNet(u.PID)
+			}
+		} else if use.Usec, ok = metrics.ContainerCPU(c.ID); !ok {
 			continue
 		}
-		app := c.Project
-		if app == "" {
-			app = c.Name
-		}
-		out[c.ID] = history.Use{App: app, Usec: usec}
+		out[c.ID] = use
+	}
+	return out
+}
+
+// serviceUse is the same for the system's services.
+func serviceUse(list map[string]metrics.ServiceUse) map[string]history.Use {
+	out := map[string]history.Use{}
+	for name, u := range list {
+		out[name] = history.Use{App: name, Usec: u.CPU, Mem: u.Mem, HaveMem: true}
 	}
 	return out
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // cgroupRoot is where the kernel shows control groups; tests point it
@@ -104,6 +105,48 @@ func ReadContainer(id string) (u ContainerUse, ok bool) {
 		return u, true
 	}
 	return u, false
+}
+
+// ServiceUse is what one of the system's services uses now: its CPU time
+// since it started, in microseconds, and its memory, both as systemd counts
+// them.
+type ServiceUse struct{ CPU, Mem uint64 }
+
+// ReadServices reads the control groups of the services that run, by name
+// without ".service". That's where systemd has its own numbers from, and
+// costs far less than asking it. It knows version 2 of control groups, and
+// finds nothing on version 1.
+func ReadServices() map[string]ServiceUse {
+	out := map[string]ServiceUse{}
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			name, path := e.Name(), filepath.Join(dir, e.Name())
+			if strings.HasSuffix(name, ".slice") {
+				walk(path)
+				continue
+			}
+			// What's inside a service, such as those of a user, is part of it.
+			short, ok := strings.CutSuffix(name, ".service")
+			if !ok {
+				continue
+			}
+			mem, ok := readNumber(filepath.Join(path, "memory.current"))
+			if !ok {
+				continue
+			}
+			stat, err := os.ReadFile(filepath.Join(path, "cpu.stat"))
+			if err != nil {
+				continue
+			}
+			if cpu, ok := usageUsec(stat); ok {
+				out[short] = ServiceUse{CPU: cpu, Mem: mem}
+			}
+		}
+	}
+	walk(cgroupRoot)
+	return out
 }
 
 func readNumber(path string) (uint64, bool) {

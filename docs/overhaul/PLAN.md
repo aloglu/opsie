@@ -110,7 +110,7 @@ Around ninety kinds of details build their text with styles (`t.subtle`, `t.warn
 
 | What | Where | For |
 |---|---|---|
-| Memory and network of each app, beside CPU | `AppSample` in `internal/history/apps.go`; `appUse` in `internal/daemon/daemon.go`; cgroups in `internal/metrics/cgroup.go` (`memory.current`; network from the container's own namespace, or Docker's stats) | Who was behind it, at any time; apps' charts |
+| **Built**: memory and network of each app, beside CPU, and CPU and memory of the system's services | `AppSample` in `internal/history/apps.go`, in `apps.jsonl` and `services.jsonl`; `appUse` and `serviceUse` in `internal/daemon/daemon.go`; control groups in `internal/metrics/cgroup.go` (`ReadContainer`, `ReadServices`), network from the container's own namespace (`priv.ContainerNet`) | Who was behind it, at any time; apps' charts |
 | Sites' answer times, kept | beside the history; the daemon visits them already | Sites at a moment |
 | Kills for running out of memory | the kernel's log through the helper (`internal/priv`), and Docker's `oom` events | Memory |
 | One log of everything | `journalctl` and `docker logs` through the helper, merged by time, read in pages, with opsie's own runs and audit log | Logs |

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,8 @@ func eachDesign(t *testing.T, test func(t *testing.T, m *Model)) {
 					s.CPU, apps["worker"] = 90, 400
 				}
 				m.hist.samples = append(m.hist.samples, s)
-				m.hist.apps = append(m.hist.apps, history.AppSample{At: at, CPU: apps})
+				m.hist.apps = append(m.hist.apps, history.AppSample{At: at, CPU: apps, Mem: map[string]float64{"site": 300 << 20, "worker": 80 << 20},
+					Rx: map[string]float64{"site": 500, "worker": apps["worker"] * 1000}, Tx: map[string]float64{"site": 500, "worker": 0}})
 			}
 			m.runsRead = true
 			m.runs = []runRecord{{ID: 7, Title: "Restart web", Done: "Restarted web", State: "done", Started: spike, Ended: spike.Add(time.Second)}}
@@ -261,4 +263,47 @@ func TestTimedPagesReadTheHistory(t *testing.T) {
 			t.Errorf("%s never reads the history", tb.name)
 		}
 	}
+}
+
+// Who used the most memory and network is beside who used the most CPU, at
+// any time, and each line is an item of its own that opens the app.
+func TestBehindItHasAll(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		top := func() (out []string) {
+			for _, r := range m.behindIt() {
+				out = append(out, r.Title+": "+r.Rows[0].Name+" "+r.Rows[0].Value)
+			}
+			return out
+		}
+		if got, want := top(), []string{"CPU by app: site 2.0%", "Memory by app: site 300M", "Network by app: site 1000B/s"}; !slices.Equal(got, want) {
+			t.Errorf("now it's %q, not %q", got, want)
+		}
+		m.travel(m.stepOf(m.now.Add(-6 * time.Hour)))
+		if got := top(); got[0] != "CPU by app: worker 400%" || got[2] != "Network by app: worker 391K/s" {
+			t.Errorf("six hours ago it was %q", got)
+		}
+		seen := map[string]bool{}
+		for _, id := range m.items(tabNow) {
+			if seen[id] {
+				t.Errorf("%s is there twice", id)
+			}
+			seen[id] = true
+		}
+		m.openItem(tabNow, "appnet:worker")
+		if m.modal == nil || m.modal.key != "ctr:worker" {
+			t.Errorf("its line opened %+v", m.modal)
+		}
+		m.modalKey("esc")
+		if m.selectedID() != "appnet:worker" {
+			t.Errorf("going back went to %s", m.selectedID())
+		}
+
+		// Minutes from an opsie that only kept the CPU say so.
+		for i := range m.hist.apps {
+			m.hist.apps[i].Mem, m.hist.apps[i].Rx, m.hist.apps[i].Tx = nil, nil, nil
+		}
+		if r := m.behindIt(); len(r) != 3 || len(r[0].Rows) == 0 || len(r[1].Rows) > 0 || r[1].Empty != "Not recorded yet." || r[2].Empty != r[1].Empty {
+			t.Errorf("with only the CPU recorded: %+v", r)
+		}
+	})
 }

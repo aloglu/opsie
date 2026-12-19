@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,5 +69,32 @@ func TestReadContainer(t *testing.T) {
 	}
 	if _, ok := ReadContainer("gone"); ok {
 		t.Error("read a container that isn't there")
+	}
+}
+
+// Services are found in every slice, by the name systemd gives them, and
+// those inside another are part of it.
+func TestReadServices(t *testing.T) {
+	was := cgroupRoot
+	cgroupRoot = t.TempDir()
+	defer func() { cgroupRoot = was }()
+	for dir, use := range map[string][2]string{
+		"system.slice/ssh.service": {"10", "100"},
+		`system.slice/system-serial\x2dgetty.slice/serial-getty@ttyS0.service`: {"20", "200"},
+		"user.slice/user-1000.slice/user@1000.service":                         {"30", "300"},
+		"user.slice/user-1000.slice/user@1000.service/app.slice/mine.service":  {"1", "1"},
+		"system.slice/docker-aaa.scope":                                        {"40", "400"},
+		"user.slice/user-1000.slice/session-1.scope":                           {"50", "500"},
+	} {
+		dir = filepath.Join(cgroupRoot, dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, "cpu.stat"), []byte("usage_usec "+use[0]+"\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "memory.current"), []byte(use[1]+"\n"), 0o644)
+	}
+	want := map[string]ServiceUse{"ssh": {10, 100}, "serial-getty@ttyS0": {20, 200}, "user@1000": {30, 300}}
+	if got := ReadServices(); !maps.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
 	}
 }

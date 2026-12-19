@@ -72,7 +72,7 @@ func TestFromSnapshot(t *testing.T) {
 
 func TestAppRecorder(t *testing.T) {
 	dir := t.TempDir()
-	r := &AppRecorder{Dir: dir}
+	r := Apps(dir)
 	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	minute := uint64(time.Minute.Microseconds())
 	// Two days of readings every 30 seconds: web uses a whole core, in two
@@ -105,11 +105,89 @@ func TestAppRecorder(t *testing.T) {
 	if last.CPU["web"] != 100 || last.CPU["db"] != 10 {
 		t.Errorf("last minute %v, want web 100 and db 10", last.CPU)
 	}
-	web := AppSamples(all, "web")
+	cpu := func(s *AppSample, app string) (float64, bool) { v, ok := s.CPU[app]; return v, ok }
+	web := AppSamples(all, "web", cpu)
 	if len(web) != len(all) || web[0].CPU != 100 {
 		t.Errorf("web's samples: %d of %d, first %v", len(web), len(all), web[0].CPU)
 	}
-	if len(AppSamples(all, "gone")) != 0 {
+	if len(AppSamples(all, "gone", cpu)) != 0 {
 		t.Error("an app that never ran has no samples")
+	}
+}
+
+// Memory is what was held at the end of the minute, and the network what
+// came and went in it. What can't be read isn't 0, and neither is what an
+// older opsie didn't record.
+func TestAppsMemoryAndNetwork(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	old := `{"t":"2026-10-31T23:59:00Z","cpu":{"web":1.5}}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "apps.jsonl"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Apps(dir)
+	for i, used := range []map[string]Use{
+		{
+			"w1": {App: "web", Mem: 100, HaveMem: true, Rx: 1000, Tx: 500, HaveNet: true},
+			"w2": {App: "web", Mem: 50, HaveMem: true, Rx: 0, Tx: 0, HaveNet: true},
+			"h":  {App: "host", Mem: 7, HaveMem: true},
+			"v1": {App: "old", Usec: 1},
+		},
+		{
+			"w1": {App: "web", Mem: 200, HaveMem: true, Rx: 1000 + 60*10, Tx: 500 + 60*4, HaveNet: true},
+			"w2": {App: "web", Mem: 60, HaveMem: true, Rx: 60 * 5, Tx: 0, HaveNet: true},
+			"h":  {App: "host", Mem: 8, HaveMem: true},
+			"v1": {App: "old", Usec: 1},
+			"n":  {App: "new", Mem: 9, HaveMem: true, Rx: 1 << 30, Tx: 1 << 30, HaveNet: true},
+		},
+		{
+			// w1's network counts from zero again.
+			"w1": {App: "web", Mem: 200, HaveMem: true, Rx: 5, Tx: 5, HaveNet: true},
+		},
+	} {
+		if err := r.Add(start.Add(time.Duration(i)*time.Minute), used); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := ReadApps(dir, time.Time{})
+	if err != nil || len(all) != 3 {
+		t.Fatalf("%d minutes, %v", len(all), err)
+	}
+	if all[0].Mem != nil || all[0].Rx != nil || all[0].CPU["web"] != 1.5 {
+		t.Errorf("an older opsie's minute is %+v", all[0])
+	}
+	s := all[1]
+	if s.Mem["web"] != 260 || s.Rx["web"] != 15 || s.Tx["web"] != 4 {
+		t.Errorf("web is %v, ↓ %v ↑ %v", s.Mem["web"], s.Rx["web"], s.Tx["web"])
+	}
+	if _, ok := s.Rx["host"]; ok || s.Mem["host"] != 8 {
+		t.Errorf("an app on the server's network: %+v", s)
+	}
+	if _, ok := s.Mem["old"]; ok {
+		t.Error("memory that couldn't be read was recorded")
+	}
+	if _, ok := s.Rx["new"]; ok || s.Mem["new"] != 9 {
+		t.Errorf("one that only just started: %+v", s)
+	}
+	if _, ok := all[2].Rx["web"]; ok {
+		t.Errorf("a network that started again: %+v", all[2])
+	}
+
+	// Services have a file of their own.
+	sv := Services(dir)
+	for i := range 2 {
+		at := start.Add(time.Duration(i) * time.Minute)
+		if !sv.Due(at) {
+			t.Error("a minute later there's nothing due")
+		}
+		if err := sv.Add(at, map[string]Use{"ssh": {App: "ssh", Usec: uint64(i) * 6e5, Mem: 5, HaveMem: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sv.Due(start.Add(90 * time.Second)) {
+		t.Error("due again within the minute")
+	}
+	if got, _ := ReadServices(dir, time.Time{}); len(got) != 1 || got[0].CPU["ssh"] != 1 || got[0].Mem["ssh"] != 5 {
+		t.Errorf("services: %+v", got)
 	}
 }

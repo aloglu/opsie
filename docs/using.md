@@ -21,7 +21,7 @@ opsie has ten pages: **Overview**, **CPU**, **Memory**, **Network**, **Storage**
 
 The line at the bottom shows the keys that work where you are. Everything can be tapped too: a tap opens a row (on Logs the first selects the line, which shows it whole), a tap on a chart goes to that time, buttons and hints press, and the wheel scrolls.
 
-**Through time.** The charts of CPU, Memory, Network and Security are of the last 24 hours, and Storage's of the last seven days. `←` `→`, or a tap on a chart, goes to a moment in them: the figures are of that time, and on Overview so are the apps that were behind it. `[` and `]` go straight to when something happened. `esc` is back to now. What isn't recorded stays as it is now, and says so. It needs the [background checks](background-checks.md), which keep the history.
+**Through time.** The charts of CPU, Memory, Network and Security are of the last 24 hours, and Storage's of the last seven days. `←` `→`, or a tap on a chart, goes to a moment in them: the figures are of that time, and on Overview so are the apps that used the most CPU, memory and network. `[` and `]` go straight to when something happened. `esc` is back to now. What isn't recorded stays as it is now, and says so. It needs the [background checks](background-checks.md), which keep the history.
 
 **Find.** Press `/` on any page and type part of a name: `restart blog`, `ssh`, `quiet hours`. It finds things to do, pages, places to go, logs, sections of the settings and the settings themselves, each under its own heading. Each opens what it names. `↑` `↓` choose, `enter` goes. Anything that changes the server still asks first.
 

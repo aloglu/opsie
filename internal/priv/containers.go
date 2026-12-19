@@ -186,6 +186,16 @@ func (s *Stats) readNet(pid, hostNS string) {
 	s.NetRx, s.NetTx, s.HaveNet = ParseNetDev(string(data))
 }
 
+// ContainerNet is what a container has received and sent since it started,
+// as one of its processes sees it. ok is false for one that shares the
+// server's network, which has no counts of its own. It needs root.
+func ContainerNet(pid int) (rx, tx uint64, ok bool) {
+	var s Stats
+	hostNS, _ := os.Readlink("/proc/1/ns/net")
+	s.readNet(strconv.Itoa(pid), hostNS)
+	return s.NetRx, s.NetTx, s.HaveNet
+}
+
 func memTotal(meminfo string) uint64 {
 	for _, line := range strings.Split(meminfo, "\n") {
 		if rest, ok := strings.CutPrefix(line, "MemTotal:"); ok {

@@ -564,12 +564,13 @@ func TestOverviewListsWhatNeedsYou(t *testing.T) {
 	}
 }
 
-// Each app's day of CPU is charted in its details, once it's recorded.
-func TestAppCPUChart(t *testing.T) {
+// Each app's day of CPU, memory and network is charted in its details, once
+// it's recorded, and a service's CPU and memory in its.
+func TestUsedCharts(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 140, 45
 	m.hist.apps = nil
-	for i := 0; i < 24*60; i += 5 {
+	for i := 24*60 - 5; i >= 0; i -= 5 {
 		m.hist.apps = append(m.hist.apps, history.AppSample{At: m.now.Add(-time.Duration(i) * time.Minute), CPU: map[string]float64{"site": 3 + float64(i%60)/10}})
 	}
 	body := bodyText(m.detailFor("proj:site"))
@@ -577,6 +578,31 @@ func TestAppCPUChart(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the chart lacks %q:\n%s", want, body)
 		}
+	}
+	names := func(key string) (out []string) {
+		for _, c := range m.detailFor(key).body.charts {
+			out = append(out, c.Name+" "+c.Figure+c.Unit)
+		}
+		return out
+	}
+	if got := names("proj:site"); !slices.Equal(got, []string{"CPU 3.0%"}) {
+		t.Errorf("from an opsie that only kept CPU: %q", got)
+	}
+	for i := range m.hist.apps {
+		s := &m.hist.apps[i]
+		s.Mem, s.Rx, s.Tx = map[string]float64{"site": 300 << 20}, map[string]float64{"site": 2048}, map[string]float64{"site": 1024}
+	}
+	if got := names("proj:site"); !slices.Equal(got, []string{"CPU 3.0%", "Memory 300M", "Network 3.0K/s"}) {
+		t.Errorf("charts are %q", got)
+	}
+	m.svc.loaded = true
+	m.svc.units = []systemd.Unit{{Name: "ssh.service", Active: "active", Sub: "running"}, {Name: "off.service", Active: "inactive"}}
+	m.hist.services = []history.AppSample{{At: m.now.Add(-time.Minute), CPU: map[string]float64{"ssh": 1.5}, Mem: map[string]float64{"ssh": 5 << 20}}}
+	if got := names("unit:ssh.service"); !slices.Equal(got, []string{"CPU 1.5%", "Memory 5.0M"}) {
+		t.Errorf("a service's charts are %q", got)
+	}
+	if got := bodyText(m.detailFor("unit:off.service")); strings.Contains(got, "hart") {
+		t.Errorf("a service that's off talks of charts:\n%s", got)
 	}
 	if body := bodyText(m.detailFor("ctr:worker")); !strings.Contains(body, "hasn't run in that time") {
 		t.Errorf("an app with no minutes:\n%s", body)

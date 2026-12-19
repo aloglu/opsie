@@ -29,7 +29,7 @@ func (m *Model) around(d *modal) []string {
 	// What only does something, or only moves the page, has nothing to show.
 	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
 		kind, _, _ := strings.Cut(id, ":")
-		return kind == "do" || kind == "event" || kind == "log" || kind == "app" && m.tab == tabNow || id == "procs:all"
+		return kind == "do" || kind == "event" || kind == "log" || strings.HasPrefix(kind, "app") && m.tab == tabNow || id == "procs:all"
 	})
 }
 

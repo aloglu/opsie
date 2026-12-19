@@ -1,13 +1,13 @@
 # Progress
 
-<!-- handoff: code=c895fb0a0b7f85e2 entries=16 -->
+<!-- handoff: code=c65a95c2096de265 entries=18 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
 - **Working on:** nothing half-way. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** 6.1, memory and network of each app, recorded; and CPU and memory of the system's services with them, for the same charts in their details.
+- **Next step:** 6.2, the sites' answer times, kept.
 - **Half done:** nothing. What's marked *(stage 6)* in [BEHAVIOUR.md](BEHAVIOUR.md) isn't there yet, and nothing in the app pretends it is.
 - **Broken:** nothing known.
 
@@ -46,7 +46,7 @@ Asked for when it comes up: what hurts about how running actions are shown (issu
   - [x] 5.4 Tests
   - [x] 5.5 Docs
 - [ ] 6. The backend
-  - [ ] 6.1 Memory and network of each app, recorded
+  - [x] 6.1 Memory and network of each app, recorded; CPU and memory of the system's services
   - [ ] 6.2 Sites' answer times, kept
   - [ ] 6.3 Kills for running out of memory
   - [ ] 6.4 One log of everything
@@ -68,6 +68,18 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, step 6.1, the background checks run with it
+- **Who:** Claude Code, Opus 5.5
+- **Did:** nothing in the code; tried the entry below for real.
+- **Checked:** `opsie daemon` as root on the owner's server for 100 seconds, beside the installed one, with an empty config (so no alerts and no backups) and a state folder of its own: it wrote a minute to `apps.jsonl` and `services.jsonl`, with all 13 apps and 19 services. `make check`.
+- **Left:** as below.
+
+### 2026-12-19, step 6.1, what apps and services use is recorded
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the background checks record each app's memory and network beside its CPU (`apps.jsonl`), and the CPU and memory of the system's services (`services.jsonl`), once a minute for a day: `history.Apps`, `history.Services`, `metrics.ReadServices`, `priv.ContainerNet`. Overview has *Memory by app* and *Network by app* beside *CPU by app*, with *Last 24 hours* under them, and the details of apps and services have a chart of each (`measures`, `usedCharts` in `history.go`, `behindIt` in `overview.go`). Lines in the three lists have IDs of their own (`app:`, `appmem:`, `appnet:`), as an app can be in all of them. Minutes of an older opsie have only the CPU, and read as not recorded, never as 0. Notes of charts say `high 588M 09:25`, without the "at": a longer figure cut the time off.
+- **Checked:** `make check`; new tests `TestAppsMemoryAndNetwork`, `TestReadServices`, `TestBehindItHasAll`, `TestUsedCharts` (was `TestAppCPUChart`). On the real server, as root and only reading: a whole reading of 16 containers and 19 services takes 4 ms (`systemctl` took 350), and memory and CPU of the services are what systemd says. A minute is some 850 bytes in each file, so up to 2.5 MB each before they're trimmed; reading a day of one takes 10 to 20 ms, in the background. Looked at Overview at 160×50, 120×40 and 46×44, an app's details at 160×50 and 46×44 and a service's at 160×50, with a day made up from real readings. The background checks themselves: see the entry above.
+- **Left:** the owner's server still runs the checks of 1.2.1, which only record CPU, so memory and network say *Not recorded yet* there until opsie is updated on it. Not committed.
 
 ### 2026-12-19, nothing lit on a phone until it's chosen
 - **Who:** Claude Code, Opus 5.5

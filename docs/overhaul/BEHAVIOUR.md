@@ -47,14 +47,14 @@ A table has a title, a note at its right ("10, one down"), up to three column na
 
 Each row has a level, and may have a *sub* text: more about it, in a column of its own from 100 columns on, and else under the row while it's selected. Rows that add something ("+ Add a key") come last, with a `+`.
 
-**Parts** are relative, in every list, Overview's too: the fullest in a column is the most anything has there, or 3% for CPU if that's more, so an idle server's aren't all full. An amount with a limit of its own (an agent's plan, an alert's threshold) is a part of that limit.
+**Parts** are relative, in every list, Overview's too: the fullest in a column is the most anything has there, or 3% for CPU, 64M and 10K/s if that's more, so an idle server's aren't all full. An amount with a limit of its own (an agent's plan, an alert's threshold) is a part of that limit.
 
 ### Overview
 
 1. **Four charts**: CPU, Memory, Network, Drive. 24 hours. Each leads to its page. **Nothing is ever over them** (the owner's rule).
 2. **The title**, right under them ("One problem and two warnings.", "All is well."). When the main disk is full within two weeks at this pace, that's a line of its own under it, as a warning ("/ is full on Wednesday at this pace."), and the title of a server with nothing else is "Nothing needs you yet.". Away from now, the time and what happened then are in their place, in as many rows, so nothing moves.
 3. **What needs you**, worst first: the name, what's wrong, more about it. Five at most, then one item for the rest. Nothing at all when all is well.
-4. **Who was behind it** at that moment: the apps that used the most CPU. Memory and network beside it: *(stage 6)*.
+4. **Who was behind it** at that moment: three lists beside each other, *CPU by app*, *Memory by app* and *Network by app* (in and out together), six apps each, the most first. Now it's the last minute recorded; another moment is the most each reached in its five minutes. A row opens the app. Without a record it says why: the background checks are off, or they're from an opsie that only kept the CPU (*Not recorded yet.*). `TestBehindItHasAll`.
 5. **Last 24 hours**: what happened, newest first.
 6. **Worth knowing**: what isn't a warning, and which checks are fine.
 
@@ -95,6 +95,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 - **Each app has a colour of its own**, worked out from its name (`design.Distinct`): it starts at the colour its letters add up to, and goes on until there's one that's well apart from those of the others. So no two are alike, and an app keeps its colour as far as it can. A design says which colours there are to choose from; none may look like a warning, a problem or what's selected. The text is whichever of two inks reads best on it.
 - **The first row of the lists is lit first**, not a tile, though the tiles are over it. The page still starts at its top, also where that row is out of sight. On a phone nothing is lit (below). `↑` goes to the tiles (`TestServicesStartsOnItsList`).
 - `←` `→` go to the next tile and `↑` `↓` to the one above or below, and from the last row on to the lists. `enter` or a tap opens the app, as a row would.
+- An app's details have **its last day** as charts: CPU, Memory and Network, with the average and the highest and when that was. So do those of a service that runs, without a network. Only what's recorded has a chart (`TestUsedCharts`). The top is a round figure over the highest, so a small app shows its shape too.
 - Without apps it's a chart, **Memory by service**, of the system's.
 
 - *Apps* is there only to say why there are none: still looking, locked, or nothing runs yet, with "Restore apps from backups".

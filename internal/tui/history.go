@@ -21,17 +21,18 @@ import (
 
 type histState struct {
 	samples []history.Sample
-	// apps is each app's CPU over the last day.
-	apps    []history.AppSample
-	at      time.Time
-	loading bool
-	err     string
+	// apps is what each app used over the last day, and services each of
+	// the system's services.
+	apps, services []history.AppSample
+	at             time.Time
+	loading        bool
+	err            string
 }
 
 type histMsg struct {
-	samples []history.Sample
-	apps    []history.AppSample
-	err     error
+	samples        []history.Sample
+	apps, services []history.AppSample
+	err            error
 }
 
 // historyDir is where the background checks record. A development build has
@@ -54,12 +55,13 @@ func (m *Model) loadHistory() tea.Cmd {
 	return func() tea.Msg {
 		s, err := history.Read(dir, time.Now().Add(-7*24*time.Hour))
 		apps, _ := history.ReadApps(dir, time.Now().Add(-24*time.Hour))
-		return histMsg{samples: s, apps: apps, err: err}
+		services, _ := history.ReadServices(dir, time.Now().Add(-24*time.Hour))
+		return histMsg{samples: s, apps: apps, services: services, err: err}
 	}
 }
 
 func (m *Model) histUpdated(msg histMsg) {
-	m.hist = histState{samples: msg.samples, apps: msg.apps, at: time.Now()}
+	m.hist = histState{samples: msg.samples, apps: msg.apps, services: msg.services, at: time.Now()}
 	// No file yet is no history yet, not a failure.
 	if msg.err != nil && !errors.Is(msg.err, fs.ErrNotExist) {
 		m.hist.err = msg.err.Error()
@@ -300,37 +302,76 @@ func (m *Model) cpuBusiest(b *detailBuilder) {
 	}
 }
 
-// appCPU charts an app's last day of CPU, as Docker counts it, where 100%
-// is one core: the unit the rest of Services uses.
-func (m *Model) appCPU(app string, b *detailBuilder) {
-	h := m.hist
-	if h.at.IsZero() {
+// measure is something that's recorded for each app.
+type measure struct {
+	kind design.Kind
+	name string
+	// item is what its lines on Overview are called, before the app's name.
+	item string
+	// floor is how much fills a line when nothing uses more.
+	floor float64
+	show  func(float64) string
+	// of are the apps a minute has it for, and pick what one of them used.
+	of   func(*history.AppSample) map[string]float64
+	pick func(*history.AppSample, string) (float64, bool)
+}
+
+// measures are all of them, in the order they're shown. Docker counts CPU
+// so that 100% is one core, as the rest of Services does. The network is
+// what came in and went out together, as in Overview's chart.
+var measures = []measure{
+	{kind: design.CPU, name: "CPU", item: "app", floor: cpuFloor, show: cpuPct,
+		of:   func(s *history.AppSample) map[string]float64 { return s.CPU },
+		pick: func(s *history.AppSample, app string) (float64, bool) { v, ok := s.CPU[app]; return v, ok }},
+	{kind: design.Memory, name: "Memory", item: "appmem", floor: memFloor, show: func(v float64) string { return human.Bytes(uint64(v)) },
+		of:   func(s *history.AppSample) map[string]float64 { return s.Mem },
+		pick: func(s *history.AppSample, app string) (float64, bool) { v, ok := s.Mem[app]; return v, ok }},
+	{kind: design.Network, name: "Network", item: "appnet", floor: netFloor, show: human.Rate,
+		of:   func(s *history.AppSample) map[string]float64 { return s.Rx },
+		pick: func(s *history.AppSample, app string) (float64, bool) { v, ok := s.Rx[app]; return v + s.Tx[app], ok }},
+}
+
+// recorded reports whether a measure is being recorded: the background
+// checks may be off, or from an opsie that kept only the CPU.
+func (ms measure) recorded(list []history.AppSample) bool {
+	return len(list) > 0 && len(ms.of(&list[len(list)-1])) > 0
+}
+
+// usedCharts charts the last day of what an app, or one of the system's
+// services, used: each measure there is a record of.
+func (m *Model) usedCharts(list []history.AppSample, name string, b *detailBuilder) {
+	if m.hist.at.IsZero() {
 		return
 	}
-	r := reading{name: "CPU", kind: design.CPU, show: cpuPct, samples: history.AppSamples(h.apps, app), pick: func(s history.Sample) (float64, bool) { return s.CPU, true }}
 	from, _ := m.spanAt(daySpan)
-	_, high, _, n := peak(r.samples, from, r.pick)
-	if n == 0 {
-		note := "Its CPU is recorded while the background checks are on."
-		if len(h.apps) > 0 {
-			note = "No chart of its CPU: it hasn't run in that time."
+	drawn := false
+	for _, ms := range measures {
+		r := reading{name: ms.name, kind: ms.kind, show: ms.show, samples: history.AppSamples(list, name, ms.pick), pick: func(s history.Sample) (float64, bool) { return s.CPU, true }}
+		_, high, _, n := peak(r.samples, from, r.pick)
+		if n == 0 {
+			continue
 		}
-		b.text(note, m.th.dim)
-		return
+		if newest := r.samples[len(r.samples)-1]; m.now.Sub(newest.At) <= 2*daySpan.step {
+			r.last = newest.CPU
+		}
+		// The top is a round figure over its busiest minute, so an app that
+		// never gets near a whole core still shows its shape.
+		r.top = niceTop(high)
+		if cores := 100 * float64(max(m.snap.Cores, 1)); ms.kind == design.CPU && r.top >= .8*cores {
+			r.warn, r.crit = .8*cores, .95*cores
+		}
+		r.note = m.averages(r, daySpan)
+		b.chart(m.chart(r, daySpan))
+		drawn = true
 	}
-	r.last = r.samples[len(r.samples)-1].CPU
-	if m.now.Sub(r.samples[len(r.samples)-1].At) > 2*daySpan.step {
-		r.last = 0
+	switch {
+	case drawn:
+		b.body.moment = m.momentIn(daySpan)
+	case len(list) > 0:
+		b.text("No charts: it hasn't run in that time.", m.th.dim)
+	default:
+		b.text("What it uses is recorded while the background checks are on.", m.th.dim)
 	}
-	// The top is a round figure over its busiest minute, so an app that
-	// never gets near a whole core still shows its shape.
-	r.top = niceTop(high)
-	if cores := 100 * float64(max(m.snap.Cores, 1)); r.top >= .8*cores {
-		r.warn, r.crit = .8*cores, .95*cores
-	}
-	r.note = m.averages(r, daySpan)
-	b.body.moment = m.momentIn(daySpan)
-	b.chart(m.chart(r, daySpan))
 }
 
 // cpuPct is a CPU figure with a decimal when it's small.
