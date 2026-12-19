@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 )
@@ -18,24 +19,39 @@ import (
 // recent is how long a finished job stays in its detail view in full.
 const recent = 15 * time.Minute
 
-// jobLines draws a job: its steps, what it's printing, how it went.
-func (m *Model) jobLines(j *job, inner int) []string {
+// jobContent is a job as a detail view shows it: what it's doing or how it
+// went, its steps, and its last words if it failed.
+func (m *Model) jobContent(j *job) content {
 	t := m.th
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	var out []string
+	var c content
 	n := len(j.steps)
 	at, _ := j.current()
-	badge, titleStyle := "", t.bold
+	say := func(s string) {
+		if len(c.about) > 0 {
+			c.about = append(c.about, "")
+		}
+		c.about = append(c.about, s)
+	}
+	word := ""
 	switch j.state {
 	case runQueued:
-		badge = t.subtle.Render("waiting its turn")
+		word = "waiting its turn"
 	case runHeld:
-		badge = t.warnText.Render("held")
+		word = "held"
 	case runRunning:
-		badge = t.subtle.Render(fmt.Sprintf("%d of %d", max(at+1, 1), n))
+		word = fmt.Sprintf("%d of %d", max(at+1, 1), n)
 	case runDone:
-		badge = t.okText.Render("done in " + took(j.ended.Sub(j.started)))
+		word = "done in " + took(j.ended.Sub(j.started))
+		result := ""
+		if j.result != "" {
+			result = ", and it works: " + j.result
+		}
+		say(m.outcome(j.done+result, j.partly))
+		if j.meant != "" {
+			say(t.subtle.Render(j.meant))
+		}
 	case runFailed:
 		fail := n
 		for i, s := range j.steps {
@@ -43,108 +59,69 @@ func (m *Model) jobLines(j *job, inner int) []string {
 				fail = i + 1
 			}
 		}
-		badge = t.dangerText.Render(fmt.Sprintf("failed at %d of %d", fail, n))
-		titleStyle = t.dangerText.Bold(true)
+		word = fmt.Sprintf("failed at %d of %d", fail, n)
+		say(t.dangerText.Render("✗ " + j.err))
+		c.logTitle, c.log = lastWords(j.lastWords)
 	case runStopped:
-		badge = t.warnText.Render("stopped, as asked")
-	}
-	out = append(out, headingStyled(t, titleStyle, j.title, badge, inner))
-	for _, s := range j.steps {
-		out = append(out, m.stepLines(s, j, inner)...)
-	}
-	switch j.state {
-	case runDone:
-		line := t.okText.Render("✓ ") + j.done
-		if j.partly {
-			line = t.warnText.Render("▲ ") + j.done
-		}
-		if j.result != "" {
-			line += ", and it works: " + j.result
-		}
-		out = append(out, "")
-		out = append(out, wrap(line+".", inner)...)
-		if j.meant != "" {
-			for _, l := range wrap(j.meant, inner) {
-				out = append(out, t.subtle.Render(l))
-			}
-		}
-	case runFailed:
-		out = append(out, "")
-		for _, l := range wrap("✗ "+j.err, inner) {
-			out = append(out, t.dangerText.Render(l))
-		}
-		if len(j.lastWords) > 0 {
-			out = append(out, "", t.subtle.Render("Its last words:"))
-			for _, l := range j.lastWords {
-				out = append(out, t.solid(t.surface, " "+fit(l, inner-2)+" "))
-			}
-		}
-	case runStopped:
-		out = append(out, "", t.warnText.Render(fit("Stopped before the next step, as asked.", inner)))
+		word = "stopped, as asked"
+		say(t.warnText.Render("▲ Stopped before the next step, as asked."))
 	}
 	if !j.state.over() && j.meaning != "" {
-		out = append(out, "", t.heading("What it means", "", inner, false))
-		for _, l := range wrap(j.meaning, inner) {
-			out = append(out, t.subtle.Render(l))
-		}
+		say(j.meaning)
 	}
-	return out
+	c.stepsTitle = j.title + " · " + word
+	for _, s := range j.steps {
+		c.steps = append(c.steps, m.drawnStep(s, j))
+	}
+	return c
 }
 
-// stepLines is one step: its mark, name, what it's about or found, and
-// how long it took. On a narrow view what it's about goes under the name.
-func (m *Model) stepLines(s *jobStep, j *job, inner int) []string {
-	t := m.th
-	var mark, name string
-	switch s.state {
-	case stepDone:
-		mark, name = t.okText.Render("✓"), s.name
-	case stepNow:
-		mark, name = t.accentText.Bold(true).Render("◷"), t.bold.Render(s.name)
-	case stepFailed:
-		mark, name = t.dangerText.Bold(true).Render("✗"), t.dangerText.Bold(true).Render(s.name)
-	default:
-		mark, name = t.dim.Render("○"), t.subtle.Render(s.name)
+// outcome is what came of an action that worked, or partly did.
+func (m *Model) outcome(text string, partly bool) string {
+	if partly {
+		return m.th.warnText.Render("▲ ") + text + "."
 	}
+	return m.th.okText.Render("✓ ") + text + "."
+}
+
+func lastWords(lines []string) (title string, out []design.LogLine) {
+	for _, l := range lines {
+		out = append(out, design.LogLine{Say: l})
+	}
+	if len(out) == 0 {
+		return "", nil
+	}
+	return "Its last words", out
+}
+
+// drawnStep is one step: its name with what it's about or found, how long
+// it took, and what its commands print, as they print it.
+func (m *Model) drawnStep(s *jobStep, j *job) design.Step {
+	out := design.Step{Say: s.name, State: design.Waiting}
 	about := s.about
 	if s.note != "" {
 		about = s.note
 	}
-	aboutStyle := t.subtle
-	if s.state == stepWaiting || s.state == stepSkipped {
-		aboutStyle = t.dim
+	if about != "" {
+		out.Say += m.th.subtle.Render(" · " + about)
 	}
-	right := ""
-	switch {
-	case s.state == stepNow:
-		right = t.accentText.Render(took(time.Since(s.started)))
-	case !s.started.IsZero() && !s.ended.IsZero():
-		right = t.subtle.Render(took(s.ended.Sub(s.started)))
-	}
-	var out []string
-	const nameW = 20
-	if inner >= 64 {
-		left := "  " + mark + " " + fit(name, nameW) + " " + aboutStyle.Render(fit(about, inner-nameW-14))
-		line, _ := spread(left, right, inner)
-		out = append(out, line)
-	} else {
-		line, _ := spread("  "+mark+" "+fit(name, inner-12), right, inner)
-		out = append(out, line)
-		if about != "" {
-			out = append(out, "    "+aboutStyle.Render(fit(about, inner-4)))
-		}
-	}
-	// What the step's commands print, as they print it.
-	if s.state == stepNow {
-		live := j.last
+	switch s.state {
+	case stepDone:
+		out.State = design.Done
+	case stepNow:
+		out.State, out.Took, out.Last = design.Running, took(time.Since(s.started)), j.last
 		if j.live != nil {
 			if l := j.live(); l != "" {
-				live = l
+				out.Last = l
 			}
 		}
-		if live != "" {
-			out = append(out, "    "+t.dim.Render(fit(live, inner-4)))
-		}
+	case stepFailed:
+		out.State = design.Failed
+	case stepSkipped:
+		out.State = design.Skipped
+	}
+	if s.state != stepNow && !s.started.IsZero() && !s.ended.IsZero() {
+		out.Took = took(s.ended.Sub(s.started))
 	}
 	return out
 }
@@ -155,15 +132,6 @@ func took(d time.Duration) string {
 		return "0s"
 	}
 	return human.Duration(d.Round(time.Second))
-}
-
-func headingStyled(t theme, style lipgloss.Style, title, badge string, inner int) string {
-	h := t.heading(title, badge, inner, false)
-	if style.GetBold() {
-		// The heading's own title, in the job's colour.
-		h = strings.Replace(h, t.bold.Render(title), style.Render(title), 1)
-	}
-	return h
 }
 
 // jobsFor are the jobs that show in a detail view: the one that matters
@@ -228,8 +196,9 @@ func (m *Model) jobsFor(key string) (lead *job, earlier []*job) {
 }
 
 // withJobs puts the jobs of a detail view at its top, with their controls
-// before its own actions.
-func (m *Model) withJobs(key string, d detail, inner int) detail {
+// before its own actions. While one runs, its steps are in the place of
+// the facts.
+func (m *Model) withJobs(key string, d detail) detail {
 	if len(m.jobs) == 0 || strings.HasPrefix(key, "run:") {
 		return d
 	}
@@ -238,7 +207,7 @@ func (m *Model) withJobs(key string, d detail, inner int) detail {
 		return d
 	}
 	t := m.th
-	lines := m.jobLines(lead, inner)
+	c := m.jobContent(lead)
 	lead.mu.Lock()
 	state, id := lead.state, lead.id
 	if state.over() {
@@ -247,6 +216,7 @@ func (m *Model) withJobs(key string, d detail, inner int) detail {
 	stopAsked, back, backTo, steps := lead.stopAfter, lead.back, lead.backTo, len(lead.steps)
 	lead.mu.Unlock()
 
+	b := &detailBuilder{t: t}
 	// What waits behind it.
 	var next []string
 	for _, h := range m.jobs {
@@ -262,29 +232,29 @@ func (m *Model) withJobs(key string, d detail, inner int) detail {
 			if state.over() {
 				when = "waiting its turn"
 			}
-			next = append(next, "  "+t.dim.Render("○")+" "+t.subtle.Render(fit(title, 24))+" "+t.dim.Render(when))
+			next = append(next, title+t.subtle.Render(" · "+when))
 		case runHeld:
-			next = append(next, "  "+t.dim.Render("○")+" "+t.subtle.Render(fit(title, 24))+" "+t.dim.Render("held: the job before it failed"))
+			next = append(next, title+t.subtle.Render(" · held: the job before it failed"))
 		}
 	}
 	if len(next) > 0 {
-		lines = append(lines, "", t.heading("Next", t.dim.Render(fmt.Sprint(len(next))), inner, false))
+		b.heading("Next")
 		for _, l := range next {
-			lines = append(lines, fit(l, inner))
+			b.row(l)
 		}
 	}
-	for _, e := range earlier {
-		r := recordOf(e)
-		mark, word := t.okText.Render("✓"), r.Done
-		if r.failed() {
-			mark, word = t.dangerText.Render("✗"), r.Title+": failed"
-		} else if r.Partly {
-			mark = t.warnText.Render("▲")
+	if len(earlier) > 0 {
+		b.heading("Earlier")
+		for _, e := range earlier {
+			r := recordOf(e)
+			mark, word := t.okText.Render("✓"), r.Done
+			if r.failed() {
+				mark, word = t.dangerText.Render("✗"), r.Title+": failed"
+			} else if r.Partly {
+				mark = t.warnText.Render("▲")
+			}
+			b.row(mark + " " + word + t.subtle.Render(" · "+r.Ended.Local().Format("15:04")))
 		}
-		if len(lines) > 0 && !strings.HasPrefix(lines[len(lines)-1], "  ") {
-			lines = append(lines, "")
-		}
-		lines = append(lines, fit(mark+" "+t.subtle.Render(word+" · "+r.Ended.Local().Format("15:04")), inner))
 	}
 
 	var fixes []health.Fix
@@ -311,10 +281,23 @@ func (m *Model) withJobs(key string, d detail, inner int) detail {
 			health.Fix{Label: "Drop the rest", Special: "job:dropheld"})
 	}
 	d.fixes = append(fixes, d.fixes...)
-	if len(d.body) > 0 {
-		lines = append(lines, "")
+	own := d.body
+	d.body = c
+	if state.over() {
+		d.body.charts, d.body.moment, d.body.facts = own.charts, own.moment, own.facts
+		if len(c.about) > 0 && len(own.about) > 0 {
+			d.body.about = append(d.body.about, "")
+		}
+		d.body.about = append(d.body.about, own.about...)
+		if len(b.body.more) > 0 && len(own.more) > 0 {
+			b.body.more = append(b.body.more, "")
+		}
+		b.body.more = append(b.body.more, own.more...)
+		if len(d.body.log) == 0 {
+			d.body.logTitle, d.body.log = own.logTitle, own.log
+		}
 	}
-	d.body = append(lines, d.body...)
+	d.body.more = b.body.more
 	return d
 }
 
@@ -330,10 +313,9 @@ func (m *Model) anyHeld() bool {
 	return false
 }
 
-// jobBadge is what the header says about the jobs: the one running, or
+// jobBadge is what every page says about the jobs: the one running, or
 // how the last one went until it's been seen. open goes to it.
-func (m *Model) jobBadge() (text string, open func(m *Model) tea.Cmd) {
-	t := m.th
+func (m *Model) jobBadge() (say design.Note, open func(m *Model) tea.Cmd) {
 	if j := m.running(); j != nil {
 		j.mu.Lock()
 		_, s := j.current()
@@ -341,9 +323,9 @@ func (m *Model) jobBadge() (text string, open func(m *Model) tea.Cmd) {
 		if s != nil {
 			step = " · " + strings.ToLower(s.name)
 		}
-		text = t.accentText.Render("◷ " + j.title + step + " · " + took(time.Since(j.started)))
+		say.Text = "◷ " + j.title + step + " · " + took(time.Since(j.started))
 		j.mu.Unlock()
-		return text, m.openJob(j)
+		return say, m.openJob(j)
 	}
 	for i := len(m.jobs) - 1; i >= 0; i-- {
 		j := m.jobs[i]
@@ -356,23 +338,23 @@ func (m *Model) jobBadge() (text string, open func(m *Model) tea.Cmd) {
 			continue
 		}
 		if seen {
-			return "", nil
+			return design.Note{}, nil
 		}
 		switch state {
 		case runFailed:
-			text = t.dangerText.Bold(true).Render("✗ " + title + ": failed")
+			say = design.Note{Text: "✗ " + title + ": failed", Level: design.Bad}
 		case runStopped:
-			text = t.warnText.Render("▲ " + title + ": stopped · " + ago)
+			say = design.Note{Text: "▲ " + title + ": stopped · " + ago, Level: design.Warn}
 		case runDone:
 			if partly {
-				text = t.warnText.Render("▲ " + done + " · " + ago)
+				say = design.Note{Text: "▲ " + done + " · " + ago, Level: design.Warn}
 			} else {
-				text = t.okText.Render("✓ " + done + " · " + ago)
+				say = design.Note{Text: "✓ " + done + " · " + ago}
 			}
 		}
-		return text, m.openJob(j)
+		return say, m.openJob(j)
 	}
-	return "", nil
+	return design.Note{}, nil
 }
 
 // openJob opens the detail view a job shows in, or its run.
@@ -387,8 +369,12 @@ func (m *Model) openJob(j *job) func(m *Model) tea.Cmd {
 			j.seen = true
 		}
 		j.mu.Unlock()
-		m.modal = &modal{key: key}
-		return m.modalOpened()
+		// Over whatever is open, which closing it goes back to.
+		if m.modal != nil && m.modal.key == key {
+			return nil
+		}
+		m.find = nil
+		return m.openLink(key)
 	}
 }
 
@@ -409,25 +395,36 @@ func (m *Model) runDetail(id string, b *detailBuilder) detail {
 			over := j.state.over()
 			j.mu.Unlock()
 			if !over {
-				// Still going: it's drawn as it goes.
-				b.body = append(b.body, m.jobLines(j, b.inner)...)
-				return detail{title: j.title, headline: headline(t, health.Info, "running", "")}
+				// Still going: it's shown as it goes.
+				return detail{title: j.title, headline: headline(t, health.Info, "running", ""), body: m.jobContent(j)}
 			}
 		}
 	}
 	r, ok := m.runNamed(id)
 	if !ok {
-		return detail{title: "Run", body: []string{t.subtle.Render("This run isn't kept any more.")}}
+		b.text("This run isn't kept any more.", t.subtle)
+		return detail{title: "Run", body: b.body}
 	}
 	status, word := health.OK, "worked"
 	switch r.State {
 	case "failed":
 		status, word = health.Crit, "failed"
+		b.text("✗ "+r.Err, t.dangerText)
 	case "stopped":
 		status, word = health.Warn, "stopped"
+		b.text("▲ Stopped before the next step, as asked.", t.warnText)
+	default:
+		result := ""
+		if r.Result != "" {
+			result = ", and it worked: " + r.Result
+		}
+		b.text(m.outcome(r.Done+result, r.Partly), lipgloss.NewStyle())
+	}
+	if r.Meant != "" {
+		b.text(r.Meant, t.subtle)
 	}
 	summary := took(r.Ended.Sub(r.Started)) + " · " + r.Started.Local().Format("Mon 2 Jan 15:04")
-	b.body = append(b.body, t.heading("Steps", "", b.inner, false))
+	b.body.stepsTitle = "Steps"
 	for _, s := range r.Steps {
 		js := &jobStep{name: s.Name, about: s.About}
 		switch s.State {
@@ -441,47 +438,18 @@ func (m *Model) runDetail(id string, b *detailBuilder) detail {
 		if s.Took > 0 {
 			js.started, js.ended = r.Started, r.Started.Add(s.Took)
 		}
-		b.body = append(b.body, m.stepLines(js, &job{}, b.inner)...)
+		b.body.steps = append(b.body.steps, m.drawnStep(js, &job{}))
 	}
-	b.body = append(b.body, "")
-	switch {
-	case r.failed():
-		for _, l := range wrap("✗ "+r.Err, b.inner) {
-			b.body = append(b.body, t.dangerText.Render(l))
-		}
-		if len(r.Last) > 0 {
-			b.body = append(b.body, "", t.subtle.Render("Its last words:"))
-			for _, l := range r.Last {
-				b.body = append(b.body, t.solid(t.surface, " "+fit(l, b.inner-2)+" "))
-			}
-		}
-	case r.State == "stopped":
-		b.body = append(b.body, t.warnText.Render("Stopped before the next step, as asked."))
-	default:
-		line := t.okText.Render("✓ ") + r.Done
-		if r.Partly {
-			line = t.warnText.Render("▲ ") + r.Done
-		}
-		if r.Result != "" {
-			line += ", and it worked: " + r.Result
-		}
-		b.body = append(b.body, wrap(line+".", b.inner)...)
-	}
-	if r.Meant != "" {
-		b.body = append(b.body, "", t.heading("What it meant", "", b.inner, false))
-		for _, l := range wrap(r.Meant, b.inner) {
-			b.body = append(b.body, t.subtle.Render(l))
-		}
-	}
+	b.body.logTitle, b.body.log = lastWords(r.Last)
 	if len(r.Out) > 0 {
-		b.body = append(b.body, "", t.heading("What it printed", t.dim.Render(human.Plural(len(r.Out), "line", "lines")), b.inner, false))
+		b.heading("What it printed")
 		for _, l := range r.Out {
-			b.body = append(b.body, t.solid(t.surface, " "+fit(l, b.inner-2)+" "))
+			b.row(t.subtle.Render(design.Clean(l)))
 		}
 	}
 	var links []link
 	if len(r.Keys) > 0 {
-		links = append(links, link{key: r.Keys[0], line: "What it was done to"})
+		links = append(links, link{key: r.Keys[0], name: "What it was done to"})
 	}
 	return detail{title: r.Title, headline: headline(t, status, word, summary), body: b.body, links: links, linksTitle: "More"}
 }

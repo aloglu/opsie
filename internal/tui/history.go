@@ -11,11 +11,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/human"
+	"github.com/aloglu/opsie/internal/metrics"
 )
 
 type histState struct {
@@ -86,254 +87,140 @@ func historyKind(key string) string {
 	return ""
 }
 
-type chartLine struct {
-	label string
-	pick  func(history.Sample) (float64, bool)
-	color func(v float64) colorT
-	// rate values are bytes per second; the others are percentages.
-	rate bool
-	// show writes a value; scale, when set, picks the chart's top from
-	// its highest value.
-	show  func(float64) string
-	scale func(high float64) float64
-	// live is what this window has seen, for when there's no history.
-	live series
-}
-
-func (m *Model) chartLines(kind string) []chartLine {
-	lines := m.kindLines(kind)
-	for i := range lines {
-		if lines[i].rate {
-			lines[i].show = human.Rate
-		} else {
-			lines[i].show = func(v float64) string { return fmt.Sprintf("%.0f%%", v) }
-		}
-	}
-	return lines
-}
-
-func (m *Model) kindLines(kind string) []chartLine {
-	t := m.th
+// kindReadings are the lines of one kind of chart.
+func (m *Model) kindReadings(kind string) []reading {
 	th := m.env.Config.Thresholds
-	pct := func(warn, crit float64) func(float64) colorT {
-		return func(v float64) colorT { return t.rangeColor(v, warn, crit) }
-	}
 	switch {
 	case kind == "cpu":
-		return []chartLine{{label: "CPU", pick: func(s history.Sample) (float64, bool) { return s.CPU, true }, color: pct(80, 95), live: m.cpu}}
+		return []reading{m.cpuReading()}
 	case kind == "mem":
-		return []chartLine{{label: "Memory", pick: func(s history.Sample) (float64, bool) { return s.Mem, true }, color: pct(th.MemoryWarn, th.MemoryCrit), live: m.mem}}
+		return []reading{m.memReading()}
 	case kind == "swap":
-		return []chartLine{{label: "Swap", pick: func(s history.Sample) (float64, bool) { return s.Swap, true }, color: pct(th.SwapWarn, 101), live: m.swap}}
+		return []reading{{name: "Swap", kind: design.Memory, show: percent, live: m.swap, last: m.snap.Swap.Percent, top: 100, warn: th.SwapWarn,
+			pick: func(s history.Sample) (float64, bool) { return s.Swap, true }}}
 	case strings.HasPrefix(kind, "disk:"):
-		mount := strings.TrimPrefix(kind, "disk:")
-		return []chartLine{{label: "Disk " + mount, pick: func(s history.Sample) (float64, bool) {
-			v, ok := s.Disks[mount]
-			return v, ok
-		}, color: pct(th.DiskWarn, th.DiskCrit)}}
-	case kind == "net":
-		in, out := t.primary, t.secondary
-		return []chartLine{
-			{label: "In", pick: func(s history.Sample) (float64, bool) { return s.Rx, true }, color: func(float64) colorT { return in }, rate: true, live: m.rx},
-			{label: "Out", pick: func(s history.Sample) (float64, bool) { return s.Tx, true }, color: func(float64) colorT { return out }, rate: true, live: m.tx},
-		}
-	case kind == "io":
-		// Samples from before this was recorded have nothing to show.
-		side := func(i int) func(history.Sample) (float64, bool) {
-			return func(s history.Sample) (float64, bool) {
-				if len(s.IO) != 2 {
-					return 0, false
-				}
-				return s.IO[i], true
+		for _, d := range m.snap.Disks {
+			if d.Mount == strings.TrimPrefix(kind, "disk:") {
+				return []reading{m.diskReading(d)}
 			}
 		}
-		rd, wr := t.primary, t.secondary
-		return []chartLine{
-			{label: "Read", pick: side(0), color: func(float64) colorT { return rd }, rate: true, live: m.rd},
-			{label: "Written", pick: side(1), color: func(float64) colorT { return wr }, rate: true, live: m.wr},
-		}
+	case kind == "net":
+		return m.netFlows()
+	case kind == "io":
+		return m.ioFlows()
 	}
 	return nil
 }
 
-// historyCharts draws a reading's last hour, day and week, from what the
-// background checks recorded. Before there's any, it draws what this
-// window has seen and returns the button that turns the checks on.
+// netFlows are what came in and went out, and ioFlows what the disks read
+// and wrote.
+func (m *Model) netFlows() []reading {
+	n := m.snap.Net
+	return []reading{
+		{name: "In", kind: design.Network, show: human.Rate, live: m.rx, last: n.RxRate, pick: func(h history.Sample) (float64, bool) { return h.Rx, true }},
+		{name: "Out", kind: design.Network, show: human.Rate, live: m.tx, last: n.TxRate, pick: func(h history.Sample) (float64, bool) { return h.Tx, true }},
+	}
+}
+
+func (m *Model) ioFlows() []reading {
+	io := m.snap.IO
+	// Samples from before this was recorded have nothing to show.
+	side := func(i int) func(history.Sample) (float64, bool) {
+		return func(h history.Sample) (float64, bool) {
+			if len(h.IO) != 2 {
+				return 0, false
+			}
+			return h.IO[i], true
+		}
+	}
+	return []reading{
+		{name: "Read", kind: design.Disk, show: human.Rate, live: m.rd, last: io.ReadRate, pick: side(0)},
+		{name: "Written", kind: design.Disk, show: human.Rate, live: m.wr, last: io.WriteRate, pick: side(1)},
+	}
+}
+
+// diskReading is how full a disk is.
+func (m *Model) diskReading(d metrics.Disk) reading {
+	th := m.env.Config.Thresholds
+	return reading{name: "Used on " + d.Mount, kind: design.Disk, show: percent, last: d.Percent, live: series{d.Percent, d.Percent}, top: 100, warn: th.DiskWarn, crit: th.DiskCrit,
+		note: human.Bytes(d.Used) + " of " + human.Bytes(d.Total),
+		pick: func(h history.Sample) (float64, bool) { v, ok := h.Disks[d.Mount]; return v, ok }}
+}
+
+// detailSpan is the stretch the charts of the open details are of: the
+// page's, until you choose another.
+func (m *Model) detailSpan() span {
+	if m.modal != nil && m.modal.span.d > 0 {
+		return m.modal.span
+	}
+	if s := m.span(); s.d > 0 {
+		return s
+	}
+	return daySpan
+}
+
+// nextSpan is the one the button shows: a day, an hour, a week, and round.
+func (m *Model) nextSpan() span {
+	switch m.detailSpan() {
+	case daySpan:
+		return hourSpan
+	case hourSpan:
+		return weekSpan
+	}
+	return daySpan
+}
+
+// historyCharts adds a reading's charts, from what the background checks
+// recorded, with the button that shows another stretch. Before there's any
+// it's what this window has seen, and the button turns the checks on.
 func (m *Model) historyCharts(kind string, b *detailBuilder) []health.Fix {
 	t := m.th
-	lines := m.chartLines(kind)
-	if len(lines) == 0 {
+	list := m.kindReadings(kind)
+	if len(list) == 0 {
 		return nil
 	}
-	h := m.hist
-	switch {
+	s := m.detailSpan()
+	b.body.moment = m.momentIn(s)
+	if m.haveDay() {
+		for _, r := range list {
+			r.note = m.averages(r, s)
+			b.chart(m.chart(r, s))
+		}
+		if kind == "cpu" {
+			m.cpuBusiest(b)
+		}
+		return []health.Fix{{Label: m.nextSpan().name(), Special: "span"}}
+	}
+	for _, r := range list {
+		if len(r.live) > 0 {
+			b.chart(m.chart(r, s))
+		}
+	}
+	switch h := m.hist; {
 	case h.at.IsZero() || h.loading:
 		b.text("Reading the history…", t.dim)
 		return nil
 	case h.err != "":
 		b.text("Couldn't read the history: "+h.err, t.subtle)
 		return nil
-	case len(h.samples) == 0:
-		return m.sinceOpened(kind, lines, b)
 	}
-	style := m.chartStyle(chartReading(kind))
-	rows := 4
-	if len(lines) == 1 && m.width >= wideFrom {
-		rows = 6
+	note := "The chart is since you opened opsie. There's no history further back: the background checks keep 8 days of it, once they're on."
+	if m.env.Dev {
+		note = "The chart is since you opened opsie. In a development build the history is recorded while `make daemon` runs."
 	}
-	for _, span := range chartSpans {
-		from := m.now.Add(-span.d)
-		b.para = true
-		if len(lines) > 1 {
-			b.row(t.bold.Render(span.name))
-		}
-		for _, l := range lines {
-			name := span.name
-			if len(lines) > 1 {
-				name = "  " + l.label
-			}
-			m.spanChart(b, h.samples, from, span, l, name, style, rows)
-		}
-	}
-	if kind == "cpu" {
-		m.cpuBusiest(b, lines[0])
-	}
-	return nil
-}
-
-// chartSpan is a stretch of history a detail charts.
-type chartSpan struct {
-	name string
-	d    time.Duration
-	// tick is how far apart the time axis marks go.
-	tick time.Duration
-}
-
-var chartSpans = []chartSpan{
-	{"Last hour", time.Hour, 15 * time.Minute},
-	{"Last 24 hours", 24 * time.Hour, 6 * time.Hour},
-	{"Last 7 days", 7 * 24 * time.Hour, 24 * time.Hour},
-}
-
-// chartReading is the Settings name for how a kind of chart is drawn.
-func chartReading(kind string) string {
-	switch {
-	case kind == "cpu":
-		return "cpu"
-	case kind == "net":
-		return "network"
-	case kind == "io", strings.HasPrefix(kind, "disk:"):
-		return "disk"
-	}
-	return "memory"
-}
-
-// yWidth is the column of scale labels at a chart's left.
-const yWidth = 7
-
-// spanChart draws one line over one span: its name and figures, then the
-// chart with its scale on the left and the time along the bottom.
-func (m *Model) spanChart(b *detailBuilder, samples []history.Sample, from time.Time, span chartSpan, l chartLine, name, style string, rows int) {
-	t := m.th
-	w := b.inner
-	avg, high, at, n := peak(samples, from, l.pick)
-	if n == 0 {
-		b.row(t.bold.Render(name) + t.dim.Render(" · nothing recorded"))
-		return
-	}
-	when := at.Local().Format("15:04")
-	if span.d > 24*time.Hour {
-		when = at.Local().Format("Mon 15:04")
-	}
-	figures := "avg " + l.show(avg) + " · high " + l.show(high)
-	head := t.bold.Render(name)
-	switch full := figures + " at " + when; {
-	case lipgloss.Width(head)+2+len(full) <= w:
-		head, _ = spread(head, t.subtle.Render(full), w)
-	case lipgloss.Width(head)+2+len(figures) <= w:
-		head, _ = spread(head, t.subtle.Render(figures), w)
-	default:
-		b.line(head)
-		head = t.subtle.Render(full)
-	}
-	b.line(head)
-
-	base, top := 0.0, 100.0
-	if l.scale != nil {
-		top = l.scale(high)
-	} else if l.rate {
-		top = max(high, 1024)
-	} else {
-		low, _, _, _ := history.Stats(samples, from, l.pick)
-		base, top = zoom(low, high)
-	}
-	pw := max(w-yWidth, 8)
-	buckets := history.Buckets(samples, from, m.now, pw*perColumn(style), l.pick)
-	values := make([]float64, len(buckets))
-	// A chart wider than its span has minutes holds each minute over
-	// the columns until the next, rather than leaving gaps; a longer gap
-	// is the record missing.
-	hold := int(math.Ceil(2 * time.Minute.Seconds() / (span.d.Seconds() / float64(max(len(buckets), 1)))))
-	last, since := 0.0, hold
-	for i, bk := range buckets {
-		switch {
-		case bk.N > 0:
-			last, since = max(bk.Max-base, 0.01), 0
-			values[i] = last
-		case since < hold:
-			since++
-			values[i] = last
-		}
-	}
-	color := func(v float64) colorT { return l.color(v + base) }
-	plot := t.plot(style, values, pw, rows, top-base, color)
-	for i, line := range plot {
-		label := ""
-		switch {
-		case i == 0:
-			label = l.show(top)
-		case i == len(plot)-1 && !l.rate && l.scale == nil:
-			label = l.show(base)
-		}
-		b.body = append(b.body, t.dim.Render(fmt.Sprintf("%*s ", yWidth-1, fit(label, yWidth-1)))+line)
-	}
-	rule, marks := m.timeAxis(from, span, pw)
-	pad := strings.Repeat(" ", yWidth)
-	b.body = append(b.body, pad+t.borderText.Render(rule), pad+t.dim.Render(marks))
-	b.para = true
-}
-
-// timeAxis is the rule under a chart, with a mark at each round time, and
-// the times under it, ending in "now".
-func (m *Model) timeAxis(from time.Time, span chartSpan, w int) (rule, marks string) {
-	r := []rune(strings.Repeat("─", w))
-	labels := []rune(strings.Repeat(" ", w))
-	end := w - len("now")
-	copy(labels[end:], []rune("now"))
-	local := from.Local()
-	tick := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
-	for tick.Before(local) {
-		tick = tick.Add(span.tick)
-	}
-	free := 0
-	for ; tick.Before(m.now); tick = tick.Add(span.tick) {
-		x := int(float64(w) * float64(tick.Sub(from)) / float64(span.d))
-		if x < 0 || x >= w {
+	b.text(note, t.subtle)
+	for _, r := range m.results {
+		if r.ID != "watcher" {
 			continue
 		}
-		r[x] = '┬'
-		text := tick.Format("15:04")
-		if span.d > 24*time.Hour {
-			text = tick.Format("Mon")
-		}
-		// The time sits centred under its mark.
-		at := max(x-len(text)/2, 0)
-		if at >= free && at+len(text) < end-1 {
-			copy(labels[at:], []rune(text))
-			free = at + len(text) + 1
+		for _, f := range r.Fixes {
+			if f.Op == "service.install" {
+				f.Label = "Turn on background checks"
+				return []health.Fix{f}
+			}
 		}
 	}
-	return string(r), string(labels)
+	return nil
 }
 
 // peak is a line's average since from, and its highest value and when.
@@ -400,116 +287,50 @@ func busyRuns(samples []history.Sample, from time.Time, level float64, pick func
 }
 
 // cpuBusiest lists when the CPU worked hardest for longest.
-func (m *Model) cpuBusiest(b *detailBuilder, l chartLine) {
+func (m *Model) cpuBusiest(b *detailBuilder) {
 	t := m.th
-	b.para = true
-	b.line(t.heading("Busiest", t.subtle.Render("last 7 days"), b.inner, false))
-	runs := busyRuns(m.hist.samples, m.now.Add(-7*24*time.Hour), 80, l.pick)
+	b.heading("Busiest in the last 7 days")
+	runs := busyRuns(m.hist.samples, m.now.Add(-weekSpan.d), 80, m.cpuReading().pick)
 	if len(runs) == 0 {
 		b.row(t.subtle.Render("It didn't reach 80% in that time."))
 		return
 	}
 	for _, r := range runs[:min(len(runs), 3)] {
-		b.row("  " + t.subtle.Render(r.from.Local().Format("Mon 15:04")) + "  " + fmt.Sprintf("%.0f%% for %s", r.high, human.Duration(r.d)))
+		b.row(t.subtle.Render(r.from.Local().Format("Mon 15:04")) + "  " + fmt.Sprintf("%.0f%% for %s", r.high, human.Duration(r.d)))
 	}
-}
-
-// sinceOpened charts what this window has seen, for a reading with no
-// history yet, and offers to turn the background checks on.
-func (m *Model) sinceOpened(kind string, lines []chartLine, b *detailBuilder) []health.Fix {
-	t := m.th
-	w := b.inner
-	pw := max(w-yWidth, 8)
-	style := m.chartStyle(chartReading(kind))
-	every := m.refreshEvery()
-	for _, l := range lines {
-		if len(l.live) == 0 {
-			continue
-		}
-		name := "Since you opened opsie"
-		if len(lines) > 1 {
-			name = l.label + ", since you opened opsie"
-		}
-		b.para = true
-		head, _ := spread(t.bold.Render(name), t.subtle.Render(human.Duration(time.Duration(len(l.live))*every)), w)
-		b.line(head)
-		n := pw * perColumn(style)
-		live := l.live[max(len(l.live)-n, 0):]
-		// The chart fills from the right; what's left of it is before
-		// opsie opened.
-		values := make([]float64, len(live))
-		top := 100.0
-		if l.rate {
-			top = 1024
-			for _, v := range live {
-				top = max(top, v)
-			}
-		}
-		for i, v := range live {
-			values[i] = max(v, 0.01)
-		}
-		plot := t.plot(style, values, pw, 4, top, l.color)
-		for i, line := range plot {
-			label := ""
-			switch {
-			case i == 0:
-				label = l.show(top)
-			case i == len(plot)-1 && !l.rate:
-				label = l.show(0)
-			}
-			b.body = append(b.body, t.dim.Render(fmt.Sprintf("%*s ", yWidth-1, fit(label, yWidth-1)))+line)
-		}
-		pad := strings.Repeat(" ", yWidth)
-		ago := human.Duration(time.Duration(len(live))*every) + " ago"
-		marks, _ := spread(ago, "now", pw)
-		b.body = append(b.body, pad+t.borderText.Render(strings.Repeat("─", pw)), pad+t.dim.Render(marks))
-	}
-	note := "There's no history further back: the background checks keep 8 days of it, once they're on."
-	if m.env.Dev {
-		note = "There's no history further back. In a development build it's recorded while `make daemon` runs."
-	}
-	b.text(note, t.subtle)
-	for _, r := range m.results {
-		if r.ID != "watcher" {
-			continue
-		}
-		for _, f := range r.Fixes {
-			if f.Op == "service.install" {
-				f.Label = "Turn on background checks"
-				return []health.Fix{f}
-			}
-		}
-	}
-	return nil
 }
 
 // appCPU charts an app's last day of CPU, as Docker counts it, where 100%
-// is one core: the unit the rest of Apps uses.
+// is one core: the unit the rest of Services uses.
 func (m *Model) appCPU(app string, b *detailBuilder) {
-	t := m.th
 	h := m.hist
 	if h.at.IsZero() {
 		return
 	}
-	b.para = true
-	samples := history.AppSamples(h.apps, app)
-	span := chartSpans[1]
-	from := m.now.Add(-span.d)
-	pick := func(s history.Sample) (float64, bool) { return s.CPU, true }
-	if _, _, _, n := history.Stats(samples, from, pick); n == 0 {
-		note := "CPU, 24 hours: recorded while the background checks are on."
+	r := reading{name: "CPU", kind: design.CPU, show: cpuPct, samples: history.AppSamples(h.apps, app), pick: func(s history.Sample) (float64, bool) { return s.CPU, true }}
+	from, _ := m.spanAt(daySpan)
+	_, high, _, n := peak(r.samples, from, r.pick)
+	if n == 0 {
+		note := "Its CPU is recorded while the background checks are on."
 		if len(h.apps) > 0 {
-			note = "CPU, 24 hours: it hasn't run in that time."
+			note = "No chart of its CPU: it hasn't run in that time."
 		}
-		b.text(note, t.dim)
+		b.text(note, m.th.dim)
 		return
 	}
-	cores := float64(max(m.snap.Cores, 1))
+	r.last = r.samples[len(r.samples)-1].CPU
+	if m.now.Sub(r.samples[len(r.samples)-1].At) > 2*daySpan.step {
+		r.last = 0
+	}
 	// The top is a round figure over its busiest minute, so an app that
 	// never gets near a whole core still shows its shape.
-	l := chartLine{label: "CPU", pick: pick, scale: niceTop, show: cpuPct,
-		color: func(v float64) colorT { return t.rangeColor(v/cores, 80, 95) }}
-	m.spanChart(b, samples, from, span, l, "CPU, 24 hours", m.chartStyle("cpu"), 4)
+	r.top = niceTop(high)
+	if cores := 100 * float64(max(m.snap.Cores, 1)); r.top >= .8*cores {
+		r.warn, r.crit = .8*cores, .95*cores
+	}
+	r.note = m.averages(r, daySpan)
+	b.body.moment = m.momentIn(daySpan)
+	b.chart(m.chart(r, daySpan))
 }
 
 // cpuPct is a CPU figure with a decimal when it's small.
@@ -531,41 +352,23 @@ func niceTop(v float64) float64 {
 }
 
 func (m *Model) netHistoryDetail(b *detailBuilder) detail {
-	t := m.th
 	n := m.snap.Net
 	if n.Ready {
 		b.kv("Now", "↓ "+human.Rate(n.RxRate)+"  ↑ "+human.Rate(n.TxRate))
 		b.kv("Since boot", "↓ "+human.Bytes(n.RxTotal)+"  ↑ "+human.Bytes(n.TxTotal))
 	}
 	fixes := m.historyCharts("net", b)
-	return detail{title: "Network", headline: headline(t, health.Info, "traffic", strings.Join(n.Interfaces, " ")), body: b.body, fixes: fixes}
+	return detail{title: "Network", headline: headline(m.th, health.Info, "traffic", strings.Join(n.Interfaces, " ")), body: b.body, fixes: fixes}
 }
 
 func (m *Model) ioHistoryDetail(b *detailBuilder) detail {
-	t := m.th
 	io := m.snap.IO
+	b.text("Busy is how often the busiest disk had work waiting. Near 100% for long, everything waits on it.", m.th.subtle)
 	if io.Ready {
 		b.kv("Now", "read "+human.Rate(io.ReadRate)+" · written "+human.Rate(io.WriteRate))
 		b.kv("Busy", fmt.Sprintf("%.0f%% of the time", io.Busy))
 	}
 	b.kv("Since boot", "read "+human.Bytes(io.ReadTotal)+" · written "+human.Bytes(io.WriteTotal))
-	b.text("Busy: how often the busiest disk had work waiting. Near 100% for long, everything waits on it.", t.dim)
 	fixes := m.historyCharts("io", b)
-	return detail{title: "Disk activity", headline: headline(t, health.Info, "activity", strings.Join(io.Devices, " ")), body: b.body, fixes: fixes}
-}
-
-// zoom picks the range a percentage chart shows: all of 0–100 when the
-// values move a lot, or a closer band around them when they don't, so a
-// disk creeping from 70% to 80% visibly climbs.
-func zoom(low, high float64) (base, top float64) {
-	if high-low >= 40 {
-		return 0, 100
-	}
-	base = math.Max(0, math.Floor((low-5)/10)*10)
-	top = math.Min(100, math.Ceil((high+5)/10)*10)
-	if top-base < 20 {
-		top = math.Min(100, base+20)
-		base = top - 20
-	}
-	return base, top
+	return detail{title: "Disk activity", headline: headline(m.th, health.Info, "activity", strings.Join(io.Devices, " ")), body: b.body, fixes: fixes}
 }

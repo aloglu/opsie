@@ -4,80 +4,72 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// hit is a clickable rectangle, recorded while rendering so taps always
-// land on what's drawn.
-type hit struct {
-	x, y, w, h int
-	click      func(m *Model) tea.Cmd
-	// id is set when the hit is a selectable item of the page, so the
-	// arrow keys can find what's beside it.
-	id string
-}
-
-func (h hit) contains(x, y int) bool {
-	return x >= h.x && x < h.x+h.w && y >= h.y && y < h.y+h.h
-}
+// pageRows is how far a page key moves the selection.
+const pageRows = 15
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
-	if key == "ctrl+c" {
+	switch {
+	case key == "ctrl+c":
 		return m.quit()
-	}
-	if m.find != nil {
+	case m.find != nil:
 		return m.findKey(msg)
-	}
-	if m.modal != nil {
-		if m.modal.stage == stageInput {
-			return m.inputKey(msg)
-		}
+	case m.modal != nil && m.modal.stage != stageView:
+		return m.askKey(msg)
+	case m.modal != nil:
 		return m.modalKey(key)
+	case m.tab == tabLogs && m.logs.typing:
+		return m.filterKey(msg)
 	}
-	page := max(m.bodyHeight()-2, 1)
-	if m.logs != nil {
-		return m.logsKey(key, page)
-	}
-	if cmd, ok := m.designKey(key); ok {
-		return cmd
-	}
-	if key == "f5" {
-		return m.refresh()
-	}
-	// What the selection offers comes before what a letter does elsewhere.
-	if len(key) == 1 {
-		for _, h := range m.pageHints() {
-			if h.key == key {
-				return h.press(m)
-			}
+	if m.menu && m.phone() {
+		if cmd, done := m.menuKey(key); done {
+			return cmd
 		}
 	}
-	l := &m.lists[m.tab]
+	if m.tab == tabLogs {
+		if cmd, done := m.logsKey(key); done {
+			return cmd
+		}
+	}
+	at := m.step()
 	switch key {
 	case "q":
 		return m.quit()
 	case "?":
 		return m.openKeys()
-	case "/":
+	case "/", "ctrl+k":
 		return m.openFind()
 	case "up", "k":
-		m.moveAlong(-1)
+		m.move(-1)
 	case "down", "j":
-		m.moveAlong(1)
+		m.move(1)
 	case "home", "g":
 		m.move(-1 << 30)
-		l.scroll = 0
 	case "end", "G":
 		m.move(1 << 30)
 	case "pgup", "b":
-		l.scroll -= page
+		m.move(-pageRows)
 	case "pgdown", "f", "space":
-		l.scroll += page
+		m.move(pageRows)
 	case "enter":
 		return m.openSelected()
-	case "left", "h":
-		m.moveAcross(-1)
-	case "right", "l":
-		m.moveAcross(1)
-	case "r":
+	case "left":
+		m.travel(at - 2)
+	case "right":
+		m.travel(at + 2)
+	case "[", "]":
+		if m.timed() {
+			m.nextEvent(key == "]")
+		}
+	case "esc":
+		m.travel(m.lastStep())
+	case "l":
+		return m.openLogOf(m.selectedID())
+	case "m":
+		if m.phone() {
+			return m.toggleMenu()
+		}
+	case "r", "f5":
 		return m.refresh()
 	case "tab":
 		return m.switchTab((m.tab + 1) % tabCount)
@@ -100,9 +92,11 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		if msg.Button != tea.MouseLeft {
 			return nil
 		}
-		for i := len(m.hits) - 1; i >= 0; i-- {
-			if h := m.hits[i]; h.contains(mouse.X, mouse.Y) && h.click != nil {
-				return h.click(m)
+		// What was drawn last is on top.
+		for i := len(m.targets) - 1; i >= 0; i-- {
+			t := m.targets[i]
+			if mouse.X >= t.X && mouse.X < t.X+t.W && mouse.Y >= t.Y && mouse.Y < t.Y+t.H {
+				return m.tapped(t)
 			}
 		}
 	case tea.MouseWheelMsg:
@@ -118,16 +112,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		switch {
 		case m.find != nil:
 			m.findMove(delta / 2)
+		case m.modal != nil && m.modal.stage != stageView:
+			m.modal.askScroll = min(max(m.modal.askScroll+delta, 0), m.modal.askMost)
 		case m.modal != nil:
-			m.modal.scroll += delta
-		case m.logs != nil:
-			key := "down"
-			if delta < 0 {
-				key = "up"
-			}
-			for range 3 {
-				m.logsKey(key, 0)
-			}
+			m.modal.scroll = min(max(m.modal.scroll+delta, 0), m.modal.most)
 		default:
 			m.lists[m.tab].scroll += delta
 		}

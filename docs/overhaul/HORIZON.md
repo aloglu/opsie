@@ -17,7 +17,6 @@ Pictures: `images/horizon-*.png`. Reference: `reference/horizon.js` (`H`), and t
 | idle | `#b4c2ca` | told rows, names beside swatches |
 | soft | `#8a9ca8` | times, notes, column names, sources in the log |
 | panel | `#15202b` | the nav, popup, chips, beside the picture |
-| side | `#121b25` | details beside the list |
 | button | `#283a4a` | buttons |
 | cream | `#f3d19a` | titles, the page you're on, the lit button |
 | bad, warn, pale | `#f47766` `#f4bd5c` `#f79a8c` | levels; pale is a problem as text in a log |
@@ -72,7 +71,7 @@ They're half a row high, so rows stay apart.
 
 ## Selected
 
-**Lit**: each cell `mix(button, cream, .26 × (1 − i/w)²)`, so light falls in from the left, and the first cell is solid cream. Text in ink. While its details beside the list have the keys: .08 in place of .26.
+**Lit**: each cell `mix(button, cream, .26 × (1 − i/w)²)`, so light falls in from the left, and the first cell is solid cream. Text in ink.
 
 ## What needs you
 

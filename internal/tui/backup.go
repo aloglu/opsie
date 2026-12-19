@@ -206,18 +206,6 @@ func shortKey(k string) string {
 	return k[:9] + "…" + k[len(k)-6:]
 }
 
-// chunks splits s into lines of at most w, for keys that have to be
-// shown whole.
-func chunks(s string, w int) []string {
-	w = max(w, 8)
-	var out []string
-	for len(s) > w {
-		out = append(out, s[:w])
-		s = s[w:]
-	}
-	return append(out, s)
-}
-
 func (m *Model) encryptionDetail(b *detailBuilder) detail {
 	t := m.th
 	plain := lipgloss.NewStyle()
@@ -272,21 +260,15 @@ func (m *Model) backupKeyDetail(b *detailBuilder) detail {
 		}
 	}
 	for i, k := range keys {
-		b.para = true
+		word := "The key"
 		if len(keys) > 1 {
-			word := "Older key"
+			word = "Older key"
 			if i == len(keys)-1 {
 				word = "Newest key"
 			}
-			b.row(t.bold.Render(word))
 		}
-		if b.para {
-			b.body = append(b.body, "")
-			b.para = false
-		}
-		for _, c := range chunks(k, b.inner) {
-			b.body = append(b.body, t.bold.Render(c))
-		}
+		b.heading(word)
+		b.row(t.bold.Render(k))
 	}
 	b.text("If it wraps, copy all of it: spaces and line breaks are ignored when you paste it back.", t.dim)
 	return detail{title: "Secret key", headline: headline(t, health.Info, "keep it safe", ""), body: b.body}
@@ -437,8 +419,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		fixes = append(fixes, nightly)
 	}
 	s := m.bk
-	b.para = true
-	b.row(t.bold.Render("Backups"))
+	b.heading("Backups")
 	switch {
 	case s.err != "":
 		b.text(s.err, t.dangerText)

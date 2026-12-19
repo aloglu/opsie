@@ -55,7 +55,6 @@ func (m *Model) watcherUpdated(msg watcherMsg) {
 	m.env.ConfigErr = msg.cfgErr
 	if msg.cfgErr == nil {
 		m.env.Config = msg.cfg
-		m.applyTheme()
 	}
 	m.evaluate()
 }
@@ -96,8 +95,7 @@ func (m *Model) historyLines(b *detailBuilder) {
 	if len(m.history) == 0 {
 		return
 	}
-	b.text("Recent", t.bold)
-	b.para = false
+	b.heading("Recent")
 	for _, e := range m.history {
 		when := human.Duration(m.now.Sub(e.At)) + " ago"
 		if m.now.Sub(e.At) > 24*time.Hour {

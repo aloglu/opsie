@@ -203,7 +203,7 @@ func (m *Model) startJob(j *job) tea.Cmd {
 		m.jobs = kept
 	}
 	if m.modal != nil && m.modal.stage != stageView {
-		m.modal.stage, m.modal.err, m.modal.focus = stageView, "", 0
+		m.modal.stage, m.modal.err, m.modal.arrived, m.modal.scroll = stageView, "", false, 0
 		if m.modal.direct {
 			m.closeModal()
 		}
@@ -956,4 +956,10 @@ func lastWordsOf(ctx context.Context, runner ops.Runner, project, container stri
 		}
 	}
 	return lines[max(len(lines)-3, 0):]
+}
+
+// covers reports whether an action's line in the audit log is part of this
+// run.
+func (r runRecord) covers(at time.Time) bool {
+	return !at.Before(r.Started.Add(-2*time.Second)) && !at.After(r.Ended.Add(2*time.Second))
 }

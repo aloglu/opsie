@@ -17,8 +17,7 @@ import (
 // place: the logo, where it went, and what to do next, including how to
 // fix PATH if the install directory isn't on it.
 func PrintInstalled(env *app.Env) error {
-	useThemes(env)
-	t := themeFor(env.Config)
+	t := outsideTheme()
 	exe, err := update.Executable()
 	if err != nil {
 		return err
@@ -71,16 +70,15 @@ func pathFixCommand(dir, shell string) string {
 
 // Voice is how opsie's commands outside the dashboard (install, update,
 // uninstall) look, so they read as one program: the wordmark, then lines
-// in the theme's colors.
+// in the terminal's own colors.
 type Voice struct {
 	t   theme
 	out io.Writer
 }
 
-// NewVoice writes to the command's output in the configured theme.
+// NewVoice writes to the command's output.
 func NewVoice(env *app.Env) Voice {
-	useThemes(env)
-	return Voice{t: themeFor(env.Config), out: env.Out}
+	return Voice{t: outsideTheme(), out: env.Out}
 }
 
 // Say prints text, dropping colors when the output isn't a terminal.

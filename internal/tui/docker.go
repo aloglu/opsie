@@ -17,7 +17,7 @@ import (
 	"github.com/aloglu/opsie/internal/registry"
 )
 
-// dockerEvery is how often Apps refreshes while it's open.
+// dockerEvery is how often the containers are read while they're shown.
 // `docker stats` takes about two seconds to measure, so faster wouldn't
 // help.
 const dockerEvery = 5 * time.Second
@@ -66,6 +66,12 @@ type (
 		err     error
 	}
 )
+
+// wantsDocker reports whether what's on the screen shows what containers
+// use.
+func (m *Model) wantsDocker() bool {
+	return m.tab == tabServices || m.tab == tabNetwork || m.tab == tabStorage
+}
 
 func (m *Model) pollDocker() tea.Cmd {
 	if m.dock.busy || m.admin == nil || !m.admin.Alive() || m.facts.NoDocker {
@@ -134,7 +140,7 @@ func (m *Model) dockerUpdated(msg dockerMsg) tea.Cmd {
 		d.apps = nil
 	}
 	m.evaluate()
-	if m.tab != tabApps {
+	if !m.wantsDocker() {
 		return nil
 	}
 	d.gen++
@@ -308,6 +314,7 @@ func (m *Model) containerDetail(name string, b *detailBuilder) detail {
 	if c.Project == "" {
 		m.appCPU(c.Name, b)
 	}
+	m.tail("ctr:"+c.Name, b)
 	lvl, _ := m.containerLook(c)
 	fixes := containerFixes(c)
 	return detail{title: c.Name, headline: headline(t, lvl, word, summary), body: b.body, fixes: fixes}
@@ -334,7 +341,8 @@ func (m *Model) containerInfo(c priv.Container, b *detailBuilder) (word, summary
 	}
 	b.kv("Image", c.Image)
 	if c.Project != "" {
-		b.kv("Project", c.Project+t.dim.Render(" · service "+c.Service))
+		b.opens("App", c.Project, "proj:"+c.Project)
+		b.kv("Service", orDash(c.Service))
 	}
 	restarts := fmt.Sprintf("%d", c.Restarts)
 	if c.Policy != "" && c.Policy != "no" {
@@ -355,13 +363,11 @@ func (m *Model) containerInfo(c priv.Container, b *detailBuilder) (word, summary
 		b.kv("Log", log)
 	}
 	if st, ok := m.dock.stats[c.Name]; ok {
-		// Bars for what's a share of something: of all the cores, and of
-		// the memory it may use.
 		cores := float64(max(m.snap.Cores, 1))
-		b.shareRange("CPU", st.CPU/cores, 80, 95, fmt.Sprintf("%.1f%%", st.CPU)+t.dim.Render(" of "+human.Plural(m.snap.Cores, "core", "cores")))
+		b.share("CPU", st.CPU/cores, 80, 95, fmt.Sprintf("%.1f%% of %s", st.CPU, human.Plural(m.snap.Cores, "core", "cores")))
 		if st.MemLimit > 0 {
 			th := m.env.Config.Thresholds
-			b.shareRange("Memory", st.MemPct, th.MemoryWarn, th.MemoryCrit, human.Bytes(st.MemUsed)+t.dim.Render(" of "+human.Bytes(st.MemLimit)))
+			b.share("Memory", st.MemPct, th.MemoryWarn, th.MemoryCrit, human.Bytes(st.MemUsed)+" of "+human.Bytes(st.MemLimit))
 		} else {
 			b.kv("Memory", human.Bytes(st.MemUsed))
 		}
@@ -446,7 +452,6 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 			news, it = "A new image is", "it"
 		}
 		b.text(news+" out for "+strings.Join(list, ", ")+". Update installs "+it+".", t.infoText)
-		b.para = true
 	}
 	if first.ConfigFiles != "" {
 		var files []string
@@ -458,14 +463,14 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 	var word, summary string
 	var links []link
 	if p.single() {
-		b.para = true
 		word, summary = m.containerInfo(first, b)
+		m.tail("proj:"+name, b)
 	}
 	m.appCPU(name, b)
 	if !p.single() {
-		links = m.containerLinks(p, b.links())
+		links = m.containerLinks(p)
 	}
-	after := m.appExtras(name, b.inner)
+	m.lastBackup(name, b)
 
 	args := map[string]string{"project": name}
 	action := func(a string) map[string]string { return map[string]string{"project": name, "action": a} }
@@ -518,7 +523,7 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 		fixes = append(fixes, folderFix(first.WorkingDir), health.Fix{Label: "Backups", Special: "backup:" + name})
 	}
 	if p.single() {
-		return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: append(fixes, last...), after: after}
+		return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: append(fixes, last...)}
 	}
 	fixes = append(fixes, health.Fix{Label: "Stop all", Op: "docker.project", Args: action("stop"), Danger: true,
 		Confirm: "Stop every container in " + name + "? They stay stopped until you start them again.", Done: "Stopped " + name})
@@ -528,7 +533,7 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 	if up == 0 {
 		word = "stopped"
 	}
-	return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: fixes, links: links, linksTitle: "Containers", after: after}
+	return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: fixes, links: links, linksTitle: "Containers"}
 }
 
 // updateFixes are the pull and rebuild actions, with any space warning in
@@ -575,10 +580,7 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 		b.text("Measuring disk use…", t.dim)
 	}
 	for _, u := range m.dock.df {
-		label := map[string]string{"Images": "Images", "Containers": "Containers", "Local Volumes": "Volumes", "Build Cache": "Build cache"}[u.Type]
-		if label == "" {
-			label = u.Type
-		}
+		label := dfName(u.Type)
 		value := dockerSize(u.Size)
 		if u.Type != "Build Cache" {
 			value += t.dim.Render(fmt.Sprintf(" · %d, %d in use", u.Total, u.Active))
@@ -645,7 +647,7 @@ func (m *Model) publicAt(routes []priv.Route, b *detailBuilder) {
 		if i == 0 {
 			label = "Public at"
 		}
-		b.kv(label, r.Host+r.Path)
+		b.opens(label, r.Host+r.Path, routeID(r))
 	}
 }
 

@@ -1,6 +1,10 @@
 package design
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+	"unicode"
+)
 
 // The log: one long list of lines, of which only those in sight are drawn.
 
@@ -21,26 +25,35 @@ func (l *LogLine) minute() string {
 
 func (f *frame) log(top, end int) {
 	l := f.s.Log
-	y := top
-	if l.Chart != nil && end-top >= 12 {
-		y = f.d.Charts(f.Pen, y, []Chart{*l.Chart}, l.Moment)
+	air := 1
+	if f.Short {
+		air = 0
 	}
-	f.chips(y, l)
-	y++
+	y := top + air
+	if l.Chart != nil && end-top >= 18 {
+		y = f.d.Charts(f.Pen, y, []Chart{*l.Chart}, l.Moment) + air
+	}
+	if f.Phone {
+		f.chips(y, l)
+	} else {
+		f.d.Title(f.Pen, y, Note{Text: Fit(l.Title, f.W-Width(l.Note)-8)}, Moment{Live: true})
+		f.Right(f.W-2, y, l.Note, f.pal.Soft, false)
+	}
+	y += 1 + air
 	room := end - y
 	if len(l.Lines) == 0 {
-		f.Text(2, y+1, Fit(l.Empty, f.W-4), f.pal.Soft, false)
+		f.Text(2, y, Fit(l.Empty, f.W-4), f.pal.Soft, false)
 		return
 	}
 
 	// Every line is a row, but the selected one is as many as it needs. A
 	// scratch line tells where this design has the text.
 	sel := min(max(l.Selected, 0), len(l.Lines)-1)
-	x, _ := f.d.LogLine(f.scroll(f.W, f.pal.Ground), 0, 1, &l.Lines[sel], true)
+	x, _ := f.d.LogLine(f.scroll(f.W, f.pal.Ground), 0, 1, &l.Lines[sel], !l.Following)
 	on := l.Lines[sel]
 	whole := Wrap(Clean(on.Say), f.W-x-2-Width(on.times()))
-	if len(whole) == 0 {
-		whole = []string{""}
+	if len(whole) == 0 || l.Following {
+		whole = []string{Fit(on.Say, f.W-x-2-Width(on.times()))}
 	}
 	whole = whole[:min(len(whole), max(room-2, 1))]
 	extra := len(whole) - 1
@@ -63,18 +76,45 @@ func (f *frame) log(top, end int) {
 	if i > sel {
 		from += extra
 	}
+	want := strings.Fields(l.Filter)
+	said := "" // the time that was drawn last
 	for row := from; row < at+room && i < len(l.Lines); i++ {
 		line := l.Lines[i]
+		if line.Mark {
+			if line.Say != "" {
+				f.d.Title(body, row-from, Note{Text: Fit(line.Say, f.W-4)}, Moment{Live: true})
+			}
+			body.Tap(0, row-from, f.W, 1, Stay, "")
+			row, said = row+1, ""
+			continue
+		}
 		if f.Phone {
 			line.When = line.minute()
 		}
+		// The same time again and again is said once, so what was written
+		// together is together.
+		if row >= at {
+			if line.When == said && (i != sel || l.Following) {
+				line.When = ""
+			} else {
+				said = line.When
+			}
+		}
+		lit := i == sel && !l.Following
 		text := []string{Fit(line.Say, f.W-x-2-Width(line.times()))}
 		if i == sel {
 			text = whole
 		}
-		tx, ink := f.d.LogLine(body, row-from, len(text), &line, i == sel)
+		tx, ink := f.d.LogLine(body, row-from, len(text), &line, lit)
 		for j, s := range text {
 			body.Text(tx, row-from+j, s, ink, false)
+			if r := []rune(s); !lit && line.Rest > 0 && line.Rest < len(r) {
+				body.Text(tx+Width(string(r[:line.Rest])), row-from+j, string(r[line.Rest:]), f.pal.Soft, false)
+			}
+			if r := []rune(s); !lit && line.Rest > 0 && line.Rest < len(r) {
+				body.Text(tx+Width(string(r[:line.Rest])), row-from+j, string(r[line.Rest:]), f.pal.Soft, false)
+			}
+			f.mark(body, tx, row-from+j, s, want, lit)
 		}
 		body.Right(f.W-2, row-from, line.times(), ink, true)
 		body.Tap(0, row-from, f.W, len(text), ReadLine, strconv.Itoa(i))
@@ -85,38 +125,62 @@ func (f *frame) log(top, end int) {
 	f.bar(f.W-1, y, room, length, at)
 }
 
-// chips are the ways to narrow the log down, and what's looked for in it.
+// mark lights up what's being looked for in a line.
+func (f *frame) mark(p *Pen, x, y int, s string, want []string, on bool) {
+	fold := func(s string) []rune {
+		out := []rune(s)
+		for i, r := range out {
+			out[i] = unicode.ToLower(r)
+		}
+		return out
+	}
+	text, low := []rune(Clean(s)), fold(Clean(s))
+	back, ink := f.pal.Pick, f.pal.OnPick
+	if on {
+		back, ink = ink, back
+	}
+	for _, w := range want {
+		word := fold(w)
+		for i := 0; i+len(word) <= len(low); i++ {
+			if string(low[i:i+len(word)]) != string(word) {
+				continue
+			}
+			at := x + Width(string(text[:i]))
+			hit := string(text[i : i+len(word)])
+			p.Rect(at, y, Width(hit), 1, back)
+			p.Text(at, y, hit, ink, true)
+			i += len(word) - 1
+		}
+	}
+}
+
+// chips are the keys of the page as buttons, for a phone, or while what's
+// looked for is typed, that.
 func (f *frame) chips(y int, l *Log) {
-	f.Rect(0, y, f.W, 1, f.pal.Panel)
-	x := 1
+	if l.Input != nil {
+		f.input(2, y, f.W-4, l.Input)
+		return
+	}
+	x := 2
 	for _, c := range l.Chips {
-		w := Width(c.Label) + 2
-		if x+w > f.W-2 {
+		w := min(Width(c.Label)+2, f.W-2-x)
+		if w < 4 {
 			break
 		}
-		ink := f.pal.Idle
+		back, ink := f.pal.Button, f.pal.Ink
 		if c.On {
-			f.Rect(x, y, w, 1, f.pal.Pick)
-			ink = f.pal.OnPick
+			back, ink = f.pal.Pick, f.pal.OnPick
 		}
-		f.Text(x+1, y, c.Label, ink, c.On)
-		f.Tap(x, y, w, 1, Narrow, c.ID)
-		x += w
-	}
-	say, ink := l.Follow, f.pal.Soft
-	if l.Typing || l.Filter != "" {
-		say, ink = "/ "+l.Filter, f.pal.Ink
-		if l.Typing {
-			say += "▏"
+		f.Rect(x, y, w, 1, back)
+		f.Text(x+1, y, Fit(c.Label, w-2), ink, true)
+		// The empty rows round it are as good as it, for a thumb.
+		from, to := y, y+1
+		if !f.Short {
+			from, to = y-1, y+2
 		}
+		f.Tap(x, from, w, to-from, Narrow, c.ID)
+		x += w + 1
 	}
-	room := f.W - x - 3
-	for Width(say) > room && len(say) > 0 && l.Typing {
-		// What's being typed is at the end.
-		say = string([]rune(say)[1:])
-	}
-	f.Right(f.W-2, y, Fit(say, room), ink, true)
-	f.Tap(x, y, f.W-x, 1, Filter, "")
 }
 
 // find is the search: over the page, or as a phone's page.
@@ -133,6 +197,7 @@ func (f *frame) find(top, end int) {
 	f.input(x+pad, y+1, w-2*pad, &s.Input)
 
 	body := f.scroll(w, ground)
+	body.selected = s.Selected
 	row := 0
 	for _, g := range s.Groups {
 		if row > 0 {

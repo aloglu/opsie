@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -10,13 +11,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/systemd"
 )
 
-// servicesEvery is how often the System page refreshes its services while it's open.
+// servicesEvery is how often the Services page refreshes its services while it's open.
 const servicesEvery = 5 * time.Second
 
 type svcState struct {
@@ -70,7 +72,7 @@ func (m *Model) servicesUpdated(msg servicesMsg) tea.Cmd {
 
 // wantsServices reports whether anything on screen shows service data.
 func (m *Model) wantsServices() bool {
-	return m.tab == tabSystem || (m.modal != nil && (strings.HasPrefix(m.modal.key, "unit:") || strings.HasPrefix(m.modal.key, "cron:")))
+	return m.tab == tabServices || (m.modal != nil && (strings.HasPrefix(m.modal.key, "unit:") || strings.HasPrefix(m.modal.key, "cron:")))
 }
 
 func (m *Model) unit(name string) (systemd.Unit, bool) {
@@ -84,66 +86,114 @@ func (m *Model) unit(name string) (systemd.Unit, bool) {
 
 // --- page ---
 
-func (m *Model) servicesSections(inner int) []section {
-	t := m.th
-	s := &m.svc
-	if !s.loaded {
-		return []section{{title: "Services", intro: []string{t.dim.Render("Reading systemd…")}}}
-	}
-	if s.err != "" && len(s.units) == 0 {
-		return []section{{title: "Services", intro: wrap("Couldn't read systemd: "+s.err, inner)}}
-	}
-	var failed, running, stopped []entry
-	for _, u := range s.units {
-		id := "unit:" + u.Name
-		switch {
-		case u.Failed():
-			right := t.dangerText.Render("failed")
-			if !u.Since.IsZero() {
-				right += t.dim.Render(" · " + human.Duration(m.now.Sub(u.Since)))
-			}
-			failed = append(failed, entry{id: id, lines: m.itemRow(t.statusIcon(health.Crit)+" "+t.bold.Render(u.Short()), right, inner)})
-		case u.Running():
-			var parts []string
-			if u.HaveMemory {
-				parts = append(parts, human.Bytes(u.Memory))
-			}
-			if !u.Since.IsZero() && inner >= 40 {
-				parts = append(parts, human.Duration(m.now.Sub(u.Since)))
-			}
-			icon := t.okText.Render("●")
-			if u.Restarts >= 3 {
-				icon = t.statusIcon(health.Warn)
-				parts = append([]string{t.warnText.Render(fmt.Sprintf("%d restarts", u.Restarts))}, parts...)
-			}
-			running = append(running, entry{id: id, lines: m.itemRow(icon+" "+u.Short(), t.subtle.Render(strings.Join(parts, " · ")), inner)})
-		case u.Active == "inactive" && u.FileState == "enabled":
-			stopped = append(stopped, entry{id: id, lines: m.itemRow(t.dim.Render("○")+" "+u.Short(), t.dim.Render("not running"), inner)})
-		}
-	}
-	var out []section
-	if len(failed) > 0 {
-		out = append(out, section{title: "Failed", badge: t.dangerText.Render(strconv.Itoa(len(failed))), entries: failed})
-	}
-	out = append(out, section{title: "Running", badge: t.subtle.Render(strconv.Itoa(len(running))), entries: running})
-	if len(s.timers) > 0 {
-		sec := section{title: "Timers", badge: t.subtle.Render(strconv.Itoa(len(s.timers)))}
-		for _, tm := range s.timers {
-			right := t.dim.Render("not scheduled")
-			if !tm.Next.IsZero() {
-				right = t.subtle.Render("in " + human.Duration(tm.Next.Sub(m.now)))
-			}
-			sec.entries = append(sec.entries, entry{id: "timer:" + tm.Name, lines: m.itemRow(t.dim.Render("◷")+" "+strings.TrimSuffix(tm.Name, ".timer"), right, inner)})
-		}
-		out = append(out, sec)
-	}
-	if sec, ok := m.cronSection(inner); ok {
-		out = append(out, sec)
-	}
-	if len(stopped) > 0 {
-		out = append(out, section{title: "Enabled, not running", badge: t.subtle.Render(strconv.Itoa(len(stopped))), entries: stopped})
+// scheduled is something that runs at its times, and when it does next.
+type scheduled struct {
+	design.Line
+	next time.Time
+}
+
+// servicesTables are the apps, the server's own services, and what runs at
+// its times. The room Docker takes is on Storage.
+func (m *Model) servicesTables() []design.Table {
+	out := m.appsTables()
+	out = append(out, m.unitsTables()...)
+	if t := m.scheduledTable(); len(t.Rows) > 0 {
+		out = append(out, t)
 	}
 	return out
+}
+
+// unitsTables are the services that failed or run, and the ones that
+// should but don't.
+func (m *Model) unitsTables() []design.Table {
+	s := &m.svc
+	t := design.Table{Title: "System services", Note: m.asItIsNow("none failed"), Empty: "Reading systemd…"}
+	if !s.loaded {
+		return []design.Table{t}
+	}
+	if s.err != "" && len(s.units) == 0 {
+		t.Empty = "Couldn't read systemd: " + s.err
+		return []design.Table{t}
+	}
+	t.Empty = "None."
+	stopped := design.Table{Title: "Enabled, not running"}
+	var failed, rows []design.Line
+	var mems []float64
+	for _, u := range s.units {
+		if u.HaveMemory {
+			mems = append(mems, float64(u.Memory))
+		}
+	}
+	mem := scaled(memFloor, mems...)
+	for _, u := range s.units {
+		row := design.Line{ID: "unit:" + u.Name, Name: u.Short(), Sub: u.Description}
+		up := ""
+		if !u.Since.IsZero() {
+			up = human.Duration(m.now.Sub(u.Since))
+		}
+		switch {
+		case u.Failed():
+			row.Level, row.Text = design.Bad, "failed"
+			if up != "" {
+				row.Text += " " + up + " ago"
+			}
+			failed = append(failed, row)
+		case u.Running():
+			if u.HaveMemory {
+				row.Main, row.Wide = memAmount(u.Memory, mem), true
+			} else {
+				row.Text = "running"
+			}
+			if up != "" {
+				row.Side = "up " + up
+			}
+			if u.Restarts >= 3 {
+				row.Level, row.Tag = design.Warn, design.Note{Text: fmt.Sprintf("%d restarts", u.Restarts), Level: design.Warn}
+			}
+			rows = append(rows, row)
+		case u.Active == "inactive" && u.FileState == "enabled":
+			row.Text = "not running"
+			stopped.Rows = append(stopped.Rows, row)
+		}
+	}
+	if len(failed) > 0 {
+		t.Note = fmt.Sprintf("%d failed", len(failed))
+	}
+	t.Cols = []string{"Memory"}
+	t.Rows = append(failed, rows...)
+	if len(stopped.Rows) == 0 {
+		return []design.Table{t}
+	}
+	stopped.Note = strconv.Itoa(len(stopped.Rows))
+	return []design.Table{t, stopped}
+}
+
+// scheduledTable is the timers and cron's jobs, by when they run next.
+func (m *Model) scheduledTable() design.Table {
+	t := design.Table{Title: "Scheduled jobs", Note: m.asItIsNow("by when they run next")}
+	var list []scheduled
+	for _, tm := range m.svc.timers {
+		list = append(list, scheduled{Line: design.Line{ID: "timer:" + tm.Name, Name: strings.TrimSuffix(tm.Name, ".timer"), Text: "not scheduled", Side: "timer", Sub: "runs " + tm.Activates}, next: tm.Next})
+	}
+	list = append(list, m.cronRows()...)
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i].next, list[j].next
+		return !a.IsZero() && (b.IsZero() || a.Before(b))
+	})
+	for _, s := range list {
+		if !s.next.IsZero() {
+			s.Text = "in " + human.Duration(max(s.next.Sub(m.now), 0))
+		}
+		t.Rows = append(t.Rows, s.Line)
+	}
+	switch c := m.cron; {
+	case c.at.IsZero() || len(c.tab.Jobs)+len(c.tab.Periodic) == 0:
+	case !c.tab.Installed:
+		t.Note = "cron isn't installed"
+	case m.cronOff():
+		t.Note = "cron isn't running"
+	}
+	return t
 }
 
 // --- details ---
@@ -203,6 +253,7 @@ func (m *Model) unitDetail(name string, b *detailBuilder) detail {
 	if priv.Vital(u.Name) {
 		b.text("The server needs this to stay reachable, so opsie only offers to restart it.", t.subtle)
 	}
+	m.tail("unit:"+u.Name, b)
 	return detail{title: u.Short(), headline: headline(t, st, word, summary), body: b.body, fixes: unitFixes(u)}
 }
 
@@ -282,14 +333,17 @@ func (m *Model) timerDetail(name string, b *detailBuilder) detail {
 		}
 		b.kv("Next", when(tm.Next, true))
 		b.kv("Last", when(tm.Last, false))
-		b.kv("Runs", tm.Activates)
 		var fixes []health.Fix
+		if _, ok := m.unit(tm.Activates); ok {
+			b.opens("Runs", tm.Activates, "unit:"+tm.Activates)
+		} else {
+			b.kv("Runs", tm.Activates)
+		}
 		if priv.ValidUnit(tm.Activates) {
 			short := strings.TrimSuffix(tm.Activates, ".service")
 			fixes = []health.Fix{
 				{Label: "Run now", Op: "unit.start", Args: map[string]string{"unit": tm.Activates}, Done: "Started " + short},
 				{Label: "Logs", Special: "logs", Args: map[string]string{"unit": tm.Activates}},
-				{Label: "Open " + short, Special: "open:services:unit:" + tm.Activates},
 			}
 		}
 		return detail{title: strings.TrimSuffix(tm.Name, ".timer"), headline: headline(t, health.Info, "timer", ""), body: b.body, fixes: fixes}

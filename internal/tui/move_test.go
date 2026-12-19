@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/aloglu/opsie/internal/backup"
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/health"
@@ -38,8 +36,8 @@ func TestRestoreAllScreen(t *testing.T) {
 	if got := m.newestBackups(); len(got) != 2 || got[1].Path != m.bk.b.List[0].Path {
 		t.Fatalf("newest: %+v", got)
 	}
-	d := m.detailFor("restoreall", 60)
-	text := ansi.Strip(strings.Join(d.body, "\n"))
+	d := m.detailFor("restoreall")
+	text := bodyText(d)
 	for _, want := range []string{"wiki", "notes", "from oldbox", "goes to " + tildePath(filepath.Join(m.appsDir(), "wiki")), "need a secret key"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("screen lacks %q:\n%s", want, text)
@@ -56,7 +54,7 @@ func TestRestoreAllScreen(t *testing.T) {
 	}
 	m.env.Config.Backup.S3 = config.S3{Endpoint: "https://s3.example.com", Bucket: "b", KeyID: "id", Secret: "s"}
 	found := false
-	for _, f := range m.detailFor("restoreall", 60).fixes {
+	for _, f := range m.detailFor("restoreall").fixes {
 		found = found || f.Special == "move:fetch:s3"
 	}
 	if !found {
@@ -65,15 +63,15 @@ func TestRestoreAllScreen(t *testing.T) {
 	// An app whose folder is here already is left alone.
 	os.MkdirAll(filepath.Join(m.appsDir(), "wiki"), 0o755)
 	os.MkdirAll(filepath.Join(m.appsDir(), "notes"), 0o755)
-	d = m.detailFor("restoreall", 60)
+	d = m.detailFor("restoreall")
 	for _, f := range d.fixes {
 		if f.Special == "move:restore" {
 			t.Error("offers to restore apps that are here")
 		}
 	}
-	// Apps leads here when nothing runs.
-	if ids := m.appItems(); !strings.Contains(strings.Join(ids, " "), "restoreall") {
-		t.Errorf("apps %v", ids)
+	// Services leads here when nothing runs.
+	if ids := m.items(tabServices); !strings.Contains(strings.Join(ids, " "), "restoreall") {
+		t.Errorf("Services %v", ids)
 	}
 }
 
@@ -133,8 +131,8 @@ func TestSettingsTravel(t *testing.T) {
 
 func TestPackAllScreen(t *testing.T) {
 	m := testModel(t)
-	d := m.detailFor("set:packall", 60)
-	text := strings.Join(strings.Fields(ansi.Strip(strings.Join(d.body, "\n"))), " ")
+	d := m.detailFor("set:packall")
+	text := strings.Join(strings.Fields(bodyText(d)), " ")
 	if !strings.Contains(text, "only go along encrypted") || len(d.fixes) != 1 || d.fixes[0].Special != "move:pack" || !d.fixes[0].Danger {
 		t.Fatalf("screen:\n%s\n%+v", text, d.fixes)
 	}

@@ -24,13 +24,8 @@ type Config struct {
 	// CheckSeconds is how often the slower health checks run.
 	CheckSeconds int `toml:"check_seconds"`
 	// Design is how everything is drawn. The dashboard knows which there
-	// are, and falls back to classic for one it doesn't have.
+	// are, and draws the first of them for "" or one it doesn't have.
 	Design string `toml:"design"`
-	// Theme is the color scheme, one of Themes.
-	Theme string `toml:"theme"`
-	// Background is "dark" or "light" to say what the terminal's is, or
-	// "auto" to ask the terminal.
-	Background string `toml:"background"`
 	// AppsDir is where your apps' folders are, each with a compose file.
 	// "~" is your home.
 	AppsDir    string     `toml:"apps_dir"`
@@ -41,76 +36,10 @@ type Config struct {
 	Backup     Backup     `toml:"backup"`
 	Docker     Docker     `toml:"docker"`
 	Agents     Agents     `toml:"agents"`
-	Charts     Charts     `toml:"charts"`
 	MCP        MCP        `toml:"mcp"`
 
-	badTheme string
-	badAt    string
+	badAt string
 }
-
-// Themes are the themes opsie comes with. More can be added as files in
-// the themes folder beside config.toml: see ThemeNames.
-var Themes = []string{"dusk"}
-
-// oldThemes were the themes before the redesign. A config that names one
-// gets the default without a complaint: it was right when it was written.
-var oldThemes = []string{"opsie", "mono", "catppuccin", "cyberpunk", "dracula", "gruvbox", "nord", "ocean", "retro", "rose-pine", "tokyo-night"}
-
-// ThemeDir is the folder of a config file's own themes, one .toml file
-// each, named for the theme.
-func ThemeDir(configFile string) string {
-	return filepath.Join(filepath.Dir(configFile), "themes")
-}
-
-// ThemeNames are the themes opsie comes with, then the ones in dir.
-func ThemeNames(dir string) []string {
-	out := append([]string{}, Themes...)
-	files, _ := filepath.Glob(filepath.Join(dir, "*.toml"))
-	for _, f := range files {
-		name := strings.TrimSuffix(filepath.Base(f), ".toml")
-		if !slices.Contains(out, name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// ChartStyles are the ways a chart can be drawn.
-var ChartStyles = []string{"bars", "braille", "line", "dense"}
-
-// ChartChoices are what one reading's chart can be: a style of its own,
-// or the same as the rest.
-var ChartChoices = append([]string{"same"}, ChartStyles...)
-
-// Charts is how the charts are drawn. Style is for all of them; a
-// reading with a style of its own uses that instead.
-type Charts struct {
-	Style   string `toml:"style"`
-	CPU     string `toml:"cpu"`
-	Memory  string `toml:"memory"`
-	Network string `toml:"network"`
-	Disk    string `toml:"disk"`
-	// Levels colors a chart's columns by how high they went: a column
-	// past the warning line is the warning's color top to bottom, past the
-	// problem line the problem's. Off, every chart is the one color.
-	Levels bool `toml:"levels"`
-}
-
-// For is the style of a reading's chart: "cpu", "memory", "network" or
-// "disk".
-func (c Charts) For(reading string) string {
-	own := map[string]string{"cpu": c.CPU, "memory": c.Memory, "network": c.Network, "disk": c.Disk}[reading]
-	if slices.Contains(ChartStyles, own) {
-		return own
-	}
-	if slices.Contains(ChartStyles, c.Style) {
-		return c.Style
-	}
-	return ChartStyles[0]
-}
-
-// Backgrounds are what Background can be.
-var Backgrounds = []string{"auto", "dark", "light"}
 
 // Apps is AppsDir with "~" expanded to home.
 func (c Config) Apps(home string) string {
@@ -405,17 +334,13 @@ func Default() Config {
 			SwapWarn: 60,
 			LoadWarn: 1.5, LoadCrit: 3,
 		},
-		Notify:     Notify{Level: "warn", RepeatHours: 12, Logins: "new"},
-		Sites:      Sites{Check: true, SlowSeconds: 5, VisitMinutes: 2, AlertAfterMinutes: 2},
-		Images:     Images{Check: true},
-		Agents:     Agents{Check: true, LowPercent: 10, LowBalance: 1},
-		Design:     "classic",
-		Theme:      "dusk",
-		Background: "auto",
-		Charts:     Charts{Style: "bars", CPU: "same", Memory: "same", Network: "same", Disk: "same", Levels: true},
-		AppsDir:    "~/apps",
-		Backup:     Backup{Keep: 5, At: "03:30", Stop: true, EveryDays: 1},
-		MCP:        MCP{Listen: "127.0.0.1:7337"},
+		Notify:  Notify{Level: "warn", RepeatHours: 12, Logins: "new"},
+		Sites:   Sites{Check: true, SlowSeconds: 5, VisitMinutes: 2, AlertAfterMinutes: 2},
+		Images:  Images{Check: true},
+		Agents:  Agents{Check: true, LowPercent: 10, LowBalance: 1},
+		AppsDir: "~/apps",
+		Backup:  Backup{Keep: 5, At: "03:30", Stop: true, EveryDays: 1},
+		MCP:     MCP{Listen: "127.0.0.1:7337"},
 	}
 }
 
@@ -431,12 +356,6 @@ func Load(path string) (Config, error) {
 		return Default(), fmt.Errorf("%s: %w", path, err)
 	}
 	cfg.clamp()
-	if !slices.Contains(ThemeNames(ThemeDir(path)), cfg.Theme) {
-		if !slices.Contains(oldThemes, cfg.Theme) {
-			cfg.badTheme = cfg.Theme
-		}
-		cfg.Theme = Default().Theme
-	}
 	return cfg, nil
 }
 
@@ -461,17 +380,6 @@ func (c *Config) clamp() {
 	fix(&t.SwapWarn, dt.SwapWarn)
 	fix(&t.LoadWarn, dt.LoadWarn)
 	fix(&t.LoadCrit, dt.LoadCrit)
-	if !slices.Contains(Backgrounds, c.Background) {
-		c.Background = d.Background
-	}
-	if !slices.Contains(ChartStyles, c.Charts.Style) {
-		c.Charts.Style = d.Charts.Style
-	}
-	for _, own := range []*string{&c.Charts.CPU, &c.Charts.Memory, &c.Charts.Network, &c.Charts.Disk} {
-		if !slices.Contains(ChartChoices, *own) {
-			*own = "same"
-		}
-	}
 	if strings.TrimSpace(c.AppsDir) == "" {
 		c.AppsDir = d.AppsDir
 	}
@@ -517,9 +425,6 @@ func (c *Config) clamp() {
 // Problems lists settings that look wrong, for showing to the user.
 func (c Config) Problems() []string {
 	var out []string
-	if c.badTheme != "" {
-		out = append(out, fmt.Sprintf("theme %q isn't one opsie has, or a file in the themes folder beside config.toml", c.badTheme))
-	}
 	if c.badAt != "" {
 		out = append(out, fmt.Sprintf("backup at %q should be a time like \"03:30\"", c.badAt))
 	}

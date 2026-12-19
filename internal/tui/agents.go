@@ -14,11 +14,12 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/agents"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 )
 
-// The Agents tab: how much the AI coding agents on this server have been
+// The Agents page: how much the AI coding agents on this server have been
 // used, and how much of their plans' limits is left.
 
 // agentsFresh is how long a reading of the logs is reused, and
@@ -254,311 +255,185 @@ func (m *Model) resetsIn(w agents.Window) string {
 	return "starts over " + w.Resets.Local().Format("Mon 15:04")
 }
 
-// limitColor is the color of how much of a limit is used.
-// A limit warns at 70% used and is a problem at 90%, colored along the
-// range like every reading.
+// A limit warns at 70% used and is a problem at 90%.
 const limitWarn, limitCrit = 70, 90
 
-func (t theme) limitColor(pct float64) colorT { return t.levelColor(pct, limitWarn, limitCrit) }
-
-// The page is three tables: each plan's limits, the week's tokens, and
-// what the keys of the services paid by use have spent.
-func (m *Model) agentsSections(inner int) []section {
-	t := m.th
-	if m.agents.at.IsZero() {
-		return []section{{title: "Agents", intro: []string{t.dim.Render("Reading their logs…")}}}
+func limitLevel(pct float64) design.Level {
+	switch {
+	case pct >= limitCrit:
+		return design.Bad
+	case pct >= limitWarn:
+		return design.Warn
 	}
-	var out []section
-	var list []agents.Agent
+	return design.Calm
+}
+
+// agentsHere are the agents with whatever else is known about them.
+func (m *Model) agentsHere() []agents.Agent {
+	var out []agents.Agent
 	for _, a := range m.agents.list {
 		a, _ = m.agent(a.ID)
-		list = append(list, a)
+		out = append(out, a)
 	}
-	if len(list) == 0 {
-		out = append(out, section{title: "Agents", intro: wrap("No AI coding agents found. opsie looks for Claude Code, Codex and Antigravity in your home folder.", inner)})
-	} else {
-		out = append(out, m.limitsSection(list, inner), m.tokensSection(list, inner))
-	}
-	return append(out, m.moneySection(inner))
+	return out
 }
 
-// limitsSection is every plan's limits in one table: the agent, the
-// window, how much of it is used, and when it starts over.
-func (m *Model) limitsSection(list []agents.Agent, inner int) section {
-	t := m.th
-	s := section{title: "Plan limits used, and when it starts over"}
-	agentW, windowW := 0, 0
-	for _, a := range list {
-		agentW = max(agentW, lipgloss.Width(a.Name))
-		for _, w := range a.Limits {
-			windowW = max(windowW, lipgloss.Width(w.Name))
+// agentsCharts are the week's tokens of the two agents used the most, a
+// bar a day.
+func (m *Model) agentsCharts() []design.Chart {
+	list := m.agentsHere()
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Week.Total() > list[j].Week.Total() })
+	var out []design.Chart
+	for _, a := range list[:min(len(list), 2)] {
+		if a.Week.Total() > 0 {
+			out = append(out, m.dailyChart(a))
 		}
 	}
-	const resetW = 18
-	// On a narrow screen the agent's name is a line of its own.
-	stacked := inner < agentW+windowW+resetW+20
-	if stacked {
-		agentW = 0
+	return out
+}
+
+// dailyChart is an agent's tokens on each of the last days.
+func (m *Model) dailyChart(a agents.Agent) design.Chart {
+	c := design.Chart{Kind: design.Tokens, Name: a.Name + ", " + tokens(a.Week.Total()) + " in 7 days", Note: tokens(a.Week.Total()) + " tokens in 7 days"}
+	c.Figure, c.Unit = figure(tokens(a.Week.Total()))
+	var top uint64
+	for _, v := range a.Daily {
+		top = max(top, v)
 	}
+	for i, v := range a.Daily {
+		part := float64(v) / float64(max(top, 1))
+		c.Values = append(c.Values, part)
+		c.Parts = append(c.Parts, design.Part{Name: m.now.AddDate(0, 0, i-(len(a.Daily)-1)).Format("Mon"), Value: tokens(v), Part: part})
+	}
+	return c
+}
+
+// agentsNote is the limit that's nearly used up, if one is.
+func (m *Model) agentsNote() design.Note {
+	name, pct, ok := m.tightestLimit()
+	if !ok || pct < limitWarn {
+		return design.Note{}
+	}
+	return design.Note{Text: fmt.Sprintf("%s has %.0f%% of a limit left", name, max(100-pct, 0)), Level: limitLevel(pct)}
+}
+
+// tightestLimit is the plan limit that's used up the most.
+func (m *Model) tightestLimit() (name string, pct float64, ok bool) {
+	for _, a := range m.agents.list {
+		a, _ = m.agent(a.ID)
+		for _, l := range a.Limits {
+			if !ok || l.Used > pct {
+				name, pct, ok = a.Name, l.Used, true
+			}
+		}
+	}
+	return name, pct, ok
+}
+
+// agentsTables are each plan's limits, the week's tokens, and what the
+// keys of the services paid by use have spent.
+func (m *Model) agentsTables() []design.Table {
+	if m.agents.at.IsZero() {
+		return []design.Table{{Title: "Limits", Empty: "Reading their logs…"}}
+	}
+	list := m.agentsHere()
+	if len(list) == 0 {
+		return []design.Table{{Title: "Agents", Empty: "None found. opsie looks for Claude Code, Codex and Antigravity in your home folder."}, m.moneyTable()}
+	}
+	limits := design.Table{Title: "Limits", Cols: []string{"Used", "", "Starts over"}}
+	week := design.Table{Title: "This week", Note: "tokens in 7 days", Cols: []string{"Tokens", "", "Model"}}
+	var totals []float64
 	for _, a := range list {
-		var lines []string
-		name := t.bold.Render(a.Name)
-		if a.Plan != "" {
-			name += t.dim.Render(" " + a.Plan)
-		}
-		if stacked {
-			lines = append(lines, fit(name, inner))
-		}
+		totals = append(totals, float64(a.Week.Total()))
+	}
+	part := scaled(1, totals...)
+	for _, a := range list {
 		for i, w := range a.Limits {
-			c := t.limitColor(w.Used)
-			pct := lipgloss.NewStyle().Foreground(c).Bold(true).Render(fmt.Sprintf("%4.0f%%", w.Used))
-			reset := strings.TrimPrefix(m.resetsIn(w), "starts over ")
-			head := ""
-			if !stacked {
-				head = fit("", agentW) + "  "
-				if i == 0 {
-					head = fit(t.bold.Render(a.Name), agentW) + "  "
-				}
+			row := design.Line{ID: "agent:" + a.ID, Name: a.Name, Wide: true, Level: limitLevel(w.Used),
+				Main: &design.Amount{Kind: design.Tokens, Value: fmt.Sprintf("%.0f%% of %s", w.Used, strings.ToLower(w.Name)), Part: design.Clamp(w.Used / 100)},
+				Side: strings.TrimPrefix(m.resetsIn(w), "starts over ")}
+			if i > 0 {
+				row.ID += fmt.Sprintf(":%d", i)
 			}
-			head += t.subtle.Render(fit(w.Name, windowW)) + " "
-			rw := resetW
-			if stacked {
-				rw = min(resetW, max(inner/4, 8))
+			if m.now.Sub(a.LimitsAt) > 10*time.Minute {
+				row.Sub = "as of " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
 			}
-			gw := min(inner-lipgloss.Width(head)-5-2-rw, 48)
-			line := head
-			if gw >= 4 {
-				line += t.rangeGauge(w.Used, gw, limitWarn, limitCrit)
-			}
-			line += pct + "  " + t.dim.Render(reset)
-			lines = append(lines, fit(line, inner))
-		}
-		indent := strings.Repeat(" ", min(agentW+2, inner/3))
-		if stacked {
-			indent = ""
+			limits.Rows = append(limits.Rows, row)
 		}
 		if len(a.Limits) == 0 {
-			note := a.LimitsNote
-			if note == "" {
-				note = "No limits recorded yet."
+			note := "none recorded yet"
+			if a.ID == "claude" && !m.env.Config.Agents.ClaudeLimits {
+				note = "opsie can ask Anthropic"
+			} else if a.LimitsNote != "" {
+				note = strings.TrimSuffix(a.LimitsNote, ".")
 			}
-			for j, line := range wrap(note, inner-len(indent)) {
-				head := indent
-				if j == 0 && !stacked {
-					head = fit(t.bold.Render(a.Name), agentW) + "  "
-				}
-				lines = append(lines, head+t.dim.Render(line))
-			}
-		} else if m.now.Sub(a.LimitsAt) > 10*time.Minute {
-			when := "as of " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
-			if a.LimitsSource == "" {
-				when += ", when it was last used"
-			}
-			lines = append(lines, indent+t.dim.Render(fit(when, inner-len(indent))))
+			limits.Rows = append(limits.Rows, design.Line{ID: "agent:" + a.ID, Name: a.Name, Text: note})
 		}
-		s.entries = append(s.entries, entry{id: "agent:" + a.ID, lines: lines})
+		row := design.Line{ID: "tokens:" + a.ID, Name: a.Name, Wide: true, Main: &design.Amount{Kind: design.Tokens, Value: tokens(a.Week.Total()), Part: part(float64(a.Week.Total()))},
+			Side: a.Model, Sub: human.Plural(a.SessionsWeek, "session", "sessions")}
+		if !a.LastActive.IsZero() {
+			row.Sub += ", the last " + human.Duration(m.now.Sub(a.LastActive)) + " ago"
+		}
+		week.Rows = append(week.Rows, row)
 	}
-	return s
+	return []design.Table{limits, week, m.moneyTable()}
 }
 
-// agentShades tell the agents apart in the tokens chart: they're the
-// parts of the week's whole.
-func (t theme) agentShades() []colorT {
-	return []colorT{t.part(0), t.part(1), t.part(2)}
-}
-
-// tokensSection is the week's tokens: a bar for each agent on each day,
-// side by side, and a line for each agent with its week and what it used
-// last.
-func (m *Model) tokensSection(list []agents.Agent, inner int) section {
-	t := m.th
-	var total uint64
-	for _, a := range list {
-		total += a.Week.Total()
-	}
-	s := section{title: "Tokens, seven days", badge: t.bold.Render(tokens(total))}
-	shades := t.agentShades()
-	shade := func(i int) colorT { return shades[i%len(shades)] }
-	if total > 0 {
-		s.intro = append(m.groupedDays(list, inner, 4, shade), "")
-	}
-	for i, a := range list {
-		mark := lipgloss.NewStyle().Foreground(shade(i)).Render("█")
-		left := mark + " " + t.bold.Render(a.Name) + "  " + tokens(a.Week.Total()) + t.dim.Render(" · "+human.Plural(a.SessionsWeek, "session", "sessions"))
-		right := ""
-		if a.Model != "" {
-			right = t.subtle.Render(a.Model)
-			if !a.LastActive.IsZero() {
-				right += t.dim.Render(", " + human.Duration(m.now.Sub(a.LastActive)) + " ago")
-			}
-		}
-		// The same agent as in the limits above, as an item of its own:
-		// two items with one id would be one place to the arrows.
-		s.entries = append(s.entries, entry{id: "tokens:" + a.ID, lines: m.itemRow(left, right, inner)})
-	}
-	return s
-}
-
-// groupedDays draws the last days' tokens with a bar for each agent on
-// each day, side by side, and the days named under them.
-func (m *Model) groupedDays(list []agents.Agent, inner, h int, shade func(int) colorT) []string {
-	t := m.th
-	n := agents.Days
-	// A day needs a column for each agent and a space between them; the
-	// days are two apart, or one when that's all the room there is.
-	least, space := len(list)*2-1, 2
-	if least*n+(n-1)*space > inner {
-		space = 1
-	}
-	// Still too narrow, the oldest days go.
-	for n > 1 && least*n+(n-1)*space > inner {
-		n--
-	}
-	first := agents.Days - n
-	dayW := max((inner-(n-1)*space)/n, least)
-	barW := max((dayW-(len(list)-1))/len(list), 1)
-	var top float64
-	for _, a := range list {
-		for _, v := range a.Daily[first:] {
-			top = max(top, float64(v))
-		}
-	}
-	rows := make([]string, h)
-	labels := ""
-	for d := first; d < agents.Days; d++ {
-		gap := ""
-		if d > first {
-			gap = strings.Repeat(" ", space)
-		}
-		for r := range rows {
-			rows[r] += gap
-		}
-		used := 0
-		for i, a := range list {
-			if i > 0 {
-				for r := range rows {
-					rows[r] += " "
-				}
-				used++
-			}
-			c := shade(i)
-			col := t.chart(repeat(float64(a.Daily[d]), barW), barW, h, top, func(float64) colorT { return c })
-			for r := range rows {
-				rows[r] += col[r]
-			}
-			used += barW
-		}
-		for r := range rows {
-			rows[r] += strings.Repeat(" ", max(dayW-used, 0))
-		}
-		day := m.now.AddDate(0, 0, d-(agents.Days-1)).Format("Mon")
-		labels += gap + fit(day[:min(len(day), dayW)], dayW)
-	}
-	return append(rows, t.dim.Render(labels))
-}
-
-// moneySection is what each key of a service paid by use has spent, and
-// what's left on it, in a table when there's room for one; then the
-// services that could be added.
-func (m *Model) moneySection(inner int) section {
-	t := m.th
-	s := section{title: "Money"}
+// moneyTable is what each key of a service paid by use has spent and what's
+// left on it, then the services that could be added.
+func (m *Model) moneyTable() design.Table {
+	t := design.Table{Title: "Money"}
 	var month float64
 	asked := 0
-	credits := map[string]bool{}
-	table := inner >= 72
-	const colW = 10
-	cell := func(v float64) string {
-		if v <= 0 {
-			return t.dim.Render(fmt.Sprintf("%*s", colW, "nothing"))
-		}
-		return fmt.Sprintf("%*s", colW, money("", v))
-	}
-	const leftW = 22
-	nameW := inner - 3*colW - leftW
-	if table {
-		s.intro = []string{t.dim.Render(fit("Key", nameW) + fmt.Sprintf("%*s%*s%*s%*s", colW, "Today", colW, "Week", colW, "Month", leftW, "Left on the key"))}
-	}
-	var after []string
 	for _, sv := range m.agents.services {
 		if sv.N >= len(m.serviceKeys(sv.ID)) {
 			continue
 		}
 		asked++
-		name := sv.Name
+		month += sv.Month
+		row := design.Line{ID: "service:" + sv.Ref(), Name: sv.Name}
 		if k := m.keyName(sv); k != "" {
-			name += " " + t.subtle.Render(k)
-		} else if sv.Tail != "" {
-			name += " " + t.subtle.Render("••••"+sv.Tail)
+			row.Name += " " + k
 		}
-		left := ""
+		if sv.HaveSpend {
+			row.Side = money("", sv.Month) + " this month"
+			row.Sub = fmt.Sprintf("today %s, this week %s", money("", sv.Today), money("", sv.Week))
+		}
+		spent := func(left, of float64) {
+			pct := pctOf(of-left, of)
+			row.Main, row.Wide, row.Level = &design.Amount{Kind: design.Tokens, Value: money("", left) + " left of " + money("", of), Part: design.Clamp(pct / 100)}, true, limitLevel(pct)
+		}
 		switch {
 		case sv.Err != "":
-			left = t.warnText.Render("couldn't ask")
+			row.Text, row.Level, row.Sub = "couldn't ask", design.Warn, sv.Err
+		case sv.Blocked && len(sv.Balances) > 0 && sv.Balances[0].Total > 0:
+			row.Text, row.Level = money(sv.Balances[0].Currency, sv.Balances[0].Total)+" left, but requests are refused", design.Bad
+		case sv.Blocked:
+			row.Text, row.Level = "nothing left: requests are refused", design.Bad
 		case sv.HaveLimit:
-			c := t.limitColor(pctOf(sv.Limit-sv.Remaining, sv.Limit))
-			left = lipgloss.NewStyle().Foreground(c).Render(money("", sv.Remaining)) + t.dim.Render(" left of "+money("", sv.Limit))
+			spent(sv.Remaining, sv.Limit)
+		case sv.HaveCredits:
+			spent(sv.Bought-sv.Used, sv.Bought)
 		case len(sv.Balances) > 0:
-			left = money(sv.Balances[0].Currency, sv.Balances[0].Total)
+			row.Text = money(sv.Balances[0].Currency, sv.Balances[0].Total) + " left"
+		default:
+			row.Text = "in use"
 		}
-		month += sv.Month
-		var lines []string
-		if table {
-			line := fit(name, nameW)
-			if sv.HaveSpend {
-				line += cell(sv.Today) + cell(sv.Week) + cell(sv.Month)
-			}
-			lines = []string{fit(line, inner-lipgloss.Width(left)) + left}
-		} else {
-			lines = m.itemRow(name, left, inner)
-			if sv.HaveSpend {
-				for _, l := range wrap(fmt.Sprintf("today %s · week %s · month %s", money("", sv.Today), money("", sv.Week), money("", sv.Month)), inner-2) {
-					lines = append(lines, "  "+t.subtle.Render(l))
-				}
-			}
-		}
-		var notes []string
-		if sv.HaveLimit && sv.Reset != "" {
-			notes = append(notes, t.dim.Render("the key's limit starts over "+sv.Reset))
-		}
-		if sv.Blocked {
-			notes = append(notes, t.dangerText.Render("✗ Nothing left: requests are refused"))
-		}
-		for _, n := range notes {
-			lines = append(lines, "  "+fit(n, inner-2))
-		}
-		if sv.Err != "" {
-			for _, l := range wrap(sv.Err, inner-2) {
-				lines = append(lines, "  "+t.dim.Render(l))
-			}
-		}
-		if sv.FreeLimit > 0 && sv.FreeUsed > 0 {
-			lines = append(lines, "  "+t.dim.Render(fit(fmt.Sprintf("free models: %d of %d requests today", sv.FreeUsed, sv.FreeLimit), inner-2)))
-		}
-		s.entries = append(s.entries, entry{id: "service:" + sv.Ref(), lines: lines})
-		if sv.HaveCredits && !credits[sv.ID] {
-			credits[sv.ID] = true
-			after = append(after, wrap(t.subtle.Render(sv.Name+" account credit: ")+t.bold.Render(money("", sv.Bought-sv.Used))+t.subtle.Render(" left of "+money("", sv.Bought)), inner)...)
-		}
+		t.Rows = append(t.Rows, row)
 	}
 	if asked > 0 {
-		s.badge = t.subtle.Render("about " + money("", month) + " this month")
-	} else {
-		s.intro = wrap(t.dim.Render("Add a key in Settings to see what it has spent."), inner)
+		t.Note = "about " + money("", month) + " this month"
 	}
 	for _, k := range agents.Known {
 		have := len(m.serviceKeys(k.ID))
 		switch {
 		case have == 0:
-			s.entries = append(s.entries, entry{id: "set:agents." + k.ID + "_key", lines: m.action("Add "+k.Name, inner)})
+			t.Rows = append(t.Rows, adding("set:agents."+k.ID+"_key", "Add a key for "+k.Name))
 		case k.Many:
-			s.entries = append(s.entries, entry{id: "set:agents." + k.ID + "_key", lines: m.action("Add another "+k.Name+" key", inner)})
+			t.Rows = append(t.Rows, adding("set:agents."+k.ID+"_key", "Add another key for "+k.Name))
 		}
 	}
-	if len(after) > 0 {
-		s.outro = append([]string{""}, after...)
-	}
-	return s
+	return t
 }
 
 // money writes an amount of a currency; small ones keep their cents'
@@ -620,7 +495,7 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 		}
 		// A service with one key has it changed; one that can have several
 		// has them added and removed.
-		manage := []health.Fix{{Label: "Change the key", Special: "open:settings:set:agents." + id + "_key"}}
+		manage := []health.Fix{{Label: "Change the key", Special: "link:set:agents." + id + "_key"}}
 		if many {
 			name := health.Fix{Label: "Name this key", Special: "config:name", Args: map[string]string{"key": "agents." + id + "_key", "entry": keys[s.N]}, Done: "Named the key {value}",
 				Input: &health.Input{Prompt: "A name for this key", Arg: "value", Placeholder: "work", Kind: "text", Value: s.KeyName}}
@@ -629,7 +504,7 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 			}
 			manage = []health.Fix{
 				name,
-				{Label: "Add another key", Special: "open:settings:set:agents." + id + "_key"},
+				{Label: "Add another key", Special: "link:set:agents." + id + "_key"},
 				{Label: "Remove this key", Special: "config:remove", Args: map[string]string{"key": "agents." + id + "_key", "value": keys[s.N]},
 					Danger: true, Confirm: "Stop showing this " + s.Name + " key? opsie forgets it; the key itself keeps working.", Done: "Removed the key"},
 			}
@@ -651,7 +526,7 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 			b.kv("Key", s.Label)
 		}
 		if s.HaveCredits {
-			b.shareRange("Credits", pctOf(s.Used, s.Bought), limitWarn, limitCrit, money("", s.Bought-s.Used)+t.dim.Render(" left of "+money("", s.Bought)+" bought"))
+			b.share("Credits", pctOf(s.Used, s.Bought), limitWarn, limitCrit, money("", s.Bought-s.Used)+t.dim.Render(" left of "+money("", s.Bought)+" bought"))
 		}
 		if s.HaveLimit {
 			used := s.Limit - s.Remaining
@@ -659,7 +534,7 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 			if s.Reset != "" {
 				text += t.dim.Render(" · starts over " + s.Reset)
 			}
-			b.shareRange("Key limit", pctOf(used, s.Limit), limitWarn, limitCrit, text)
+			b.share("Key limit", pctOf(used, s.Limit), limitWarn, limitCrit, text)
 		} else if s.HaveSpend {
 			b.kv("Key limit", t.dim.Render("none: the key can spend all of the account's credits"))
 		}
@@ -671,20 +546,14 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 			b.kv("Balance", v)
 		}
 		if s.HaveSpend {
-			b.para = true
-			b.row(t.bold.Render("Spent with this key"))
-			// Each period as its share of the month's spending.
-			for _, p := range []struct {
-				label string
-				v     float64
-			}{{"Today", s.Today}, {"This week", s.Week}, {"This month", s.Month}} {
-				b.share(p.label, pctOf(p.v, s.Month), t.nav, money("", p.v))
-			}
+			b.kv("Spent today", money("", s.Today))
+			b.kv("This week", money("", s.Week))
+			b.kv("This month", money("", s.Month))
 			b.kv("Ever", money("", s.AllTime))
 			b.text("In UTC, weeks from Monday, as "+s.Name+" counts them.", t.dim)
 		}
 		if s.FreeLimit > 0 {
-			b.shareRange("Free models", pctOf(float64(s.FreeUsed), float64(s.FreeLimit)), limitWarn, limitCrit, fmt.Sprintf("%d of %d requests today", s.FreeUsed, s.FreeLimit))
+			b.share("Free models", pctOf(float64(s.FreeUsed), float64(s.FreeLimit)), limitWarn, limitCrit, fmt.Sprintf("%d of %d requests today", s.FreeUsed, s.FreeLimit))
 		}
 		if id == "openrouter" && !s.HaveCredits {
 			b.text("Credits show only with a management key.", t.subtle)
@@ -704,44 +573,9 @@ func pctOf(part, whole float64) float64 {
 	return min(max(part/whole*100, 0), 100)
 }
 
-// dailyChart draws the last days' tokens as one wide bar a day, with the
-// days named underneath.
-func (m *Model) dailyChart(a agents.Agent, inner, h int) []string {
-	t := m.th
-	n := len(a.Daily)
-	colW := max((inner-(n-1))/n, 1)
-	var top float64
-	for _, v := range a.Daily {
-		top = max(top, float64(v))
-	}
-	rows := make([]string, h)
-	labels := ""
-	today := m.now
-	for i, v := range a.Daily {
-		col := t.chart(repeat(float64(v), colW), colW, h, top, func(float64) colorT { return t.nav })
-		gap := ""
-		if i > 0 {
-			gap = " "
-		}
-		for r := range rows {
-			rows[r] += gap + col[r]
-		}
-		day := today.AddDate(0, 0, i-(n-1)).Format("Mon")
-		labels += gap + fit(day[:min(len(day), colW)], colW)
-	}
-	return append(rows, t.dim.Render(labels))
-}
-
-func repeat(v float64, n int) []float64 {
-	out := make([]float64, n)
-	for i := range out {
-		out[i] = v
-	}
-	return out
-}
-
 func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	t := m.th
+	id, _, _ = strings.Cut(id, ":")
 	a, ok := m.agent(id)
 	if !ok {
 		b.text("This agent's folder isn't there anymore.", t.subtle)
@@ -751,9 +585,9 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	for _, w := range a.Limits {
 		v := fmt.Sprintf("%.0f%% used", w.Used)
 		if r := m.resetsIn(w); r != "" {
-			v += t.dim.Render(" · " + r)
+			v += " · " + r
 		}
-		b.kv(w.Name, lipgloss.NewStyle().Foreground(t.limitColor(w.Used)).Render(v))
+		b.share(w.Name, w.Used, limitWarn, limitCrit, v)
 	}
 	if len(a.Limits) > 0 {
 		from := "what " + a.Name + " wrote down when it was last used, " + human.Duration(m.now.Sub(a.LimitsAt)) + " ago"
@@ -767,11 +601,9 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	}
 	if id == "claude" && !m.env.Config.Agents.ClaudeLimits {
 		b.text("Turned on, opsie reads Claude Code's login in ~/.claude to ask Anthropic, every five minutes while this page is open. The login is only read.", lipgloss.NewStyle())
-		fixes = append(fixes, health.Fix{Label: "Show plan limits", Special: "open:settings:set:agents.claude_limits"})
+		fixes = append(fixes, health.Fix{Label: "Show plan limits", Special: "link:set:agents.claude_limits"})
 	}
 
-	b.para = true
-	b.row(t.bold.Render("Tokens"))
 	split := func(label string, tok agents.Tokens, sessions int) {
 		if tok.Total() == 0 {
 			b.kv(label, t.dim.Render("not used"))
@@ -783,9 +615,7 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	split("Today", a.Today, a.SessionsToday)
 	split("7 days", a.Week, a.SessionsWeek)
 	if a.Week.Total() > 0 {
-		b.body = append(b.body, "")
-		b.body = append(b.body, m.dailyChart(a, b.inner, 3)...)
-		b.para = true
+		b.chart(m.dailyChart(a))
 	}
 	if len(a.Models) > 0 {
 		names := make([]string, 0, len(a.Models))
@@ -793,9 +623,9 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 			names = append(names, name)
 		}
 		sort.Slice(names, func(i, j int) bool { return a.Models[names[i]] > a.Models[names[j]] })
-		b.row(t.bold.Render("By model, 7 days"))
+		b.heading("By model, 7 days")
 		for _, name := range names {
-			b.kv("", fmt.Sprintf("%6s  %s", tokens(a.Models[name]), name))
+			b.row(fmt.Sprintf("%6s  %s", tokens(a.Models[name]), name))
 		}
 	}
 	if a.Version != "" {

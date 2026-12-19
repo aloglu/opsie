@@ -9,25 +9,20 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/metrics"
 )
 
-// procsShown is how many processes the list shows when it's asked for all
-// of them, the rest being idle, and procsFew how many otherwise.
-const (
-	procsShown = 60
-	procsFew   = 10
-)
+// procsFew is how many processes a list has until it's asked for all.
+const procsFew = 20
 
 type procState struct {
 	sampler *metrics.ProcSampler
 	list    []metrics.Proc
 	loaded  bool
-	byMem   bool
 	all     bool
 	busy    bool
 	gen     int
@@ -69,15 +64,17 @@ func (m *Model) procsUpdated(msg procsMsg) tea.Cmd {
 	return tea.Tick(m.refreshEvery(), func(time.Time) tea.Msg { return procsDueMsg(gen) })
 }
 
-// shownProcs is the list in display order: user processes only, busiest
-// first.
-func (m *Model) shownProcs() (shown []metrics.Proc, hidden int) {
+// wantsProcs reports whether what's on the screen shows processes.
+func (m *Model) wantsProcs() bool { return m.tab == tabCPU || m.tab == tabMemory }
+
+// shownProcs is the list in display order: user processes only, the ones
+// that use the most first. The rest are the ones it leaves out.
+func (m *Model) shownProcs(byMem bool) (shown, rest []metrics.Proc) {
 	for _, p := range m.procs.list {
 		if !p.Kernel {
 			shown = append(shown, p)
 		}
 	}
-	byMem := m.procs.byMem
 	sort.SliceStable(shown, func(i, j int) bool {
 		a, b := shown[i], shown[j]
 		if byMem && a.RSS != b.RSS {
@@ -93,31 +90,10 @@ func (m *Model) shownProcs() (shown []metrics.Proc, hidden int) {
 		}
 		return a.PID < b.PID
 	})
-	most := procsFew
-	if m.procs.all {
-		most = procsShown
+	if !m.procs.all && len(shown) > procsFew {
+		return shown[:procsFew], shown[procsFew:]
 	}
-	if len(shown) > most {
-		hidden = len(shown) - most
-		shown = shown[:most]
-	}
-	return shown, hidden
-}
-
-// hiddenProcs are the processes shownProcs leaves out.
-func (m *Model) hiddenProcs() []metrics.Proc {
-	shown, _ := m.shownProcs()
-	in := map[int]bool{}
-	for _, p := range shown {
-		in[p.PID] = true
-	}
-	var out []metrics.Proc
-	for _, p := range m.procs.list {
-		if !p.Kernel && !in[p.PID] {
-			out = append(out, p)
-		}
-	}
-	return out
+	return shown, nil
 }
 
 func (m *Model) proc(pid int) (metrics.Proc, bool) {
@@ -173,119 +149,150 @@ func (m *Model) containerFor(p metrics.Proc) string {
 	return ""
 }
 
-// --- page ---
+// --- pages ---
 
-// procsSection is the busiest processes.
-func (m *Model) procsSection(inner int) section {
-	t := m.th
-	s := section{title: "Busiest by CPU"}
-	if m.procs.byMem {
-		s.title = "Busiest by memory"
+func (m *Model) cpuCharts() []design.Chart {
+	r := m.cpuReading()
+	r.page = tabNow
+	r.note = fmt.Sprintf("load %.1f of %d", m.snap.Load[0], max(m.snap.Cores, 1))
+	if !m.live() {
+		r.note = m.averages(r, m.span())
+	}
+	out := []design.Chart{m.chart(r, m.span())}
+	if len(m.snap.PerCore) > 0 {
+		out = append(out, m.coresChart())
+	}
+	return out
+}
+
+// coresShown is how many of the cores have a bar.
+const coresShown = 8
+
+// coresChart is how busy each core is, or on a server with many, the
+// busiest of them.
+func (m *Model) coresChart() design.Chart {
+	c := design.Chart{Kind: design.CPU, Name: "Cores"}
+	if !m.live() {
+		c.Name = "Cores, as they are now"
+	}
+	type core struct {
+		n int
+		v float64
+	}
+	var list []core
+	for i, v := range m.snap.PerCore {
+		list = append(list, core{i + 1, v})
+	}
+	bar := func(name string, v float64) design.Part {
+		p := design.Part{Name: name, Value: fmt.Sprintf("%.0f%%", v), Part: design.Clamp(v / 100)}
+		if v >= 95 {
+			p.Level = design.Warn
+		}
+		return p
+	}
+	if len(list) <= coresShown {
+		for _, x := range list {
+			c.Parts = append(c.Parts, bar(strconv.Itoa(x.n), x.v))
+		}
+		return c
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].v > list[j].v })
+	for _, x := range list[:coresShown] {
+		c.Parts = append(c.Parts, bar(strconv.Itoa(x.n), x.v))
+	}
+	rest := list[coresShown:]
+	c.Parts = append(c.Parts, bar(fmt.Sprintf("%d more, at most", len(rest)), rest[0].v))
+	return c
+}
+
+func (m *Model) cpuTables() []design.Table { return []design.Table{m.procsTable(false)} }
+
+func (m *Model) memoryCharts() []design.Chart {
+	r := m.memReading()
+	r.page = tabNow
+	out := []design.Chart{m.chart(r, m.span())}
+	p, total := m.snap.MemParts, float64(m.snap.MemParts.Total)
+	if total == 0 {
+		return out
+	}
+	c := design.Chart{Kind: design.Memory, Name: "Where it is"}
+	if !m.live() {
+		c.Name = "Where it is now"
+	}
+	add := func(name string, size uint64) {
+		c.Parts = append(c.Parts, design.Part{Name: name, Value: human.Bytes(size), Part: float64(size) / total})
+	}
+	add("processes", p.Programs)
+	if p.Files > 0 {
+		add("files in memory", p.Files)
+	}
+	add("kernel", p.Kernel+p.Other)
+	add("cache", p.Cache)
+	add("free", p.Free)
+	if sw := m.snap.Swap; sw.Total > 0 {
+		part := design.Part{Name: "swap", Value: human.Bytes(sw.Used), Part: sw.Percent / 100}
+		if sw.Percent >= m.env.Config.Thresholds.SwapWarn {
+			part.Level = design.Warn
+		}
+		c.Parts = append(c.Parts, part)
+	}
+	return append(out, c)
+}
+
+// memoryTables are the processes, and the folders that are kept in memory:
+// they count, and no process holds them.
+func (m *Model) memoryTables() []design.Table {
+	out := []design.Table{m.procsTable(true)}
+	var biggest uint64
+	for _, f := range m.snap.MemParts.InMemory {
+		biggest = max(biggest, f.Used)
+	}
+	t := design.Table{Title: "Folders kept in memory", Note: m.asItIsNow("until they're emptied, or a restart"), Cols: []string{"Memory"}}
+	for _, f := range m.snap.MemParts.InMemory {
+		if f.Used >= 1<<20 {
+			t.Rows = append(t.Rows, design.Line{ID: "du:" + f.Mount, Name: f.Mount, Wide: true, Main: memAmount(f.Used, scaled(memFloor, float64(biggest)))})
+		}
+	}
+	if len(t.Rows) > 0 {
+		out = append(out, t)
+	}
+	return out
+}
+
+// procsTable is the processes that use the most CPU, or memory.
+func (m *Model) procsTable(byMem bool) design.Table {
+	t := design.Table{Title: "Processes", Note: m.asItIsNow("busiest first"), Cols: []string{"CPU", "Memory", "Part of"}, Empty: "Measuring…"}
+	if byMem {
+		t.Note, t.Cols = m.asItIsNow("biggest first"), []string{"Memory", "CPU", "Part of"}
 	}
 	if !m.procs.loaded {
-		s.intro = []string{t.dim.Render("Measuring…")}
-		return s
+		return t
 	}
-	shown, hidden := m.shownProcs()
-	total := 0
-	for _, p := range m.procs.list {
-		if !p.Kernel {
-			total++
-		}
-	}
-	s.badge = t.dim.Render(human.Plural(total, "process", "processes"))
-	if inner >= 50 {
-		s.intro = []string{t.dim.Render(m.procHeader(inner))}
-	}
+	shown, rest := m.shownProcs(byMem)
+	var cpus, mems []float64
 	for _, p := range shown {
-		s.entries = append(s.entries, entry{id: "pid:" + strconv.Itoa(p.PID), lines: m.procRow(p, inner)})
+		cpus, mems = append(cpus, p.CPU), append(mems, float64(p.RSS))
 	}
-	by := "memory"
-	if m.procs.byMem {
-		by = "CPU"
-	}
-	s.entries = append(s.entries, entry{id: "procs:sort", lines: m.action("Sort by "+by, inner)})
-	switch {
-	case m.procs.all:
-		s.entries = append(s.entries, entry{id: "procs:all", lines: m.action("Show fewer", inner)})
-	case hidden > 0:
-		// What isn't shown still counts, so the list adds up.
-		var rest uint64
-		for _, p := range m.hiddenProcs() {
-			rest += p.RSS
+	cpu, mem := scaled(cpuFloor, cpus...), scaled(memFloor, mems...)
+	for _, p := range shown {
+		row := design.Line{ID: "pid:" + strconv.Itoa(p.PID), Name: p.Name, Main: cpuAmount(p.CPU, cpu), Also: memAmount(p.RSS, mem), Side: m.where(p), Sub: p.Cmd}
+		if byMem {
+			row.Main, row.Also = row.Also, row.Main
 		}
-		s.entries = append(s.entries, entry{id: "procs:all", lines: m.action(fmt.Sprintf("Show more of the other %d, %s between them", hidden, human.Bytes(rest)), inner)})
+		t.Rows = append(t.Rows, row)
 	}
-	return s
-}
-
-func (m *Model) setProcSort(byMem bool) {
-	m.procs.byMem = byMem
-	l := &m.lists[tabSystem]
-	onProc := strings.HasPrefix(l.id, "pid:")
-	l.moved, l.scroll, l.follow = false, 0, true
-	m.syncLists()
-	// From a process, the selection goes to the one that's now first;
-	// from a chart, back to the start.
-	if shown, _ := m.shownProcs(); onProc && len(shown) > 0 {
-		l.pick("pid:"+strconv.Itoa(shown[0].PID), m.items(tabSystem))
-	}
-}
-
-// Column widths for the process table.
-const (
-	pidW  = 8
-	userW = 10
-	cpuW  = 7
-	memW  = 7
-	unitW = 16
-)
-
-func (m *Model) procHeader(inner int) string {
-	h := fit("PID", pidW) + fmt.Sprintf("%*s%*s ", cpuW, "CPU", memW, "MEM")
-	if inner >= 80 {
-		h = fit("PID", pidW) + fit("USER", userW) + fmt.Sprintf("%*s%*s ", cpuW, "CPU", memW, "MEM") + fit("WHERE", unitW)
-	}
-	return fit(h+"COMMAND", inner)
-}
-
-func (m *Model) procRow(p metrics.Proc, inner int) []string {
-	t := m.th
-	cpu := fmt.Sprintf("%.1f%%", p.CPU)
-	cpuStyle := t.subtle
 	switch {
-	case p.CPU >= 80:
-		cpuStyle = t.dangerText
-	case p.CPU >= 30:
-		cpuStyle = t.warnText
-	case p.CPU >= 1:
-		cpuStyle = lipgloss.NewStyle()
+	case m.procs.all && len(shown) > procsFew:
+		t.Rows = append(t.Rows, design.Line{ID: "procs:all", Name: "Show fewer"})
+	case len(rest) > 0:
+		// What isn't shown still counts, so the list adds up.
+		var size uint64
+		for _, p := range rest {
+			size += p.RSS
+		}
+		t.Rows = append(t.Rows, design.Line{ID: "procs:all", Name: fmt.Sprintf("%d more", len(rest)), Text: human.Bytes(size) + " between them"})
 	}
-	mem := human.Bytes(p.RSS)
-	if inner < 50 {
-		right := cpuStyle.Render(cpu) + t.subtle.Render(" · "+mem)
-		return m.itemRow(t.bold.Render(p.Name), right, inner)
-	}
-	cmd := p.Cmd
-	if cmd == "" {
-		cmd = "[" + p.Name + "]"
-	}
-	cols := cpuStyle.Render(fmt.Sprintf("%*s", cpuW, cpu)) + t.subtle.Render(fmt.Sprintf("%*s ", memW, mem))
-	line := t.dim.Render(fit(strconv.Itoa(p.PID), pidW))
-	if inner >= 80 {
-		line += t.subtle.Render(fit(p.User, userW)) + cols + t.dim.Render(fit(m.where(p), unitW-1)+" ")
-	} else {
-		line += cols
-	}
-	rest := inner - lipgloss.Width(line)
-	return []string{line + fit(t.bold.Render(p.Name)+" "+t.subtle.Render(argsOf(cmd)), rest)}
-}
-
-// argsOf is a command line without its program, which the name already
-// shows.
-func argsOf(cmd string) string {
-	_, args, _ := strings.Cut(cmd, " ")
-	return args
+	return t
 }
 
 // --- details ---
@@ -307,11 +314,14 @@ func (m *Model) procDetail(arg string, b *detailBuilder) detail {
 	b.kv("Priority", niceWord(p.Nice))
 	b.kv("Started", p.Started.Local().Format("Mon 2 Jan 15:04")+" · "+human.Duration(m.now.Sub(p.Started))+" ago")
 	if w := m.where(p); w != "" {
-		label := "Service"
-		if p.Container != "" {
-			label = "Container"
+		switch c := m.containerFor(p); {
+		case p.Unit != "":
+			b.opens("Service", w, "unit:"+p.Unit)
+		case c != "":
+			b.opens("Container", w, "ctr:"+c)
+		default:
+			b.kv("Container", w)
 		}
-		b.kv(label, w)
 	}
 	if p.Cmd != "" {
 		b.text(p.Cmd, t.subtle)
@@ -353,12 +363,6 @@ func (m *Model) procDetail(arg string, b *detailBuilder) detail {
 			fixes = append(fixes, health.Fix{Label: "Normal priority", Op: "proc.renice", Args: args("nice", "0"), Done: p.Name + " is back to normal priority"})
 		}
 	}
-	if p.Unit != "" {
-		fixes = append(fixes, health.Fix{Label: "Open service", Special: "open:services:unit:" + p.Unit})
-	}
-	if c := m.containerFor(p); c != "" {
-		fixes = append(fixes, health.Fix{Label: "Open container", Special: "open:docker:ctr:" + c})
-	}
 	return detail{title: p.Name, headline: headline(t, health.Info, stateWord(p.State), fmt.Sprintf("%.1f%% CPU · %s", p.CPU, human.Bytes(p.RSS))), body: b.body, fixes: fixes}
 }
 
@@ -388,4 +392,27 @@ func niceWord(n int) string {
 		return fmt.Sprintf("low (nice %d)", n)
 	}
 	return fmt.Sprintf("high (nice %d)", n)
+}
+
+// memDetail is where the memory goes: processes hold only part of it, and
+// files kept in memory count too, though no process holds them.
+func (m *Model) memDetail(b *detailBuilder) {
+	p := m.snap.MemParts
+	if p.Total == 0 {
+		return
+	}
+	if len(p.InMemory) > 0 {
+		b.text("Files kept in memory stay until they're deleted or the server restarts. The cache is given back when something needs it.", m.th.subtle)
+	}
+	b.kv("Processes", human.Bytes(p.Programs))
+	b.kv("Files in memory", human.Bytes(p.Files))
+	for _, f := range p.InMemory {
+		b.kv("", f.Mount+" "+human.Bytes(f.Used))
+	}
+	b.kv("Kernel", human.Bytes(p.Kernel))
+	if p.Other > 0 {
+		b.kv("Other", human.Bytes(p.Other))
+	}
+	b.kv("Cache", human.Bytes(p.Cache))
+	b.kv("Free", human.Bytes(p.Free))
 }

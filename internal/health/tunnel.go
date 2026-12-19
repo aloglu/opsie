@@ -169,5 +169,5 @@ func images(f facts.Facts) []Result {
 	}
 	return []Result{{ID: "images", Status: Info, Title: "New images", Summary: human.Plural(len(newer), "image", "images"),
 		Detail: []string{"Newer versions are out for " + strings.Join(newer, ", ") + ". Update on the app's page installs one; the app restarts for a moment."},
-		Fixes:  []Fix{{Label: "Open Apps", Special: "tab:docker"}}}}
+		Fixes:  []Fix{{Label: "Open Services", Special: "tab:services"}}}}
 }

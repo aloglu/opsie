@@ -1,35 +1,55 @@
 # Using opsie
 
+opsie has ten pages: **Overview**, **CPU**, **Memory**, **Network**, **Storage**, **Services**, **Logs**, **Security**, **Agents** and **Settings**. A page's name turns amber or red when something on it needs you, and that comes first on the page.
+
 | Key | Does |
 |---|---|
-| `1`–`7`, `0` | switch pages; `0` is Settings |
-| `/` | find anything |
-| `tab` / `shift+tab` | next / previous page |
-| `↑` `↓` / `j` `k` | move through the list; on wide screens, down a column and on to the next, except in Settings, where they stay in the section |
-| `←` `→` / `h` `l` | move to the column beside it, where there is one |
+| `1`–`9`, `0` | go to a page; `0` is Settings |
+| `tab` / `shift+tab` | the next page / the one before |
+| `/` or `ctrl+k` | find anything (on Logs, `/` filters the lines) |
+| `↑` `↓` / `k` `j` | move through the page |
+| `PgUp` `PgDn` / `b` `f` `space` | fifteen rows |
 | `g` `G` / `home` `end` | first / last item |
 | `enter` | open the selected item |
-| `PgUp` `PgDn` / `b` `f` `space` | scroll the page |
-| `F5` | check everything again now, then say what changed (`r` too, where it isn't restart) |
-| `?` | every key, as details (also in Settings, under opsie) |
+| `←` `→` | move through time, where the page has a day or a week |
+| `[` `]` | the event before / the next one; with details open, those of the item before / after |
+| `esc` | back: from details, then to now |
+| `l` | the log of what's selected |
+| `r` or `F5` | check everything again now, then say what changed |
+| `?` | every key (also in Settings, under opsie) |
 | `q` | quit |
 
-The line at the bottom shows the keys that work where you are: `s` sorts the processes on System, `c` frees up space on Storage, `t` runs a speed test on Network, `a` adds a key on Security, and on a wide screen `←` `→` move between the sections of Settings.
+The line at the bottom shows the keys that work where you are. Everything can be tapped too: a tap opens a row (on Logs the first selects the line, which shows it whole), a tap on a chart goes to that time, buttons and hints press, and the wheel scrolls.
 
-**Find.** Press `/` on any page and type part of a name: `restart blog`, `ssh`, `quiet hours`. It finds things to do, pages, places to go, sections of the settings and the settings themselves, each under its own heading. A section takes you to it; a setting opens it. `↑` `↓` choose, `enter` goes. Anything that changes the server still asks first.
+**Through time.** The charts of CPU, Memory, Network and Security are of the last 24 hours, and Storage's of the last seven days. `←` `→`, or a tap on a chart, goes to a moment in them: the figures are of that time, and on Overview so are the apps that were behind it. `[` and `]` go straight to when something happened. `esc` is back to now. What isn't recorded stays as it is now, and says so. It needs the [background checks](background-checks.md), which keep the history.
 
-**Wide screens** have the pages down the left side, each with a mark when something on it needs attention.
+**Find.** Press `/` on any page and type part of a name: `restart blog`, `ssh`, `quiet hours`. It finds things to do, pages, places to go, logs, sections of the settings and the settings themselves, each under its own heading. Each opens what it names. `↑` `↓` choose, `enter` goes. Anything that changes the server still asks first.
 
-**Details** look the same wherever they open: the title with a `✕` that closes them, a line saying how the thing is, its actions, then the rest, which scrolls. They open in the page's place at every size, the same way for every item on every page, and closing them goes back to the item you opened them from. On a phone the actions are at the bottom, where your thumb is; on a bigger screen they're at the top, under the title. Each action shows its letter before its name, and an action has the same letter wherever it appears. A few buttons sit in a row; more than fit become a menu under a rule, one per line or in even columns, with the chosen one highlighted across its cell. The arrows move between them the way they look: `←` `→` along a row (running on to the next), `↑` `↓` to the row above or below. With one row of buttons, `↑` `↓` scroll the text instead. `tab` also moves along them. `enter` or `space` presses the chosen one, its letter chooses it, `PgUp` `PgDn` scroll a long description, and `esc` (or `q`, or the `✕`) goes back. When an action asks you to type something, `tab` or `↑` `↓` move between the field and **Cancel**.
+**Details** look the same wherever they open: the title and how the thing is, what it means, its charts, its facts, the last lines of its log, and its buttons at the bottom. They're a popup over the page, and on a phone a page of their own. A name in blue opens something else: `↑` `↓` reach it, `enter` opens it, and `esc` comes back.
 
-In the log viewer, `↑` `↓` scroll (scrolling up stops following), `PgUp` `PgDn` scroll a page, `g` jumps to the oldest lines, `G` to the newest and follows them live, `w` toggles wrapping, `r` reads the log again, and `esc` goes back. Detail views open with a harmless button selected. Anything disruptive asks for confirmation with **Cancel** selected, and there the letters are ignored, so a stray key or a double Enter can't go ahead by accident. A letter that would change the server, like `r` for restart, always asks first: one key is easy to hit by mistake. Pressing or tapping the button itself is choosing it, and only what's disruptive asks.
+Each button shows its letter before its name, and an action has the same letter wherever it appears. The letters work once the item is open, not from the list. `←` `→` or `tab` choose a button, `enter` presses it, `PgUp` `PgDn` scroll what's above, and `esc` goes back to the item you opened. When an action asks you to type something, `tab` moves between the field and **Cancel**. In the details of something with a history, `h` goes from a day to the last hour to seven days.
 
-**Opening.** opsie shows what it found the last time at once, with "Last seen … ago, checking again…" at the bottom, and swaps in fresh results as they come: what's on the server in about half a second, then the images and the sites. A site or registry asked recently isn't asked again until its time is up, the same as when opsie is left running. What it found is kept in `last-seen.json` in its state folder (`~/.local/state/opsie`), readable only by you.
+Details open with a harmless button selected. Anything that changes the server asks first with **Cancel** selected, and there the letters are ignored, so a stray key or a double Enter can't go ahead by accident.
 
-**Actions show their steps.** When you restart, update or stop something, its details stay open on it: each step is listed as it runs, with the last line it printed, and after the change opsie checks that it works, that the container runs, the tunnel is connected and the sites behind it answer. It ends by saying what it found and how long things were out. You can press `esc` and get on with something else: the header says what's running, and when it's done it says so there until you've looked. Another action you ask for waits its turn. If a step fails, opsie stops there, says why with the last lines the container wrote, and waits for you before running anything else that was waiting; after a failed update it offers to go back to the version that was running. Every action is kept, with its steps and what it printed, in **What happened** on Now. They're stored in `runs.jsonl` in opsie's state folder.
+**Logs** shows one log at a time, the newest line at the bottom, and follows it. It opens on what was done from opsie; `s` lists every container's and service's. The chart is when its lines were written, errors in red: `←` `→` or a tap goes to a time. Moving up stops following and lights a line, which is shown whole however long it is; `G` goes back to the newest. Lines written as JSON are put as text, the message first.
 
-Everything is also a tap target: every line and chart opens, buttons and pages press, the hints at the bottom work, and swiping scrolls.
+| Key | On Logs |
+|---|---|
+| `/` | only lines with what you type; `esc` clears it |
+| `v` | only errors |
+| `e` `E` | the next error / the one before (`]` `[` too) |
+| `s` | all the logs, to open another |
+| `o` | what was done from opsie |
+| `enter` | open what the line is about |
+
+**Opening.** opsie shows what it found the last time at once, with "Last seen … ago, checking again…", and swaps in fresh results as they come: what's on the server in about half a second, then the images and the sites. A site or registry asked recently isn't asked again until its time is up, the same as when opsie is left running. What it found is kept in `last-seen.json` in its state folder (`~/.local/state/opsie`), readable only by you.
+
+**Actions show their steps.** When you restart, update or stop something, its details stay open on it: each step is listed as it runs, with the last line it printed, and after the change opsie checks that it works, that the container runs, the tunnel is connected and the sites behind it answer. It ends by saying what it found and how long things were out. You can press `esc` and get on with something else: the top row says what's running, and when it's done it says so there until you've looked. Another action you ask for waits its turn. If a step fails, opsie stops there, says why with the last lines the container wrote, and waits for you before running anything else that was waiting; after a failed update it offers to go back to the version that was running. Every action is kept, with its steps and what it printed: on Logs, under **opsie's own**, and in **Everything that happened** on Overview. They're stored in `runs.jsonl` in opsie's state folder.
 
 ## On a phone
 
-Any SSH client that passes touches through as mouse events works: Termius, Blink, JuiceSSH and others. In portrait everything stacks into one scrolling column, the pages, Settings and Find sit along the bottom within reach of your thumb, with a block behind the page you're on, as far from the name on every side. The keys and **Quit opsie** are in Settings, under opsie, as they are at every size. Details fill the screen, with buttons big enough for a thumb at the bottom and a line between the rows of a longer list of them, a `✕` at the top right and **back** along the bottom; rows that would be cut off wrap onto a second line instead. Turn the phone sideways and the pages move to the top.
+Any SSH client that passes touches through as mouse events works: Termius, Blink, JuiceSSH and others. Under 76 columns everything stacks into one scrolling column. Overview, CPU, Services and Logs are along the bottom, each with its sign, within reach of your thumb, and **≡ Menu** (or `m`) has the rest, each with its reading; it's marked when something on one of them needs you. Details and questions fill the screen, with buttons big enough for a thumb at the bottom, **Close** among them. The keys and **Quit opsie** are in Settings, under opsie, as they are at every size. Turn the phone sideways and the pages move to the top.
+
+## How it looks
+
+opsie needs a terminal with true color, which nearly all have today. **Settings → opsie → Design** picks how everything is drawn; `blocks` is the one there is so far. What's on a page and what the keys do is the same in every design.

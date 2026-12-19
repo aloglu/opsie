@@ -62,9 +62,13 @@ The owner says "theme" for what the code calls a *design*.
 |---|---|---|
 | *owner* | Three designs: Blocks, Ribbon, Horizon. A fourth from the demos, "One picture", is discarded | Chosen from demos. Don't bring it back |
 | *owner* | Blocks first and whole, then Ribbon, then Horizon | "Properly", and slowly |
-| *owner* | The old look goes entirely: its colours, its themes, its settings, its drawing | It's called *classic* in the code and these docs until it's gone |
+| *owner* | The old look goes entirely: its colours, its themes, its settings, its drawing | Done. Don't bring it back, also not as an option |
 | *owner* | The ten pages in [BEHAVIOUR.md](BEHAVIOUR.md), with Updates and Backups inside Settings | Agreed page by page |
 | *owner* | On a phone: four tabs along the bottom, the rest behind "≡ Menu" | Their idea |
+| *owner* | No details beside the list: they read as a context menu. Lists have the whole width | Said of the built pages, 2026-12-19. The reference and its pictures still show them beside it |
+| *owner* | Room round things: nothing crammed against an edge or a chart | The same day |
+| *owner* | Nothing over the charts | Of Overview's title, 2026-12-19 |
+| *owner* | A phone's tabs have signs, as the menu does, and the menu is no wider than it needs | The same day |
 | *owner* | Popup on a desktop, full page on a phone, no imitation of rounded corners | See above |
 | *owner* | Changing the backend for this is fine | For example recording what each app used |
 | *owner* | A design must be removable by anyone, without reading the rest | So a design is one folder and two lines, and tests hold it to that |

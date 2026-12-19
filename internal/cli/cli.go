@@ -34,7 +34,6 @@ Usage:
   opsie motd       print a short summary of the server
                    --install  show it every time you log in
                    --remove   stop showing it
-  opsie themes     show the color themes for config.toml
   opsie uninstall  remove opsie and what it set up on this server
                    --yes            don't ask first
                    --keep-settings  leave your settings and history
@@ -109,8 +108,6 @@ func Main(args []string, version, channel string) int {
 		err = runMotd(env, rest)
 	case "uninstall":
 		err = runUninstall(env, rest)
-	case "themes":
-		err = tui.PrintThemes(env)
 	default:
 		fmt.Fprintf(env.Err, "opsie: there's no %q command.\n\n%s", cmd, usage)
 		return 2
@@ -141,7 +138,7 @@ func runDashboard(env *app.Env) error {
 	return nil
 }
 
-// preview prints one frame at a size: opsie preview 45x30 [help|detail].
+// preview prints one frame at a size: opsie preview 45x30 [screen].
 func preview(env *app.Env, args []string) error {
 	w, h := 45, 30
 	if len(args) > 0 {

@@ -286,7 +286,7 @@ func updates(f facts.Facts, now time.Time) []Result {
 			sec++
 		}
 	}
-	tab := Fix{Label: "Open Security", Special: "tab:updates"}
+	tab := Fix{Label: "See them", Special: "open:settings:apt:all"}
 	switch {
 	case sec > 0:
 		out = append(out, Result{ID: "updates", Status: Warn, Title: "Security updates", Summary: fmt.Sprintf("%d waiting", sec),

@@ -146,11 +146,11 @@ func (m *Model) tunnelDetail(name string, b *detailBuilder) detail {
 	if tn.Version != "" {
 		b.kv("Version", tn.Version)
 	}
-	kind := "Container"
 	if tn.Kind == "service" {
-		kind = "Service"
+		b.opens("Service", tn.Name, "unit:"+tn.Name)
+	} else {
+		b.opens("Container", tn.Name, "ctr:"+tn.Name)
 	}
-	b.kv(kind, tn.Name)
 	if tn.TunnelID != "" {
 		b.kv("Tunnel ID", tn.TunnelID)
 	}
@@ -162,20 +162,15 @@ func (m *Model) tunnelDetail(name string, b *detailBuilder) detail {
 			b.text(o.Host+": "+o.Error+".", t.warnText)
 		}
 	}
-	if tn.Remote && len(tn.Routes) > 0 {
-		b.para = true
+	var links []link
+	if tn.Remote {
 		for _, r := range tn.Routes {
-			if b.para {
-				b.body, b.para = append(b.body, ""), false
-			}
-			b.body = append(b.body, m.itemRow(t.navText.Render("↗ ")+r.Host+r.Path, t.dim.Render("→ "+r.Service), b.inner)...)
+			links = append(links, link{key: routeID(r), name: r.Host + r.Path, say: m.serviceName(r.Service)})
 		}
 	}
+	m.tail("tunnel:"+tn.Name, b)
 	fixes := health.TunnelFixes(tn)[1:] // not "Open tunnel": it's open
-	if tn.Kind == "service" {
-		fixes = append(fixes, health.Fix{Label: "Open service", Special: "open:services:unit:" + tn.Name})
-	}
-	return detail{title: "Tunnel", headline: headline(t, st, word, summary), body: b.body, fixes: fixes}
+	return detail{title: "Tunnel", headline: headline(t, st, word, summary), body: b.body, fixes: fixes, links: links, linksTitle: "Leads to"}
 }
 
 func humanCount(n uint64) string {
@@ -207,14 +202,13 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 		if c.Project != "" {
 			app = c.Project
 		}
-		b.kv("App", app+t.dim.Render(" · "+health.ContainerStatus(c, m.now)))
 		target := "ctr:" + c.Name
 		for _, p := range m.projects() {
 			if p.name == c.Project && p.name != "" {
 				target = "proj:" + p.name
 			}
 		}
-		fixes = append(fixes, health.Fix{Label: "Open " + app, Special: "open:docker:" + target})
+		b.opens("App", app+" · "+health.ContainerStatus(c, m.now), target)
 		if c.State != "running" {
 			st, word = health.Crit, "app stopped"
 			b.text(app+" isn't running, so this address shows an error page.", t.dangerText)
@@ -309,16 +303,6 @@ func (m *Model) idleApps() []appFolder {
 	return out
 }
 
-func (m *Model) idleSection(apps []appFolder, inner int) section {
-	t := m.th
-	s := section{title: "Not started", badge: t.subtle.Render(fmt.Sprintf("%d", len(apps)))}
-	for _, a := range apps {
-		s.entries = append(s.entries, entry{id: "app:" + a.dir, lines: m.itemRow(t.dim.Render("○")+" "+a.name, t.dim.Render(filepath.Base(a.compose)), inner)})
-	}
-	s.outro = wrap(t.dim.Render("Folders in "+tildePath(m.appsDir())+" with a compose file and nothing running."), inner)
-	return s
-}
-
 func (m *Model) appsDir() string {
 	home, _ := os.UserHomeDir()
 	return m.env.Config.Apps(home)
@@ -339,7 +323,7 @@ func (m *Model) appDetail(dir string, b *detailBuilder) detail {
 			}
 		}
 		if running {
-			b.text("This app is running now; it's on Apps.", t.subtle)
+			b.text("This app is running now.", t.subtle)
 			return detail{title: a.name, headline: headline(t, health.OK, "running", ""), body: b.body, fixes: []health.Fix{folderFix(a.dir)}}
 		}
 		b.text("Not running. Starting it runs docker compose up in its folder.", lipgloss.NewStyle())

@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/cron"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/priv"
@@ -51,7 +52,7 @@ func (m *Model) cronUpdated(msg cronMsg) {
 }
 
 // cronRunning is whether a cron program is running, as far as the
-// System page knows.
+// Services page knows.
 func (m *Model) cronRunning() bool {
 	for _, n := range []string{"cron.service", "crond.service", "cronie.service", "fcron.service"} {
 		if u, ok := m.unit(n); ok && u.Running() {
@@ -78,38 +79,32 @@ func jobName(j cron.Job) string {
 	return filepath.Base(j.Source)
 }
 
-func (m *Model) cronSection(inner int) (section, bool) {
-	t := m.th
-	c := m.cron
-	if c.at.IsZero() || (len(c.tab.Jobs) == 0 && len(c.tab.Periodic) == 0) {
-		return section{}, false
-	}
-	off := !c.tab.Installed || (m.svc.loaded && !m.cronRunning())
-	sec := section{title: "Cron", badge: t.subtle.Render(strconv.Itoa(len(c.tab.Jobs) + len(c.tab.Periodic)))}
-	for i, j := range c.tab.Jobs {
-		right := t.subtle.Render(cron.Describe(j.Schedule))
-		if next := cron.Next(j.Schedule, m.now); !next.IsZero() && inner < 50 {
-			right = t.subtle.Render("in " + human.Duration(next.Sub(m.now)))
-		}
+// cronOff reports whether the crontabs' jobs don't run at all.
+func (m *Model) cronOff() bool {
+	return !m.cron.tab.Installed || (m.svc.loaded && !m.cronRunning())
+}
+
+// cronRows are the crontabs' jobs, and the folders of scripts cron runs.
+func (m *Model) cronRows() []scheduled {
+	tab, off := m.cron.tab, m.cronOff()
+	var out []scheduled
+	for i, j := range tab.Jobs {
+		s := scheduled{Line: design.Line{ID: "cron:job:" + strconv.Itoa(i), Name: jobName(j), Text: cron.Describe(j.Schedule), Side: "cron", Sub: j.Command}}
 		if off {
-			right = t.dim.Render("doesn't run")
+			s.Text = "doesn't run"
+		} else {
+			s.next = cron.Next(j.Schedule, m.now)
 		}
-		sec.entries = append(sec.entries, entry{id: "cron:job:" + strconv.Itoa(i), lines: m.itemRow(t.dim.Render("◷")+" "+jobName(j), right, inner)})
+		out = append(out, s)
 	}
-	for _, f := range c.tab.Periodic {
-		right := t.subtle.Render(human.Plural(len(f.Scripts), "script", "scripts"))
+	for _, f := range tab.Periodic {
+		s := scheduled{Line: design.Line{ID: "cron:every:" + f.Every, Name: "cron." + f.Every, Text: human.Plural(len(f.Scripts), "script", "scripts"), Side: "cron", Sub: strings.Join(f.Scripts, ", ")}}
 		if off {
-			right = t.dim.Render("don't run")
+			s.Text = "doesn't run"
 		}
-		sec.entries = append(sec.entries, entry{id: "cron:every:" + f.Every, lines: m.itemRow(t.dim.Render("▤")+" cron."+f.Every, right, inner)})
+		out = append(out, s)
 	}
-	switch {
-	case !c.tab.Installed:
-		sec.outro = wrap(t.dim.Render("Cron isn't installed, so none of these run."), inner)
-	case off:
-		sec.outro = wrap(t.warnText.Render("Cron is installed but isn't running, so none of these run."), inner)
-	}
-	return sec, true
+	return out
 }
 
 func (m *Model) cronDetail(id string, b *detailBuilder) detail {
@@ -149,9 +144,8 @@ func (m *Model) cronDetail(id string, b *detailBuilder) detail {
 		}
 		b.kv("As", orDash(j.User))
 		b.kv("File", j.Source+":"+strconv.Itoa(j.Line))
-		b.para = true
-		b.row(t.bold.Render("Command"))
-		b.text(j.Command, plain)
+		b.heading("Command")
+		b.row(j.Command)
 		return detail{title: jobName(j), headline: headline(t, st, word, ""), body: b.body}
 	}
 	every := strings.TrimPrefix(id, "every:")

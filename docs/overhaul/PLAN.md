@@ -9,7 +9,9 @@ internal/design/            shared: content.go, canvas.go, design.go, frame.go
 internal/design/<name>/     one design, all of it
 internal/design/all/        the list of designs, and the tests they all must pass
 internal/tui/               opsie: state, keys, and what it says, as content
-internal/tui/overview.go    builds Overview's content (built; the pattern for the other pages)
+internal/tui/screen.go      gathers the screen: pages, hints, details, the question, the menu
+internal/tui/tabs.go        the ten pages, what needs you on each, going from one to another
+internal/tui/moment.go      the time machine, and a reading as a chart
 ```
 
 The way from data to screen, for every page and everything that opens:
@@ -39,8 +41,6 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 | `Log` | Chips, filter, lines |
 | `Find` | What's typed and what was found |
 
-`Need` still has no field for *more about it* (column 42 in the specs): add it with step 4.1, for every design.
-
 ### The design interface
 
 **Built** (stage 3): `internal/design/design.go` is the truth.
@@ -51,7 +51,7 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 | `Title(p, y, note, moment)` | The one thing to know, or the time and what happened then |
 | `Charts(p, y, charts, moment)` | The charts of any page: 1, 2 or 4, timelines or parts |
 | `Table(p, y, table)` | A table, in the width of the pen |
-| `LogLine(p, y, rows, line, on)` | The background, time and source of a log line; returns where the text goes and its colour |
+| `LogLine(p, y, rows, line, on)` | The background, time and source of a log line, and its level in the gutter; returns where the text goes and its colour |
 | `Strip(p, rect, level)` | The bar over details, and the colour of its text |
 | `Heading(p, y, title)` | A title inside details |
 | `Inside(p, y, rows, charts, moment)` | Charts in details, in about that many rows |
@@ -62,9 +62,9 @@ The frame draws what must work the same everywhere (popup, dimming, question, bu
 
 ### Text with roles
 
-**Built** (stage 3): `internal/design/roles.go`. What's left is making the classic theme's styles write roles (step 4.2): `Role.Number()` is the colour to give `lipgloss`.
+**Built**: `internal/design/roles.go`, and the styles that write them in `internal/tui/text.go`.
 
-Around ninety kinds of details build their text with the classic theme's styles (`t.subtle`, `t.warnText`, `t.key`…). That text stays. What changes is what a style *is*: a role, written into the line as a marker, which the design's palette turns into a colour when the line is drawn.
+Around ninety kinds of details build their text with styles (`t.subtle`, `t.warnText`, `t.key`…). A style is a role, written into the line as a marker, which the design's palette turns into a colour when the line is drawn.
 
 - A role is written as an ANSI 256-colour number from 200 up: `\x1b[38;5;201m`; `design.Quiet.Say("…")` writes one. Being real SGR, everything that measures, wraps or cuts text (`ansi.Wrap`, `lipgloss.Width`…) keeps working. Bold stays bold.
 - `Pen.Styled(x, y, s) int` reads the markers and looks the colours up in the palette.
@@ -81,30 +81,26 @@ Around ninety kinds of details build their text with the classic theme's styles 
 | `Caution`, `Trouble` | `t.warnText`, `t.dangerText` | `WarnText`, `BadText` |
 | `Of + Role(kind)` | series' colours | `Kinds` |
 
-### What was drawn inside details
+### What's inside details
 
-Charts, bars and gauges are now strings with colours in them, in the middle of a detail's text. They become content: `detailBuilder` collects charts (`b.chart(design.Chart)`) and amounts, and the design draws them above the text. To replace: `historyCharts`, `spanChart`, `timeAxis`, `sinceOpened` (`history.go`), `stackBar`, `gauge`, `rangeGauge`, `plot…` (`draw.go`, `charts.go`), `dailyChart`, `groupedDays` (`agents.go`), `diskGauge`, `shareRow`, `eightDays` (`storage.go`).
-
-A detail's charts follow the page's moment. The last hour and 7 days, which details have today, stay as a choice: button `h` goes from a day to an hour to a week. The average and the highest stay, as the chart's note.
+**Built**: `detailBuilder` in `internal/tui/detail.go` collects content, never drawn lines: `text`, `kv` (a fact), `opens` (a fact that opens something), `row`, `heading`, `chart`, `share`. `detailOf` sends each ID to its function. What happens to buttons is there too (`buttonsOf`, `arrive`, `safeButton`), and their letters in `letters.go`.
 
 ## What feeds each page
 
-The functions are in `internal/tui`. What builds a section of rows today becomes a `design.Table`; the rows keep their item IDs, so details, Find and links keep working.
+**Built.** `m.tables(tab)` and `m.pageCharts()` ask these, in `internal/tui`. A row's ID is what opens, what Find goes to and what keeps its place.
 
-| Page | From today's |
-|---|---|
-| Overview | `overview.go` (built) |
-| CPU | `procsSection`, `procRow` (`procs.go`), load and cores from `serverSection` (`pages.go`), `cpuBusiest`, `appCPU` (`history.go`) |
-| Memory | `memorySection`, `memParts` (`pages.go`), `procsSection` sorted by memory; kills: new |
-| Network | `flows` (`pages.go`), `trafficSection`, `siteSpeeds`, `pathSection`, `addrSection`, `speedSection` (`network.go`), `portsSection` (`security.go`), sites from `tunnel.go` |
-| Storage | `diskSection`, `otherDisks`, `foldersSection`, `cleanSection`, `activitySection`, `dockerDiskSection` (`storage.go`), `diskPace` (`pages.go`) |
-| Services | `appsPage`, `appRow`, `dockerUse` (`apps.go`), `servicesSections` (`services.go`), `cronSection` (`cron.go`), `idleSection` (`tunnel.go`) |
-| Logs | `logs.go` (one source at a time now), `auditList` (`audit.go`), `jobsFor`, `runDetail` (`jobs_view.go`); merged: new |
-| Security | `accessSection`, `sessionsSection`, `loginsSection`, `keysSection`, `firewallSection`, `attemptsSection` (`security.go`) |
-| Agents | `limitsSection`, `tokensSection`, `moneySection` (`agents.go`) |
-| Settings | `settingsSections` (`settings.go`), `updatesSections` (`updates.go`), backups from `backup.go`, `move.go`, version from `version.go` |
-
-Details come from `detailOf` (`detail.go`), which sends each ID to its function. They stay, and return a `design.Detail` in place of drawn lines. What happens to buttons (`buttonsOf`, the stages, `letters`, `safeButton`, `pressOn`) is in `detail.go` and `panel.go`; the logic stays, the drawing goes.
+| Page | Charts | Tables |
+|---|---|---|
+| Every page | `m.chart(reading, span)` in `moment.go` | *Needs you*, in `tabs.go` |
+| Overview | `overview.go` | `overview.go`: `needs`, `behindIt`, `today`, what's worth knowing |
+| CPU, Memory | `cpuCharts`, `coresChart`, `memoryCharts` (`procs.go`) | `procs.go` |
+| Network | `networkCharts` (`network.go`) | `network.go`, `tunnel.go` |
+| Storage | `storageCharts` (`storage.go`) | `storage.go`, `disk.go`, `dockerTables` (`apps.go`) |
+| Services | none | `apps.go`, `services.go`, `cron.go` |
+| Logs | `logChart` (`logs_view.go`) | `logs.go`: `logPage`, `logLines`; `logs_view.go`: the list of logs; `logs_json.go` |
+| Security | `triedChart` (`security.go`) | `security.go`, with `portsTable` |
+| Agents | `agentsCharts` (`agents.go`) | `agents.go` |
+| Settings | none | `sections.go`: what's in which section; `settings.go`, `updates.go`, `backup.go`, `version.go` |
 
 ## New in the backend
 
@@ -120,7 +116,7 @@ Each needs: a test with a recorded sample of the real thing, no noticeable load 
 
 ## The stages
 
-A stage is done when everything under it is, its tests pass, and the docs say so. **The app builds and works after every step**; while classic is there, pages that aren't converted yet show in it.
+A stage is done when everything under it is, its tests pass, and the docs say so. **The app builds and works after every step.**
 
 ### 1. The first page, as designs *(done)*
 
@@ -132,29 +128,16 @@ Canvas, content, frame, the list of designs, Blocks' Overview with its time mach
 
 1. `Styled`, roles, the palette's new colours.
 2. `Sheet`, `Table`, `Line`, `Amount`, charts with `Parts`, `Second` and `Ticks`; `Table` and `Charts` in Blocks; the shared tests (`all_test.go`) cover each with made-up content at every size.
-3. `Detail` and `Ask` in the frame: beside the list, as a popup, as a phone's page; `Strip`, `Inside`, `Facts` in Blocks.
+3. `Detail` and `Ask` in the frame: as a popup, as a phone's page; `Strip`, `Inside`, `Facts` in Blocks.
 4. `Log` and `Find`.
 
 Done when a made-up page, detail, question and log in Blocks match `images/blocks-*` at 120×40, 80×24 and 46×44.
 
-### 4. The ten pages in Blocks
+### 4. The ten pages in Blocks *(done)*
 
-1. The new list of pages: keys, IDs, old names still understood by `opsie preview`.
-2. Details: `detailBuilder` gives content. All of them go through it at once; then buttons, questions, inputs and running jobs.
-3. Pages, one at a time, each with its tests: CPU, Memory, Services, Network, Storage, Security, Agents, Settings, Logs.
-4. Find, `?`, shell and the rest that opens.
+### 5. The old look goes *(done)*
 
-Done when every item of every page opens, acts and closes, at three sizes, with real data, and nothing is lost that 1.2.1 could do. Go through [the guides](../README.md) page by page to check that.
-
-### 5. Classic goes
-
-1. Delete what draws it: `theme.go` but for roles, `themes.go`, `themes/`, `draw.go`, `cards.go`, the layout in `sections.go`, `charts.go`, and the classic parts of `view.go`, `now.go`, `pages.go`, `panel.go`, `tabs.go`, `settings.go`.
-2. Settings: `theme`, `background` and `[charts]` go, and are skipped without a message in an old `config.toml`; `design` is `"blocks"` unless it says otherwise; `"classic"`, or a name nobody knows, is Blocks. The command `opsie themes` goes.
-3. `motd.go` (the login summary) and `installed.go` print outside the dashboard, on the owner's own terminal background: they get a few plain colours of their own.
-4. Tests of how classic looked go. Tests of how opsie *behaves* stay, rewritten for the new pages where they must be. List in the log which were dropped and why.
-5. Docs: <a id="docs-design-md"></a>every rule in `design.md` about the classic look is replaced by [BEHAVIOUR.md](BEHAVIOUR.md)'s; the guides in `docs/` are rearranged for the ten pages; `configuration.md`, `README.md` and its pictures.
-
-Done when `grep -ri classic internal cmd docs README.md` finds nothing but history, and `go vet`, the tests and `make check` pass.
+Both in one cut: its drawing, its themes and their command, its settings (`theme`, `background`, `[charts]`, skipped without a message in an old `config.toml`) and its tests. An unknown `design` is the first there is. The login summary (`motd.go`) and `installed.go` print outside the dashboard, in a few plain colours of the terminal's own.
 
 ### 6. The backend
 
@@ -162,7 +145,7 @@ The table above, in its order.
 
 ### 7. Blocks, finished
 
-At 200×60, 120×40, 104×30, 80×24, 60×40, 46×44 and 30×10, with real data: look at every page and fix what's off. Speed: a frame under 5 ms at 200×60. Then **the owner looks at it and says whether Blocks is done.** Nothing of Ribbon before that.
+At 200×60, 120×40, 100×30, 80×24, 60×40, 46×44 and 30×10, with real data: look at every page and fix what's off. Speed: a frame under 5 ms at 200×60. Then **the owner looks at it and says whether Blocks is done.** Nothing of Ribbon before that.
 
 ### 8. Ribbon · 9. Horizon
 

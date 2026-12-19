@@ -375,7 +375,7 @@ func containers(f facts.Facts) []Result {
 	}
 	out = append(out, Result{ID: "docker", Status: status, Title: "Containers", Summary: summary,
 		Detail: []string{fmt.Sprintf("%s in total. Containers that exited cleanly, like one-off setup jobs, aren't problems. Apps has the details.", human.Plural(len(f.Containers), "container", "containers"))},
-		Fixes:  []Fix{{Label: "Open Apps", Special: "tab:docker"}}})
+		Fixes:  []Fix{{Label: "Open Services", Special: "tab:services"}}})
 	return out
 }
 

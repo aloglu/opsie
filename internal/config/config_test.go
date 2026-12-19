@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -63,34 +62,20 @@ func TestQuietHours(t *testing.T) {
 	}
 }
 
-func TestThemeAndApps(t *testing.T) {
+func TestOldSettingsAndApps(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte("theme = \"neon\"\nappearance = \"sepia\"\napps_dir = \"~/srv\"\n"), 0o600)
+	// Settings opsie had before its designs, and any it doesn't know, are
+	// left alone: they were right when they were written.
+	os.WriteFile(path, []byte("theme = \"dusk\"\nbackground = \"light\"\nappearance = \"sepia\"\napps_dir = \"~/srv\"\n[charts]\nstyle = \"braille\"\n"), 0o600)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An old appearance line is ignored.
-	if cfg.Theme != "dusk" {
-		t.Errorf("bad theme kept: %q", cfg.Theme)
-	}
-	if p := cfg.Problems(); len(p) != 1 || !strings.Contains(p[0], "neon") {
+	if p := cfg.Problems(); len(p) != 0 {
 		t.Errorf("problems %v", p)
 	}
 	if got := cfg.Apps("/home/me"); got != "/home/me/srv" {
 		t.Error(got)
-	}
-	// A theme from before the redesign is quietly the default; one in the
-	// themes folder is kept.
-	os.WriteFile(path, []byte("theme = \"dracula\"\n"), 0o600)
-	if cfg, _ := Load(path); cfg.Theme != "dusk" || len(cfg.Problems()) != 0 {
-		t.Errorf("an old theme: %q, %v", cfg.Theme, cfg.Problems())
-	}
-	os.MkdirAll(ThemeDir(path), 0o700)
-	os.WriteFile(filepath.Join(ThemeDir(path), "mine.toml"), nil, 0o600)
-	os.WriteFile(path, []byte("theme = \"mine\"\n"), 0o600)
-	if cfg, _ := Load(path); cfg.Theme != "mine" {
-		t.Errorf("a theme of one's own: %q", cfg.Theme)
 	}
 	for in, want := range map[string]string{"~": "/home/me", "apps": "/home/me/apps", "/srv/apps/": "/srv/apps"} {
 		if got := (Config{AppsDir: in}).Apps("/home/me"); got != want {

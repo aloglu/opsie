@@ -1,25 +1,14 @@
 # Configuration
 
-The **Settings** page changes everything below from inside opsie: pick a theme, paste an ntfy topic or a Telegram token, set quiet hours or thresholds. Each value is checked as you type, and saving changes only that line of `config.toml`, keeping your comments and the rest of the file as they were. Tokens show masked. Its sections are in alphabetical order. **Customize** is how opsie looks: its theme, background and charts. **Changed from default** lists every setting that isn't its default, each of which is also in its own section; values that are defaults are dim everywhere. Under **opsie**, **Version** shows which opsie is running and whether a newer one is out; open it to check now instead of waiting for the daily check, and to update; **Keys** shows every key, and **Quit opsie** closes it.
-
+The **Settings** page changes everything below from inside opsie: paste an ntfy topic or a Telegram token, set quiet hours or thresholds. Each value is checked as you type, and saving changes only that line of `config.toml`, keeping your comments and the rest of the file as they were. Tokens show masked. Settings you haven't changed say **default**. They're in sections by what they're about: alerts, checks, backups, and so on. Under **Alerts**, `-` and `+` change the selected threshold without opening it. The first row of **Updates** shows which opsie is running and whether a newer one is out; open it to check now instead of waiting for the daily check, and to update. Under **opsie**, **Design** is how everything is drawn, **Keys** shows every key, and **Quit opsie** closes it.
 
 `opsie paths` shows where `config.toml` lives. Every setting is optional:
 
 ```toml
 refresh_seconds = 2     # how often live stats update
 check_seconds = 30      # how often the health checks run
-design = "classic"      # how everything is drawn; Settings lists the designs
-theme = "dusk"          # dusk, or one of your own; see below
-background = "auto"     # auto asks the terminal; or say dark or light
+design = "blocks"       # how everything is drawn; Settings lists the designs
 apps_dir = "~/apps"     # where your apps' folders are
-
-[charts]
-style = "bars"          # bars, braille, line or dense
-cpu = "same"            # a style of its own for one reading, or the same as the rest
-memory = "same"
-network = "same"
-disk = "same"
-levels = true           # columns past a warning in its color; false for one color
 
 [backup]
 dir = "~/opsie-backups" # where app backups go
@@ -78,35 +67,6 @@ allow_mutate = false      # allow routine fix tools over MCP
 allow_destructive = false # allow high-risk / lockout-risk tools over MCP
 ```
 
-### Themes
+Changes to `config.toml` are picked up while opsie runs (for `[mcp]`, passphrase changes take effect immediately, while `listen` and permission changes require restarting `opsie-mcp.service`).
 
-opsie comes with one theme, `dusk`, made for the redesign. `opsie themes` shows each theme you have: its card, its statuses, its chart colors and how a reading turns past its warning.
-
-Colors in a theme have jobs, and every page uses them the same way:
-
-- **accent** is the selection, and **nav** is what you can press: the page you're on, keys and links.
-- **ok**, **info**, **warn** and **danger** say how things are, and nothing else uses them.
-- Charts have a hierarchy. The reading that matters most is **primary**, the one beside it (out next to in, written next to read) is **secondary**, and the rest is grey.
-- A reading with a warning line, like how busy the CPU is or how full a disk is, is **primary** up to the line, **warn** past it and **danger** past the problem line. A chart's column, or a bar, is one color all the way, for how high it went, so the times something went past its line stand out whole. To have every chart one color, turn **Warning colors** off under Customize in the settings (`levels = false` under `[charts]`). A number is plain until it passes the warning, then **warn**, then **danger**. The thresholds are the ones under `[thresholds]`; the agents' limits warn at 70% used and are a problem at 90%.
-- **parts** tell the parts of a whole apart, like the folders filling a disk or where the memory goes. A part keeps its color everywhere it shows up, so the bar and the list under it read as one.
-
-A theme is a file. To make your own, copy [`dusk.toml`](../internal/tui/themes/dusk.toml) to `~/.config/opsie/themes/<name>.toml`, change what you like, and pick it in **Settings → Theme** or with `theme = "<name>"`. Every key is optional: what your theme leaves out is dusk's. `[colors]` is for dark terminals and `[light]` for light ones; a color you give in `[colors]` but not in `[light]` is made from the dark one, deepened until it reads on white. `corners` is `round`, `square` or `double`, and `bars` is `thin`, `solid` or `block`. A theme that can't be read falls back to dusk, and a `theme` setting from before the redesign (like `dracula`) quietly means dusk.
-
-The selected line has a bar at its left edge in the theme's accent, over a band a little lighter than your terminal's background (a little darker on a light one): a lift of the background, not a color, so it reads the same in any terminal. The page you're on, in the rail or along the bottom of a phone, and the group of settings you're in have the same band. When the selection is a whole section (a disk, an agent), it gets the bar and its title takes the color, but nothing is drawn over the chart or bar inside.
-
-The colors are fitted to your terminal's background, which opsie asks the terminal about. If your terminal doesn't answer, they're moved to a middle brightness that reads on both but is duller, and the band is a solid grey one with dark text on it; set `background` to `dark` or `light` to fix that.
-
-### Charts
-
-`[charts]` picks how the charts are drawn. `style` is for all of them, and `cpu`, `memory`, `network` and `disk` give one reading a style of its own:
-
-| Style | What it draws |
-|---|---|
-| `bars` | solid bars, one reading to a column |
-| `braille` | a fine dotted line |
-| `line` | a drawn line, rounded when the theme's corners are |
-| `dense` | bars at twice the detail: two readings to a column, in half-height steps |
-
-`memory` covers swap too, and `disk` covers what the disks read and write and how full they are. The styles apply to the live charts and to the last day and week. A chart one row tall is always bars. In every style a column whose reading passed its warning is the warning's color, top to bottom; `levels = false` keeps every chart one color. The styles other than `bars` are drawn with [ntcharts](https://github.com/NimbleMarkets/ntcharts).
-
-Text and the background stay your terminal's own. Changes to `config.toml` are picked up while opsie runs (for `[mcp]`, passphrase changes take effect immediately, while `listen` and permission changes require restarting `opsie-mcp.service`).
+`theme`, `background` and `[charts]` from opsie 1.2 and before do nothing now, and can stay in the file or go.

@@ -43,7 +43,6 @@ func (m *Model) auditDetail(b *detailBuilder) detail {
 		return detail{title: "Actions taken", body: b.body}
 	}
 	b.text("Newest first. Also in "+tildePath(m.env.Paths.AuditLog())+".", t.subtle)
-	b.para = true
 	failed := 0
 	for _, e := range list {
 		icon, rest := t.okText.Render("✓"), ""

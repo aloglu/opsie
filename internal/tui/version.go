@@ -20,20 +20,19 @@ func (m *Model) latestKnown() (latest string, at time.Time, newer bool) {
 	return latest, at, update.Newer(m.env.Version, latest)
 }
 
-// versionWord is the version in Settings' list, with what's known about
-// newer ones.
-func (m *Model) versionWord() string {
-	t := m.th
+// versionWord is the version, with what's known about newer ones.
+func (m *Model) versionWord() (word string, newer bool) {
 	latest, at, newer := m.latestKnown()
+	word = m.env.Version
 	switch {
 	case m.env.Dev:
-		return t.subtle.Render(m.env.Version) + t.dim.Render(" · dev build")
+		return word + ", a dev build", false
 	case newer:
-		return t.subtle.Render(m.env.Version) + t.dim.Render(" · ") + t.infoText.Render(latest+" is out")
+		return word + ", " + latest + " is out", true
 	case !at.IsZero() && latest != "":
-		return t.subtle.Render(m.env.Version) + t.dim.Render(" · newest")
+		return word + ", the newest", false
 	}
-	return t.subtle.Render(m.env.Version)
+	return word, false
 }
 
 func (m *Model) versionDetail(b *detailBuilder) detail {
@@ -73,28 +72,26 @@ func (m *Model) versionDetail(b *detailBuilder) detail {
 	return d
 }
 
-// checkVersion asks GitHub for the newest release now, with the popup
+// checkVersion asks GitHub for the newest release now, with the details
 // that asked left open for the answer.
 func (m *Model) checkVersion() tea.Cmd {
 	if m.modal != nil {
-		m.modal.stage, m.modal.err, m.modal.started = stageRunning, "", time.Now()
+		m.modal.stage, m.modal.err = stageView, ""
 	}
 	path := m.env.Paths.MetaFile()
-	return func() tea.Msg {
+	return tea.Batch(m.setFlash("Asking GitHub…", flashInfo, 20*time.Second), func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		latest, err := update.Check(ctx, path)
 		return versionCheckedMsg{latest: latest, err: err}
-	}
+	})
 }
 
 func (m *Model) versionChecked(msg versionCheckedMsg) tea.Cmd {
-	if m.modal != nil && m.modal.key == "set:version" {
-		m.modal.stage, m.modal.focus = stageView, 0
-	}
 	if msg.err != nil {
 		if m.modal != nil && m.modal.key == "set:version" {
 			m.modal.err = "Couldn't check: " + msg.err.Error()
+			m.flash = flash{id: m.flash.id}
 			return nil
 		}
 		return m.setFlash("Couldn't check: "+msg.err.Error(), flashError, 6*time.Second)

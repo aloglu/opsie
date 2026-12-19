@@ -2,36 +2,45 @@ package tui
 
 import (
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 )
 
-func (m *Model) updatesSections(inner int) []section {
-	t := m.th
+// updatesTable is everything that can be brought up to date: opsie, the
+// apps' images and the system's packages, and what still runs old code.
+func (m *Model) updatesTable() design.Table {
 	f := m.facts
+	t := design.Table{Title: "Updates"}
+	add := func(r design.Line) { t.Rows = append(t.Rows, r) }
+	version, newer := m.versionWord()
+	add(design.Line{ID: "set:version", Name: "opsie", Text: version, New: newer})
 	if !m.haveFacts {
-		return []section{{title: "Updates", intro: []string{t.dim.Render("Checking…")}}}
+		add(design.Line{ID: "apt:lists", Name: "Debian packages", Text: "checking…"})
+		return t
+	}
+	for _, name := range m.newImages() {
+		id := "ctr:" + name
+		if slices.ContainsFunc(m.projects(), func(p project) bool { return p.name == name }) {
+			id = "proj:" + name
+		}
+		add(design.Line{ID: id, Name: name, Text: "a newer image is out", New: true})
 	}
 	if !f.Admin.Available {
-		return []section{{title: "Updates", intro: wrap("Updates can only be checked with admin access, which is locked.", inner),
-			entries: []entry{{id: "admin", lines: m.action("Unlock admin access", inner)}}}}
-	}
-	return []section{m.packagesSection(inner), m.autoSection(inner), m.restartSection(inner)}
-}
-
-func (m *Model) packagesSection(inner int) section {
-	t := m.th
-	f := m.facts
-	s := section{title: "System packages (apt)"}
-	if f.AptErr != "" {
-		s.intro = wrap(f.AptErr, inner)
-		return s
+		add(design.Line{ID: "admin", Name: "System packages", Text: "locked: unlock admin access to check them"})
+		return t
 	}
 	a := f.Apt
+	checked := "never checked"
+	if !a.ListsAt.IsZero() {
+		checked = "checked " + human.Duration(m.now.Sub(a.ListsAt)) + " ago"
+	}
 	sec := 0
 	for _, p := range a.Packages {
 		if p.Security {
@@ -39,87 +48,53 @@ func (m *Model) packagesSection(inner int) section {
 		}
 	}
 	switch {
-	case sec > 0:
-		s.badge = t.warnText.Render(fmt.Sprintf("%d · %d security", len(a.Packages), sec))
-	case len(a.Packages) > 0:
-		s.badge = t.subtle.Render(fmt.Sprintf("%d waiting", len(a.Packages)))
+	case f.AptErr != "":
+		add(design.Line{ID: "apt:lists", Name: "System packages", Text: f.AptErr})
+	case len(a.Packages) == 0:
+		add(design.Line{ID: "apt:lists", Name: "System packages", Text: "all the newest", Side: checked})
 	default:
-		s.badge = t.okText.Render("up to date")
-	}
-	checked := "never"
-	if !a.ListsAt.IsZero() {
-		checked = human.Duration(m.now.Sub(a.ListsAt)) + " ago"
-	}
-	lists := entry{id: "apt:lists", lines: m.itemRow("Last checked", t.subtle.Render(checked), inner)}
-	if len(a.Packages) == 0 {
-		s.entries = append(s.entries, lists)
-		s.outro = []string{t.dim.Render("Every package is the newest version."), t.dim.Render("Docker images are on Apps.")}
-		return s
-	}
-	s.entries = append(s.entries, entry{id: "apt:all", lines: m.action("Install "+human.Plural(len(a.Packages), "update", "updates"), inner)})
-	for _, p := range a.Packages {
-		icon := t.dim.Render("○")
-		if p.Security {
-			icon = t.statusIcon(health.Warn)
+		row := design.Line{ID: "apt:all", Name: "System packages", Text: human.Plural(len(a.Packages), "update", "updates"), New: true}
+		if sec > 0 {
+			row.Text += fmt.Sprintf(", %d for security", sec)
+			row.Level = design.Warn
 		}
-		right := t.dim.Render(p.To)
-		s.entries = append(s.entries, entry{id: "pkg:" + p.Name, lines: m.itemRow(icon+" "+t.bold.Render(p.Name), right, inner)})
+		add(row)
+		add(design.Line{ID: "apt:lists", Name: "Look for updates", Text: checked})
 	}
-	s.entries = append(s.entries, lists)
-	return s
+	if f.AptErr == "" {
+		row := design.Line{ID: "auto", Name: "Security fixes", Text: "only when you install them", Level: design.Warn}
+		if a.AutoOn {
+			row.Text, row.Level = "install on their own", design.Calm
+			if !a.AutoAt.IsZero() {
+				row.Side = "ran " + human.Duration(m.now.Sub(a.AutoAt)) + " ago"
+			}
+		}
+		add(row)
+	}
+	switch {
+	case len(f.Stale) == 1:
+		st := f.Stale[0]
+		add(design.Line{ID: "stale:" + st.Unit, Name: strings.TrimSuffix(st.Unit, ".service"), Text: "runs old code until it's restarted"})
+	case len(f.Stale) > 1:
+		add(design.Line{ID: "stale:all", Name: human.Plural(len(f.Stale), "service", "services"), Text: "run old code until they're restarted"})
+	}
+	return t
 }
 
-func (m *Model) autoSection(inner int) section {
-	t := m.th
-	a := m.facts.Apt
-	s := section{title: "Automatic updates"}
-	if m.facts.AptErr != "" {
-		return s
-	}
-	word := t.warnText.Render("off")
-	icon := t.statusIcon(health.Warn)
-	if a.AutoOn {
-		icon, word = t.statusIcon(health.OK), t.okText.Render("on")
-		if !a.AutoAt.IsZero() {
-			word += t.subtle.Render(" · ran " + human.Duration(m.now.Sub(a.AutoAt)) + " ago")
-		}
-	}
-	s.entries = []entry{{id: "auto", lines: m.itemRow(icon+" Security updates", word, inner)}}
-	return s
-}
-
-func (m *Model) restartSection(inner int) section {
-	t := m.th
+// powerRow is the server itself: how long it has been up, or why it has to
+// restart.
+func (m *Model) powerRow() design.Line {
 	f := m.facts
-	s := section{title: "Waiting for a restart"}
-	n := len(f.Stale)
+	row := design.Line{ID: "power", Name: "Restart or shut down"}
 	switch {
 	case !f.Scheduled.At.IsZero():
-		n++
-		what := "restarts at "
-		if f.Scheduled.Mode == "poweroff" {
-			what = "shuts down at "
-		}
-		s.entries = append(s.entries, entry{id: "reboot", lines: m.itemRow(t.statusIcon(health.Info)+" "+t.bold.Render("Server"), t.infoText.Render(what+f.Scheduled.At.Local().Format("15:04")), inner)})
+		row.Text = map[bool]string{true: "shuts down at ", false: "restarts at "}[f.Scheduled.Mode == "poweroff"] + f.Scheduled.At.Local().Format("15:04")
 	case f.RebootRequired:
-		n++
-		s.entries = append(s.entries, entry{id: "reboot", lines: m.itemRow(t.statusIcon(health.Warn)+" "+t.bold.Render("Server"), t.warnText.Render(rebootWhy(f.RebootPackages)), inner)})
+		row.Text, row.Level = "restart needed: "+rebootWhy(f.RebootPackages), design.Warn
+	case m.haveSnap:
+		row.Text = "up " + human.Duration(m.snap.Host.Uptime)
 	}
-	// With a few that can be, one action restarts them all.
-	if fixes := health.RestartAllFix(f); len(fixes) > 0 && len(f.Stale) > 1 {
-		s.entries = append(s.entries, entry{id: "stale:all", lines: m.action(fixes[0].Label, inner)})
-	}
-	for _, st := range f.Stale {
-		right := t.subtle.Render(human.Plural(len(st.Libs), "library", "libraries"))
-		s.entries = append(s.entries, entry{id: "stale:" + st.Unit, lines: m.itemRow(t.dim.Render("↻")+" "+strings.TrimSuffix(st.Unit, ".service"), right, inner)})
-	}
-	if f.StaleErr != "" {
-		s.intro = wrap(f.StaleErr, inner)
-	} else if n == 0 {
-		s.intro = []string{t.dim.Render("Nothing is waiting for a restart.")}
-	}
-	s.badge = t.subtle.Render(fmt.Sprintf("%d", n))
-	return s
+	return row
 }
 
 func rebootWhy(pkgs []string) string {
@@ -151,16 +126,20 @@ func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 			}
 			return detail{title: "Package lists", body: b.body, fixes: []health.Fix{health.CheckFix()}}, true
 		}
-		var names []string
+		var links []link
 		for _, p := range f.Apt.Packages {
-			names = append(names, p.Name)
+			l := link{key: "pkg:" + p.Name, name: p.Name, say: p.To}
+			if p.Security {
+				l.status = health.Warn
+			}
+			links = append(links, l)
 		}
+		sort.SliceStable(links, func(i, j int) bool { return links[i].status > links[j].status })
 		b.text("Installs every update with apt-get upgrade. Your config changes are kept; nothing is removed.", plain)
-		b.text(strings.Join(names, ", "), t.subtle)
 		if f.Apt.Free > 0 {
 			b.kv("Free", human.Bytes(f.Apt.Free)+" for downloads")
 		}
-		return detail{title: "Install updates", body: b.body, fixes: health.InstallAllFix(f)}, true
+		return detail{title: "Install updates", body: b.body, fixes: health.InstallAllFix(f), links: links, linksTitle: "What's new"}, true
 
 	case "pkg":
 		for _, p := range f.Apt.Packages {

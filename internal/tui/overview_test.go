@@ -105,7 +105,7 @@ func TestTimeMachine(t *testing.T) {
 		if !m.overview().Moment.Live {
 			t.Error("→ went past now")
 		}
-		for range daySteps {
+		for range daySpan.steps() {
 			m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 		}
 		if at := m.overview().Moment.At; at != 0 {
@@ -143,7 +143,7 @@ func TestDesignedItemsOpen(t *testing.T) {
 				if m.modal != nil || m.live() {
 					t.Errorf("%s doesn't go to when it was", id)
 				}
-				m.travel(daySteps - 1)
+				m.travel(m.lastStep())
 			} else {
 				if m.modal == nil {
 					t.Fatalf("%s opens nothing", id)
@@ -159,7 +159,7 @@ func TestDesignedItemsOpen(t *testing.T) {
 				if m.openItem(tabNow, id); m.modal == nil || m.modal.key != key {
 					t.Errorf("%s opens something else the second time", id)
 				}
-				m.modal = nil
+				m.closeModal()
 			}
 			if m.selectedID() != id {
 				t.Errorf("back from %s is on %s", id, m.selectedID())
@@ -183,7 +183,10 @@ func TestDesignedTaps(t *testing.T) {
 		if m.modal == nil || m.modal.key != "ctr:worker" {
 			t.Fatal("a tap on an app doesn't open it")
 		}
-		m.modal = nil
+		m.closeModal()
+		if m.selectedID() != "app:worker" {
+			t.Errorf("back from it, %s is selected", m.selectedID())
+		}
 		tap("Restarted web")
 		if m.live() {
 			t.Error("a tap on an event stays at now")
@@ -217,25 +220,44 @@ func TestDesignedTaps(t *testing.T) {
 	})
 }
 
-// The setting takes effect at once, and a design that's gone is classic.
+// The setting takes effect at once, and a name opsie doesn't have, such as
+// a design that was removed, is the first there is, without a word.
 func TestDesignSetting(t *testing.T) {
-	for _, name := range append(all.Names(), classic) {
+	for _, name := range all.Names() {
 		m := testModel(t)
 		m.width, m.height = 130, 50
 		m.saveSetting(health.Fix{Special: "config:set", Args: map[string]string{"key": "design", "value": name}})
-		d, ok := m.designed()
-		if ok != (name != classic) || ok && d.Name() != name {
-			t.Errorf("after choosing %s: %v %v", name, d, ok)
+		if got := m.design().Name(); got != name {
+			t.Errorf("after choosing %s: %s", name, got)
 		}
 		cfg, err := config.Load(m.env.Paths.ConfigFile())
 		if err != nil || cfg.Design != name {
 			t.Errorf("the file says %q, %v", cfg.Design, err)
 		}
 	}
-	m := testModel(t)
-	m.env.Config.Design = "one-that-was-removed"
-	m = New(m.env)
-	if _, ok := m.designed(); ok || !strings.Contains(m.flash.text, "one-that-was-removed") {
-		t.Errorf("%v %q", ok, m.flash.text)
+	for _, name := range []string{"", "one-that-was-removed"} {
+		m := testModel(t)
+		m.env.Config.Design = name
+		m = New(m.env)
+		if got := m.design().Name(); got != all.Names()[0] || m.flash.text != "" {
+			t.Errorf("%q draws %s and says %q", name, got, m.flash.text)
+		}
+	}
+}
+
+// Every page with a time keeps its history up to date while it's open:
+// without it there's no day to move through.
+func TestTimedPagesReadTheHistory(t *testing.T) {
+	for _, tb := range tabs {
+		if tb.span.d == 0 {
+			continue
+		}
+		m := testModel(t)
+		m.tab = tb.id
+		m.hist = histState{}
+		m.tabPoll()
+		if !m.hist.loading {
+			t.Errorf("%s never reads the history", tb.name)
+		}
 	}
 }

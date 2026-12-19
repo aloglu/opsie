@@ -47,22 +47,24 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		cmd, _ := m.jobSpecial(f)
 		return cmd
 	case f.Special == "logs" && f.Args["unit"] != "":
-		return m.openUnitLogs(f.Args["unit"])
+		return m.openLog("unit:" + f.Args["unit"])
 	case f.Special == "logs":
-		return m.openLogs(f.Args["container"])
-	case strings.HasPrefix(f.Special, "open:") && f.Special != "open:prune":
+		return m.openLog("ctr:" + f.Args["container"])
+	case strings.HasPrefix(f.Special, "link:"):
+		return m.openLink(strings.TrimPrefix(f.Special, "link:"))
+	case f.Special == "open:prune":
+		return m.openLink("prune")
+	case strings.HasPrefix(f.Special, "open:"):
 		// open:<tab>:<item>
 		name, id, _ := strings.Cut(strings.TrimPrefix(f.Special, "open:"), ":")
 		tab, ok := tabNamed(name)
 		if !ok {
 			return nil
 		}
-		cmd := m.switchTab(tab)
 		if id == "" {
-			m.modal = nil
-			return cmd
+			return m.switchTab(tab)
 		}
-		return tea.Batch(cmd, m.openItem(tab, id))
+		return m.visit(tab, id)
 	case strings.HasPrefix(f.Special, "snooze:"):
 		return m.setSnooze(strings.TrimPrefix(f.Special, "snooze:"), m.now.Add(snoozeFor))
 	case strings.HasPrefix(f.Special, "unsnooze:"):
@@ -78,8 +80,7 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	case strings.HasPrefix(f.Special, "explore!:"):
 		return m.explore(strings.TrimPrefix(f.Special, "explore!:"), true)
 	case f.Special == "clean":
-		m.modal = &modal{key: "clean"}
-		return m.loadClean()
+		return m.openLink("clean")
 	case f.Special == "speedtest:run":
 		return m.runSpeedTest()
 	case f.Special == "agents:refresh":
@@ -90,11 +91,9 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		m.modal = nil
 		return m.refresh()
 	case strings.HasPrefix(f.Special, "backup:"):
-		m.modal = &modal{key: f.Special}
-		return tea.Batch(m.loadBackups(false), m.measureApp(strings.TrimPrefix(f.Special, "backup:")))
+		return m.openLink(f.Special)
 	case strings.HasPrefix(f.Special, "backupfile:"):
-		m.modal = &modal{key: "bfile:" + strings.TrimPrefix(f.Special, "backupfile:")}
-		return m.loadBackups(false)
+		return m.openLink("bfile:" + strings.TrimPrefix(f.Special, "backupfile:"))
 	case strings.HasPrefix(f.Special, "backupcopy:"):
 		m.modal = nil
 		return tea.Batch(m.setFlash("Copying off the server…", flashOK, 4*time.Second), m.copyOff(strings.TrimPrefix(f.Special, "backupcopy:")))
@@ -113,8 +112,7 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	case f.Special == "backupkey:remove":
 		return m.removeBackupKey()
 	case f.Special == "backupkey:show":
-		m.modal = &modal{key: "backupkey"}
-		return nil
+		return m.openLink("backupkey")
 	case f.Special == "mcp:newsecret":
 		return m.newMCPSecret()
 	case f.Special == "mcp:copysecret":
@@ -130,9 +128,6 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 			return m.switchTab(tab)
 		}
 		return nil
-	case f.Special == "open:prune":
-		m.tab = tabApps
-		return m.openItem(tabApps, "prune")
 	}
 	if !m.caller().Alive() {
 		return m.setFlash("Admin access is locked; unlock it first", flashError, 5*time.Second)
@@ -256,7 +251,7 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 		id, mine := msg.job.id, m.modal != nil && msg.job.belongs(m.modal.key)
 		msg.job.mu.Unlock()
 		if mine && removes(msg.fix.Op, msg.fix.Args) {
-			m.modal = &modal{key: runKey(id)}
+			m.modal.key, m.modal.arrived, m.modal.scroll = runKey(id), false, 0
 		}
 	} else {
 		m.modal = nil
@@ -293,21 +288,22 @@ exec sudo docker exec -it "$1" sh -c 'if command -v bash >/dev/null 2>&1; then e
 // tabPoll refreshes whatever the current tab shows on its own schedule.
 func (m *Model) tabPoll() tea.Cmd {
 	switch m.tab {
-	case tabNow:
+	case tabNow, tabSecurity:
 		return m.loadHistory()
-	case tabApps:
-		return tea.Batch(m.pollDocker(), m.loadHistory())
-	case tabSystem:
+	case tabCPU, tabMemory:
 		return tea.Batch(m.pollProcs(), m.pollServices(), m.loadHistory())
-	case tabStorage:
-		return m.storagePoll()
 	case tabNetwork:
-		return tea.Batch(m.networkPoll(), m.loadHistory())
+		return tea.Batch(m.networkPoll(), m.pollDocker(), m.loadHistory())
+	case tabStorage:
+		return tea.Batch(m.storagePoll(), m.loadHistory())
+	case tabServices:
+		return tea.Batch(m.pollDocker(), m.pollServices(), m.loadHistory())
+	case tabLogs:
+		return m.fetchLogs()
 	case tabAgents:
 		return m.agentsPoll(false)
-	}
-	if m.wantsServices() {
-		return m.pollServices()
+	case tabSettings:
+		return m.loadBackups(false)
 	}
 	return nil
 }

@@ -16,14 +16,14 @@ Read [BEHAVIOUR.md](BEHAVIOUR.md) first; this is only what things look like. `mi
 | idle | `#cfc7dd` | text of told rows, pages in the nav |
 | cream | `#f6e7c8` | what's selected; titles |
 | tan | `#5c5344` | quiet text on cream |
-| panel | `#2a2634` | the nav, the popup, details beside the list, the row of chips |
-| raised | `#453e54` | buttons, the row of the moment |
+| panel | `#2a2634` | the nav, the popup |
+| foot | `mix(panel, ground, .6)` | the band behind a popup's buttons |
+| raised | `#453e54` | buttons, the head of details when all is calm, the row of the moment |
 | even, odd | `#24212d` `#1f1c27` | rows, taking turns |
 | coral | `#f0563f` | a problem, as a surface |
 | amber | `#f0b54a` | a warning, as a surface and as text |
 | pale | `#ffb3a5` | a problem, as text |
-| rust | `#5a2119` | a row or log line that's a problem |
-| umber | `#4a3717` | behind the time and source of a warning in a log |
+| rust | `#5a2119` | a row that's a problem |
 | straw | `#f6d58a` | a tag that isn't a problem; a told row with something new |
 | ember | `#2b0905` | text on coral and amber |
 
@@ -44,7 +44,7 @@ Roles in text: Ink white, Soft soft, Faint `mix(ground, soft, .7)`, Link `#86c5f
 
 A row of *panel*. Names in *idle*, 3 columns apart (1 under 100 columns), the first at column 2 (1). The page you're on is a cream block, 2 columns (1) wider than its name on each side, with the name in ground, bold. A page with a warning is amber and bold, with a problem pale and bold. At the right `harbor  01:14` in *idle*, or a running action in cream, bold.
 
-On a phone: three rows of *panel*, names in the middle one, all bold, each block its name + 2 wide; "≡ Menu" takes what's left. Where they don't fit with 8 columns to spare, each is its name + 1, and the menu only `≡`.
+On a phone: four rows of *panel*: an empty one, the signs in *soft*, the names in *idle*, bold, an empty one; short, three with only the names. The menu is a tab like the others. What's left of the width goes round all five evenly. The page you're on is a cream block, all of it. Where there's under a column for each, the menu is only its sign.
 
 ## Charts
 
@@ -52,9 +52,9 @@ A **tile**: at the left a label, `min(20, half)` columns wide (18 on a phone), i
 
 In the label, from column 2:
 
-- the name in *bright*, bold, on row 0 (row 1 when the tile is 9 rows or more), and at its right end the key of its page (`›` on a phone), on Overview only;
-- the figure in **big digits**, 3 rows tall, white, on the row under it (one further down at 7 rows or more), with its unit in plain bold white after it;
-- the note in *bright*, 4 rows under the top of the figure, when the tile is 7 rows or more.
+- the name in *bright*, bold, on row 1 (row 0 when the tile is under 5 rows), and at its right end the key of its page (`›` on a phone), on Overview only;
+- the figure in **big digits**, 3 rows tall, white, on the row under it (one further down at 9 rows or more), with its unit in plain bold white after it;
+- the note in *bright*, 4 rows under the top of the figure, when the tile is 7 rows or more. Where it doesn't fit and has two halves ("avg 5.7% · high 13% at 23:20"), they're a row each.
 
 A reading past its warning has an amber label, past its problem line a coral one, with all its text in ember.
 
@@ -64,37 +64,41 @@ Times are white, on the chart's last row, over the picture. The needle of the mo
 
 | | Rows |
 |---|---|
-| Overview | first row of tiles: CPU 62% wide, Memory the rest, 9 rows (short: 5). Second: Network and Drive, half each, 7 rows (short: 5). A phone: four tiles of 4 rows, times only on the last |
+| Overview | first row of tiles: CPU 62% wide, Memory the rest, 9 rows (short: 5). Second: Network and Drive, half each, 9 rows (short: 5). A phone: four tiles of 5 rows (short: 4), times only on the last |
 | Other pages | one chart: the whole width; two: half each, or 62% and the rest if the second has bars. 10 rows, Logs and short 7. A phone: 6 rows each, under each other |
-| In details | under each other, 4 to 7 rows each, as there's room. Same tile |
+| In details | under each other, 4 to 9 rows each, as there's room. Same tile |
 
 **Bars in place of a timeline** (cores, where memory is): the whole tile is `mix(field, black, .45)`. Name in *bright*, bold, at the top. One row a part: its name in *bright*, then a bar with *field* as its empty part and `mix(fill, bright, max(0, part − .4))` as its full part, and the value at the right end, white, bold. The bars start in one column and end in another.
 
 ## What needs you
 
-A solid block over the whole width. Each item is on the colour of its own level (amber, coral), with a row of the first one's colour over it and of the last one's under it. Text in ember: name bold; what's wrong; more about it from column 42 on. A phone gives each two rows, with the more on the second.
+A solid block over the whole width. Each item is on the colour of its own level (amber, coral), with a row of the first one's colour over it and of the last one's under it. Text in ember: name bold; what's wrong; more about it in a column after the longest of those, from column 42 at the earliest, and only where 12 columns are left for it. A phone gives each two rows: the name, and under it what's wrong and more about it.
 
 Selected: the row is *ember*, its text its level's colour mixed .6 with white, and `⏎ open` at the right end.
 
 ## Titles
 
-A section's title is cream and bold, at column 2, with an empty row above it. No line, no mark.
+A section's title is cream and bold, at column 2, with an empty row above it. No line, no mark. The page's title and its note are the same, and go on over a second row where they don't fit.
 
 ## Tables
 
 Right under the title's row, which also holds the column names and the note in *soft*. Rows take turns between *even* and *odd*. From the left:
 
-| | Wide, small | Phone |
+| | Desktop | Phone |
 |---|---|---|
-| name, white, bold, at column 2 | 22 columns (18 where the list is 70 or narrower) | the longest name + 3, from 14 to 18 |
-| the main bar | 60% of what's left after name and side | 50% |
-| 1 column | | |
-| the second bar | 40% | 50% |
-| side or tag, 1 column after | 14 | none |
+| name, white, bold, at column 2 | 22 columns; 6 more at a time, up to a quarter of the width, when the longest name needs it, so that the tables of a page line up | the longest name + 3, from 14 to 18 |
+| the bars | what's left, less 2 columns at the right end | the same |
+| – the main bar | 60% of that | 50% |
+| – 1 column | | |
+| – the second bar | the rest | the rest |
+| side or tag, 1 column after | the longest + 2, from 16 to 24; none when no row has one | none |
+| more about it, in *soft* | from 100 columns, when a row has any: 45% of what the bars had | none |
 
 A **bar** is the background of its cells: *fill* for its part (at least 1 column if it isn't nothing), *rest* for the rest, with the value on it at its left + 1, white. Both bars always have their whole width, so columns line up. A *Wide* row has one bar over both.
 
-A **told** row has its text where the first bar would start, in *idle*; *straw* if it's something new.
+A **told** row has its text where the first bar would start, in *idle*; *straw* if it's something new. Its side text is at the right end, or in the side column where rows have more about them.
+
+A table without a title, a note and column names starts with its rows.
 
 The tag is pale for a problem, straw for anything else; side text is soft.
 
@@ -104,36 +108,43 @@ The tag is pale for a problem, straw for anything else; side text is soft.
 | warning | even, odd | amber |
 | problem | *rust* | white |
 | selected | *cream* | ground |
-| selected, while its details beside the list have the keys | `mix(cream, ground, .45)` | ground |
 
-On a selected row the empty part of a bar is `mix(cream, fill, .25)`, the full part stays *fill*, and the value is ground and bold, unless it's on enough of the fill (value + 1 columns), where it's white. The sub text is the row under it: cream, with the text in tan.
+On a selected row the empty part of a bar is `mix(cream, fill, .25)`, the full part stays *fill*, and the value is ground and bold, unless it's on enough of the fill (value + 1 columns), where it's white. What's more about it is in tan, in its column or, where there's none, in a second row of cream under it.
 
 ## Overview's lower half
 
-**Who was behind it**: three rankings beside each other, 2 columns apart, 5 rows; under each other on a phone, 4 rows. A title ("CPU", "CPU at 18:45"), then rows as in a table with one bar. Names of things that are down are pale.
+**Who was behind it**: three rankings beside each other (until there are three, Today is beside them, but on a phone), 2 columns apart, 5 rows; under each other on a phone, 4 rows. A title ("CPU", "CPU at 18:45"), then rows as in a table with one bar. Names of things that are down are pale.
 
 **Today**: rows with the time in *soft* at column 2 and what happened at column 9. The event at the moment is on *raised*, bold. **Worth knowing**: rows in two columns from 100 columns on, name left, what there is to say at the right end.
 
 ## A log line
 
-On ground, without taking turns, so that the marks stand out.
+The times are in a **gutter**, 12 columns wide (phone 9), and that's where a line's level is: a solid block is found at a glance while the text stays easy to read. Text starts a column after it, on ground, without taking turns. A source, where a log has several, is 11 columns (phone 7) before the text, bold.
 
-| | Time (column 1) | Source (column 11; phone 7), 7 columns, bold | Text (column 22; phone 15) |
-|---|---|---|---|
-| plain | soft | idle | white |
-| warning | soft | amber; time and source on *umber* (21 columns, phone 14) | white |
-| problem | `#f2a898` | pale; the whole line on *rust* | white |
-| selected | tan | ground, all on *cream* | ground |
+| | Gutter | Time (column 2) | Source | Text |
+|---|---|---|---|---|
+| plain | even | soft | idle | white |
+| warning | *amber* | ember, bold | amber | straw |
+| problem | *coral* | ember, bold | pale | pale |
+| selected | cream, or its level | tan, or ember | ground | ground, all on *cream* |
 
-`×7` at the right end, in the text's colour, bold. The chips over it are on *panel*: the one that's on is a cream block with ground, bold; the others *idle*.
+`×7` at the right end, in the text's colour, bold. What's filtered by is a cream block in the line (on the selected line the other way round). A day's name is a title. The fields after a message are *soft*. A phone's buttons over the lines are *raised*, the one that's on cream.
 
 ## Details
 
-Beside the list, on *panel*, with 2 columns of space each side (3 in a popup). The **strip** is one row (4 on a phone, title and state on their own rows) in cream, amber or coral by its level, with the title in ground, bold, and how it is after two spaces, not bold. Charts are tiles. Fact names are in *soft*, 16 columns, values white. The log's title is cream.
+**The popup** is on *panel*, over the page mixed .72 with ground. From the top:
+
+- The **head**: 3 rows (1 when short) in *raised*, amber or coral by its level. In its middle row, 4 columns in, the title in white, bold (ember on amber and coral), how it is after two spaces, not bold, and at the right end `esc` **Close**, or **Back**. When that's lit it's a cream block.
+- An empty row, then what there is to say, 4 columns from both sides. Tables and links reach out 2 columns further on both sides with their bands, so that their names are under everything else's.
+- An empty row, then the **foot**: the buttons with a row over and under them (none when short), on *foot*. None when there are no buttons.
+
+Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from 70 columns they're in two columns of the same width, and what's too long for one has the whole row. The log's title is cream, its lines on *ground*. The scrollbar is in the popup's last column.
+
+**On a phone** the head is 4 rows (2 under 20 rows), with the title and the state on rows of their own and `✕` at the right, and the buttons are on ground at the bottom.
 
 **Buttons**: *raised*, with the letter in *soft*, bold, and the name in white, bold; the one that's lit is cream with ground. One row, 1 column apart; a phone 3 rows, centred. An empty row between two rows of them.
 
-The popup is on *panel*, over the page mixed .72 with ground. The question: the same, its first row amber with ground, bold; the action's button turns amber when it's lit.
+**The question** is a popup over everything, 60 columns: its first row amber with ember, bold; the action's button turns amber when it's lit.
 
 ## The phone's menu
 
@@ -144,8 +155,13 @@ Over the pages it hides: each gets an equal share of the rows as one solid block
 Found while building Overview with real data. These hold, not the reference:
 
 - The block of what needs you has each item's own colour; the reference had it all in coral, so warnings looked like problems.
-- Tiles on Overview are 9 and 7 rows, not 10 and 7, to leave room for the title over the page.
-- There's a title over Overview ("One problem and two warnings."), and *Worth knowing* at its end.
+- Tiles on Overview are 9 rows, not 10 and 7: the name needs an empty row over it, also in the second row.
+- Nothing is over Overview's charts: the owner wants those first.
+- The log has a chart and a gutter; the reference had chips like a second row of pages, and whole lines in rust.
+- A phone's tabs have signs, and the menu is no wider than it needs.
+- Details are never beside the list: the owner didn't want them there. Lists have the whole width, with a column for more about each row.
+- The head of calm details is *raised*, not cream: cream is what's selected, and under a cream head a lit row or button was lost.
+- There's a title on Overview, under its charts ("One problem and two warnings."), and *Worth knowing* at its end.
 - The label turns amber or coral when its reading is bad.
 - In a tile of bars, a part that's at its warning or problem line is amber or coral.
 - A told row may have a side text too, at its right end.
@@ -153,4 +169,4 @@ Found while building Overview with real data. These hold, not the reference:
 
 ## Don't
 
-Don't put a line, a border or a box around anything. Don't use a colour that isn't an amount, a level or a kind to make something "nicer". Don't put space between tiles. Don't use half-blocks at corners. Don't make more than one thing on the page cream, but for titles and the page you're on.
+Don't put a line, a border or a box around anything. Don't use a colour that isn't an amount, a level or a kind to make something "nicer". Don't put space between tiles. Don't use half-blocks at corners. Don't make more than one thing on the page cream, but for titles and the page you're on. Don't cram: text needs its two columns from an edge, and a page's first line its empty row.

@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/app"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/update"
 )
@@ -75,9 +76,8 @@ func RunUpdate(env *app.Env, fromApp bool) error {
 	if !env.IsTerminal {
 		return runUpdatePlain(env, env.Out, target)
 	}
-	useThemes(env)
 	u := &updater{
-		env: env, th: themeFor(env.Config), target: target, fromApp: fromApp, width: 80,
+		env: env, th: outsideTheme(), target: target, fromApp: fromApp, width: 80,
 		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 	}
 	final, err := tea.NewProgram(u).Run()
@@ -210,7 +210,7 @@ func (u *updater) View() tea.View {
 
 	if len(u.pending) > 0 {
 		newest := u.pending[0]
-		b.WriteString("  " + t.subtle.Render(u.env.Version) + t.dim.Render(" → ") + t.gradient(newest.Tag, true))
+		b.WriteString("  " + t.subtle.Render(u.env.Version) + t.dim.Render(" → ") + t.key.Render(newest.Tag))
 		if n := len(u.pending); n > 1 {
 			b.WriteString(t.dim.Render(fmt.Sprintf("  (%d releases)", n)))
 		}
@@ -226,7 +226,7 @@ func (u *updater) View() tea.View {
 				notes = []string{"Fixes and improvements."}
 			}
 			for _, note := range notes {
-				lines := wrap(note, w-6)
+				lines := design.Wrap(note, w-6)
 				for i, line := range lines {
 					bullet := "    "
 					if i == 0 {

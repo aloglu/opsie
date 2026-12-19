@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 )
 
@@ -14,46 +15,54 @@ type tabID int
 
 const (
 	tabNow tabID = iota
-	tabApps
-	tabSystem
-	tabStorage
+	tabCPU
+	tabMemory
 	tabNetwork
+	tabStorage
+	tabServices
+	tabLogs
 	tabSecurity
 	tabAgents
 	tabSettings
 	tabCount
 )
 
-// tabs are the pages, in the order of their keys: 1 to 7, and then 0
-// for Settings, which isn't a page you watch. short is the name where the
-// full ones don't fit.
+// tabs are the pages, in the order of their keys. main ones are along the
+// bottom of a phone; the rest are in its menu. span is the stretch of time
+// the page moves through, or none.
 var tabs = []struct {
-	id               tabID
-	key, name, short string
+	id        tabID
+	key, name string
+	main      bool
+	span      span
+	// icon is its sign on a phone, for those along the bottom.
+	icon string
 }{
-	{tabNow, "1", "Now", "Now"},
-	{tabApps, "2", "Apps", "Apps"},
-	{tabSystem, "3", "System", "System"},
-	{tabStorage, "4", "Storage", "Disk"},
-	{tabNetwork, "5", "Network", "Net"},
-	{tabSecurity, "6", "Security", "Sec"},
-	{tabAgents, "7", "Agents", "AI"},
-	{tabSettings, "0", "Settings", "Set"},
+	{tabNow, "1", "Overview", true, daySpan, "⌂"},
+	{tabCPU, "2", "CPU", true, daySpan, "▣"},
+	{tabMemory, "3", "Memory", false, daySpan, ""},
+	{tabNetwork, "4", "Network", false, daySpan, ""},
+	{tabStorage, "5", "Storage", false, weekSpan, ""},
+	{tabServices, "6", "Services", true, daySpan, "▦"},
+	{tabLogs, "7", "Logs", true, span{}, "▤"},
+	{tabSecurity, "8", "Security", false, daySpan, ""},
+	{tabAgents, "9", "Agents", false, span{}, ""},
+	{tabSettings, "0", "Settings", false, span{}, ""},
 }
 
-// tabNamed finds a tab by the name a fix uses for it: the tab's own, or
-// what its page was called when there were more of them.
+// tabNamed finds a tab by the name a fix or a preview uses for it: the
+// tab's own, or what its page was called before.
 func tabNamed(name string) (tabID, bool) {
 	name = strings.ToLower(name)
 	switch name {
-	case "overview":
+	case "now":
 		return tabNow, true
-	case "docker":
-		return tabApps, true
-	case "services", "processes":
-		return tabSystem, true
-	case "updates":
-		return tabSecurity, true
+	case "docker", "apps", "units":
+		return tabServices, true
+	case "system", "processes", "procs":
+		return tabCPU, true
+	case "updates", "backups":
+		return tabSettings, true
 	}
 	for _, tb := range tabs {
 		if strings.ToLower(tb.name) == name {
@@ -68,26 +77,28 @@ type list struct {
 	sel int
 	id  string
 	// moved is set once you pick an item yourself; until then the
-	// selection stays on the first (on Now, the worst) one.
+	// selection stays on the first one, which is the worst.
 	moved  bool
 	scroll int
 	follow bool
 }
 
-// sync keeps the same item selected when the list changes under it.
+// sync keeps the same item selected when the list changes under it, or if
+// it's gone, the same place.
 func (l *list) sync(ids []string) {
-	l.sel = 0
-	if l.moved {
-		for i, id := range ids {
-			if id == l.id {
-				l.sel = i
-				break
-			}
-		}
+	if len(ids) == 0 {
+		l.sel = 0
+		return
 	}
-	if len(ids) > 0 {
-		l.id = ids[l.sel]
+	switch at := slices.Index(ids, l.id); {
+	case !l.moved:
+		l.sel = 0
+	case at >= 0:
+		l.sel = at
+	default:
+		l.sel = min(max(l.sel, 0), len(ids)-1)
 	}
+	l.id = ids[l.sel]
 }
 
 func (l *list) move(delta int, ids []string) {
@@ -100,10 +111,8 @@ func (l *list) move(delta int, ids []string) {
 }
 
 func (l *list) pick(id string, ids []string) {
-	for i, x := range ids {
-		if x == id {
-			l.sel, l.id, l.moved, l.follow = i, id, true, true
-		}
+	if i := slices.Index(ids, id); i >= 0 {
+		l.sel, l.id, l.moved, l.follow = i, id, true, true
 	}
 }
 
@@ -111,14 +120,66 @@ func (l *list) pick(id string, ids []string) {
 func (m *Model) items(tab tabID) []string {
 	switch tab {
 	case tabNow:
-		if _, ok := m.designed(); ok {
-			return m.overviewItems()
-		}
-		return m.nowItems()
-	case tabApps:
-		return m.appItems()
+		return m.overviewItems()
+	case tabLogs:
+		return nil // its lines are its own: see logs.go
 	}
-	return m.sectionItems(tab)
+	var ids []string
+	for _, t := range m.tables(tab) {
+		for _, r := range t.Rows {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
+// tables are what's on a page made of them: first what needs you there, so
+// that the color of its name is explained, and then what it's about.
+func (m *Model) tables(tab tabID) []design.Table {
+	var out []design.Table
+	if t := m.needsTable(tab); len(t.Rows) > 0 {
+		out = append(out, t)
+	}
+	var rest []design.Table
+	switch tab {
+	case tabCPU:
+		rest = m.cpuTables()
+	case tabMemory:
+		rest = m.memoryTables()
+	case tabNetwork:
+		rest = m.networkTables()
+	case tabStorage:
+		rest = m.storageTables()
+	case tabServices:
+		rest = m.servicesTables()
+	case tabSecurity:
+		rest = m.securityTables()
+	case tabAgents:
+		rest = m.agentsTables()
+	case tabSettings:
+		rest = m.settingsTables()
+	}
+	return append(out, rest...)
+}
+
+func (m *Model) needsTable(tab tabID) design.Table {
+	t := design.Table{Title: "Needs you"}
+	if !m.haveFacts {
+		return t
+	}
+	for _, r := range m.alerts() {
+		if resultTab(r.ID) == tab {
+			t.Rows = append(t.Rows, design.Line{ID: "result:" + r.ID, Name: r.Title, Level: levelOf(r.Status), Text: r.Summary, Sub: firstLine(r.Detail)})
+		}
+	}
+	return t
+}
+
+func firstLine(list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	return list[0]
 }
 
 func (m *Model) syncLists() {
@@ -126,75 +187,104 @@ func (m *Model) syncLists() {
 }
 
 func (m *Model) move(delta int) {
-	if m.grouped() {
-		// Settings a group at a time: up and down stay in the group, and
-		// stop at its ends; ← → go to the next one. On a phone, where
-		// they're one list, they run on from one to the next.
-		ids := m.groupIDs()
-		at := slices.Index(ids, m.selectedID())
-		if at < 0 || len(ids) == 0 {
-			return
-		}
-		at = min(max(at+max(min(delta, len(ids)), -len(ids)), 0), len(ids)-1)
-		m.lists[m.tab].pick(ids[at], m.items(m.tab))
+	if m.tab == tabLogs {
+		m.logsMove(delta)
 		return
 	}
 	m.lists[m.tab].move(delta, m.items(m.tab))
 }
 
 // itemKey is what an item's detail view is called.
-func itemKey(tab tabID, id string) string {
-	if mount, ok := strings.CutPrefix(id, "chart:disk:"); ok {
-		return "vol:" + mount
-	}
-	if chart, ok := strings.CutPrefix(id, "chart:"); ok {
-		return map[string]string{"cpu": "result:load", "mem": "result:memory", "net": "history:net", "io": "history:io"}[chart]
-	}
-	if (tab == tabNow || id == "admin") && !strings.HasPrefix(id, "history:") && id != "events" && id != "fine" && id != "attention" {
-		return "result:" + id
+func itemKey(id string) string {
+	kind, name, _ := strings.Cut(id, ":")
+	switch {
+	case kind == "need" && name == "attention", kind == "also" && (name == "events" || name == "fine"):
+		return name
+	case kind == "need", kind == "also":
+		return "result:" + name
+	case id == "admin":
+		return "result:admin"
 	}
 	return id
 }
 
-// openItem shows an item's detail view.
+// openItem shows an item's detail view, on the tab it's on.
 func (m *Model) openItem(tab tabID, id string) tea.Cmd {
-	if tab == tabNow && slices.Contains(m.items(tab), id) {
-		if _, ok := m.designed(); ok {
-			return m.openOverview(id)
-		}
+	if tab == tabNow {
+		return m.openOverview(id)
 	}
 	m.lists[tab].pick(id, m.items(tab))
-	switch id {
-	case "procs:sort":
-		m.setProcSort(!m.procs.byMem)
-		return nil
-	case "procs:all":
+	if id == "procs:all" {
 		m.procs.all = !m.procs.all
 		m.syncLists()
 		return nil
 	}
-	if tab == tabApps {
+	if c, ok := m.container(strings.TrimPrefix(id, "ctr:")); ok && tab == tabServices && c.Project != "" {
 		// A container that's one of an app's is found under the app.
-		if c, ok := m.container(strings.TrimPrefix(id, "ctr:")); ok && c.Project != "" {
-			m.lists[tab].pick("proj:"+c.Project, m.items(tab))
-		}
+		m.lists[tab].pick("proj:"+c.Project, m.items(tab))
 	}
-	key := itemKey(tab, id)
-	m.modal = &modal{key: key}
-	if tab == tabNow && m.isAlert(id) {
-		// Something that needs you is in the list of them, and going back
-		// from it goes there.
-		m.lists[tab].pick("attention", m.items(tab))
-		m.modal.prev = &modal{key: "attention"}
+	if s := m.sectionOf(id); tab == tabSettings && s != "" {
+		// And a setting under its section.
+		m.lists[tab].pick(s, m.items(tab))
 	}
+	m.modal = &modal{key: itemKey(id)}
+	return m.entered()
+}
+
+// entered is what follows when something was opened.
+func (m *Model) entered() tea.Cmd {
 	// Rows that only do one thing, like "Add a key", go straight to it.
-	if strings.HasPrefix(id, "do:") {
-		if fixes := m.detailFor(key, 40).fixes; len(fixes) == 1 {
+	if strings.HasPrefix(m.modal.key, "do:") {
+		if fixes := m.detailFor(m.modal.key).fixes; len(fixes) == 1 {
 			m.modal.direct = true
 			return m.chooseFix(fixes[0])
 		}
 	}
 	return m.modalOpened()
+}
+
+// origin is where you were before you were taken to another page.
+type origin struct {
+	tab    tabID
+	id     string
+	moment time.Time
+	scroll int
+}
+
+// visit opens something on its own page, at the same time of day. Closing
+// it comes back to where you were.
+func (m *Model) visit(tab tabID, id string) tea.Cmd {
+	if tab == m.tab {
+		if m.modal != nil {
+			return m.openLink(itemKey(id))
+		}
+		return m.openItem(tab, id)
+	}
+	from := origin{tab: m.tab, id: m.selectedID(), moment: m.moment, scroll: m.lists[m.tab].scroll}
+	was := m.span()
+	cmd := m.switchTab(tab)
+	if m.span() == was {
+		m.moment = from.moment
+	}
+	open := m.openItem(tab, id)
+	if m.modal != nil {
+		m.from = &from
+	}
+	return tea.Batch(cmd, open)
+}
+
+// goBack returns from a visit.
+func (m *Model) goBack() {
+	from := m.from
+	m.from = nil
+	if from == nil {
+		return
+	}
+	m.tab, m.moment = from.tab, from.moment
+	l := &m.lists[m.tab]
+	l.pick(from.id, m.items(m.tab))
+	l.scroll = from.scroll
+	m.syncLists()
 }
 
 // selectedID is the selected item on the tab you're on, or "".
@@ -207,12 +297,13 @@ func (m *Model) selectedID() string {
 }
 
 func (m *Model) openSelected() tea.Cmd {
-	ids := m.items(m.tab)
-	l := &m.lists[m.tab]
-	if l.sel < 0 || l.sel >= len(ids) {
-		return nil
+	if m.tab == tabLogs {
+		return m.openLogLine()
 	}
-	return m.openItem(m.tab, ids[l.sel])
+	if id := m.selectedID(); id != "" {
+		return m.openItem(m.tab, id)
+	}
+	return nil
 }
 
 func (m *Model) switchTab(tab tabID) tea.Cmd {
@@ -222,7 +313,7 @@ func (m *Model) switchTab(tab tabID) tea.Cmd {
 		m.lists[tab] = list{}
 	}
 	m.tab = tab
-	m.modal, m.logs, m.find = nil, nil, nil
+	m.modal, m.find, m.from = nil, nil, nil
 	m.menu, m.moment = false, time.Time{}
 	m.lists[tab].follow = true
 	m.lists[tab].sync(m.items(tab))
@@ -244,168 +335,27 @@ func (m *Model) tabStatus(tab tabID) health.Status {
 	return worst
 }
 
-// tabMark is that as a mark next to the tab's name, or "".
-func (m *Model) tabMark(tab tabID) string {
-	if st := m.tabStatus(tab); st >= health.Warn {
-		return m.th.statusIcon(st)
-	}
-	return ""
-}
-
-// resultTab is the tab where a checklist result's subject lives.
+// resultTab is the tab where a checklist result's subject lives, or
+// Overview if it has none.
 func resultTab(id string) tabID {
 	kind, _, _ := strings.Cut(id, ":")
 	switch kind {
-	case "ctr", "containers", "images", "docker":
-		return tabApps
+	case "load":
+		return tabCPU
+	case "memory", "swap":
+		return tabMemory
 	case "tunnel", "site", "sites":
 		return tabNetwork
-	case "unit", "units", "load", "memory", "swap", "clock", "power":
-		return tabSystem
 	case "disk":
 		return tabStorage
-	case "ssh", "keys", "firewall", "sudo", "logins", "ports", "updates", "reboot":
+	case "ctr", "containers", "images", "docker", "docker-logs", "unit", "units":
+		return tabServices
+	case "ports", "ssh", "keys", "firewall", "sudo", "logins", "admin":
 		return tabSecurity
 	case "spend":
 		return tabAgents
+	case "updates", "reboot", "update", "watcher", "backups", "clock", "power":
+		return tabSettings
 	}
 	return tabNow
-}
-
-// spot is where the selected item was last drawn, or nil if it wasn't.
-func (m *Model) spot() *hit {
-	ids := m.items(m.tab)
-	l := &m.lists[m.tab]
-	if l.sel >= len(ids) {
-		return nil
-	}
-	for i := range m.spots {
-		if m.spots[i].id == ids[l.sel] {
-			return &m.spots[i]
-		}
-	}
-	return nil
-}
-
-// moveAlong selects the item above (dir -1) or below (dir 1) the selected
-// one as the page was last drawn, whatever its place in the list. Past the
-// end of a column it carries on in the next: from the bottom of one to the
-// top of the one on its right, and back the same way. However many columns
-// the width gives the page, holding the key walks through all of it in the
-// order it reads.
-func (m *Model) moveAlong(dir int) {
-	if m.grouped() {
-		m.move(dir)
-		return
-	}
-	cur := m.spot()
-	if cur == nil {
-		// Not drawn yet: there's only the list's order to go by.
-		m.move(dir)
-		return
-	}
-	order := readingOrder(m.spots)
-	at := slices.IndexFunc(order, func(s hit) bool { return s.id == cur.id && s.y == cur.y })
-	// The ends are ends: nothing loops round to the other one.
-	if next := at + dir; at >= 0 && next >= 0 && next < len(order) {
-		m.lists[m.tab].pick(order[next].id, m.items(m.tab))
-	}
-}
-
-// readingOrder is the items as they're read: rows across the page in
-// turn, and between them the columns, left to right, each top to bottom.
-// ↓ goes down a column and on to the top of the next, then to the row
-// below; ↑ goes back the same way.
-func readingOrder(spots []hit) []hit {
-	var starts []int
-	for _, s := range spots {
-		if !slices.Contains(starts, s.x) {
-			starts = append(starts, s.x)
-		}
-	}
-	// A row across the page reaches over more than one column.
-	across := func(s hit) bool {
-		n := 0
-		for _, x := range starts {
-			if x >= s.x && x < s.x+s.w {
-				n++
-			}
-		}
-		return n > 1
-	}
-	byY := slices.Clone(spots)
-	slices.SortStableFunc(byY, func(a, b hit) int { return a.y - b.y })
-	var out, band []hit
-	flush := func() {
-		slices.SortStableFunc(band, func(a, b hit) int {
-			if a.x != b.x {
-				return a.x - b.x
-			}
-			return a.y - b.y
-		})
-		out = append(out, band...)
-		band = band[:0]
-	}
-	for _, s := range byY {
-		if across(s) {
-			flush()
-			out = append(out, s)
-			continue
-		}
-		band = append(band, s)
-	}
-	flush()
-	return out
-}
-
-// moveAcross selects the nearest item in the column to the left (dir -1)
-// or right (dir 1) of the selected one, as last drawn.
-func (m *Model) moveAcross(dir int) {
-	if m.grouped() {
-		m.moveGroup(dir)
-		return
-	}
-	ids := m.items(m.tab)
-	l := &m.lists[m.tab]
-	cur := m.spot()
-	if cur == nil {
-		return
-	}
-	mid := cur.y + cur.h/2
-	best, bestScore := "", 0
-	for _, s := range m.spots {
-		beside := (dir < 0 && s.x+s.w <= cur.x) || (dir > 0 && s.x >= cur.x+cur.w)
-		if !beside {
-			continue
-		}
-		// Prefer the item level with this one, then the nearest column.
-		dy := 0
-		switch {
-		case mid < s.y:
-			dy = s.y - mid
-		case mid >= s.y+s.h:
-			dy = mid - (s.y + s.h - 1)
-		}
-		dx := s.x - cur.x
-		if dx < 0 {
-			dx = -dx
-		}
-		if score := dy*1000 + dx; best == "" || score < bestScore {
-			best, bestScore = s.id, score
-		}
-	}
-	if best != "" {
-		l.pick(best, ids)
-	}
-}
-
-// selectKeys is the hint for moving the selection: the arrows across too
-// when the page has columns.
-func (m *Model) selectKeys() string {
-	for _, s := range m.spots {
-		if len(m.spots) > 0 && s.x != m.spots[0].x {
-			return "↑↓←→"
-		}
-	}
-	return "↑↓"
 }

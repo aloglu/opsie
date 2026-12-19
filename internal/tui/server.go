@@ -32,6 +32,11 @@ func (m *Model) powerDetail(b *detailBuilder) detail {
 	}
 	if m.haveSnap {
 		b.kv("Up", human.Duration(m.snap.Host.Uptime)+t.dim.Render(" · since "+m.snap.Host.Boot.Format("2 Jan 15:04")))
+		if h := m.snap.Host; h.OS != "" {
+			b.kv("System", h.OS)
+			b.kv("Kernel", h.Kernel)
+		}
+		b.kv("Hardware", human.Plural(m.snap.Cores, "core", "cores")+", "+human.Bytes(m.snap.Mem.Total)+" of memory")
 	}
 	if f.RebootRequired {
 		b.text("Updates were installed that only take effect after a restart.", plain)
@@ -82,7 +87,7 @@ func (m *Model) clockDetail(b *detailBuilder) detail {
 // and says which are left for doing on their own.
 func (m *Model) restartAllDetail(b *detailBuilder) detail {
 	t := m.th
-	var now, alone, link, reboot []string
+	var now, alone, ways, reboot []string
 	for _, st := range m.facts.Stale {
 		name := strings.TrimSuffix(st.Unit, ".service")
 		switch priv.StaleWay(st.Unit) {
@@ -91,7 +96,7 @@ func (m *Model) restartAllDetail(b *detailBuilder) detail {
 		case "alone":
 			alone = append(alone, name)
 		case "link":
-			link = append(link, name)
+			ways = append(ways, name)
 		default:
 			reboot = append(reboot, name)
 		}
@@ -101,13 +106,17 @@ func (m *Model) restartAllDetail(b *detailBuilder) detail {
 	if len(alone) > 0 {
 		b.text(strings.Join(alone, ", ")+" "+map[bool]string{true: "is", false: "are"}[len(alone) == 1]+" left out: restarting it stops every container for a moment, so it's done on its own.", t.subtle)
 	}
-	if len(link) > 0 {
-		b.text(strings.Join(link, ", ")+" "+map[bool]string{true: "is", false: "are"}[len(link) == 1]+" left out: connections to the server can go through "+map[bool]string{true: "it", false: "them"}[len(link) == 1]+", maybe yours, so "+map[bool]string{true: "it's", false: "each is"}[len(link) == 1]+" restarted on its own.", t.subtle)
+	if len(ways) > 0 {
+		b.text(strings.Join(ways, ", ")+" "+map[bool]string{true: "is", false: "are"}[len(ways) == 1]+" left out: connections to the server can go through "+map[bool]string{true: "it", false: "them"}[len(ways) == 1]+", maybe yours, so "+map[bool]string{true: "it's", false: "each is"}[len(ways) == 1]+" restarted on its own.", t.subtle)
 	}
 	if len(reboot) > 0 {
 		b.text(strings.Join(reboot, ", ")+" only "+map[bool]string{true: "updates", false: "update"}[len(reboot) == 1]+" with a restart of the server.", t.subtle)
 	}
-	return detail{title: "Restart services", body: b.body, fixes: health.RestartAllFix(m.facts)}
+	var links []link
+	for _, st := range m.facts.Stale {
+		links = append(links, link{key: "stale:" + st.Unit, name: strings.TrimSuffix(st.Unit, ".service"), say: human.Plural(len(st.Libs), "library", "libraries")})
+	}
+	return detail{title: "Restart services", body: b.body, fixes: health.RestartAllFix(m.facts), links: links, linksTitle: "One at a time"}
 }
 
 // zones are the time zones the system knows. They're kept once they've

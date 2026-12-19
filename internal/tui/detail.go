@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/aloglu/opsie/internal/backup"
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/daemon"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/mcp"
@@ -29,7 +31,6 @@ const (
 	stageView stage = iota
 	stageConfirm
 	stageCountdown
-	stageRunning
 	stageInput
 )
 
@@ -37,15 +38,26 @@ const (
 // ("result:<id>", "ctr:<name>", "proj:<name>", "prune"); its content is
 // rebuilt from current data on every frame, so it stays live.
 type modal struct {
-	key     string
-	stage   stage
-	focus   int
+	key   string
+	stage stage
+	// focus is the button that's lit, or link the link that is.
+	focus int
+	link  string
+	// arrived is set once the first button was chosen; seek asks for the
+	// lit link to be scrolled to.
+	arrived, seek bool
+	// span is the stretch its charts are of, or none for the page's.
+	span    span
 	fix     health.Fix
 	count   int
 	countID int
-	started time.Time
-	err     string
-	scroll  int
+	// answer is the lit answer of a question.
+	answer design.Reply
+	err    string
+	// scroll is how far it's scrolled and most how far it goes, and
+	// askScroll and askMost are the question's.
+	scroll, most       int
+	askScroll, askMost int
 	// input is the field for a fix that asks for a value.
 	input textinput.Model
 	// direct modals went straight to their one action, so backing out of
@@ -54,104 +66,138 @@ type modal struct {
 	// prev is the modal this one was opened from, which closing it goes
 	// back to.
 	prev *modal
-	// spots is where each button was drawn, and rows how many rows they
-	// took, so up and down can move between rows.
-	spots []btnSpot
-	rows  int
-	// shown is the stage last drawn, to notice arriving at a new one.
-	shown stage
-	drawn bool
-	// was is the button that was chosen then, to notice a new choice.
-	was int
 }
 
-// detail is a modal's content, wrapped for a width.
+// detail is what there is to say about one thing, and what can be done
+// with it.
 type detail struct {
 	title    string
-	headline string
-	body     []string
+	headline state
+	body     content
 	fixes    []health.Fix
-	// links are rows under the body that open something else, under the
-	// heading linksTitle.
+	// links are rows that open something else, under the heading
+	// linksTitle.
 	links      []link
 	linksTitle string
-	// after is what comes under the links.
-	after []string
+	// tables are lists as on a page, whose rows open.
+	tables []design.Table
+}
+
+// opens are what opens from it, in order: facts that are links, and then
+// the rows.
+func (d detail) opens() []string {
+	var out []string
+	for _, f := range d.body.facts {
+		if f.ID != "" && !slices.Contains(out, f.ID) {
+			out = append(out, f.ID)
+		}
+	}
+	for _, t := range d.tables {
+		for _, r := range t.Rows {
+			out = append(out, r.ID)
+		}
+	}
+	for _, l := range d.links {
+		out = append(out, l.key)
+	}
+	return out
+}
+
+// state is how something is, in a word or two.
+type state struct {
+	status health.Status
+	text   string
+}
+
+// content is the body of a detail, in the order it's drawn: what it's
+// about, charts, facts, the steps of an action, the rest of its text, and
+// the last lines of a log.
+type content struct {
+	about      []string
+	charts     []design.Chart
+	moment     design.Moment
+	facts      []design.Fact
+	stepsTitle string
+	steps      []design.Step
+	more       []string
+	logTitle   string
+	log        []design.LogLine
+}
+
+func (c content) empty() bool {
+	return len(c.about)+len(c.charts)+len(c.facts)+len(c.steps)+len(c.more)+len(c.log) == 0
 }
 
 // link is a row of a detail view that opens another one.
-type link struct{ line, key string }
-
-// detailBuilder lays out a detail's body: paragraphs get a blank line
-// before them, rows of facts don't.
-type detailBuilder struct {
-	t     theme
-	inner int
-	body  []string
-	para  bool
+type link struct {
+	key, name, say string
+	status         health.Status
 }
 
-// links is how wide a link's line is: the rest of the row is its ›.
-func (b *detailBuilder) links() int { return b.inner - 2 }
+// detailBuilder collects a detail's body. What's said before the first
+// fact is what it's about; what comes later is the rest.
+type detailBuilder struct {
+	t    theme
+	body content
+	// para is set after a paragraph, which gets an empty row after it.
+	para bool
+}
 
 func (b *detailBuilder) text(s string, style lipgloss.Style) {
-	if len(b.body) > 0 {
-		b.body = append(b.body, "")
+	list := &b.body.about
+	if len(b.body.facts)+len(b.body.more) > 0 {
+		list = &b.body.more
 	}
-	for _, line := range wrap(s, b.inner) {
-		b.body = append(b.body, style.Render(line))
+	if len(*list) > 0 {
+		*list = append(*list, "")
 	}
+	*list = append(*list, style.Render(s))
 	b.para = true
 }
 
-// kv adds a label and value; long values wrap under themselves.
+// kv adds a name and what it is. Without a name it's more of the last one.
 func (b *detailBuilder) kv(k, v string) {
-	if b.para || len(b.body) == 0 {
-		if len(b.body) > 0 {
-			b.body = append(b.body, "")
-		}
-		b.para = false
-	}
-	const keyW = 12
-	lines := wrap(v, b.inner-keyW)
-	for i, line := range lines {
-		label := ""
-		if i == 0 {
-			label = k
-		}
-		b.body = append(b.body, b.t.subtle.Render(fit(label, keyW-1))+" "+line)
-	}
+	b.body.facts = append(b.body.facts, design.Fact{Name: k, Value: v})
+	b.para = false
 }
 
-// row adds a line of its own, wrapped with a hanging indent.
-// line adds a line that's already laid out to the full width.
-func (b *detailBuilder) line(s string) {
-	if b.para {
-		b.body = append(b.body, "")
-		b.para = false
-	}
-	b.body = append(b.body, fit(s, b.inner))
+// opens is a fact that opens something.
+func (b *detailBuilder) opens(k, v, key string) {
+	b.body.facts = append(b.body.facts, design.Fact{Name: k, Value: v, ID: key})
+	b.para = false
 }
 
+// row adds a line of its own.
 func (b *detailBuilder) row(s string) {
-	if b.para {
-		b.body = append(b.body, "")
-		b.para = false
+	if b.para && len(b.body.more) > 0 {
+		b.body.more = append(b.body.more, "")
 	}
-	for i, line := range wrap(s, b.inner-2) {
-		if i > 0 {
-			line = "  " + line
-		}
-		b.body = append(b.body, line)
-	}
+	b.para = false
+	b.body.more = append(b.body.more, s)
 }
 
-func headline(t theme, s health.Status, word, summary string) string {
-	out := t.statusIcon(s) + " " + lipgloss.NewStyle().Foreground(t.statusColor(s)).Bold(true).Render(word)
-	if summary != "" {
-		out += t.subtle.Render(" · " + summary)
+// heading is a title over the rows after it.
+func (b *detailBuilder) heading(s string) {
+	if len(b.body.more) > 0 {
+		b.body.more = append(b.body.more, "")
 	}
-	return out
+	b.para = false
+	b.body.more = append(b.body.more, b.t.bold.Render(s))
+}
+
+func (b *detailBuilder) chart(c design.Chart) { b.body.charts = append(b.body.charts, c) }
+
+// share is a fact that's part of something, in the color of how near it is
+// to too much.
+func (b *detailBuilder) share(k string, pct, warn, crit float64, v string) {
+	b.kv(k, b.t.levelText(pct, warn, crit).Render(v))
+}
+
+func headline(_ theme, s health.Status, word, summary string) state {
+	if summary != "" {
+		word += " · " + summary
+	}
+	return state{status: s, text: word}
 }
 
 func statusWord(s health.Status) string {
@@ -170,12 +216,12 @@ func statusWord(s health.Status) string {
 
 // detailFor is a detail view's content, with the jobs done to it at the
 // top.
-func (m *Model) detailFor(key string, inner int) detail {
-	return m.withJobs(key, m.detailOf(key, inner), inner)
+func (m *Model) detailFor(key string) detail {
+	return m.withJobs(key, m.detailOf(key))
 }
 
-func (m *Model) detailOf(key string, inner int) detail {
-	b := &detailBuilder{t: m.th, inner: inner}
+func (m *Model) detailOf(key string) detail {
+	b := &detailBuilder{t: m.th}
 	switch {
 	case strings.HasPrefix(key, "run:"):
 		return m.runDetail(strings.TrimPrefix(key, "run:"), b)
@@ -185,6 +231,10 @@ func (m *Model) detailOf(key string, inner int) detail {
 		return m.containerDetail(strings.TrimPrefix(key, "ctr:"), b)
 	case strings.HasPrefix(key, "proj:"):
 		return m.projectDetail(strings.TrimPrefix(key, "proj:"), b)
+	case strings.HasPrefix(key, "sec:"):
+		return m.sectionDetail(strings.TrimPrefix(key, "sec:"), b)
+	case key == logsList:
+		return m.logsListDetail(b)
 	case key == "events":
 		return m.eventsDetail(b)
 	case key == "power" || key == "reboot":
@@ -209,6 +259,8 @@ func (m *Model) detailOf(key string, inner int) detail {
 		return m.cleanDetail(b)
 	case strings.HasPrefix(key, "vol:"):
 		return m.volumeDetail(strings.TrimPrefix(key, "vol:"), b)
+	case key == "addresses":
+		return m.addressesDetail(b)
 	case key == "speedtest":
 		return m.speedDetail(b)
 	case key == "do:speedtest":
@@ -221,8 +273,6 @@ func (m *Model) detailOf(key string, inner int) detail {
 		return m.agentDetail(strings.TrimPrefix(key, "tokens:"), b)
 	case strings.HasPrefix(key, "site:"):
 		return m.siteDetail(strings.TrimPrefix(key, "site:"), b)
-	case strings.HasPrefix(key, "my:"):
-		return m.settingDetail(strings.TrimPrefix(key, "my:"), b)
 	case strings.HasPrefix(key, "set:"):
 		return m.settingDetail(strings.TrimPrefix(key, "set:"), b)
 	case strings.HasPrefix(key, "tunnel:"):
@@ -256,7 +306,8 @@ func (m *Model) detailOf(key string, inner int) detail {
 	if d, ok := m.updatesDetail(key, b); ok {
 		return d
 	}
-	return detail{title: "Gone", body: []string{m.th.subtle.Render("This item isn't there anymore.")}}
+	b.text("This item isn't there anymore.", m.th.subtle)
+	return detail{title: "Gone", body: b.body}
 }
 
 func (m *Model) resultDetail(id string, b *detailBuilder) detail {
@@ -287,10 +338,7 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 			m.historyLines(b)
 		}
 		if r.ID == "memory" {
-			if lines := m.memParts(b.inner); len(lines) > 0 {
-				b.body = append(append(b.body, ""), lines...)
-				b.para = true
-			}
+			m.memDetail(b)
 		}
 		fixes := r.Fixes
 		if kind := historyKind("result:" + r.ID); kind != "" {
@@ -322,11 +370,17 @@ func (m *Model) modalOpened() tea.Cmd {
 // loadFor starts reading what a detail view shows.
 func (m *Model) loadFor(k string) tea.Cmd {
 	switch {
+	case k == logsList:
+		return m.pollServices()
 	case strings.HasPrefix(k, "proj:"):
-		return tea.Batch(m.pollDocker(), m.preflight(strings.TrimPrefix(k, "proj:")))
-	case strings.HasPrefix(k, "ctr:"), k == "prune", strings.HasPrefix(k, "prune:"), strings.HasPrefix(k, "app:"):
+		return tea.Batch(m.pollDocker(), m.preflight(strings.TrimPrefix(k, "proj:")), m.loadTail(k))
+	case strings.HasPrefix(k, "ctr:"):
+		return tea.Batch(m.pollDocker(), m.loadTail(k))
+	case k == "prune", strings.HasPrefix(k, "prune:"), strings.HasPrefix(k, "app:"):
 		return m.pollDocker()
-	case strings.HasPrefix(k, "unit:"), strings.HasPrefix(k, "timer:"), strings.HasPrefix(k, "cron:"):
+	case strings.HasPrefix(k, "unit:"):
+		return tea.Batch(m.pollServices(), m.loadTail(k))
+	case strings.HasPrefix(k, "timer:"), strings.HasPrefix(k, "cron:"):
 		return m.pollServices()
 	case k == "clock" || k == "result:clock":
 		// The time zones are read now, so typing one doesn't wait for them.
@@ -345,88 +399,58 @@ func (m *Model) loadFor(k string) tea.Cmd {
 
 type button struct {
 	label string
-	// key is the letter that presses it, or "".
+	// key is the letter that presses it.
 	key    string
 	danger bool
-	// calm is a button that asks first but isn't drawn as a danger.
-	calm  bool
-	press func(m *Model) tea.Cmd
-	// letter is what its letter does, when that's not the same as pressing
-	// it: an action that changes the server asks first when it's chosen
-	// with one key, wherever that key is pressed.
-	letter func(m *Model) tea.Cmd
-	// line is how it's drawn when it's a row of its own, not a button.
-	line string
+	press  func(m *Model) tea.Cmd
 }
 
-// closeModal goes back to where the open detail view came from.
+// closeModal goes back to where the open detail view came from, which may
+// be another page.
 func (m *Model) closeModal() {
-	if m.modal != nil {
-		m.modal = m.modal.prev
+	if m.modal == nil {
+		return
+	}
+	if m.modal = m.modal.prev; m.modal == nil {
+		m.goBack()
 	}
 }
 
 // openLink opens a detail view from the one that's open.
 func (m *Model) openLink(key string) tea.Cmd {
-	m.modal = &modal{key: key, prev: m.modal}
-	return m.modalOpened()
-}
-
-func (m *Model) buttons() []button {
-	if m.modal == nil {
-		return nil
+	if source, ok := strings.CutPrefix(key, logRow); ok {
+		return m.openLog(source)
 	}
-	return m.buttonsOf(m.modal)
-}
-
-func (m *Model) buttonsOf(d *modal) []button {
-	back := func(m *Model) tea.Cmd { m.leaveStage(); return nil }
-	switch d.stage {
-	case stageView:
-		content := m.detailFor(d.key, 40)
-		var out []button
-		keys := letters(content.fixes)
-		// Closing is the ✕ at the top, esc, or a tap beside the view, so
-		// every button does something.
-		for i, f := range content.fixes {
-			b := button{label: f.Label, key: keys[i], danger: f.Danger, calm: isUpdate(f), press: func(m *Model) tea.Cmd { return m.chooseFix(f) }}
-			if asked := askFirst(f, content.title); asked.Danger != f.Danger {
-				b.letter = func(m *Model) tea.Cmd { return m.chooseFix(asked) }
-			}
-			out = append(out, b)
-		}
-		for _, l := range content.links {
-			out = append(out, button{label: l.key, line: l.line, press: func(m *Model) tea.Cmd { return m.openLink(l.key) }})
-		}
-		return out
-	case stageConfirm:
-		out := []button{
-			{label: d.fix.Label, danger: true, calm: isUpdate(d.fix), press: func(m *Model) tea.Cmd { return m.confirmFix() }},
-			{label: "Cancel", key: "esc", press: back},
-		}
-		if alt, ok := m.otherWay(d.fix); ok {
-			out = append(out, button{label: alt.Label, press: func(m *Model) tea.Cmd { return m.runFix(alt) }})
-		}
-		return out
-	case stageCountdown:
-		return []button{{label: "Cancel", key: "esc", press: back}}
-	case stageInput:
-		return []button{
-			{label: d.fix.Label, press: func(m *Model) tea.Cmd { return m.submitInput() }},
-			{label: "Cancel", key: "esc", press: func(m *Model) tea.Cmd { m.leaveInput(); return nil }},
-		}
+	if m.modal != nil {
+		// Coming back, it's the one that's lit.
+		m.modal.link, m.modal.seek = key, true
 	}
-	return nil
+	m.modal = &modal{key: itemKey(key), prev: m.modal}
+	return m.entered()
 }
 
-// leaveStage backs out of confirming: to the detail view, or to the page
+// buttonsOf are the actions of a detail view, and the way out of it, which
+// is last.
+func (m *Model) buttonsOf(content detail) []button {
+	var out []button
+	keys := letters(content.fixes)
+	for i, f := range content.fixes {
+		// An action that changes the server asks first, however it's chosen.
+		asked := askFirst(f, content.title)
+		out = append(out, button{label: f.Label, key: keys[i], danger: asked.Danger, press: func(m *Model) tea.Cmd { return m.chooseFix(asked) }})
+	}
+	return append(out, button{key: design.CloseKey, press: func(m *Model) tea.Cmd { m.closeModal(); return nil }})
+}
+
+// leaveStage backs out of a question: to the detail view, or to the page
 // when the action was chosen there.
 func (m *Model) leaveStage() {
+	m.modal.err = ""
 	if m.modal.direct {
 		m.closeModal()
 		return
 	}
-	m.modal.stage, m.modal.focus = stageView, 0
+	m.modal.stage = stageView
 }
 
 // safeButton is the first button that doesn't need a confirmation.
@@ -439,22 +463,44 @@ func safeButton(btns []button) int {
 	return len(btns) - 1
 }
 
+// arrive chooses what's lit in a detail view that was just opened: a
+// harmless button, so a quick Enter can't head for anything drastic, or
+// where there's nothing to do, the first thing that opens.
+func (d *modal) arrive(content detail, btns []button) {
+	if !d.arrived {
+		d.arrived = true
+		d.focus = safeButton(btns)
+		if opens := content.opens(); len(content.fixes) == 0 && len(opens) > 0 {
+			d.link = opens[0]
+		}
+	}
+	d.focus = min(max(d.focus, 0), len(btns)-1)
+	if d.link != "" && !slices.Contains(content.opens(), d.link) {
+		d.link = ""
+	}
+}
+
 func (m *Model) chooseFix(f health.Fix) tea.Cmd {
+	if f.Special == "span" {
+		m.modal.span = m.nextSpan()
+		return m.loadHistory()
+	}
+	m.modal.err, m.modal.askScroll, m.modal.answer = "", 0, design.No
 	if f.Input != nil {
 		in := textinput.New()
 		in.Placeholder = f.Input.Placeholder
-		in.Prompt = "› "
 		in.CharLimit = 16 << 10
 		in.SetValue(f.Input.Value)
 		if f.Input.Secret {
 			in.EchoMode = textinput.EchoPassword
 		}
-		m.modal.stage, m.modal.fix, m.modal.focus, m.modal.err, m.modal.input = stageInput, f, 0, "", in
+		// Typing it is the first half of the answer.
+		m.modal.stage, m.modal.fix, m.modal.answer, m.modal.input = stageInput, f, design.Yes, in
 		return m.modal.input.Focus()
 	}
 	if f.Danger {
-		// Cancel is focused, so a stray Enter doesn't do anything drastic.
-		m.modal.stage, m.modal.fix, m.modal.focus = stageConfirm, f, 1
+		// Cancel is lit, so a stray Enter doesn't do anything drastic.
+		m.modal.stage, m.modal.fix = stageConfirm, f
 		return nil
 	}
 	m.modal.fix = f
@@ -608,7 +654,7 @@ var portInputRe = regexp.MustCompile(`^\d{1,5}(:\d{1,5})?(/(tcp|udp)| (tcp|udp))
 func (m *Model) confirmFix() tea.Cmd {
 	d := m.modal
 	if d.fix.Countdown > 0 {
-		d.stage, d.count, d.focus = stageCountdown, d.fix.Countdown, 0
+		d.stage, d.count, d.answer = stageCountdown, d.fix.Countdown, design.No
 		d.countID++
 		return countdown(d.countID)
 	}
@@ -631,149 +677,190 @@ func (m *Model) countdownTick(id int) tea.Cmd {
 	return countdown(id)
 }
 
-func (m *Model) leaveInput() {
-	m.modal.err = ""
-	m.leaveStage()
-}
-
-// inputKey sends typing to the field; only a few keys mean something else.
-func (m *Model) inputKey(msg tea.KeyPressMsg) tea.Cmd {
+// answer gives one of the answers to the question that's open.
+func (m *Model) answer(r design.Reply) tea.Cmd {
 	d := m.modal
-	switch msg.String() {
-	case "enter":
-		if d.focus == 1 {
-			m.leaveInput()
-			return nil
-		}
+	switch {
+	case r == design.No:
+		m.leaveStage()
+	case d.stage == stageInput:
 		return m.submitInput()
-	case "esc":
-		m.leaveInput()
-		return nil
-	case "tab", "down":
-		d.focus = (d.focus + 1) % 2
-		return nil
-	case "shift+tab", "up":
-		d.focus = (d.focus + 1) % 2
-		return nil
+	case d.stage != stageConfirm:
+	case r == design.Other:
+		if alt, ok := m.otherWay(d.fix); ok {
+			return m.runFix(alt)
+		}
+	default:
+		return m.confirmFix()
 	}
-	var cmd tea.Cmd
-	d.input, cmd = d.input.Update(msg)
-	d.err = ""
-	return cmd
+	return nil
 }
 
+// askKey handles the keys of a question. Letters don't answer one: a stray
+// key mustn't go ahead.
+func (m *Model) askKey(msg tea.KeyPressMsg) tea.Cmd {
+	d := m.modal
+	answers := m.answers()
+	at := max(slices.Index(answers, d.answer), 0)
+	typing := d.stage == stageInput
+	switch key := msg.String(); {
+	case key == "esc", !typing && (key == "q" || key == "backspace"):
+		return m.answer(design.No)
+	case key == "enter", !typing && key == "space":
+		return m.answer(d.answer)
+	case key == "tab", !typing && (key == "right" || key == "l"):
+		if at++; key == "tab" {
+			at %= len(answers)
+		}
+		d.answer = answers[min(at, len(answers)-1)]
+	case key == "shift+tab", !typing && (key == "left" || key == "h"):
+		if at--; key == "shift+tab" && at < 0 {
+			at = len(answers) - 1
+		}
+		d.answer = answers[max(at, 0)]
+	case key == "up", !typing && key == "k":
+		d.askScroll = max(d.askScroll-1, 0)
+	case key == "down", !typing && key == "j":
+		d.askScroll = min(d.askScroll+1, d.askMost)
+	case key == "pgup":
+		d.askScroll = max(d.askScroll-5, 0)
+	case key == "pgdown":
+		d.askScroll = min(d.askScroll+5, d.askMost)
+	case typing:
+		var cmd tea.Cmd
+		d.input, cmd = d.input.Update(msg)
+		d.err = ""
+		return cmd
+	}
+	return nil
+}
+
+// modalKey handles the keys of an open detail view.
 func (m *Model) modalKey(key string) tea.Cmd {
 	d := m.modal
-	btns := m.buttons()
-	// The letters press a button directly, except while confirming: a
-	// stray key mustn't go ahead without the Cancel in between.
-	if d.stage == stageView && len(key) == 1 {
+	content := m.detailFor(d.key)
+	btns := m.buttonsOf(content)
+	d.arrive(content, btns)
+	if len(key) == 1 {
 		for i, b := range btns {
 			if b.key == key {
-				d.focus = i
-				if b.letter != nil {
-					return b.letter(m)
-				}
+				d.focus, d.link = i, ""
 				return b.press(m)
 			}
 		}
 	}
+	opens := content.opens()
+	at := slices.Index(opens, d.link)
+	light := func(i int) { d.link, d.seek = opens[i], true }
 	switch key {
 	case "esc", "q", "backspace":
-		switch d.stage {
-		case stageInput:
-			m.leaveInput()
-		case stageConfirm, stageCountdown:
-			m.leaveStage()
-		case stageView:
-			m.closeModal()
-		}
-		return nil
+		m.closeModal()
 	case "tab":
-		if len(btns) > 0 {
-			d.focus = (d.focus + 1) % len(btns)
-		}
+		d.link = ""
+		d.focus = (d.focus + 1) % len(btns)
 	case "shift+tab":
-		if len(btns) > 0 {
-			d.focus = (d.focus + len(btns) - 1) % len(btns)
-		}
-	// The arrows that run along the buttons choose one; the others scroll
-	// the text. Which is which follows how the buttons were laid out.
+		d.link = ""
+		d.focus = (d.focus + len(btns) - 1) % len(btns)
 	case "left", "h":
-		if d.focus > 0 {
+		if d.link == "" && d.focus > 0 {
 			d.focus--
 		}
 	case "right", "l":
-		if d.focus < len(btns)-1 {
+		if d.link == "" && d.focus < len(btns)-1 {
 			d.focus++
 		}
-	// With more than one row of buttons, up and down move between rows;
-	// past the top or bottom row, and with one row, they scroll the text.
+	// Up and down go through what opens and the rows of buttons, and
+	// scroll where there's nothing to go to.
 	case "up", "k":
-		if i, ok := d.rowStep(-1); ok {
+		switch i, ok := m.buttonRow(-1); {
+		case at > 0:
+			light(at - 1)
+		case at == 0:
+			d.scroll = max(d.scroll-1, 0)
+		case ok:
 			d.focus = i
-		} else {
-			d.scroll--
+		case len(opens) > 0:
+			light(len(opens) - 1)
+		default:
+			d.scroll = max(d.scroll-1, 0)
 		}
 	case "down", "j":
-		if i, ok := d.rowStep(1); ok {
-			d.focus = i
-		} else {
+		switch i, ok := m.buttonRow(1); {
+		case at >= 0 && at < len(opens)-1:
+			light(at + 1)
+		case at >= 0:
+			if len(btns) > 1 || m.phone() {
+				d.link = ""
+			}
+		case d.scroll < d.most:
 			d.scroll++
+		case ok:
+			d.focus = i
 		}
-	case "pgup", "b":
-		d.scroll -= 5
-	case "pgdown", "f":
-		d.scroll += 5
+	// In a list they move along it, as on a page.
+	case "pgup":
+		if at > 0 {
+			light(max(at-15, 0))
+			break
+		}
+		d.scroll = max(d.scroll-5, 0)
+	case "pgdown":
+		if at >= 0 && at < len(opens)-1 {
+			light(min(at+15, len(opens)-1))
+			break
+		}
+		d.scroll = min(d.scroll+5, d.most)
+	case "[", "]":
+		return m.jump(key == "]")
+	case "-", "+", "=":
+		return m.nudge(d.link, key != "-")
+	case "home":
+		d.scroll = 0
+	case "end":
+		d.scroll = d.most
 	case "enter", "space":
-		if d.focus < len(btns) {
-			return btns[d.focus].press(m)
+		if d.link != "" {
+			return m.openLink(d.link)
 		}
+		return btns[d.focus].press(m)
 	case "f5":
 		return m.refresh()
+	case "/", "ctrl+k":
+		return m.openFind()
+	case "?":
+		return m.openKeys()
 	default:
-		// The pages' own keys work from here too.
-		if d.stage == stageView {
-			for _, tb := range tabs {
-				if key == tb.key {
-					return m.switchTab(tb.id)
-				}
-			}
-			if key == "/" {
-				return m.openFind()
+		for _, tb := range tabs {
+			if key == tb.key {
+				return m.switchTab(tb.id)
 			}
 		}
 	}
 	return nil
 }
 
-// btnGap is the space between buttons in a row.
-const btnGap = 2
-
-// btnSpot is where a button sits: its row among the buttons, y, and where
-// that row is drawn.
-type btnSpot struct {
-	x, y, w int
-	// top and h are its lines among the lines drawn.
-	top, h int
-}
-
-// rowStep is the button on the row above (dir -1) or below (dir 1) the
-// focused one, the one nearest it across.
-func (d *modal) rowStep(dir int) (int, bool) {
-	if d.rows < 2 || d.focus >= len(d.spots) {
+// buttonRow is the button on the row above (dir -1) or below (dir 1) the
+// lit one, as last drawn: the one nearest it across.
+func (m *Model) buttonRow(dir int) (int, bool) {
+	var spots []design.Target
+	for _, t := range m.targets {
+		if t.Do == design.PressButton {
+			spots = append(spots, t)
+		}
+	}
+	if m.modal.focus >= len(spots) {
 		return 0, false
 	}
-	cur := d.spots[d.focus]
-	mid := cur.x + cur.w/2
-	best, bestDist := -1, 0
-	for i, sp := range d.spots {
-		if sp.y != cur.y+dir {
+	cur := spots[m.modal.focus]
+	best, far := -1, 0
+	for i, t := range spots {
+		if (t.Y-cur.Y)*dir <= 0 {
 			continue
 		}
-		dist := abs(sp.x + sp.w/2 - mid)
-		if best < 0 || dist < bestDist {
-			best, bestDist = i, dist
+		// The nearest row first, and in it the nearest button.
+		d := abs(t.Y-cur.Y)*1000 + abs(t.X+t.W/2-cur.X-cur.W/2)
+		if best < 0 || d < far {
+			best, far = i, d
 		}
 	}
 	return best, best >= 0

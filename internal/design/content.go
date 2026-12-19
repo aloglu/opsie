@@ -65,14 +65,20 @@ type Page struct {
 	Level         Level
 	// Main pages are along the bottom of a phone; the rest are in its menu.
 	Main bool
+	// Icon is a sign of one cell for it, which a phone shows over its name.
+	Icon string
 	// Say is a few words on how things are there, or "", and Chart its
 	// reading, if it has one. A phone's menu shows them.
 	Say   string
 	Chart *Chart
 }
 
-// Hint is a key that works now.
-type Hint struct{ Key, Label string }
+// Hint is a key that works now. While what it asks for is being typed, Input
+// is that, in the place of its label.
+type Hint struct {
+	Key, Label string
+	Input      *Input
+}
 
 // Note is a line that says something.
 type Note struct {
@@ -84,7 +90,10 @@ type Note struct {
 // what happened, and what's merely worth knowing.
 type Overview struct {
 	// Title says how things are in a sentence.
-	Title  string
+	Title string
+	// Soon is what's coming if nothing changes, such as a disk that's
+	// filling up, or "".
+	Soon   Note
 	Needs  []Need
 	Charts []Chart
 	Moment Moment
@@ -97,7 +106,9 @@ type Overview struct {
 // Need is something that needs you.
 type Need struct {
 	ID, Name, Say string
-	Level         Level
+	// More is what there's still to say about it, or "".
+	More  string
+	Level Level
 }
 
 // Chart is a reading and its last day.
@@ -223,7 +234,8 @@ type Line struct {
 	// Side only tells; Tag, in its place, is about something to do.
 	Side string
 	Tag  Note
-	// Sub is more about it, for when it's selected.
+	// Sub is more about it: in a column of its own where there's room, or
+	// else under the row while it's selected.
 	Sub string
 	// Day is its own day, 0 to 1, for a design that draws it in the row.
 	Day []float64
@@ -246,32 +258,42 @@ type Detail struct {
 	// State is how it is in a word or two.
 	Title, State string
 	Level        Level
-	// Open is set when it has the keys. Until then it's only in view beside
-	// a list, where there's room for that.
-	Open bool
+	// Place is where it is in the list it was opened from, like "3 of 13",
+	// when there are others to go to; or "".
+	Place string
 	// Back is set when closing it goes back to another page.
 	Back bool
 
-	// What there is to say, in the order it's shown. Text may have roles.
+	// What there is to say, in the order it's shown. Text may have roles,
+	// and "" is an empty row.
 	About  []string
 	Charts []Chart
 	Moment Moment
 	Facts  []Fact
-	// Steps are those of an action that runs, or ran.
-	Steps    []Step
-	Text     []string
+	// Steps are those of an action that runs, or ran, which StepsTitle names.
+	StepsTitle string
+	Steps      []Step
+	Text       []string
+	// Tables are lists of things that open, as on a page. Links open other
+	// things too, a row each. Lit is the ID of the row or the fact that's
+	// lit, or "" while a button is.
+	Tables     []Table
+	LinksTitle string
+	Links      []Row
+	Lit        string
+
 	LogTitle string
 	Log      []LogLine
 
 	Buttons []Button
-	// Picked is the button that's lit.
+	// Picked is the button that's lit, while no link is.
 	Picked int
 }
 
 // Fact is a name and what it is. With an ID it's a link, and opens.
 type Fact struct{ Name, Value, ID string }
 
-// Step is one step of an action.
+// Step is one step of an action. Say may have roles.
 type Step struct {
 	Say, Took string
 	// Last is the last thing it printed, while it's worth knowing.
@@ -301,33 +323,52 @@ type Ask struct {
 	Input *Input
 	// Wait is said while the answer can't be given yet.
 	Wait string
-	// No and Yes are the answers. No is selected, unless Sure is set.
-	No, Yes string
-	Sure    bool
+	// No and Yes are the answers, and Other, if it isn't "", a second way
+	// to go ahead.
+	No, Other, Yes string
+	Picked         Reply
 }
+
+// Reply is an answer to a question.
+type Reply int
+
+const (
+	No Reply = iota
+	Other
+	Yes
+)
 
 // Input is a line to type in. At is where the cursor is, in characters.
 type Input struct {
 	Value, Hint, Error string
-	At                 int
+	// Note is what opsie makes of what's typed, while nothing's wrong.
+	Note string
+	At   int
 }
 
 // Log is the page of what was written, oldest first.
 type Log struct {
+	// Chart is when the lines were written, and Moment where in that the
+	// selected one is.
 	Chart  *Chart
 	Moment Moment
-	Chips  []Chip
-	// Filter is what's being looked for, and Typing is set while it's typed.
+	// Title says which lines these are, and Note where among them you are.
+	// On a phone, which has no line of keys, there are Chips in their place.
+	Title, Note string
+	Chips       []Chip
+	// Filter is what's being looked for, which is marked in the lines. While
+	// it's typed, Input is that, for a phone: elsewhere it's in the hints.
 	Filter string
-	Typing bool
-	// Follow says where in the day the page is: following, or a time.
-	Follow   string
-	Lines    []LogLine
-	Selected int
-	Empty    string
+	Input  *Input
+	Lines  []LogLine
+	// Following is set while it keeps up with the newest line, and then none
+	// is lit. Otherwise Selected is, and shown whole.
+	Following bool
+	Selected  int
+	Empty     string
 }
 
-// Chip is one of the ways to narrow a log down.
+// Chip is a button over a phone's log.
 type Chip struct {
 	ID, Label string
 	On        bool
@@ -337,15 +378,23 @@ type Chip struct {
 type LogLine struct {
 	// When is the time to the second; a phone shows it to the minute.
 	When, Who, Say string
-	Level          Level
-	Times          int
+	// Mark is set on a line that isn't one: the day the next ones are of,
+	// or nothing, over that.
+	Mark  bool
+	Level Level
+	Times int
+	// Rest is where in Say, in characters, the fields after the message
+	// begin, which are quieter; 0 for none.
+	Rest int
 }
 
 // Find is the search over everything.
 type Find struct {
 	Input  Input
 	Groups []Group
-	Empty  string
+	// Selected is the ID of the lit row.
+	Selected string
+	Empty    string
 }
 
 // Group is what was found of one kind.

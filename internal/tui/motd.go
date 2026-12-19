@@ -13,6 +13,7 @@ import (
 
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/daemon"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/metrics"
@@ -36,8 +37,7 @@ func PrintMotd(env *app.Env) error {
 		width = w
 	}
 	installed := !env.Dev && priv.ServiceInstalled()
-	useThemes(env)
-	text := motdText(themeFor(env.Config), env, snap, st, err == nil, installed, time.Now(), width)
+	text := motdText(outsideTheme(), env, snap, st, err == nil, installed, time.Now(), width)
 	_, err = lipgloss.Fprint(env.Out, text)
 	return err
 }
@@ -146,7 +146,7 @@ func motdText(t theme, env *app.Env, snap metrics.Snapshot, st daemon.Status, ha
 			out = append(out, ansi.Truncate(l, width, "…"))
 			continue
 		}
-		for j, w := range wrap(l, width-4) {
+		for j, w := range design.Wrap(l, width-4) {
 			indent := "  "
 			if j > 0 {
 				indent = "    "

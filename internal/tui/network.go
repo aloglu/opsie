@@ -5,21 +5,26 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
+	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/metrics"
 	"github.com/aloglu/opsie/internal/priv"
+	"github.com/aloglu/opsie/internal/sites"
 	"github.com/aloglu/opsie/internal/speedtest"
 )
 
-// The Network tab: traffic, the sites and how a visit reaches them, a
-// speed test and the server's addresses.
+// The Network page: traffic, who uses it, the sites, and how the
+// server is reached.
 
 type netState struct {
 	ifaces []metrics.Interface
@@ -66,8 +71,11 @@ func (m *Model) runSpeedTest() tea.Cmd {
 		return nil
 	}
 	test := &speedtest.Test{}
+	// What it was started from shows how it goes.
 	m.net.test, m.net.started, m.net.err = test, time.Now(), ""
-	m.modal = nil
+	if m.modal != nil && m.modal.direct {
+		m.modal = &modal{key: "speedtest"}
+	}
 	path := m.speedFile()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -114,78 +122,174 @@ func ms(d time.Duration) string {
 	return fmt.Sprintf("%.0f ms", float64(d)/float64(time.Millisecond))
 }
 
-func (m *Model) networkSections(inner int) []section {
-	out := []section{m.trafficSection(inner)}
-	if s, ok := m.siteSpeeds(inner); ok {
-		out = append(out, s)
+func (m *Model) networkCharts() []design.Chart {
+	n := m.snap.Net
+	if !n.Ready {
+		return nil
 	}
-	// How the server is reached from outside belongs with the network,
-	// whether or not the tunnel happens to run in a container.
-	for _, tn := range m.facts.Tunnels {
-		out = append(out, m.pathSection(tn, inner))
+	var out []design.Chart
+	for i, r := range m.netFlows() {
+		total, ok := m.carried(r.pick)
+		switch {
+		case ok:
+			r.note = human.Bytes(total) + " in 24 hours"
+		case i == 0:
+			r.note = human.Bytes(n.RxTotal) + " since boot"
+		default:
+			r.note = human.Bytes(n.TxTotal) + " since boot"
+		}
+		out = append(out, m.chart(r, m.span()))
 	}
-	return append(out, m.speedSection(inner), m.addrSection(inner))
+	return out
 }
 
-// siteSpeeds is every public address, the tunnel's and the ones added in
+// carried is how much a rate came to over the last day, from what's
+// recorded of it.
+func (m *Model) carried(pick func(history.Sample) (float64, bool)) (uint64, bool) {
+	if !m.haveDay() {
+		return 0, false
+	}
+	from, _ := m.window(daySpan)
+	total := 0.0
+	var last time.Time
+	for _, s := range m.hist.samples {
+		if s.At.Before(from) {
+			continue
+		}
+		if v, ok := pick(s); ok && !last.IsZero() {
+			// A stretch without samples isn't counted.
+			total += v * min(s.At.Sub(last), 5*time.Minute).Seconds()
+		}
+		last = s.At
+	}
+	return uint64(total), true
+}
+
+// networkTables are who uses the network, the sites, what's open, and how
+// the server is reached.
+func (m *Model) networkTables() []design.Table {
+	var out []design.Table
+	if t := m.usersTable(); len(t.Rows) > 0 {
+		out = append(out, t)
+	}
+	if t := m.sitesTable(); len(t.Rows) > 0 {
+		out = append(out, t)
+	}
+	return append(out, m.wayIn())
+}
+
+// usersShown is how many of the containers that use the network are listed.
+const usersShown = 6
+
+// usersTable is the containers that use the network the most.
+func (m *Model) usersTable() design.Table {
+	t := design.Table{Title: "Who uses it", Note: m.asItIsNow("busiest first"), Cols: []string{"In", "Out"}}
+	type user struct {
+		name string
+		n    netRate
+	}
+	var list []user
+	var most float64
+	for name, n := range m.dock.net {
+		if n.ready {
+			list = append(list, user{name, n})
+			most = max(most, n.rxRate, n.txRate)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if a, b := list[i].n.rxRate+list[i].n.txRate, list[j].n.rxRate+list[j].n.txRate; a != b {
+			return a > b
+		}
+		return list[i].name < list[j].name
+	})
+	part := scaled(10<<10, most)
+	rate := func(v float64) *design.Amount {
+		return &design.Amount{Kind: design.Network, Value: human.Rate(v), Part: part(v)}
+	}
+	for _, u := range list[:min(len(list), usersShown)] {
+		row := design.Line{ID: "ctr:" + u.name, Name: u.name, Main: rate(u.n.rxRate), Also: rate(u.n.txRate)}
+		if c, ok := m.container(u.name); ok && c.Project != "" && c.Project != u.name {
+			row.Side = c.Project
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	return t
+}
+
+// sitesTable is every public address, the tunnel's and the ones added in
 // Settings, with the app it leads to and how fast it answered.
-func (m *Model) siteSpeeds(inner int) (section, bool) {
-	t := m.th
-	s := section{title: "Sites"}
+func (m *Model) sitesTable() design.Table {
+	t := design.Table{Title: "Sites", Cols: []string{"Answers in"}}
+	// An answer is measured against what Settings calls slow.
+	slow := m.env.Config.Sites.Slow()
+	answer := func(row *design.Line, r sites.Result) {
+		row.Main, row.Wide = &design.Amount{Kind: design.Network, Value: ms(r.Took), Part: design.Clamp(float64(r.Took) / float64(time.Second))}, true
+		if r.Took >= slow {
+			row.Level, row.Tag = design.Warn, design.Note{Text: "slow", Level: design.Warn}
+		}
+	}
 	down := 0
+	fail := func(row *design.Line, level design.Level, word string) {
+		if row.Level == design.Calm {
+			down++
+		}
+		row.Level, row.Wide, row.Main = max(row.Level, level), true, &design.Amount{Kind: design.Network, Value: word, Off: true}
+	}
+	n := 0
 	for _, tn := range m.facts.Tunnels {
 		if !tn.Remote {
-			s.outro = append(s.outro, wrap(t.dim.Render("The hostnames of "+tn.Name+" are set in a local config file, which opsie doesn't read."), inner)...)
+			t.Rows = append(t.Rows, design.Line{ID: "tunnel:" + tn.Name, Name: tn.Name, Text: "its hostnames are in a file opsie doesn't read"})
 			continue
 		}
 		for _, r := range tn.Routes {
-			icon, right := t.okText.Render("●"), ""
-			// A route counts once however many ways it's down.
-			isDown := false
-			if c, ok := m.routeContainer(r); ok {
-				right = t.subtle.Render(appOf(c))
-				if c.State != "running" {
-					icon, right = t.statusIcon(health.Crit), t.dangerText.Render(appOf(c)+" stopped")
-					isDown = true
-				}
+			n++
+			row := design.Line{ID: routeID(r), Name: r.Host + r.Path, Text: "public"}
+			c, found := m.routeContainer(r)
+			if found {
+				row.Side = appOf(c)
 			} else {
-				right = t.subtle.Render(m.serviceName(r.Service))
-			}
-			if o, ok := m.originError(tn, r.Host); ok && health.OriginDown(o, m.facts.Sites) {
-				icon, right = t.statusIcon(health.Warn), t.warnText.Render("can't reach its app")
-				isDown = true
+				row.Side = m.serviceName(r.Service)
 			}
 			if site, ok := m.site("https://" + r.Host + r.Path); ok {
-				switch {
-				case !site.Up():
-					icon, right = t.statusIcon(health.Crit), t.dangerText.Render("down")
-					isDown = true
-				default:
-					right += "  " + fmt.Sprintf("%6s", ms(site.Took))
+				if site.Up() {
+					answer(&row, site)
+				} else {
+					fail(&row, design.Bad, "no answer")
 				}
 			}
-			if isDown {
-				down++
+			// A route counts once however many ways it's down.
+			if o, ok := m.originError(tn, r.Host); ok && health.OriginDown(o, m.facts.Sites) {
+				fail(&row, design.Warn, "can't reach its app")
 			}
-			s.entries = append(s.entries, entry{id: routeID(r), lines: m.itemRow(icon+" "+r.Host+r.Path, right, inner)})
+			if found && c.State != "running" {
+				fail(&row, design.Bad, "app stopped")
+			}
+			t.Rows = append(t.Rows, row)
 		}
 	}
 	for _, r := range m.extraSites() {
-		icon, right := t.okText.Render("●"), t.dim.Render(fmt.Sprintf("%d", r.Status))+"  "+fmt.Sprintf("%6s", ms(r.Took))
-		if !r.Up() {
-			icon, right = t.statusIcon(health.Crit), t.dangerText.Render("down")
-			down++
+		n++
+		row := design.Line{ID: "site:" + r.URL, Name: r.Host}
+		if r.Up() {
+			answer(&row, r)
+		} else {
+			fail(&row, design.Bad, "no answer")
 		}
-		s.entries = append(s.entries, entry{id: "site:" + r.URL, lines: m.itemRow(icon+" "+r.Host, right, inner)})
+		t.Rows = append(t.Rows, row)
 	}
-	if len(s.entries) == 0 && len(s.outro) == 0 {
-		return s, false
+	switch {
+	case n == 0:
+	case len(m.facts.Sites) == 0:
+		t.Note = human.Plural(n, "site", "sites")
+	case down == 0 && n == 1:
+		t.Note = "it answers"
+	case down == 0:
+		t.Note = fmt.Sprintf("all %d answer", n)
+	default:
+		t.Note = fmt.Sprintf("%d of %d answer", n-down, n)
 	}
-	s.badge = t.dim.Render("how fast they answer")
-	if down > 0 {
-		s.badge = t.dangerText.Render(fmt.Sprintf("%d down", down))
-	}
-	return s, true
+	t.Note = m.asItIsNow(t.Note)
+	return t
 }
 
 // serviceName is what a route that doesn't name a container leads to: the
@@ -225,191 +329,111 @@ func appOf(c priv.Container) string {
 	return c.Name
 }
 
-// pathSection draws how a visit gets in: from Cloudflare, over the
-// tunnel's connections, to the apps behind it, each step marked with how
-// it's doing, so a break shows where it is.
-func (m *Model) pathSection(tn priv.Tunnel, inner int) section {
-	t := m.th
-	title := "Path from the internet"
-	if len(m.facts.Tunnels) > 1 {
-		title += " · " + tn.Name
-	}
-	st, word := tunnelLook(tn)
-	s := section{title: title, badge: lipgloss.NewStyle().Foreground(t.statusColor(st)).Render(word)}
-	if st == health.OK {
-		s.badge = t.okText.Render(word)
-	}
-	node := func(st health.Status, name, right string) []string {
-		mark := t.okText.Render("●")
-		if st > health.OK && st != health.Info {
-			mark = t.statusIcon(st)
+// wayIn is how the server is reached: the tunnel, its addresses, and how
+// fast its connection is.
+func (m *Model) wayIn() design.Table {
+	t := design.Table{Title: "The way in"}
+	for _, tn := range m.facts.Tunnels {
+		st, word := tunnelLook(tn)
+		row := design.Line{ID: "tunnel:" + tn.Name, Name: "Tunnel", Level: levelOf(st), Text: word}
+		if len(m.facts.Tunnels) > 1 {
+			row.Name += " " + tn.Name
 		}
-		return m.itemRow(mark+" "+t.bold.Render(name), t.dim.Render(right), inner)
-	}
-	link := func(text string) string {
-		return t.borderText.Render("│") + " " + t.subtle.Render(fit(text, inner-2))
-	}
-
-	// Cloudflare, and the connections to it.
-	cf := health.OK
-	if !tn.Running || (tn.HaveReady && tn.Ready == 0) {
-		cf = health.Crit
-	}
-	lines := node(cf, "Cloudflare", strings.Join(tn.Locations, " · "))
-	conn := "connections unknown"
-	if tn.HaveReady {
-		conn = human.Plural(tn.Ready, "connection", "connections")
-	}
-	if tn.Drops > 0 {
-		conn += " · " + human.Plural(tn.Drops, "drop", "drops") + " in 24h"
-	}
-	lines = append(lines, link(conn))
-
-	// The tunnel itself.
-	run := health.OK
-	since := ""
-	switch {
-	case !tn.Running:
-		run, since = health.Crit, "stopped"
-	case !tn.Since.IsZero():
-		since = "up " + human.Duration(m.now.Sub(tn.Since))
-	}
-	lines = append(lines, node(run, "Tunnel", since)...)
-
-	// What it leads to.
-	apps, stopped, opsie := map[string]bool{}, 0, false
-	for _, r := range tn.Routes {
-		if c, ok := m.routeContainer(r); ok {
-			apps[appOf(c)] = true
-			if c.State != "running" {
-				stopped++
-			}
-		} else if name := m.serviceName(r.Service); name == "opsie" {
-			opsie = true
-		} else if name != r.Service {
-			apps[name] = true
+		if tn.HaveReady && tn.Ready > 0 {
+			row.Text += ", " + human.Plural(tn.Ready, "connection", "connections")
 		}
-	}
-	if tn.Remote {
-		lines = append(lines, link(human.Plural(len(tn.Routes), "public hostname", "public hostnames")))
-		name := human.Plural(len(apps), "app", "apps")
-		if opsie {
-			name += " and opsie"
+		if tn.Running && !tn.Since.IsZero() {
+			row.Side = "up " + human.Duration(m.now.Sub(tn.Since))
 		}
-		end := health.OK
-		right := ""
-		if stopped > 0 {
-			end, right = health.Crit, human.Plural(stopped, "stopped", "stopped")
-		}
-		lines = append(lines, node(end, name, right)...)
+		row.Sub = strings.Join(tn.Locations, ", ")
+		t.Rows = append(t.Rows, row)
 	}
-	s.entries = []entry{{id: "tunnel:" + tn.Name, lines: lines, block: true}}
-	return s
+	if public, _ := m.addresses(); len(public) > 0 {
+		row := design.Line{ID: "addresses", Name: "Addresses", Text: strings.Split(public[0], "/")[0]}
+		if len(public) > 1 {
+			row.Side = fmt.Sprintf("and %d more", len(public)-1)
+		}
+		t.Rows = append(t.Rows, row)
+	} else if m.net.loaded && len(m.net.ifaces) > 0 {
+		t.Rows = append(t.Rows, design.Line{ID: "addresses", Name: "Addresses", Text: "none that's public"})
+	}
+	return design.Table{Title: t.Title, Rows: append(t.Rows, m.speedRow())}
 }
 
-// addrSection is where the server can be reached: its public addresses,
-// its interfaces, and Tailscale's when it's there.
-func (m *Model) addrSection(inner int) section {
-	t := m.th
-	s := section{title: "Addresses"}
-	if !m.net.loaded {
-		s.intro = []string{t.dim.Render("Reading…")}
-		return s
+// speedRow is the speed test: how it's going, or what the last one found.
+func (m *Model) speedRow() design.Line {
+	row := design.Line{ID: "speedtest", Name: "Speed test"}
+	switch {
+	case m.net.test != nil:
+		row.Text, row.Tag = m.speedWord(), design.Note{Text: "running"}
+	case m.net.err != "":
+		row.Text, row.Sub = "the last one didn't finish", m.net.err
+	case len(m.net.results) > 0:
+		r := m.net.results[0]
+		row.Text, row.Side = "↓ "+bitRate(r.Down)+"  ↑ "+bitRate(r.Up), human.Duration(m.now.Sub(r.At))+" ago"
+	default:
+		return adding("do:speedtest", "Run a speed test")
 	}
-	var public []string
-	virtual := 0
-	var rows []string
+	return row
+}
+
+// speedWord is what a speed test is doing.
+func (m *Model) speedWord() string {
+	phase, bps := m.net.test.Progress()
+	switch phase {
+	case "ping":
+		return "timing the round trip…"
+	case "download":
+		return "downloading  " + bitRate(bps)
+	case "upload":
+		return "uploading  " + bitRate(bps)
+	}
+	return "starting…"
+}
+
+// addresses are the server's public addresses, and its interfaces that
+// aren't there for containers.
+func (m *Model) addresses() (public []string, own []metrics.Interface) {
 	for _, f := range m.net.ifaces {
 		if strings.HasPrefix(f.Name, "tailscale") {
-			addrs := strings.Join(f.Addrs, ", ")
-			if addrs == "" {
-				addrs = "no address"
-			}
-			rows = append(rows, m.fact("Tailscale", addrs, inner)...)
+			own = append(own, f)
 			continue
 		}
 		if f.Virtual {
-			virtual++
 			continue
 		}
+		own = append(own, f)
 		for _, a := range f.Addrs {
 			ip := net.ParseIP(strings.Split(a, "/")[0])
 			if ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
 				public = append(public, a)
 			}
 		}
-		state := t.okText.Render("up")
-		if !f.Up {
-			state = t.subtle.Render("down")
-		}
-		rows = append(rows, m.fact("Interface", f.Name+", "+state, inner)...)
-		rows = append(rows, t.dim.Render(fit(fmt.Sprintf("  since boot ↓ %s  ↑ %s", human.Bytes(f.RxBytes), human.Bytes(f.TxBytes)), inner)))
 	}
+	return public, own
+}
+
+func (m *Model) addressesDetail(b *detailBuilder) detail {
+	public, own := m.addresses()
 	for i, a := range public {
-		label := ""
-		if i == 0 {
-			label = "Public"
+		b.kv(map[bool]string{true: "Public", false: ""}[i == 0], a)
+	}
+	for _, f := range own {
+		state := "up"
+		if !f.Up {
+			state = "down"
 		}
-		s.intro = append(s.intro, m.fact(label, a, inner)...)
-	}
-	s.intro = append(s.intro, rows...)
-	if virtual > 0 {
-		s.intro = append(s.intro, t.dim.Render(fit("and "+human.Plural(virtual, "more for containers", "more for containers"), inner)))
-	}
-	if len(s.intro) == 0 {
-		s.intro = []string{t.dim.Render("None found")}
-	}
-	return s
-}
-
-// trafficSection is the traffic as an item. networkPage draws it, as
-// charts of the last day.
-func (m *Model) trafficSection(int) section {
-	return section{title: "Traffic", entries: []entry{{id: "history:net"}}}
-}
-
-func (m *Model) speedSection(inner int) section {
-	t := m.th
-	s := section{title: "Speed test"}
-	paint := func(c colorT, text string) string { return lipgloss.NewStyle().Foreground(c).Bold(true).Render(text) }
-	if test := m.net.test; test != nil {
-		phase, bps := test.Progress()
-		s.badge = t.infoText.Render("running")
-		line := "Starting…"
-		switch phase {
-		case "ping":
-			line = "Timing the round trip…"
-		case "download":
-			line = paint(t.primary, "↓") + " Downloading  " + t.bold.Render(bitRate(bps))
-		case "upload":
-			line = paint(t.secondary, "↑") + " Uploading  " + t.bold.Render(bitRate(bps))
-		}
-		// How far along, of the twenty seconds or so it takes.
-		pct := min(m.now.Sub(m.net.started).Seconds()/20*100, 100)
-		s.intro = []string{fit(line, inner), t.gauge(pct, inner, t.info)}
-		return s
-	}
-	if m.net.err != "" {
-		for _, line := range wrap("The last one didn't finish: "+m.net.err, inner) {
-			s.intro = append(s.intro, t.warnText.Render(line))
+		b.kv(f.Name, state+b.t.dim.Render(" · since boot ↓ "+human.Bytes(f.RxBytes)+"  ↑ "+human.Bytes(f.TxBytes)))
+		for _, a := range f.Addrs {
+			if !slices.Contains(public, a) {
+				b.kv("", a)
+			}
 		}
 	}
-	if len(m.net.results) > 0 {
-		r := m.net.results[0]
-		s.badge = t.subtle.Render(human.Duration(m.now.Sub(r.At)) + " ago")
-		lines := m.itemRow(paint(t.primary, "↓")+" Download", t.bold.Render(bitRate(r.Down)), inner)
-		lines = append(lines, m.itemRow(paint(t.secondary, "↑")+" Upload", t.bold.Render(bitRate(r.Up)), inner)...)
-		about := ms(r.Ping) + t.dim.Render(" · varies by "+ms(r.Jitter))
-		lines = append(lines, m.itemRow(t.subtle.Render("  Round trip"), about, inner)...)
-		// Running another is in its popup.
-		s.entries = append(s.entries, entry{id: "speedtest", lines: lines, block: true})
-		return s
+	if n := len(m.net.ifaces) - len(own); n > 0 {
+		b.text("And "+human.Plural(n, "more for containers", "more for containers")+".", b.t.dim)
 	}
-	if m.net.loaded {
-		s.intro = append(s.intro, wrap("How fast this server's connection is, measured against Cloudflare.", inner)...)
-	}
-	s.entries = append(s.entries, entry{id: "do:speedtest", lines: m.action("Run a speed test", inner)})
-	return s
+	return detail{title: "Addresses", headline: headline(b.t, health.Info, human.Plural(len(public), "public address", "public addresses"), ""), body: b.body}
 }
 
 func (m *Model) speedDetail(b *detailBuilder) detail {
@@ -417,11 +441,14 @@ func (m *Model) speedDetail(b *detailBuilder) detail {
 	plain := lipgloss.NewStyle()
 	b.text("Measures the connection to the nearest Cloudflare data center: latency, download and upload.", plain)
 	b.text("Uses up to 750 MB of traffic.", t.subtle)
-	head := ""
+	head := state{status: health.Info, text: "not run yet"}
+	if m.net.err != "" {
+		b.text("The last one didn't finish: "+m.net.err, t.warnText)
+	}
+	b.heading("Earlier ones")
 	for i, r := range m.net.results {
 		if i == 0 {
 			head = headline(t, health.Info, "↓ "+bitRate(r.Down)+"  ↑ "+bitRate(r.Up), ms(r.Ping))
-			b.para = true
 		}
 		if i == 8 {
 			break
@@ -432,8 +459,18 @@ func (m *Model) speedDetail(b *detailBuilder) detail {
 		}
 		b.row(t.subtle.Render(r.At.Local().Format("2 Jan 15:04")) + fmt.Sprintf("  ↓ %s  ↑ %s  %s", bitRate(r.Down), bitRate(r.Up), ms(r.Ping)) + via)
 	}
+	d := detail{title: "Speed test", headline: head}
+	switch {
+	case m.net.test != nil:
+		d.headline = state{status: health.Info, text: m.speedWord()}
+	default:
+		d.fixes = []health.Fix{{Label: "Run a speed test", Special: "speedtest:run"}}
+	}
 	if len(m.net.results) > 0 {
 		b.text("The letters are the data center's nearest airport. This is the server's speed, not a visitor's.", t.dim)
+	} else {
+		b.body.more = nil
 	}
-	return detail{title: "Speed test", headline: head, body: b.body, fixes: []health.Fix{{Label: "Run a speed test", Special: "speedtest:run"}}}
+	d.body = b.body
+	return d
 }

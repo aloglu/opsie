@@ -2,22 +2,19 @@ package tui
 
 import (
 	"fmt"
-	"image/color"
 	"math"
 	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/aloglu/opsie/internal/config"
+	"github.com/aloglu/opsie/internal/design"
+	"github.com/aloglu/opsie/internal/design/all"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/priv"
@@ -46,7 +43,7 @@ func TestTomorrowIsForWarningsOnly(t *testing.T) {
 	// Tomorrow is offered in the details of what needs you.
 	var on string
 	offered := func() bool {
-		for _, f := range m.detailFor("result:"+on, 40).fixes {
+		for _, f := range m.detailFor("result:" + on).fixes {
 			if f.Label == "Tomorrow" {
 				return true
 			}
@@ -70,24 +67,24 @@ func TestTomorrowIsForWarningsOnly(t *testing.T) {
 	if !has(crit) {
 		t.Fatal("a problem was put off all the same")
 	}
-	_, before := m.issues()
+	before := len(m.alerts())
 	on = warn
 	if !offered() {
 		t.Fatal("a warning can't be put off")
 	}
-	m.openItem(tabNow, warn)
+	m.openItem(tabNow, "need:"+warn)
 	m.render()
 	press(m, "z")
-	if _, after := m.issues(); has(warn) || after != before-1 {
+	if after := len(m.alerts()); has(warn) || after != before-1 {
 		t.Fatalf("%s is still there, %d warnings of %d", warn, after, before)
 	}
 
 	// It's still on the page, further down, where it can be brought back.
-	if !strings.Contains(" "+strings.Join(m.items(tabNow), " ")+" ", " "+warn+" ") {
+	if !strings.Contains(" "+strings.Join(m.items(tabNow), " ")+" ", " also:"+warn+" ") {
 		t.Fatal("it's gone from the page altogether")
 	}
 	back := false
-	for _, f := range m.detailFor("result:"+warn, 40).fixes {
+	for _, f := range m.detailFor("result:" + warn).fixes {
 		back = back || f.Special == "unsnooze:"+warn
 	}
 	if !back {
@@ -122,88 +119,64 @@ func TestTomorrowIsForWarningsOnly(t *testing.T) {
 	}
 }
 
-// A letter pressed on the page never changes the server by itself: it
-// asks, with Cancel chosen, and a letter can't answer.
-func TestLettersOnThePageAskFirst(t *testing.T) {
+// The letters of actions work in details, and not from the page: there
+// they do nothing, or what the key does on every page.
+func TestLettersOnThePageDontReachItems(t *testing.T) {
 	for _, width := range []int{45, 90, 140} {
 		for _, id := range []string{"proj:site", "ctr:worker", "app:/home/debian/apps/a-sleeping-app-with-a-long-name"} {
-			fixes := func(m *Model) []health.Fix { return m.detailFor(id, 40).fixes }
-			for i, k := range letters(fixes(testModel(t))) {
+			m := testModel(t)
+			m.width, m.height = width, 40
+			for _, k := range letters(m.detailFor(id).fixes) {
 				m := testModel(t)
 				m.width, m.height = width, 40
-				m.switchTab(tabApps)
-				m.lists[tabApps].pick(id, m.items(tabApps))
-				f := fixes(m)[i]
-				if k == "" || (f.Op == "" && !f.Danger) {
-					continue
-				}
+				m.switchTab(tabServices)
+				m.lists[tabServices].pick(id, m.items(tabServices))
 				press(m, k)
-				m.render()
-				if m.modal == nil {
-					continue // a page's letters don't reach into its items
-				}
-				if m.modal.stage != stageConfirm {
-					t.Fatalf("width %d, %s: %q didn't ask", width, id, f.Label)
-				}
-				if b := m.buttons()[m.modal.focus]; b.label != "Cancel" {
-					t.Fatalf("%q starts on %q", f.Label, b.label)
-				}
-				press(m, k+"y17")
-				if m.modal == nil || m.modal.stage != stageConfirm {
-					t.Fatalf("%q: a letter answered the question", f.Label)
-				}
-				m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-				if m.modal != nil {
-					t.Fatalf("%q: Cancel should go back to the page", f.Label)
+				if m.modal != nil || len(m.jobs) > 0 {
+					t.Fatalf("width %d, %s: %q on the page reached into the item", width, id, k)
 				}
 			}
 		}
 	}
 }
 
-// A letter asks first in a detail view too: the same key that asks from
-// the page doesn't act at once just because the view is open, on the
-// right of a wide screen or anywhere else. A tap or Enter on the button
-// is choosing it, and that's enough.
-func TestLettersInADetailViewAskFirst(t *testing.T) {
+// What changes the server asks first, however it's chosen, with Cancel
+// lit; letters and digits don't answer, and Cancel goes back to the
+// details.
+func TestActionsAskFirst(t *testing.T) {
 	for _, width := range []int{45, 90, 140} {
-		for _, id := range []string{"proj:site", "ctr:worker"} {
-			m := testModel(t)
-			m.width, m.height = width, 40
-			m.switchTab(tabApps)
-			m.openItem(tabApps, id)
-			m.render()
+		for _, id := range []string{"proj:site", "ctr:worker", "app:/home/debian/apps/a-sleeping-app-with-a-long-name"} {
+			open := func() *Model {
+				m := testModel(t)
+				m.width, m.height = width, 40
+				m.switchTab(tabServices)
+				m.openItem(tabServices, id)
+				m.render()
+				return m
+			}
 			asked := 0
-			for _, b := range m.buttons() {
-				if b.key == "" || b.danger {
-					continue
-				}
-				fresh := testModel(t)
-				fresh.width, fresh.height = width, 40
-				fresh.switchTab(tabApps)
-				fresh.openItem(tabApps, id)
-				fresh.render()
-				press(fresh, b.key)
-				if b.letter == nil {
-					if fresh.modal != nil && fresh.modal.stage == stageConfirm {
-						t.Errorf("width %d, %s: %q asked, but only looks", width, id, b.label)
-					}
+			for i, f := range open().detailFor(id).fixes {
+				if f.Op == "" {
 					continue
 				}
 				asked++
-				if fresh.modal == nil || fresh.modal.stage != stageConfirm {
-					t.Fatalf("width %d, %s: %q went ahead without asking", width, id, b.label)
+				m := open()
+				b := openButtons(m)[i]
+				press(m, b.key)
+				if !asks(m) {
+					t.Fatalf("width %d, %s: %q didn't ask, with Cancel lit", width, id, f.Label)
 				}
-				if c := fresh.buttons()[fresh.modal.focus]; c.label != "Cancel" {
-					t.Fatalf("%q starts on %q", b.label, c.label)
+				press(m, b.key+"y17")
+				if !asks(m) {
+					t.Fatalf("%q: a letter answered the question", f.Label)
 				}
-				fresh.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-				if fresh.modal == nil || fresh.modal.stage != stageView {
-					t.Fatalf("%q: Cancel should go back to the details", b.label)
+				m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+				if m.modal == nil || m.modal.stage != stageView {
+					t.Fatalf("%q: Cancel should go back to the details", f.Label)
 				}
 			}
 			if asked == 0 {
-				t.Errorf("width %d, %s: nothing to restart?", width, id)
+				t.Errorf("width %d, %s: nothing to do?", width, id)
 			}
 		}
 	}
@@ -217,10 +190,10 @@ func TestLettersAreTheirOwn(t *testing.T) {
 	for tab := tabNow; tab < tabCount; tab++ {
 		for _, id := range m.items(tab) {
 			used := map[string]string{}
-			fixes := m.detailFor(itemKey(tab, id), 40).fixes
+			fixes := m.detailFor(itemKey(id)).fixes
 			for i, k := range letters(fixes) {
-				if k == "" {
-					continue
+				if k == "" || fixes[i].Special == "span" {
+					continue // the hour, day or week button is always h
 				}
 				if other, ok := used[k]; ok || strings.Contains(taken, k) {
 					t.Errorf("%s: %q is %q, which is taken %s", id, fixes[i].Label, k, other)
@@ -234,10 +207,10 @@ func TestLettersAreTheirOwn(t *testing.T) {
 func TestUpdateSaysItsSteps(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 140, 50
-	m.switchTab(tabApps)
-	m.openItem(tabApps, "proj:site")
+	m.switchTab(tabServices)
+	m.openItem(tabServices, "proj:site")
 	var update health.Fix
-	for _, f := range m.detailFor("proj:site", 60).fixes {
+	for _, f := range m.detailFor("proj:site").fixes {
 		if f.Label == "Update" {
 			update = f
 		}
@@ -247,13 +220,13 @@ func TestUpdateSaysItsSteps(t *testing.T) {
 	}
 	m.chooseFix(update)
 	page := ansi.Strip(m.render())
-	for _, want := range []string{"What will happen", "Back up", "Download", "Start again", "Check", "Without a backup", "docker compose pull"} {
+	for _, want := range []string{"Back up", "Download", "Start again", "Check", "Without a backup", "docker compose pull"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %q:\n%s", want, page)
 		}
 	}
-	if b := m.buttons()[m.modal.focus]; b.label != "Cancel" {
-		t.Errorf("starts on %q", b.label)
+	if !asks(m) {
+		t.Error("the question doesn't start on Cancel")
 	}
 	alt, ok := m.otherWay(update)
 	if _, marked := alt.Args[withBackup]; !ok || marked || alt.Args["project"] != "site" || update.Args[withBackup] == "" {
@@ -308,7 +281,7 @@ func TestFind(t *testing.T) {
 	m.render()
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.render()
-	if m.find != nil || m.modal == nil || m.modal.stage != stageConfirm || m.buttons()[m.modal.focus].label != "Cancel" {
+	if m.find != nil || !asks(m) {
 		t.Fatalf("Find should ask before it restarts anything: %+v", m.modal)
 	}
 	m.modal = nil
@@ -321,7 +294,7 @@ func TestFind(t *testing.T) {
 		m.modal, m.find = nil, nil
 		m.switchTab(tabNow)
 		f.press(m)
-		if m.modal != nil && len(m.detailFor(m.modal.key, 60).title) == 0 {
+		if m.modal != nil && len(m.detailFor(m.modal.key).title) == 0 {
 			t.Errorf("%s (%s) leads nowhere", f.name, f.about)
 		}
 	}
@@ -335,7 +308,7 @@ func TestFind(t *testing.T) {
 
 // Links and alerts from before there were fewer pages still work.
 func TestOldTabNames(t *testing.T) {
-	for name, want := range map[string]tabID{"overview": tabNow, "docker": tabApps, "services": tabSystem, "processes": tabSystem, "updates": tabSecurity, "Settings": tabSettings, "storage": tabStorage} {
+	for name, want := range map[string]tabID{"overview": tabNow, "now": tabNow, "docker": tabServices, "services": tabServices, "processes": tabCPU, "system": tabCPU, "updates": tabSettings, "Settings": tabSettings, "storage": tabStorage} {
 		if got, ok := tabNamed(name); !ok || got != want {
 			t.Errorf("%s is %v, %v", name, got, ok)
 		}
@@ -348,17 +321,24 @@ func TestOldTabNames(t *testing.T) {
 // How long a disk lasts is only said when it's been filling up steadily.
 func TestDiskPace(t *testing.T) {
 	m := testModel(t)
+	pace := func(m *Model) string {
+		days, ok := m.diskDays("/", 30<<30, 100<<30)
+		if !ok {
+			return ""
+		}
+		return daysLeft(days)
+	}
 	week := func(at func(day float64) float64) string {
 		m.hist.samples = nil
 		for h := 0; h <= 7*24; h++ {
 			m.hist.samples = append(m.hist.samples, history.Sample{At: m.now.Add(time.Duration(h-7*24) * time.Hour), Disks: map[string]float64{"/": at(float64(h) / 24)}})
 		}
-		return m.diskPace("/", 30<<30, 100<<30)
+		return pace(m)
 	}
-	if got := week(func(d float64) float64 { return 63 + d }); got != "room for about 30 days at this pace" {
+	if got := week(func(d float64) float64 { return 63 + d }); got != "about 30 days" {
 		t.Errorf("steady: %q", got)
 	}
-	if got := week(func(d float64) float64 { return 70 }); got != "hardly changing" {
+	if got := week(func(d float64) float64 { return 70 }); got != "" {
 		t.Errorf("flat: %q", got)
 	}
 	if got := week(func(d float64) float64 {
@@ -370,7 +350,7 @@ func TestDiskPace(t *testing.T) {
 		t.Errorf("one jump: %q", got)
 	}
 	m.hist.samples = m.hist.samples[:24]
-	if got := m.diskPace("/", 30<<30, 100<<30); got != "" {
+	if got := pace(m); got != "" {
 		t.Errorf("a day isn't enough: %q", got)
 	}
 }
@@ -378,9 +358,9 @@ func TestDiskPace(t *testing.T) {
 // A style that runs over a line's end is there on the next one.
 func TestWrapKeepsStyle(t *testing.T) {
 	dim, _, _ := strings.Cut(newTheme().dim.Render("x"), "x")
-	lines := wrap(newTheme().dim.Render("some words that go over")+" and plain", 12)
+	lines := design.Wrap(newTheme().dim.Render("some words that go over")+" and plain", 12)
 	for i, line := range lines[:2] {
-		if !strings.HasPrefix(line, dim) || !strings.HasSuffix(line, "\x1b[m") || lipgloss.Width(line) > 12 {
+		if !strings.HasPrefix(line, dim) || lipgloss.Width(line) > 12 {
 			t.Errorf("line %d: %q", i, line)
 		}
 	}
@@ -398,20 +378,16 @@ func init() {
 	screens["find"] = func(m *Model) { m.openFind() }
 	screens["find-typed"] = func(m *Model) { newTabs(m); m.openFind(); m.find.input.SetValue("s"); m.findMove(9) }
 	screens["find-nothing"] = func(m *Model) { m.openFind(); m.find.input.SetValue("zzz") }
-	screens["procs-all"] = func(m *Model) { m.switchTab(tabSystem); m.openItem(tabSystem, "procs:all") }
-	screens["system-last"] = func(m *Model) { m.switchTab(tabSystem); m.move(1 << 20) }
+	screens["procs-all"] = func(m *Model) { m.switchTab(tabCPU); m.openItem(tabCPU, "procs:all") }
+	screens["services-last"] = func(m *Model) { m.switchTab(tabServices); m.move(1 << 20) }
 	screens["update-confirm"] = func(m *Model) {
-		m.switchTab(tabApps)
-		m.openItem(tabApps, "proj:site")
-		for _, f := range m.detailFor("proj:site", 40).fixes {
+		m.switchTab(tabServices)
+		m.openItem(tabServices, "proj:site")
+		for _, f := range m.detailFor("proj:site").fixes {
 			if f.Label == "Update" {
 				m.chooseFix(f)
 			}
 		}
-	}
-	for _, name := range []string{"overview", "docker", "project", "services", "unit", "find-typed", "settings", "update-confirm"} {
-		setup := screens[name]
-		screens[name+"-dark"] = func(m *Model) { m.th = m.th.over(nil, groundDark); setup(m) }
 	}
 }
 
@@ -440,81 +416,89 @@ func TestSelectionFollowsItsItem(t *testing.T) {
 	}
 }
 
-// closeAt is where a frame's ✕ is, or -1.
-func closeAt(frame string) (x, y int) {
-	for y, line := range strings.Split(ansi.Strip(frame), "\n") {
-		if i := strings.Index(line, "✕"); i >= 0 {
-			return lipgloss.Width(line[:i]), y
+// closeAt is where a tap closes the open details, or -1: in their
+// head.
+func closeAt(m *Model) (x, y int) {
+	m.render()
+	for _, t := range m.targets {
+		if t.Do == design.Close && t.W < m.width/2 && t.H <= 4 || t.Do == design.PressButton && t.ID == design.CloseKey {
+			return t.X, t.Y
 		}
 	}
 	return -1, -1
 }
 
-// Every detail view has a ✕ that closes it, at every size.
+// A tap closes every detail view, at every size, in its head.
 func TestDetailViewsCloseWithTheirX(t *testing.T) {
 	for _, size := range [][2]int{{45, 40}, {90, 40}, {140, 45}} {
 		for _, c := range []struct {
 			tab tabID
 			id  string
-		}{{tabNow, "disk:/"}, {tabSystem, "pid:4242"}, {tabStorage, "vol:/"}} {
+		}{{tabNow, "also:fine"}, {tabCPU, "pid:4242"}, {tabStorage, "vol:/"}} {
 			m := testModel(t)
 			newTabs(m)
 			m.width, m.height = size[0], size[1]
 			m.switchTab(c.tab)
 			m.openItem(c.tab, c.id)
-			x, y := closeAt(m.render())
+			x, y := closeAt(m)
 			if x < 0 {
-				t.Fatalf("%v %s: no ✕", size, c.id)
+				t.Fatalf("%v %s: no way to close it", size, c.id)
 			}
 			key := m.modal.key
 			m.handleMouse(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 			if m.modal != nil && m.modal.key == key {
-				t.Errorf("%v %s: tapping the ✕ at %d,%d didn't close it", size, c.id, x, y)
+				t.Errorf("%v %s: tapping it at %d,%d didn't close it", size, c.id, x, y)
 			}
 		}
 	}
 }
 
 // Details open the same way whatever they're about, whichever page it's
-// on: in the page's place, the title on the same row, the ✕ in the same
-// cell. Closing them goes back to the item they were opened from.
-// Inconsistency is the enemy: see docs/design.md.
+// on: as a phone's page, or in a popup that's as tall as it needs to be
+// everywhere else. Closing them goes back to the item they were opened
+// from. Inconsistency is the enemy: see docs/design.md.
 func TestDetailsOpenTheSameWayEverywhere(t *testing.T) {
 	for _, size := range [][2]int{{45, 34}, {100, 30}, {140, 45}} {
-		wantX, wantY, first := -1, -1, ""
 		opened := 0
-		for tab := tabID(0); tab < tabCount; tab++ {
+		where := map[string]string{}
+		for _, tb := range tabs {
 			m := testModel(t)
 			newTabs(m)
 			m.width, m.height = size[0], size[1]
-			m.switchTab(tab)
-			for n, it := range m.items(tab) {
+			m.switchTab(tb.id)
+			for n, it := range m.items(tb.id) {
 				if n == 8 {
 					break
 				}
 				m.modal = nil
-				m.lists[tab].pick(it, m.items(tab))
-				m.render()
-				if m.openSelected(); m.modal == nil || m.logs != nil {
-					m.logs = nil
-					continue // not every row opens details: some go straight to a log
+				m.lists[tb.id].pick(it, m.items(tb.id))
+				if m.openSelected(); m.modal == nil {
+					continue // an event goes to its time
 				}
 				frame := m.render()
-				lines := strings.Split(frame, "\n")
-				if len(lines) != size[1] {
+				if lines := strings.Split(frame, "\n"); len(lines) != size[1] {
 					t.Fatalf("%v %s: %d lines", size, it, len(lines))
 				}
-				x, y := closeAt(frame)
-				if wantX < 0 {
-					wantX, wantY, first = x, y, it
+				title := []rune(m.detailFor(m.modal.key).title)
+				find(t, frame, string(title[:min(len(title), 12)]))
+				// The same way for the same kind of page.
+				const kind = "page"
+				// Its end, as Back is a letter shorter than Close.
+				cx, cy := closeAt(m)
+				at := ""
+				for _, g := range m.targets {
+					if g.X == cx && g.Y == cy {
+						at = fmt.Sprint(g.X + g.W)
+					}
 				}
-				if x != wantX || y != wantY {
-					t.Errorf("%v: %s has its ✕ at %d,%d; %s at %d,%d", size, it, x, y, first, wantX, wantY)
+				if was, ok := where[kind]; ok && was != at {
+					t.Errorf("%v: %s closes at %s, others at %s", size, it, at, was)
 				}
+				where[kind] = at
 				opened++
 				m.modalKey("esc")
-				if m.modal != nil || m.lists[tab].id != it {
-					t.Errorf("%v %s: closing went to %q", size, it, m.lists[tab].id)
+				if m.modal != nil || m.tab != tb.id || m.lists[tb.id].id != it {
+					t.Errorf("%v %s: closing went to %q", size, it, m.lists[m.tab].id)
 				}
 			}
 		}
@@ -524,40 +508,43 @@ func TestDetailsOpenTheSameWayEverywhere(t *testing.T) {
 	}
 }
 
-// What needs you is one item on Now, like any other: a banner that opens
-// the list of them, worst first, each opening its own details. Going back
-// goes back the way you came.
-func TestNowListsWhatNeedsYou(t *testing.T) {
-	for _, width := range []int{45, 140} {
+// What needs you is at the top of Overview, worst first, and opens on its
+// own page; going back goes back to where you were, at the same time.
+func TestOverviewListsWhatNeedsYou(t *testing.T) {
+	for _, width := range []int{45, 100, 140} {
 		m := testModel(t)
 		m.width, m.height = width, 40
-		m.switchTab(tabNow)
 		alerts := m.alerts()
-		if len(alerts) < 2 {
-			t.Fatal("the test model should have a few things that need you")
+		needs := m.needs()
+		if len(needs) != needsShown+1 || needs[0].ID != "need:"+alerts[0].ID {
+			t.Fatalf("the page lists %+v", needs)
 		}
-		if ids := m.items(tabNow); ids[0] != "attention" || slices.Contains(ids, alerts[0].ID) {
-			t.Fatalf("the page should have one banner for them, got %v", ids)
-		}
-		// The title counts them; the banner says what they are, not the
-		// count again.
-		if frame := ansi.Strip(m.render()); strings.Count(frame, attentionWord(len(alerts))) != 1 || !strings.Contains(frame, alerts[0].Title[:min(20, len(alerts[0].Title))]) {
-			t.Fatalf("%d: the count should be said once and the banner should name %q:\n%s", width, alerts[0].Title, frame)
-		}
-		m.openSelected()
-		m.render()
-		btns := m.buttons()
-		if len(btns) != len(alerts) {
-			t.Fatalf("the list has %d rows for %d things", len(btns), len(alerts))
-		}
-		for i, b := range btns {
-			if b.label != "result:"+alerts[i].ID {
-				t.Errorf("row %d is %s, want %s", i, b.label, alerts[i].ID)
+		for i := 1; i < len(alerts); i++ {
+			if alerts[i].Status > alerts[i-1].Status {
+				t.Error("the worst should come first")
 			}
 		}
-		if alerts[0].Status < alerts[len(alerts)-1].Status {
-			t.Error("the worst should come first")
+		frame := shown(m)
+		hasAll(t, frame, needs[0].Name[:15])
+		m.travel(100)
+		when := m.moment
+		for _, n := range needs[:needsShown] {
+			m.openItem(tabNow, n.ID)
+			id := strings.TrimPrefix(n.ID, "need:")
+			if m.modal == nil || m.modal.key != "result:"+id || m.tab != resultTab(id) {
+				t.Fatalf("%s opened %v on page %d", id, m.modal, m.tab)
+			}
+			m.modalKey("esc")
+			if m.modal != nil || m.tab != tabNow || m.selectedID() != n.ID || !m.moment.Equal(when) {
+				t.Fatalf("%s: going back went to page %d, %s, %v", id, m.tab, m.selectedID(), m.moment)
+			}
 		}
+		// The rest are in the list of them all, which each goes back to.
+		m.openItem(tabNow, "need:attention")
+		if links := m.detailFor(m.modal.key).links; len(links) != len(alerts) {
+			t.Fatalf("the list has %d rows for %d things", len(links), len(alerts))
+		}
+		m.render()
 		m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if m.modal == nil || m.modal.key != "result:"+alerts[0].ID {
 			t.Fatalf("⏎ on the first row opened %v", m.modal)
@@ -565,15 +552,6 @@ func TestNowListsWhatNeedsYou(t *testing.T) {
 		m.modalKey("esc")
 		if m.modal == nil || m.modal.key != "attention" {
 			t.Fatal("going back from one should go back to the list")
-		}
-		m.modalKey("esc")
-		if m.modal != nil || m.selectedID() != "attention" {
-			t.Fatal("going back from the list should go back to the banner")
-		}
-		// From anywhere else, like a notification, one opens in the list.
-		m.openItem(tabNow, alerts[1].ID)
-		if m.modal.key != "result:"+alerts[1].ID || m.modal.prev == nil || m.modal.prev.key != "attention" {
-			t.Fatal("one opened from elsewhere should go back to the list")
 		}
 	}
 }
@@ -586,96 +564,50 @@ func TestAppCPUChart(t *testing.T) {
 	for i := 0; i < 24*60; i += 5 {
 		m.hist.apps = append(m.hist.apps, history.AppSample{At: m.now.Add(-time.Duration(i) * time.Minute), CPU: map[string]float64{"site": 3 + float64(i%60)/10}})
 	}
-	body := ansi.Strip(strings.Join(m.detailFor("proj:site", 60).body, "\n"))
-	for _, want := range []string{"CPU, 24 hours", "avg", "high 8.5%", "8.5%", "┬", "now"} {
+	body := bodyText(m.detailFor("proj:site"))
+	for _, want := range []string{"CPU", "avg", "high 8.5%"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the chart lacks %q:\n%s", want, body)
 		}
 	}
-	if body := ansi.Strip(strings.Join(m.detailFor("ctr:worker", 60).body, "\n")); !strings.Contains(body, "hasn't run in that time") {
+	if body := bodyText(m.detailFor("ctr:worker")); !strings.Contains(body, "hasn't run in that time") {
 		t.Errorf("an app with no minutes:\n%s", body)
 	}
 	m.hist.apps = nil
-	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 60).body, " ")); !strings.Contains(body, "while the background checks are on") {
+	if body := bodyText(m.detailFor("proj:site")); !strings.Contains(body, "while the background checks are on") {
 		t.Errorf("before anything's recorded:\n%s", body)
 	}
 }
 
-func TestDayAxis(t *testing.T) {
-	to := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
-	got := dayAxis(to.Add(-8*24*time.Hour), to, 80)
-	if len([]rune(got)) != 80 {
-		t.Errorf("%d wide", len([]rune(got)))
-	}
-	if fields := strings.Fields(got); len(fields) < 7 || fields[len(fields)-1] != "Thu" {
-		t.Errorf("%q", got)
-	}
-	// Too narrow for every name, the ones that would touch go.
-	if fields := strings.Fields(dayAxis(to.Add(-8*24*time.Hour), to, 30)); len(fields) >= 8 {
-		t.Errorf("crowded: %q", fields)
-	}
-}
-
-// The system disk's bar is its biggest folders, the rest, and what's free,
-// as wide as the card, and says which is which without color.
-func TestFillBar(t *testing.T) {
-	m := testModel(t)
-	d := mainDisk(m.snap.Disks)
-	m.du = map[string]duEntry{"/": {at: m.now, u: priv.DirUsage{Path: "/", Size: d.Used, Children: []priv.DirSize{
-		{Path: "/home", Size: d.Used / 2}, {Path: "/var", Size: d.Used / 4}, {Path: "/usr", Size: d.Used / 20}}}}}
-	bar, legend, ok := m.fillBar(d, 60)
-	if !ok {
-		t.Fatal("no bar")
-	}
-	if w := lipgloss.Width(bar); w != 60 {
-		t.Errorf("the bar is %d wide", w)
-	}
-	text := ansi.Strip(strings.Join(legend, " "))
-	for _, want := range []string{"■ /home", "■ /var", "▒ other", "□ free"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the legend lacks %q: %s", want, text)
-		}
-	}
-	if strings.Contains(text, "/usr") {
-		t.Error("a folder under a tenth of the disk is part of the rest")
-	}
-}
-
-// Network draws how a visit gets in, with each step's state.
-func TestPathFromTheInternet(t *testing.T) {
+// Network says how a visit gets in: the sites, the tunnel they come
+// through, and the server's addresses.
+func TestTheWayIn(t *testing.T) {
 	m := testModel(t)
 	newTabs(m)
-	m.width, m.height = 140, 60
-	m.switchTab(tabNetwork)
-	page := ansi.Strip(m.render())
-	for _, want := range []string{"Path from the internet", "Cloudflare", "fra03", "4 connections · 3 drops in 24h", "Tunnel", "up 6d", "3 public hostnames", "Sites", "Addresses"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("Network lacks %q:\n%s", want, page)
-		}
-	}
+	page := rowsText(m.tables(tabNetwork))
+	hasAll(t, page, "# Sites", "site.example.com", "# The way in", "Tunnel", "Addresses", "203.0.113.50 and 1 more", "Speed test")
+	hasAll(t, bodyText(m.detailFor("tunnel:cloudflared-tunnel-with-a-long-name")), "fra03")
 	m.facts.Tunnels[0].Running = false
-	if page := ansi.Strip(m.render()); !strings.Contains(page, "stopped") {
-		t.Errorf("a stopped tunnel:\n%s", page)
+	if row, _ := rowOf(m, tabNetwork, "tunnel:cloudflared-tunnel-with-a-long-name"); row.Level == design.Calm || !strings.Contains(row.Text, "stopped") {
+		t.Errorf("a stopped tunnel: %+v", row)
 	}
 }
 
-// A page has no buttons of its own: they're only drawn in details, where
-// every action lives (docs/design.md).
+// A page has no buttons of its own: they're only in details, where every
+// action lives (docs/design.md).
 func TestPagesHaveNoButtons(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "panel.go" || f == "draw.go" {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(src), ".pill(") {
-			t.Errorf("%s draws a button: buttons belong in details (panel.go)", f)
+	for _, size := range [][2]int{{45, 40}, {90, 40}} {
+		for _, tb := range tabs {
+			m := testModel(t)
+			newTabs(m)
+			m.width, m.height = size[0], size[1]
+			m.switchTab(tb.id)
+			m.render()
+			for _, target := range m.targets {
+				if target.Do == design.PressButton {
+					t.Errorf("%v: %s draws a button, %s", size, tb.name, target.ID)
+				}
+			}
 		}
 	}
 }
@@ -686,7 +618,7 @@ func TestSelectedLinkKeepsItsEnd(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 140, 40
 	m.switchTab(tabNow)
-	m.openItem(tabNow, "attention")
+	m.openItem(tabNow, "need:attention")
 	frame := ansi.Strip(m.render())
 	for _, r := range m.alerts() {
 		if !strings.Contains(frame, r.Summary) {
@@ -695,83 +627,45 @@ func TestSelectedLinkKeepsItsEnd(t *testing.T) {
 	}
 }
 
-// Nothing in a chart is marked out but what went past its warning: there's
-// no column in a color of its own for now.
-func TestChartsMarkOnlyTrouble(t *testing.T) {
-	th := themeNamed("dusk", groundDark)
-	m := testModel(t)
-	m.width, m.height = 140, 45
-	for _, r := range m.readings() {
-		lines, _ := m.dayChart(r, 40, 3)
-		if strings.Contains(strings.Join(lines, ""), hexOf(th.accent)) {
-			t.Errorf("%s has a column in the accent color", r.name)
-		}
-	}
-}
-
-// What needs you is highlighted in the color of the worst of it, on any
-// terminal.
-func TestBannerHighlightsInItsColor(t *testing.T) {
-	for _, g := range []ground{groundDark, groundLight, groundUnknown} {
-		m := testModel(t)
-		m.width, m.height = 140, 45
-		m.ground = g
-		m.applyTheme()
-		m.switchTab(tabNow)
-		worst := m.th.statusColor(m.alerts()[0].Status)
-		on := m.alertsBlock(100, "attention").lines[1]
-		off := m.alertsBlock(100, "").lines[1]
-		if on == off {
-			t.Errorf("%v: the banner looks the same selected", g)
-		}
-		r, gg, b, _ := worst.RGBA()
-		want := fmt.Sprintf("48;2;%d;%d;%d", r>>8, gg>>8, b>>8)
-		if !strings.Contains(on, want) {
-			t.Errorf("%v: a selected banner should be on its worst's own color, not a shade of it", g)
-		}
-		// Every piece of text on it reads: the ones that wouldn't have
-		// been given a color that does.
-		for _, l := range m.alertsBlock(100, "attention").lines[:4] {
-			for _, fg := range regexp.MustCompile(`38;2;(\d+);(\d+);(\d+)`).FindAllStringSubmatch(l, -1) {
-				var c [3]uint8
-				for i := range c {
-					fmt.Sscan(fg[i+1], &c[i])
-				}
-				if k := contrast(color.RGBA{c[0], c[1], c[2], 255}, worst); k < minContrast {
-					t.Errorf("%v: text %v on the banner has contrast %.1f", g, fg[0], k)
-				}
-			}
-		}
-		if a := m.th.tint; a != nil {
-			r, gg, b, _ := a.RGBA()
-			if strings.Contains(on, fmt.Sprintf("48;2;%d;%d;%d", r>>8, gg>>8, b>>8)) {
-				t.Errorf("%v: a selected banner shouldn't be on the accent's band", g)
-			}
-		}
-	}
-}
-
-func hexOf(c colorT) string {
-	r, g, b, _ := c.RGBA()
-	return fmt.Sprintf("38;2;%d;%d;%d", r>>8, g>>8, b>>8)
-}
-
-// The line at the bottom shows every key that does something where you
-// are; when they don't fit, the ones that are the same everywhere give way
-// first, and ? help, which lists them all, stays.
+// The line at the bottom has the keys that work where you are, and only
+// those, and a tap on one is pressing it.
 func TestHintsShowTheKeysThatWork(t *testing.T) {
+	has := func(m *Model, key string) bool {
+		return slices.ContainsFunc(m.hints(), func(h hint) bool { return h.key == key })
+	}
 	m := testModel(t)
 	m.width, m.height = 140, 40
-	m.switchTab(tabSettings)
-	m.render()
-	if foot := ansi.Strip(m.footer(m.contentW())); !strings.Contains(foot, "←→ section") {
-		t.Errorf("Settings a group at a time should say ←→ moves between them: %q", foot)
+	if !has(m, "←→") || has(m, "l") || has(m, "- +") {
+		t.Errorf("Overview: %+v", m.hints())
 	}
-	m.width = 112
+	m.switchTab(tabSettings)
+	if has(m, "←→") {
+		t.Error("Settings has no time to move through")
+	}
+	if has(m, "- +") {
+		t.Error("a section isn't changed with - and +")
+	}
+	m.openItem(tabSettings, "sec:alerts")
 	m.render()
-	foot := ansi.Strip(m.footer(m.contentW()))
-	if !strings.Contains(foot, "←→ section") || !strings.Contains(foot, "? keys") {
-		t.Errorf("short of room, the page's keys and help stay: %q", foot)
+	if !has(m, "- +") {
+		t.Errorf("a threshold can be changed with - and +, %q is lit", m.modal.link)
+	}
+	m.switchTab(tabServices)
+	m.lists[tabServices].pick("ctr:worker", m.items(tabServices))
+	if !has(m, "l") {
+		t.Error("an app has a log")
+	}
+	m.render()
+	tapped := false
+	for _, target := range m.targets {
+		if target.Do == design.Press && target.ID == "?" {
+			m.handleMouse(tea.MouseClickMsg{X: target.X, Y: target.Y, Button: tea.MouseLeft})
+			tapped = m.modal != nil && m.modal.key == "set:keys"
+			break
+		}
+	}
+	if !tapped {
+		t.Error("a tap on ? doesn't open the keys")
 	}
 }
 
@@ -813,66 +707,60 @@ func TestFindHasSettingsSections(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Error("Find should have the Alerts section under Settings")
+		t.Error("Find should have the section of the alerts under Settings")
 	}
 }
 
-// A phone has no menu across the top: the pages, Settings and Find are
-// along the bottom, as they're in the rail. Help and Quit are in Settings,
-// the same at every size.
-func TestPhoneHasNoMenu(t *testing.T) {
-	m := testModel(t)
-	m.width, m.height = 50, 30
-	lines := strings.Split(ansi.Strip(m.render()), "\n")
-	for _, word := range []string{"Find", "Check", "Quit", "Help"} {
-		if strings.Contains(lines[0]+lines[1], word) {
-			t.Errorf("the top of a phone has %s: %q / %q", word, lines[0], lines[1])
+// On a phone every page is along the bottom or in the menu, and what the
+// keys do elsewhere can be done from Settings.
+func TestPhoneReachesEverything(t *testing.T) {
+	for _, size := range [][2]int{{34, 20}, {45, 40}, {70, 30}} {
+		m := testModel(t)
+		m.width, m.height = size[0], size[1]
+		for _, tb := range tabs {
+			m.switchTab(tabNow)
+			m.render()
+			if !tb.main {
+				i := slices.IndexFunc(m.targets, func(t design.Target) bool { return t.Do == design.OpenMenu })
+				if i < 0 {
+					t.Fatalf("%v: no menu", size)
+				}
+				m.tapped(m.targets[i])
+				m.render()
+			}
+			i := slices.IndexFunc(m.targets, func(t design.Target) bool { return t.Do == design.Go && t.ID == tb.name })
+			if i < 0 {
+				t.Errorf("%v: no way to %s", size, tb.name)
+				continue
+			}
+			m.tapped(m.targets[i])
+			if m.tab != tb.id || m.menu {
+				t.Errorf("%v: %s went to %d", size, tb.name, m.tab)
+			}
 		}
-	}
-	bar := lines[len(lines)-2]
-	if !strings.Contains(bar, "Settings") || !strings.HasSuffix(strings.TrimSpace(bar), "Find") {
-		t.Errorf("the bottom of a phone should end with Settings and Find: %q", bar)
-	}
-	findX := strings.Index(bar, "Find")
-	m.handleMouse(tea.MouseClickMsg{X: findX + 1, Y: len(lines) - 2, Button: tea.MouseLeft})
-	if m.find == nil {
-		t.Error("tapping Find should open it")
-	}
-	var ids []string
-	for _, s := range m.settingsSections(60) {
-		for _, e := range s.entries {
-			ids = append(ids, e.id)
-		}
-	}
-	for _, want := range []string{"set:keys", "set:quit"} {
-		if !slices.Contains(ids, want) {
-			t.Errorf("Settings should have %s", want)
+		for _, want := range []string{"set:keys", "set:quit"} {
+			if !slices.Contains(settingItems(m), want) {
+				t.Errorf("Settings should have %s", want)
+			}
 		}
 	}
 }
 
-// Customize is how opsie looks, and nothing else; there's no second list
-// of the settings you changed.
-func TestCustomizeIsTheLook(t *testing.T) {
+// How opsie looks is one setting, with the designs there are.
+func TestTheLookIsOneSetting(t *testing.T) {
 	m := testModel(t)
-	for _, s := range m.settingsSections(60) {
-		if s.title == "Yours" || s.title == "Look" || s.title == "Charts" {
-			t.Errorf("there's no %s section now", s.title)
+	for _, id := range settingItems(m) {
+		if strings.Contains(id, "theme") || strings.Contains(id, "background") || strings.Contains(id, "charts.") {
+			t.Errorf("there's no %s now", id)
 		}
-		if s.title != "Customize" {
-			continue
-		}
-		var keys []string
-		for _, e := range s.entries {
-			keys = append(keys, e.id)
-		}
-		want := []string{"set:design", "set:theme", "set:background", "set:charts.style", "set:charts.cpu", "set:charts.memory", "set:charts.network", "set:charts.disk", "set:charts.levels"}
-		if !slices.Equal(keys, want) {
-			t.Errorf("Customize: %v", keys)
-		}
-		return
 	}
-	t.Error("there should be a Customize section")
+	row, ok := settingRow(m, "set:design")
+	if !ok || row.Text != all.Names()[0] {
+		t.Errorf("the design's row is %+v", row)
+	}
+	if n := len(m.detailFor("set:design").fixes); n != len(all.Names()) {
+		t.Errorf("%d designs to choose from, there are %d", n, len(all.Names()))
+	}
 }
 
 // Every page starts at its top when you come to it, whatever was
@@ -880,22 +768,22 @@ func TestCustomizeIsTheLook(t *testing.T) {
 func TestPagesStartAtTheTop(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 140, 40
-	m.switchTab(tabSystem)
+	m.switchTab(tabServices)
 	m.render()
-	ids := m.items(tabSystem)
+	ids := m.items(tabServices)
 	if len(ids) < 3 {
 		t.Fatalf("System has %d items", len(ids))
 	}
-	m.lists[tabSystem].pick(ids[2], ids)
+	m.lists[tabServices].pick(ids[2], ids)
 	m.switchTab(tabStorage)
-	m.switchTab(tabSystem)
+	m.switchTab(tabServices)
 	if got := m.selectedID(); got != ids[0] {
 		t.Errorf("back on System, %q is selected, want the top, %q", got, ids[0])
 	}
 }
 
 // Find has the pages under a heading of their own, and a section of the
-// settings goes to that section, at its top, with nothing opened.
+// settings opens as it does from the page.
 func TestFindGoesToSettingsSections(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 140, 40
@@ -914,100 +802,8 @@ func TestFindGoesToSettingsSections(t *testing.T) {
 	}
 	m.openFind()
 	section.press(m)
-	if m.modal != nil {
-		t.Errorf("going to a section shouldn't open a setting, opened %q", m.modal.key)
-	}
-	if m.tab != tabSettings || m.selectedID() != "set:agents.claude_limits" {
-		t.Errorf("should be at the top of Agents in Settings, at %v %q", m.tab, m.selectedID())
-	}
-}
-
-// The page you're on has a block behind its name along the bottom of a
-// phone, as in the rail.
-func TestPhoneBarMarksThePage(t *testing.T) {
-	m := testModel(t)
-	m.width, m.height = 50, 30
-	m.ground = groundDark
-	m.applyTheme()
-	m.switchTab(tabApps)
-	r, g, b, _ := m.th.tint.RGBA()
-	band := fmt.Sprintf("48;2;%d;%d;%d", r>>8, g>>8, b>>8)
-	lines := strings.Split(m.render(), "\n")
-	bar := lines[len(lines)-2]
-	at := strings.Index(bar, band)
-	if at < 0 || !strings.HasPrefix(strings.TrimSpace(ansi.Strip(bar[at-2:])), "Apps") {
-		t.Errorf("Apps should have the block behind it: %q", bar)
-	}
-}
-
-// Changed from default lists every setting that isn't its default, which is also in
-// its own section.
-func TestChangedListsWhatYouChanged(t *testing.T) {
-	m := testModel(t)
-	path := m.env.Paths.ConfigFile()
-	if err := config.Set(path, "charts.style", "line"); err != nil {
-		t.Fatal(err)
-	}
-	var changed []string
-	for _, s := range m.settingsSections(60) {
-		if s.title == "Changed from default" {
-			for _, e := range s.entries {
-				changed = append(changed, e.id)
-			}
-		}
-	}
-	if !slices.Equal(changed, []string{"my:charts.style"}) {
-		t.Errorf("Changed: %v", changed)
-	}
-	if d := m.detailFor("my:charts.style", 60); d.title != "Chart style" {
-		t.Errorf("a changed setting opens as itself: %q", d.title)
-	}
-}
-
-// On a wide screen, where Settings is a section at a time, ↑ ↓ stay in the
-// section and stop at its ends; ← → go to the next. On a phone, where the
-// sections are one list, ↓ runs on into the next one.
-func TestSettingsSectionsHaveEnds(t *testing.T) {
-	press := func(m *Model, keys ...string) {
-		for _, k := range keys {
-			m.render()
-			code := map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "G": 'G', "g": 'g'}[k]
-			m.handleKey(tea.KeyPressMsg{Code: code, Text: map[string]string{"G": "G", "g": "g"}[k]})
-		}
-	}
-	m := testModel(t)
-	m.width, m.height = 140, 40
-	m.switchTab(tabSettings)
-	first := m.groupIDs()
-	press(m, "G")
-	last := m.selectedID()
-	if last != first[len(first)-1] {
-		t.Fatalf("G should be the section's last, got %q", last)
-	}
-	press(m, "down", "down")
-	if got := m.selectedID(); got != last {
-		t.Errorf("↓ at the end of a section should stay, went to %q", got)
-	}
-	press(m, "g", "up")
-	if got := m.selectedID(); got != first[0] {
-		t.Errorf("↑ at the top of a section should stay, went to %q", got)
-	}
-	m.render()
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	if slices.Contains(first, m.selectedID()) {
-		t.Error("→ should go to the next section")
-	}
-
-	p := testModel(t)
-	p.width, p.height = 50, 30
-	p.switchTab(tabSettings)
-	secs := p.settingsSections(60)
-	ids := p.items(tabSettings)
-	end := secs[0].entries[len(secs[0].entries)-1].id
-	p.lists[tabSettings].pick(end, ids)
-	press(p, "down")
-	if got := p.selectedID(); got != secs[1].entries[0].id {
-		t.Errorf("on a phone ↓ at a section's end should run on into the next, got %q", got)
+	if m.modal == nil || m.modal.key != "sec:agents" || m.tab != tabSettings || m.selectedID() != "sec:agents" {
+		t.Errorf("should have opened Agents in Settings, at %v %q, %+v", m.tab, m.selectedID(), m.modal)
 	}
 }
 
@@ -1016,20 +812,20 @@ func TestSettingsSectionsHaveEnds(t *testing.T) {
 func TestKeysAreDetails(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 140, 40
-	m.switchTab(tabSystem)
+	m.switchTab(tabServices)
 	m.handleKey(tea.KeyPressMsg{Code: '?', Text: "?"})
 	if m.modal == nil || m.modal.key != "set:keys" {
 		t.Fatalf("? should open the keys, got %v", m.modal)
 	}
 	frame := ansi.Strip(m.render())
-	if !strings.Contains(frame, "Keys") || !strings.Contains(frame, "✕") || !strings.Contains(frame, "Everywhere") {
+	if !strings.Contains(frame, "Keys") || !strings.Contains(frame, "esc Close") || !strings.Contains(frame, "Everywhere") {
 		t.Errorf("the keys should look like details:\n%s", frame)
 	}
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-	if m.modal != nil || m.tab != tabSystem {
+	if m.modal != nil || m.tab != tabServices {
 		t.Error("esc should go back to the page")
 	}
-	m.openItem(tabSystem, m.items(tabSystem)[0])
+	m.openItem(tabServices, m.items(tabServices)[0])
 	opened := m.modal.key
 	m.openKeys()
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -1049,16 +845,6 @@ func TestDescriptionsAreShort(t *testing.T) {
 			}
 		}
 	}
-	m := testModel(t)
-	m.width, m.height = 140, 60
-	m.switchTab(tabSettings)
-	for _, sec := range m.settingsSections(100) {
-		for _, e := range sec.entries {
-			if len(e.lines) > 1 && !strings.Contains(ansi.Strip(strings.Join(e.lines, "")), "/") {
-				t.Errorf("%s: more than its name and value in the list: %q", e.id, e.lines)
-			}
-		}
-	}
 }
 
 // On every page at every size, ↓ goes through every item once, never
@@ -1067,15 +853,15 @@ func TestDescriptionsAreShort(t *testing.T) {
 func TestArrowsNeverLoop(t *testing.T) {
 	for _, width := range []int{50, 90, 140, 200} {
 		for _, tb := range tabs {
-			if tb.id == tabSettings && width >= wideFrom {
-				continue // a section at a time: TestSettingsSectionsHaveEnds
+			if tb.id == tabLogs {
+				continue // its lines: TestLogsFollowAndScroll
 			}
 			m := testModel(t)
 			newTabs(m)
 			m.width, m.height = width, 40
 			m.switchTab(tb.id)
 			m.render()
-			total := len(m.spots)
+			total := len(m.items(tb.id))
 			var path []string
 			seen := map[string]bool{m.selectedID(): true}
 			press := func(code rune) bool {
@@ -1108,165 +894,6 @@ func TestArrowsNeverLoop(t *testing.T) {
 	}
 }
 
-// The block behind the page you're on keeps its shape at every phone
-// size: a cell either side of the name and, when there's room, half a row
-// above and below over the same cells. Where the names have no space
-// between them, it's the name alone.
-func TestPhoneBlockIsEven(t *testing.T) {
-	for _, h := range []int{18, 30} {
-		for w := 36; w < mediumFrom; w++ {
-			for _, tab := range []tabID{tabNow, tabSystem, tabAgents, tabSettings} {
-				m := testModel(t)
-				m.width, m.height = w, h
-				m.ground = groundDark
-				m.applyTheme()
-				m.switchTab(tab)
-				m.flash = flash{}
-				r, g, b, _ := m.th.tint.RGBA()
-				band := fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r>>8, g>>8, b>>8)
-				bar := m.phoneBar(w)
-				names := bar[len(bar)-1]
-				if h >= tallFrom {
-					names = bar[1]
-				}
-				from, to := tinted(names, band)
-				plain := []rune(ansi.Strip(names))
-				if from < 0 {
-					t.Fatalf("%dx%d %v: no block: %q", w, h, tab, names)
-				}
-				inside := string(plain[from:to])
-				spaced := strings.HasPrefix(inside, " ") && strings.HasSuffix(inside, " ") && !strings.Contains(strings.TrimSpace(inside), " ")
-				bare := !strings.Contains(inside, " ")
-				if !spaced && !bare {
-					t.Errorf("%dx%d %v: the block isn't even: %q", w, h, tab, inside)
-				}
-				if h < tallFrom {
-					continue
-				}
-				for i, edge := range map[int]string{0: "▄", 2: "▀"} {
-					row := []rune(ansi.Strip(bar[i]))
-					first, last := -1, -1
-					for x, c := range row {
-						if string(c) == edge {
-							if first < 0 {
-								first = x
-							}
-							last = x + 1
-						}
-					}
-					if first != from || last != to {
-						t.Errorf("%dx%d %v: the %s row covers %d-%d, the name's row %d-%d", w, h, tab, edge, first, last, from, to)
-					}
-				}
-			}
-		}
-	}
-}
-
-// tinted is the cells of a line drawn on a background.
-func tinted(line, band string) (from, to int) {
-	from, to = -1, -1
-	col, on := 0, false
-	for len(line) > 0 {
-		if strings.HasPrefix(line, "\x1b[") {
-			end := strings.IndexAny(line[2:], "mABCDHJK") + 3
-			seq := line[:end]
-			switch {
-			case seq == band:
-				on = true
-			case seq == "\x1b[m" || seq == "\x1b[0m" || seq == "\x1b[49m":
-				on = false
-			}
-			line = line[end:]
-			continue
-		}
-		_, size := utf8.DecodeRuneInString(line)
-		if on {
-			if from < 0 {
-				from = col
-			}
-			to = col + 1
-		}
-		col++
-		line = line[size:]
-	}
-	return from, to
-}
-
-// Every row that opens something ends in a ›, on every page and at every
-// size: a page row, a card that opens as a whole, a reading on Now.
-func TestEveryRowThatOpensEndsInAMark(t *testing.T) {
-	m := testModel(t)
-	checked := 0
-	for _, size := range [][2]int{{50, 60}, {90, 60}, {130, 60}} {
-		m.width, m.height = size[0], size[1]
-		for tab := range tabs {
-			m.switchTab(tabID(tab))
-			lines := strings.Split(ansi.Strip(m.render()), "\n")
-			for _, h := range m.hits {
-				if h.id == "" || h.y < 1 || h.y >= len(lines) {
-					continue
-				}
-				found := false
-				for y := h.y - 1; y < min(h.y+h.h, len(lines)) && !found; y++ {
-					row := []rune(lines[y])
-					found = strings.ContainsRune(string(row[min(h.x, len(row)):min(h.x+h.w, len(row))]), '›')
-				}
-				checked++
-				if !found {
-					t.Errorf("%v %s: %q has no ›:\n%s", size, tabs[tab].name, h.id, lines[h.y])
-				}
-			}
-		}
-	}
-	if checked < 100 {
-		t.Errorf("only %d rows checked", checked)
-	}
-}
-
-// What only tells is quiet, and what opens isn't: This server's time and
-// start open, the rest are facts.
-func TestFactsAreQuiet(t *testing.T) {
-	m := testModel(t)
-	s := m.serverSection(60)
-	quiet := m.th.dim.Render("Kernel")
-	if !strings.Contains(strings.Join(s.outro, "\n"), quiet) {
-		t.Errorf("the kernel isn't a quiet fact: %q", s.outro)
-	}
-	for _, e := range s.entries {
-		if strings.Contains(e.lines[0], m.th.dim.Render("Time")) || strings.Contains(e.lines[0], m.th.dim.Render("Started")) {
-			t.Errorf("%s opens but looks like a fact: %q", e.id, e.lines[0])
-		}
-	}
-	c := m.cardBlock(m.sectionCard(tabSystem, s, 60, ""), 64, 0)
-	for _, line := range c.lines {
-		plain := ansi.Strip(line)
-		opens := strings.HasPrefix(strings.TrimSpace(plain), "Time") || strings.HasPrefix(strings.TrimSpace(plain), "Started")
-		if strings.HasSuffix(plain, "›") != opens {
-			t.Errorf("› on the wrong rows: %q", plain)
-		}
-	}
-}
-
-// Over a detail, the header names the page instead of saying what the
-// page has to say, which would read as the detail's heading.
-func TestDetailHeaderIsThePageName(t *testing.T) {
-	m := testModel(t)
-	m.width, m.height = 130, 50
-	for tab := range tabs {
-		m.switchTab(tabID(tab))
-		m.modal = &modal{key: "result:load"}
-		if title, sub, _ := m.pageTitle(); title != tabs[tab].name || sub != "" {
-			t.Errorf("%s under a detail: %q %q", tabs[tab].name, title, sub)
-		}
-		m.modal = nil
-	}
-	m.switchTab(tabNow)
-	if title, _, _ := m.pageTitle(); title == "Now" {
-		t.Error("Now alone should still say what needs you")
-	}
-}
-
 // Before there's any history, a chart shows what opsie has seen since it
 // opened, and offers to turn on the checks that record it.
 func TestNoHistoryOffersTheChecks(t *testing.T) {
@@ -1275,8 +902,8 @@ func TestNoHistoryOffersTheChecks(t *testing.T) {
 	m.hist = histState{at: time.Now()}
 	m.results = append(m.results, health.Result{ID: "watcher", Fixes: []health.Fix{{Label: "Turn on", Op: "service.install"}}})
 	for _, key := range []string{"result:load", "result:memory", "history:net", "history:io"} {
-		d := m.detailFor(key, 50)
-		body := ansi.Strip(strings.Join(d.body, "\n"))
+		d := m.detailFor(key)
+		body := bodyText(d)
 		if !strings.Contains(body, "ince you opened opsie") {
 			t.Errorf("%s draws nothing:\n%s", key, body)
 		}
@@ -1363,9 +990,8 @@ func TestSiteDownCountsOnce(t *testing.T) {
 	m.facts.Tunnels = []priv.Tunnel{{Name: "cf", Remote: true, Routes: []priv.Route{{Host: "a.example.com", Service: "http://web:80"}}}}
 	m.facts.Containers = append(m.facts.Containers, priv.Container{Name: "web", State: "exited"})
 	m.facts.Sites = []sites.Result{{URL: "https://a.example.com", Route: true, Err: "timeout"}}
-	s, _ := m.siteSpeeds(60)
-	if got := ansi.Strip(s.badge); got != "1 down" {
-		t.Errorf("badge %q", got)
+	if got := m.sitesTable().Note; !strings.HasPrefix(got, "0 of 1") {
+		t.Errorf("note %q", got)
 	}
 }
 
@@ -1378,5 +1004,267 @@ func TestStorageMeasuresTheFolderInside(t *testing.T) {
 	m.Update(duMsg{path: "/var", u: priv.DirUsage{Path: "/var", Size: 10 << 30, Children: []priv.DirSize{{Path: "/var/lib", Size: 19 << 29}}}})
 	if _, ok := m.du["/var/lib"]; !ok {
 		t.Error("/var/lib wasn't asked for")
+	}
+}
+
+// Overview's second line says when the main disk will be full, if that's
+// soon, also when nothing needs you yet; what's years away isn't said.
+func TestOverviewSaysWhenTheDiskIsFull(t *testing.T) {
+	m := testModel(t)
+	week := func(grew float64) {
+		m.hist.samples = nil
+		for h := 0; h <= 7*24; h++ {
+			m.hist.samples = append(m.hist.samples, history.Sample{At: m.now.Add(time.Duration(h-7*24) * time.Hour),
+				Disks: map[string]float64{"/": 92 - grew + grew*float64(h)/(7*24)}})
+		}
+	}
+	week(14) // 2% a day, with 3G of 40G left
+	day := m.now.Add(4 * 24 * time.Hour).Format("Monday")
+	if got := m.overview().Soon; got.Text != "/ is full on "+day+" at this pace." || got.Level != design.Warn {
+		t.Errorf("filling up: %+v", got)
+	}
+	m.results = nil
+	if got := m.overview().Title; got != "Nothing needs you yet." {
+		t.Errorf("with nothing else: %q", got)
+	}
+	week(0)
+	if o := m.overview(); o.Soon.Text != "" || o.Title != "All is well." {
+		t.Errorf("not filling up: %q, %+v", o.Title, o.Soon)
+	}
+}
+
+// - and + change the selected threshold by a step, keep a warning at or
+// under its problem, and write it down. Anywhere else they do nothing.
+func TestThresholdsChangeInSteps(t *testing.T) {
+	m := testModel(t)
+	m.env.Paths.Config = t.TempDir()
+	m.width, m.height = 140, 40
+	m.switchTab(tabSettings)
+	th := &m.env.Config.Thresholds
+	before := *th
+	press(m, "+")
+	if *th != before {
+		t.Fatal("+ on what isn't a threshold changed one")
+	}
+	m.openItem(tabSettings, "sec:alerts")
+	on := func(key string) { m.render(); m.modal.link = "set:thresholds." + key }
+	on("disk_warn")
+	press(m, "-")
+	if th.DiskWarn != before.DiskWarn-1 {
+		t.Errorf("- went from %v to %v", before.DiskWarn, th.DiskWarn)
+	}
+	for range 60 {
+		press(m, "+")
+	}
+	if th.DiskWarn != th.DiskCrit || th.DiskCrit != before.DiskCrit {
+		t.Errorf("a warning at %v, past its problem at %v", th.DiskWarn, th.DiskCrit)
+	}
+	on("load_warn")
+	press(m, "+")
+	if math.Abs(th.LoadWarn-before.LoadWarn-.1) > 1e-9 {
+		t.Errorf("load went from %v to %v", before.LoadWarn, th.LoadWarn)
+	}
+	if text, err := os.ReadFile(m.env.Paths.ConfigFile()); err != nil || !strings.Contains(string(text), "disk_warn") {
+		t.Errorf("it wasn't written down: %v\n%s", err, text)
+	}
+}
+
+// A fact that's a link lights up with the arrows like the rows do, and ⏎
+// opens it; esc comes back.
+func TestFactsThatOpen(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 100, 40
+	m.switchTab(tabServices)
+	m.openItem(tabServices, "ctr:web")
+	if opens := m.detailFor("ctr:web").opens(); len(opens) == 0 || opens[0] != "proj:site" {
+		t.Fatalf("web's app should open: %v", opens)
+	}
+	m.render()
+	for n := 0; m.modal.link != "proj:site"; n++ {
+		if n == 20 {
+			t.Fatal("↑ never reached the fact")
+		}
+		m.modalKey("up")
+		m.render()
+	}
+	m.modalKey("enter")
+	if m.modal.key != "proj:site" {
+		t.Fatalf("⏎ opened %q", m.modal.key)
+	}
+	m.modalKey("esc")
+	if m.modal == nil || m.modal.key != "ctr:web" {
+		t.Error("esc should go back to web")
+	}
+}
+
+// Settings is a list of sections that each say how things are in them. One
+// opens with its settings, one of those opens in its place, and going back
+// comes back to it.
+func TestSettingsAreInSections(t *testing.T) {
+	for _, size := range [][2]int{{45, 40}, {100, 30}, {140, 45}} {
+		m := testModel(t)
+		m.width, m.height = size[0], size[1]
+		m.switchTab(tabSettings)
+		seen := map[string]bool{}
+		for _, r := range settingRows(m) {
+			if seen[r.ID] {
+				t.Errorf("%s is in two sections", r.ID)
+			}
+			seen[r.ID] = true
+		}
+		// Every setting is in one of them.
+		for _, g := range settingGroups {
+			for _, s := range g.settings {
+				if !s.hidden && s.key != "mcp.listen" && !seen["set:"+s.key] {
+					t.Errorf("%s isn't in a section", s.key)
+				}
+			}
+		}
+		for _, g := range m.sections() {
+			for _, s := range g.sections {
+				if s.say == "" {
+					t.Errorf("%s says nothing of how it is", s.name)
+				}
+			}
+		}
+		m.lists[tabSettings].pick("sec:backups", m.items(tabSettings))
+		m.openSelected()
+		m.render()
+		for n := 0; m.modal.link != "set:backup.at"; n++ {
+			if n > 60 {
+				t.Fatalf("%v: the arrows don't get to the schedule, they're at %s of %v", size, m.modal.link, m.detailFor("sec:backups").opens())
+			}
+			m.modalKey("down")
+			m.render()
+		}
+		m.modalKey("enter")
+		if m.modal.key != "set:backup.at" {
+			t.Fatalf("⏎ opened %s", m.modal.key)
+		}
+		m.modalKey("esc")
+		m.render()
+		if m.modal == nil || m.modal.key != "sec:backups" || m.modal.link != "set:backup.at" {
+			t.Fatalf("going back went to %+v", m.modal)
+		}
+		m.modalKey("esc")
+		if m.modal != nil || m.selectedID() != "sec:backups" {
+			t.Errorf("closing it went to %s", m.selectedID())
+		}
+	}
+}
+
+// Things about the same subject are on the same page: what's open with the
+// rules that decide it, and what Docker takes with the rest of the disk.
+func TestWhereThingsAre(t *testing.T) {
+	m := testModel(t)
+	newTabs(m)
+	titles := func(tab tabID) string {
+		var out []string
+		for _, t := range m.tables(tab) {
+			out = append(out, t.Title)
+		}
+		return strings.Join(out, "\n")
+	}
+	if got := titles(tabSecurity); !strings.Contains(got, "Open ports") {
+		t.Errorf("Security has\n%s", got)
+	}
+	if got := titles(tabNetwork); strings.Contains(got, "ports") {
+		t.Errorf("Network has\n%s", got)
+	}
+	if !slices.Contains(m.items(tabStorage), "prune:images") {
+		t.Errorf("Storage lacks Docker's images: %v", m.items(tabStorage))
+	}
+	for _, tb := range tabs {
+		seen := map[string]bool{}
+		for _, id := range m.items(tb.id) {
+			if seen[id] {
+				t.Errorf("%s has %s twice", tb.name, id)
+			}
+			seen[id] = true
+		}
+	}
+}
+
+// [ and ] go from one item's details straight to the next one's, in the
+// list they were opened from, and stop at its ends; so do the arrows in
+// their head. Closing lands on the one that was shown last.
+func TestJumpingBetweenDetails(t *testing.T) {
+	for _, size := range [][2]int{{45, 40}, {100, 30}, {140, 45}} {
+		m := testModel(t)
+		newTabs(m)
+		m.width, m.height = size[0], size[1]
+		m.switchTab(tabStorage)
+		ids := m.items(tabStorage)
+		m.lists[tabStorage].pick(ids[0], ids)
+		m.openSelected()
+		press(m, "[")
+		if m.modal.key != itemKey(ids[0]) {
+			t.Fatalf("%v: [ on the first went to %s", size, m.modal.key)
+		}
+		seen := 1
+		for range 100 {
+			was := m.modal.key
+			press(m, "]")
+			if m.modal == nil || m.modal.stage != stageView {
+				t.Fatalf("%v: ] after %s opened %+v", size, was, m.modal)
+			}
+			if m.modal.key == was {
+				break
+			}
+			seen++
+		}
+		if want := len(m.around(m.modal)); seen != want || m.place(m.modal) != fmt.Sprintf("%d of %d", want, want) {
+			t.Errorf("%v: went through %d of %d, at %q", size, seen, want, m.place(m.modal))
+		}
+		m.render()
+		last := m.modal.key
+		for _, g := range m.targets {
+			if g.Do == design.Jump && g.ID == "back" {
+				m.tapped(g)
+				break
+			}
+		}
+		if m.modal.key == last {
+			t.Errorf("%v: the arrow in the head went nowhere", size)
+		}
+		last = m.modal.key
+		press(m, "q")
+		if m.modal != nil || itemKey(m.selectedID()) != last {
+			t.Errorf("%v: closing %s landed on %s", size, last, m.selectedID())
+		}
+
+		// In a section of Settings it's the next setting, and back is still
+		// the section.
+		m.switchTab(tabSettings)
+		m.openItem(tabSettings, "sec:checks")
+		m.render()
+		m.openLink("set:check_seconds")
+		press(m, "]")
+		if m.modal.key != "set:refresh_seconds" || m.modal.prev == nil || m.modal.prev.key != "sec:checks" {
+			t.Errorf("%v: in a section, ] went to %s", size, m.modal.key)
+		}
+	}
+}
+
+// What Overview says is under its charts: nothing is over them.
+func TestChartsAreAtTheTop(t *testing.T) {
+	for _, size := range sizes {
+		m := testModel(t)
+		m.width, m.height = size[0], size[1]
+		m.lists[tabNow].follow = false
+		x, y := -1, 0
+		m.render()
+		for _, g := range m.targets {
+			if g.Do == design.Travel || g.Do == design.Open {
+				x, y = g.X, g.Y
+				if g.Do == design.Open {
+					t.Errorf("%v: %s is over the charts", size, g.ID)
+				}
+				break
+			}
+		}
+		if x >= 0 && y > 2 {
+			t.Errorf("%v: the charts start at row %d", size, y)
+		}
 	}
 }

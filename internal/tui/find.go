@@ -3,13 +3,13 @@ package tui
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 )
@@ -18,8 +18,9 @@ import (
 // something, going somewhere or changing a setting by its name.
 
 type finder struct {
-	input textinput.Model
-	sel   int
+	input  textinput.Model
+	sel    int
+	scroll int
 }
 
 // found is one thing Find knows of. The groups come in the order below.
@@ -39,32 +40,24 @@ const (
 	findDo = iota
 	findPages
 	findGo
+	findLogs
 	findSettings
 	findChange
 )
 
-var findGroups = []string{"Do", "Pages", "Go to", "Settings", "Change"}
+var findGroups = []string{"Do", "Pages", "Go to", "Logs", "Settings", "Change"}
 
 func (m *Model) openFind() tea.Cmd {
 	in := textinput.New()
-	in.Prompt = "/ "
 	in.Placeholder = "an app, a service, a setting, something to do"
 	in.CharLimit = 80
 	m.find = &finder{input: in}
-	m.modal, m.logs = nil, nil
+	m.modal, m.from, m.menu = nil, nil, false
 	cmds := []tea.Cmd{m.find.input.Focus(), m.pollDocker()}
 	if !m.svc.loaded {
 		cmds = append(cmds, m.pollServices())
 	}
 	return tea.Batch(cmds...)
-}
-
-func (m *Model) findHints() []hint {
-	return []hint{
-		{key: "⏎", label: "go", press: func(m *Model) tea.Cmd { return m.findPress(m.find.sel) }},
-		{key: "↑↓", label: "choose"},
-		{key: "esc", label: "close", press: func(m *Model) tea.Cmd { m.find = nil; return nil }},
-	}
 }
 
 func (m *Model) findMove(by int) {
@@ -108,12 +101,9 @@ func (m *Model) findKey(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// goTo shows an item on its own page.
+// goTo shows an item on its own page. Closing it comes back.
 func goTo(tab tabID, id string) func(m *Model) tea.Cmd {
-	return func(m *Model) tea.Cmd {
-		cmd := m.switchTab(tab)
-		return tea.Batch(cmd, m.openItem(tab, id))
-	}
+	return func(m *Model) tea.Cmd { return m.visit(tab, id) }
 }
 
 // known is everything that can be found.
@@ -123,10 +113,10 @@ func (m *Model) known() []found {
 		out = append(out, found{group: group, name: name, about: about, press: press})
 	}
 	do := func(key, name string, f health.Fix) {
-		label := f.Label
 		if f.Special == "logs" {
-			label = "Show logs of"
+			return // they're all there, on their own
 		}
+		label := f.Label
 		switch label = strings.TrimSuffix(label, " all"); label {
 		case "Backups", "Open folder":
 			label += " of"
@@ -148,6 +138,13 @@ func (m *Model) known() []found {
 		add(findDo, label, about, func(m *Model) tea.Cmd { return m.startFix(key, name, f) })
 	}
 
+	logs := func(source string) {
+		add(findLogs, "Log of "+sourceName(source), "", func(m *Model) tea.Cmd { return m.openLog(source) })
+		if source == ownLog {
+			out[len(out)-1].name = "Log of what was done from opsie"
+		}
+	}
+
 	for _, r := range m.alerts() {
 		for i, f := range r.Fixes {
 			if i == 0 && (f.Op != "" || f.Special == "unlock") {
@@ -159,26 +156,26 @@ func (m *Model) known() []found {
 	for _, p := range m.projects() {
 		if p.name == "" {
 			for _, c := range p.containers {
-				add(findGo, c.Name, "container, "+health.ContainerStatus(c, m.now), goTo(tabApps, "ctr:"+c.Name))
+				add(findGo, c.Name, "container, "+health.ContainerStatus(c, m.now), goTo(tabServices, "ctr:"+c.Name))
 				for _, f := range containerFixes(c) {
 					do("ctr:"+c.Name, c.Name, f)
 				}
 			}
 			continue
 		}
-		add(findGo, p.name, fmt.Sprintf("app, %d of %s up", countUp(p.containers), human.Plural(len(p.containers), "container", "containers")), goTo(tabApps, "proj:"+p.name))
-		for _, f := range m.detailFor("proj:"+p.name, 40).fixes {
+		add(findGo, p.name, fmt.Sprintf("app, %d of %s up", countUp(p.containers), human.Plural(len(p.containers), "container", "containers")), goTo(tabServices, "proj:"+p.name))
+		for _, f := range m.detailOf("proj:" + p.name).fixes {
 			do("proj:"+p.name, p.name, f)
 		}
 		if !p.single() {
 			for _, c := range p.containers {
-				add(findGo, c.Name, "container of "+p.name, goTo(tabApps, "ctr:"+c.Name))
-				do("ctr:"+c.Name, c.Name, health.Fix{Label: "Logs", Special: "logs", Args: map[string]string{"container": c.Name}})
+				add(findGo, c.Name, "container of "+p.name, goTo(tabServices, "ctr:"+c.Name))
+				logs("ctr:" + c.Name)
 			}
 		}
 	}
 	for _, a := range m.idleApps() {
-		add(findGo, a.name, "app that isn't running", goTo(tabApps, "app:"+a.dir))
+		add(findGo, a.name, "app that isn't running", goTo(tabServices, "app:"+a.dir))
 	}
 
 	for _, tb := range tabs {
@@ -187,7 +184,7 @@ func (m *Model) known() []found {
 	open := func(name, about string, tab tabID, id string) { add(findDo, name, about, goTo(tab, id)) }
 	open("Free up space", "", tabStorage, "clean")
 	open("Run a speed test", "up to 750 MB of traffic", tabNetwork, "do:speedtest")
-	open("Clean up Docker", "", tabApps, "prune")
+	open("Clean up Docker", "", tabStorage, "prune")
 	open("Back up everything", "", tabSettings, "set:packall")
 	open("Restore from backups", "asks first", tabSettings, "set:restoreall")
 	open("Send a test alert", "", tabSettings, "set:test")
@@ -204,14 +201,15 @@ func (m *Model) known() []found {
 		add(findDo, "Restart server", "asks first", func(m *Model) tea.Cmd { return m.startFix("power", "", health.RebootFix()) })
 	}
 	add(findDo, "Shut down server", "asks first", func(m *Model) tea.Cmd { return m.startFix("power", "", health.PoweroffFix()) })
-	open("Restart or shut down later", "", tabSystem, "power")
+	open("Restart or shut down later", "", tabSettings, "power")
 	if m.facts.Time.Known {
-		open("Change time zone", m.facts.Time.Timezone, tabSystem, "clock")
+		open("Change time zone", m.facts.Time.Timezone, tabSettings, "clock")
 	}
 	if fixes := health.RestartAllFix(m.facts); len(fixes) > 0 {
 		add(findDo, fixes[0].Label, "waiting for a restart", func(m *Model) tea.Cmd { return m.startFix("stale:all", "", fixes[0]) })
 	}
-	add(findGo, "What happened", "last 24 hours", goTo(tabNow, "events"))
+	add(findGo, "What happened", "last 24 hours", goTo(tabNow, "also:events"))
+	logs(ownLog)
 	add(findGo, "Actions taken", "", goTo(tabSettings, "audit"))
 
 	for _, tn := range m.facts.Tunnels {
@@ -223,27 +221,28 @@ func (m *Model) known() []found {
 		add(findGo, s.Host, "site", goTo(tabNetwork, "site:"+s.URL))
 	}
 	for _, u := range m.svc.units {
-		add(findGo, u.Short(), "service, "+u.Active, goTo(tabSystem, "unit:"+u.Name))
+		add(findGo, u.Short(), "service, "+u.Active, goTo(tabServices, "unit:"+u.Name))
+		logs("unit:" + u.Name)
 	}
 	for _, d := range m.snap.Disks {
 		add(findGo, d.Mount, fmt.Sprintf("disk, %.0f%% full", d.Percent), goTo(tabStorage, "vol:"+d.Mount))
 	}
 	for _, r := range m.results {
-		add(findGo, r.Title, "check, "+r.Summary, func(m *Model) tea.Cmd { return m.openItem(tabNow, r.ID) })
-	}
-	// The sections of the settings, each going to its first setting, as
-	// picking it beside them does.
-	for _, sec := range m.settingsSections(60) {
-		if len(sec.entries) == 0 {
-			continue
-		}
-		first := sec.entries[0].id
-		add(findSettings, sec.title, "", func(m *Model) tea.Cmd {
-			// The section itself, at its top, with nothing opened.
-			cmd := m.switchTab(tabSettings)
-			m.lists[tabSettings].pick(first, m.items(tabSettings))
-			return cmd
+		add(findGo, r.Title, "check, "+r.Summary, func(m *Model) tea.Cmd {
+			if tab := resultTab(r.ID); tab != tabNow {
+				return m.visit(tab, "result:"+r.ID)
+			}
+			return tea.Batch(m.switchTab(tabNow), m.openItem(tabNow, "also:"+r.ID))
 		})
+	}
+	// The sections of the settings, also by the titles in them.
+	for _, g := range m.sections() {
+		for _, s := range g.sections {
+			add(findSettings, s.name, s.about, goTo(tabSettings, "sec:"+s.id))
+			for _, t := range s.tables {
+				out[len(out)-1].also += " " + strings.ToLower(t.Title)
+			}
+		}
 	}
 	eff, _ := m.settingValues()
 	for _, g := range settingGroups {
@@ -325,64 +324,20 @@ func (m *Model) search(query string) []found {
 	return kept
 }
 
-// findBody draws the box over bg, the page behind it.
-func (m *Model) findBody(bg []string, w, h, top int) []string {
-	t := m.th
+// findPage is what was found, as a design draws it.
+func (m *Model) findPage() *design.Find {
 	f := m.find
-	cw := min(w-2, 74)
-	inner := cw - 4
 	list := m.search(f.input.Value())
 	f.sel = min(max(f.sel, 0), max(len(list)-1, 0))
-
-	// Rows, with a heading over each group; at is where each one is.
-	var rows []string
-	at := make([]int, len(list))
-	nameW := min(max(inner*2/5, 14), inner)
+	out := &design.Find{Input: design.Input{Value: f.input.Value(), Hint: f.input.Placeholder, At: f.input.Position()}, Selected: strconv.Itoa(f.sel), Empty: "Nothing by that name."}
 	last := -1
 	for i, it := range list {
 		if it.group != last {
-			if last >= 0 {
-				rows = append(rows, "")
-			}
-			rows = append(rows, t.dim.Render(fit(findGroups[it.group], inner)))
 			last = it.group
+			out.Groups = append(out.Groups, design.Group{Title: findGroups[it.group]})
 		}
-		at[i] = len(rows)
-		name := ansi.Truncate(it.name, inner-3, "…")
-		line := "  " + name
-		if pad := nameW + 2 - lipgloss.Width(line); pad > 0 {
-			line += strings.Repeat(" ", pad)
-		}
-		line = fit(line+"  "+t.subtle.Render(it.about), inner)
-		if i == f.sel {
-			line = t.highlight(line)
-		}
-		rows = append(rows, line)
+		g := &out.Groups[len(out.Groups)-1]
+		g.Rows = append(g.Rows, design.Row{ID: strconv.Itoa(i), Name: it.name, Say: it.about})
 	}
-	if len(list) == 0 {
-		rows = append(rows, t.subtle.Render(fit("Nothing by that name.", inner)))
-	}
-	// The box is the same height whatever is found, so it doesn't jump
-	// around while you type.
-	room := max(min(h-5, 22), 1)
-	scroll := 0
-	if len(list) > 0 && len(rows) > room {
-		scroll = min(max(at[f.sel]-room/2, 0), len(rows)-room)
-	}
-	f.input.SetWidth(max(inner-4, 4))
-	body := []string{f.input.View(), t.borderText.Render(strings.Repeat("─", inner))}
-	for i := 0; i < room; i++ {
-		line := ""
-		if scroll+i < len(rows) {
-			line = rows[scroll+i]
-		}
-		body = append(body, line)
-	}
-	var hits []hit
-	for i := range list {
-		if y := at[i] - scroll; y >= 0 && y < room {
-			hits = append(hits, hit{x: 0, y: 2 + y, w: inner, h: 1, click: func(m *Model) tea.Cmd { return m.findPress(i) }})
-		}
-	}
-	return m.float(bg, t.frame("Find", "", body, cw), hits, w, h, top, func(m *Model) tea.Cmd { m.find = nil; return nil })
+	return out
 }

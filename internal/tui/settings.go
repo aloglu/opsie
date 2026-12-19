@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -12,8 +13,12 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/config"
+	"github.com/aloglu/opsie/internal/design"
+	"github.com/aloglu/opsie/internal/design/all"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
+	"github.com/aloglu/opsie/internal/offsite"
+	"github.com/aloglu/opsie/internal/priv"
 )
 
 // setting is one line of config.toml that the Settings tab can change.
@@ -40,19 +45,10 @@ type settingGroup struct {
 }
 
 var settingGroups = []settingGroup{
-	// Customize is how opsie looks: its design, its theme and its charts.
-	{"Customize", []setting{
-		{key: "design", label: "Design", kind: "choice", options: designNames(), help: "How everything is drawn. The new designs draw the first page so far; the rest is still classic."},
-		{key: "theme", label: "Theme", kind: "choice", options: config.Themes, help: "dusk is opsie's own. For your own, copy a theme into the themes folder beside config.toml and change it. `opsie themes` lists them."},
-		{key: "background", label: "Background", kind: "choice", options: config.Backgrounds, help: "auto asks the terminal. If the colors look washed out, choose dark or light."},
-		{key: "charts.style", label: "Chart style", kind: "choice", options: config.ChartStyles, help: "bars, braille (a dotted line), line, or dense (bars at twice the detail)."},
-		{key: "charts.cpu", label: "CPU chart", kind: "choice", options: config.ChartChoices},
-		{key: "charts.memory", label: "Memory chart", kind: "choice", options: config.ChartChoices, help: "Swap too."},
-		{key: "charts.network", label: "Network chart", kind: "choice", options: config.ChartChoices},
-		{key: "charts.disk", label: "Disk chart", kind: "choice", options: config.ChartChoices, help: "Disk activity and how full the disks are."},
-		{key: "charts.levels", label: "Warning colors", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "On, a column past its warning line takes the warning's color, and past the problem line the problem's."},
+	{"opsie", []setting{
+		{key: "design", label: "Design", kind: "choice", options: all.Names(), help: "How everything is drawn. What's on a page, and the keys, are the same in all of them."},
 	}},
-	{"Alerts", []setting{
+	{"Where alerts go", []setting{
 		{key: "notify.ntfy_url", label: "ntfy topic", kind: "url", optional: true, placeholder: "https://ntfy.sh/a-long-secret-name", help: "Anyone with the address can read it: make the name long and random."},
 		{key: "notify.ntfy_token", label: "ntfy token", kind: "text", secret: true, optional: true, placeholder: "tk_…", help: "Only for an ntfy server that needs a login."},
 		{key: "notify.telegram_token", label: "Telegram bot", kind: "text", secret: true, optional: true, placeholder: "123456:ABC-DEF…", help: "From @BotFather. Message the bot once so it can post to you."},
@@ -67,6 +63,8 @@ var settingGroups = []settingGroup{
 	{"Checks", []setting{
 		{key: "check_seconds", label: "Check every", kind: "number:5:3600", integer: true, help: "Seconds. The background checks use it too."},
 		{key: "refresh_seconds", label: "Live stats every", kind: "number:0.5:60", help: "Seconds, for CPU, memory and network."},
+	}},
+	{thresholdsTitle, []setting{
 		{key: "thresholds.disk_warn", label: "Disk warning", kind: "number:1:100", help: "Percent used."},
 		{key: "thresholds.disk_crit", label: "Disk problem", kind: "number:1:100", help: "Percent used."},
 		{key: "thresholds.memory_warn", label: "Memory warning", kind: "number:1:100", help: "Percent in use."},
@@ -105,7 +103,7 @@ var settingGroups = []settingGroup{
 	{"Docker", []setting{
 		{key: "docker.public_ports", label: "Public on purpose", kind: "list", optional: true, placeholder: "game-server:27015/udp", help: "Ports opsie won't warn about, as container:port/protocol."},
 	}},
-	{"Backups", []setting{
+	{"Backup schedule", []setting{
 		{key: "backup.dir", label: "Backup folder", kind: "text", optional: true, placeholder: "~/opsie-backups", help: "In your home, or under /mnt, /media, /srv or /var/backups."},
 		{key: "backup.keep", label: "Keep", kind: "number:1:100", integer: true, help: "Per app. A new one deletes the oldest."},
 		{key: "backup.nightly", label: "Scheduled apps", kind: "list", optional: true, placeholder: "sync, wiki", help: "Apps backed up on schedule, by project name."},
@@ -226,105 +224,211 @@ func (m *Model) settingValues() (effective, inFile map[string]any) {
 	return m.env.Config.Values(), config.FileValues(m.env.Paths.ConfigFile())
 }
 
-func (m *Model) settingsSections(inner int) []section {
-	t := m.th
+// settingTables are the settings by the title they're under. Where one is
+// the default, its row says so.
+func (m *Model) settingTables() map[string]design.Table {
 	eff, file := m.settingValues()
-	var out []section
-	// Changed from default is every setting that isn't its default, each also in its
-	// own section: what you're likely back for.
-	changed := section{title: "Changed from default"}
+	out := map[string]design.Table{}
 	for _, g := range settingGroups {
-		sec := section{title: g.title}
+		if g.title == thresholdsTitle {
+			continue
+		}
+		t := design.Table{Title: g.title}
 		if g.title == "MCP server" {
-			sec.entries = append(sec.entries, entry{id: "set:mcp-service", lines: m.itemRow("Remote access", t.subtle.Render(m.mcpServiceWord()), inner)})
+			t.Rows = append(t.Rows, design.Line{ID: "set:mcp-service", Name: "Remote access", Text: m.mcpServiceWord()})
 		}
 		for _, s := range g.settings {
-			if s.hidden {
-				continue
-			}
-			if s.key == "mcp.listen" && !mcpServiceInstalled() {
+			if s.hidden || (s.key == "mcp.listen" && !mcpServiceInstalled()) {
 				continue
 			}
 			v := formatValue(eff[s.key])
 			_, set := file[s.key]
-			right := t.subtle.Render(v)
+			row := design.Line{ID: "set:" + s.key, Name: s.label, Text: v}
 			switch {
+			case s.key == "design":
+				row.Text = m.design().Name()
 			case v == "" && s.key == "backup.dir":
-				right = t.dim.Render(tildePath(m.backupDir()) + " · default")
+				row.Text, row.Side = tildePath(m.backupDir()), "default"
 			case v == "":
-				right = t.dim.Render("not set")
+				row.Text = "not set"
 			case s.secret:
-				right = t.subtle.Render(maskSecrets(eff[s.key]))
+				row.Text = maskSecrets(eff[s.key])
 			case s.key == "mcp.listen":
 				if v == mcpDefaultListen(m.facts.Tunnels) {
-					right = t.dim.Render(v + " · default")
+					row.Side = "default"
 				}
 			case !set:
-				right = t.dim.Render(v + " · default")
+				row.Side = "default"
 			}
-			sec.entries = append(sec.entries, entry{id: "set:" + s.key, lines: m.itemRow(s.label, right, inner)})
-			if set {
-				label := s.label
-				if inner >= 40 {
-					label += t.dim.Render(" · " + g.title)
-				}
-				changed.entries = append(changed.entries, entry{id: "my:" + s.key, lines: m.itemRow(label, right, inner)})
-			}
-			if s.key == "mcp.listen" && mcpServiceInstalled() {
-				secRight := t.subtle.Render(m.mcpSecretWord())
-				if strings.TrimSpace(m.env.Config.MCP.Secret) == "" {
-					secRight = t.dim.Render("not set")
-				}
-				sec.entries = append(sec.entries, entry{id: "set:mcp-secret", lines: m.itemRow("Passphrase", secRight, inner)})
+			t.Rows = append(t.Rows, row)
+			if s.key == "mcp.listen" {
+				t.Rows = append(t.Rows, design.Line{ID: "set:mcp-secret", Name: "Passphrase", Text: m.mcpSecretWord()})
 			}
 		}
-		if g.title == "Alerts" && m.env.Config.Notify.Targets() {
-			sec.entries = append(sec.entries, entry{id: "set:test", lines: m.action("Send a test alert", inner)})
-			sec.entries = append(sec.entries, entry{id: "set:weekly-now", lines: m.action("Send this week's summary", inner)})
+		switch g.title {
+		case "Where alerts go":
+			if n := len(m.env.Config.Problems()); n > 0 {
+				t.Note = strings.Join(m.env.Config.Problems(), "; ")
+			}
+			if m.env.Config.Notify.Targets() {
+				t.Rows = append(t.Rows, adding("set:test", "Send a test alert"), adding("set:weekly-now", "Send this week's summary"))
+			}
+		case "Backup schedule":
+			t.Rows = append(t.Rows, design.Line{ID: "set:encryption", Name: "Encryption", Text: m.encryptionWord()})
 		}
-		if g.title == "Backups" {
-			sec.entries = append(sec.entries, entry{id: "set:encryption", lines: m.itemRow("Encryption", t.subtle.Render(m.encryptionWord()), inner)})
-			sec.entries = append(sec.entries, entry{id: "set:packall", lines: m.action("Back up everything", inner)})
-			sec.entries = append(sec.entries, entry{id: "set:restoreall", lines: m.action("Restore from backups", inner)})
-		}
-		if g.title == "Alerts" && len(m.env.Config.Problems()) > 0 {
-			sec.outro = wrap(t.warnText.Render(strings.Join(m.env.Config.Problems(), "; ")+"."), inner)
-		}
-		out = append(out, sec)
+		out[g.title] = t
 	}
-	out = append(out, section{title: "opsie", entries: []entry{
-		{id: "set:version", lines: m.itemRow("Version", m.versionWord(), inner)},
-		{id: "set:keys", lines: m.itemRow("Keys", t.subtle.Render("? anywhere"), inner)},
-		{id: "set:quit", lines: m.action("Quit opsie", inner)},
-	}})
-	bg := section{title: "Background"}
-	if m.haveWatcher {
-		word := "off"
-		for _, r := range m.results {
-			if r.ID == "watcher" {
-				word = r.Summary
-			}
-		}
-		bg.entries = append(bg.entries, entry{id: "result:watcher", lines: m.itemRow("Background checks", t.subtle.Render(word), inner)})
-		if !m.env.Dev {
-			word := "off"
-			if m.watcher.Motd {
-				word = "on"
-			}
-			bg.entries = append(bg.entries, entry{id: "set:motd", lines: m.itemRow("Summary at login", t.subtle.Render(word), inner)})
-		}
-	}
-	bg.entries = append(bg.entries, entry{id: "audit", lines: m.itemRow("Actions taken", t.subtle.Render(m.lastAction()), inner)})
-	out = append(out, bg)
-	if len(changed.entries) > 0 {
-		out = append(out, changed)
-	}
-	// The sections are in the order of their names, so one is found
-	// without knowing what's in it.
-	slices.SortStableFunc(out, func(a, b section) int {
-		return strings.Compare(strings.ToLower(a.title), strings.ToLower(b.title))
-	})
 	return out
+}
+
+func (m *Model) serverTable() design.Table {
+	server := design.Table{Title: "This server", Rows: []design.Line{m.powerRow()}}
+	if tm := m.facts.Time; tm.Known {
+		server.Rows = append(server.Rows, design.Line{ID: "clock", Name: "Clock", Text: tm.Timezone})
+	}
+	return server
+}
+
+// backgroundRow is the checks that run while opsie is closed, if they can.
+func (m *Model) backgroundRow() design.Line {
+	if !m.haveWatcher {
+		return design.Line{}
+	}
+	word := "off"
+	for _, r := range m.results {
+		if r.ID == "watcher" {
+			word = r.Summary
+		}
+	}
+	return design.Line{ID: "result:watcher", Name: "Background checks", Text: word}
+}
+
+// opsieTable is opsie itself.
+func (m *Model) opsieTable(t design.Table) design.Table {
+	if m.haveWatcher && !m.env.Dev {
+		t.Rows = append(t.Rows, design.Line{ID: "set:motd", Name: "Summary at login", Text: map[bool]string{true: "on", false: "off"}[m.watcher.Motd]})
+	}
+	t.Rows = append(t.Rows,
+		design.Line{ID: "audit", Name: "Actions taken", Text: m.lastAction()},
+		design.Line{ID: "set:keys", Name: "Keys", Text: "? anywhere"},
+		design.Line{ID: "set:quit", Name: "Quit opsie", Text: "q on any page"})
+	return t
+}
+
+// backupsTable is each app's last backup, and what's done with them all.
+func (m *Model) backupsTable() design.Table {
+	t := design.Table{Title: "Backups"}
+	if m.bk.err != "" {
+		t.Note = "can't be read now"
+	}
+	away := offsite.Configured(m.env.Config.Backup)
+	for _, p := range m.projects() {
+		if p.name == "" {
+			continue
+		}
+		row := design.Line{ID: "backup:" + p.name, Name: p.name, Text: "no backup yet"}
+		list := m.projectBackups(p.name)
+		switch {
+		case m.bk.at.IsZero():
+			row.Text = "looking…"
+		case m.bk.err != "":
+			row.Text = "not known"
+		case len(list) > 0:
+			newest := slices.MaxFunc(list, func(a, b priv.BackupInfo) int { return a.Created.Compare(b.Created) })
+			row.Text = human.Duration(m.now.Sub(newest.Created)) + " ago, " + human.Plural(len(list), "kept", "kept")
+			row.Side = human.Bytes(newest.Size)
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	if t.Note == "" && len(t.Rows) > 0 {
+		t.Note = "only on this server"
+		if away {
+			t.Note = "each is copied off the server"
+		}
+	}
+	t.Rows = append(t.Rows, adding("set:packall", "Back up everything"), adding("set:restoreall", "Restore from backups"))
+	return t
+}
+
+const thresholdsTitle = "Alert me when"
+
+// thresholds are the readings opsie warns about, with what each is now.
+// - and + change one.
+func (m *Model) thresholdsTable() design.Table {
+	t := design.Table{Title: thresholdsTitle, Note: "- and + change one", Cols: []string{"Over", "", "Now"}}
+	if m.phone() {
+		t.Note = ""
+	}
+	eff, _ := m.settingValues()
+	for _, g := range settingGroups {
+		if g.title != thresholdsTitle {
+			continue
+		}
+		for _, s := range g.settings {
+			v, _ := eff[s.key].(float64)
+			name, _, _ := strings.Cut(strings.TrimPrefix(s.key, "thresholds."), "_")
+			a := &design.Amount{Kind: design.Memory, Value: trimFloat(v) + "%", Part: design.Clamp(v / 100)}
+			now := m.snap.Mem.Percent
+			switch name {
+			case "disk":
+				a.Kind, now = design.Disk, mainDisk(m.snap.Disks).Percent
+			case "swap":
+				now = m.snap.Swap.Percent
+			case "load":
+				now = m.snap.Load[0] / float64(max(m.snap.Cores, 1))
+				a.Kind, a.Value, a.Part = design.CPU, trimFloat(v)+" a core", design.Clamp(v/loadFull)
+			}
+			row := design.Line{ID: "set:" + s.key, Name: s.label, Main: a, Wide: true}
+			if m.haveSnap {
+				row.Side = percent(now)
+				if name == "load" {
+					row.Side = fmt.Sprintf("%.1f", now)
+				}
+			}
+			t.Rows = append(t.Rows, row)
+		}
+	}
+	return t
+}
+
+// loadFull is the load a core that fills a threshold's bar.
+const loadFull = 4
+
+// thresholdOf is the threshold an item is, or "".
+func (m *Model) thresholdOf(id string) string {
+	if key, ok := strings.CutPrefix(id, "set:"); ok && strings.HasPrefix(key, "thresholds.") {
+		return key
+	}
+	return ""
+}
+
+// nudge changes the selected threshold by a step: a percent, or a tenth
+// of a load.
+func (m *Model) nudge(id string, up bool) tea.Cmd {
+	s, ok := settingFor(m.thresholdOf(id))
+	if !ok {
+		return nil
+	}
+	by := 1.0
+	if strings.Contains(s.key, "load") {
+		by = .1
+	}
+	if !up {
+		by = -by
+	}
+	v, _ := m.env.Config.Values()[s.key].(float64)
+	v = math.Round((v+by)*10) / 10
+	// A warning stays under its problem.
+	others := m.env.Config.Values()
+	if crit, ok := others[strings.Replace(s.key, "_warn", "_crit", 1)].(float64); ok && strings.HasSuffix(s.key, "_warn") {
+		v = min(v, crit)
+	}
+	if warn, ok := others[strings.Replace(s.key, "_crit", "_warn", 1)].(float64); ok && strings.HasSuffix(s.key, "_crit") {
+		v = max(v, warn)
+	}
+	lo, hi, _ := numberRange(s.kind)
+	text := trimFloat(min(max(v, lo), hi))
+	return m.saveSetting(health.Fix{Special: "config:set", Args: map[string]string{"key": s.key, "value": text}, Done: s.label + ": " + text})
 }
 
 func (m *Model) settingDetail(key string, b *detailBuilder) detail {
@@ -391,6 +495,9 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	case !set:
 		shown += t.dim.Render(" · default")
 	}
+	if s.key == "design" {
+		shown = m.design().Name()
+	}
 	b.kv("Now", shown)
 	b.kv("In file", s.key)
 	args := func(extra ...string) map[string]string {
@@ -402,11 +509,10 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	}
 	var fixes []health.Fix
 	if s.kind == "choice" {
-		options := s.options
-		if s.key == "theme" {
-			options = config.ThemeNames(themeDir) // with the user's own
+		if s.key == "design" {
+			cur = m.design().Name()
 		}
-		for _, o := range options {
+		for _, o := range s.options {
 			label := o
 			if o == cur {
 				label = "✓ " + o
@@ -504,11 +610,13 @@ func (m *Model) saveSetting(f health.Fix) tea.Cmd {
 	}
 	cfg, err := config.Load(path)
 	m.env.Config, m.env.ConfigErr = cfg, err
-	m.applyTheme()
 	if reopen := f.Args["reopen"]; reopen != "" {
-		m.modal = &modal{key: reopen}
-	} else {
-		m.modal = nil
+		m.modal.key, m.modal.stage, m.modal.arrived = reopen, stageView, false
+	} else if m.modal != nil {
+		m.modal.stage = stageView
+		if m.modal.direct {
+			m.closeModal()
+		}
 	}
 	m.evaluate()
 	var again tea.Cmd
@@ -549,7 +657,7 @@ func (m *Model) lastAction() string {
 
 // openKeys opens the keys, over whatever is open: going back goes there.
 func (m *Model) openKeys() tea.Cmd {
-	m.find, m.logs = nil, nil
+	m.find = nil
 	m.modal = &modal{key: "set:keys", prev: m.modal}
 	return nil
 }
@@ -558,71 +666,60 @@ func (m *Model) openKeys() tea.Cmd {
 // the way any details are: it's opened with ? and from Settings.
 func (m *Model) keysDetail(b *detailBuilder) detail {
 	t := m.th
-	keyW := min(12, b.inner/3)
+	const keyW = 12
 	group := func(title string, rows [][2]string) {
-		b.row(t.bold.Render(title))
+		b.heading(title)
 		for _, r := range rows {
-			for i, line := range wrap(r[1], b.inner-keyW) {
-				k := ""
-				if i == 0 {
-					k = r[0]
-				}
-				b.body = append(b.body, t.key.Render(fit(k, keyW))+line)
-			}
+			b.row(t.key.Render(fit(r[0], keyW)) + r[1])
 		}
-		b.para = true
 	}
-	intro := "The line at the bottom shows the keys that work where you are."
-	if m.narrow() {
+	intro := "The line at the bottom has the keys that work where you are."
+	if m.phone() {
 		intro = "Everything can be tapped; with a keyboard, these keys work too."
 	}
 	b.text(intro, t.subtle)
 	group("Everywhere", [][2]string{
-		{"1–7  0", "go to a page; 0 is Settings"},
-		{"/", "find anything, and do it from there"},
-		{"tab", "next page; shift+tab, the one before"},
-		{"F5", "check everything again, then say what changed (r too, where it isn't restart)"},
+		{"1–9  0", "go to a page; 0 is Settings"},
+		{"tab", "the next page; shift+tab, the one before"},
+		{"/  ctrl+k", "find anything, and do it from there"},
+		{"r  F5", "check everything again, then say what changed"},
 		{"?", "these keys"},
 		{"q", "quit"},
 	})
 	group("On a page", [][2]string{
-		{"↑ ↓  j k", "move through the items; on a wide screen, down a column and on to the next, but in Settings only within the section"},
-		{"← →  h l", "to the column beside, on a wide screen; on Settings, to the next or previous section"},
-		{"g  G", "first or last item (home, end)"},
-		{"⏎", "open the selected item"},
-		{"PgUp PgDn", "scroll (b, f, space, or swipe)"},
-		{"s", "System: sort by CPU or by memory"},
-		{"c", "Storage: free up space"},
-		{"t", "Network: speed test; Settings: send a test alert"},
-		{"a", "Security: add an SSH key"},
+		{"↑ ↓  j k", "select"},
+		{"PgUp PgDn", "fifteen rows (b, f, space)"},
+		{"g  G", "the first, the last (home, end)"},
+		{"⏎", "open what's selected"},
+		{"← →", "move through time, where a page has a day or a week"},
+		{"[  ]", "the event before, or the next"},
+		{"esc", "back to now"},
+		{"l", "the log of what's selected"},
+		{"-  +", "in Alerts: change the selected threshold"},
+		{"m", "on a phone, the menu"},
 	})
-	if _, ok := m.designed(); ok {
-		group("On the first page", [][2]string{
-			{"← →  h l", "move through the last 24 hours"},
-			{"[  ]", "the event before, or the next one"},
-			{"esc", "back to now"},
-			{"m", "on a phone, the menu"},
-		})
-	}
 	group("In details", [][2]string{
-		{"a letter", "choose the action with that letter; one that changes the server asks first"},
-		{"← →  ↑ ↓", "choose along a row, or the row above or below; with one row, ↑ ↓ scroll"},
-		{"⏎  space", "press the chosen action"},
+		{"[  ]", "the same of the item before, or the one after"},
+		{"a letter", "the button with that letter; what changes the server asks first"},
+		{"← →  ↑ ↓", "choose a button, or something that opens"},
+		{"⏎  space", "press it, or open it"},
 		{"PgUp PgDn", "scroll"},
-		{"esc  q  ✕", "back to where you opened them"},
+		{"esc  q", "back to where you opened them"},
 	})
-	group("Typing a value", [][2]string{
-		{"⏎", "go ahead; opsie checks what you type as you go"},
-		{"tab  ↑ ↓", "between the field and Cancel"},
+	group("In a question", [][2]string{
+		{"← →  tab", "choose an answer; letters don't answer"},
+		{"⏎", "give it"},
 		{"esc", "cancel"},
 	})
-	group("In logs", [][2]string{
-		{"↑ ↓  j k", "scroll a line; scrolling up stops following"},
-		{"PgUp PgDn", "scroll a page (b, f, space)"},
-		{"g  G", "the oldest lines, or the newest and follow them"},
-		{"w", "wrap long lines or not"},
-		{"r", "read the log again"},
-		{"esc  q", "back"},
+	group("On Logs", [][2]string{
+		{"/", "only lines with what you type"},
+		{"v", "only errors"},
+		{"e  E", "the next error, or the one before ([ ] too)"},
+		{"← →", "along the chart"},
+		{"o", "what was done from opsie"},
+		{"s", "all the logs, to open another"},
+		{"⏎", "open what wrote the line"},
+		{"G", "follow the newest"},
 	})
 	return detail{title: "Keys", body: b.body}
 }

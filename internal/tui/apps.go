@@ -2,48 +2,22 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
-// The Apps page: a line for each Compose project, whatever number of
-// containers it has, and for each container that isn't part of one. On a
-// wide screen the selected one's details are beside the list.
-
-func (m *Model) appItems() []string {
-	switch {
-	case m.facts.NoDocker:
-		return nil
-	case m.facts.DockerErr != "" && len(m.facts.Containers) == 0:
-		return []string{"admin"}
-	}
-	var ids []string
-	for _, p := range m.projects() {
-		if p.name != "" {
-			ids = append(ids, "proj:"+p.name)
-			continue
-		}
-		for _, c := range p.containers {
-			ids = append(ids, "ctr:"+c.Name)
-		}
-	}
-	for _, a := range m.idleApps() {
-		ids = append(ids, "app:"+a.dir)
-	}
-	if len(m.facts.Containers) == 0 {
-		// Nothing runs here: a new server, perhaps, with backups to bring
-		// its apps back from.
-		ids = append(ids, "restoreall")
-	}
-	return append(ids, "prune")
-}
+// The apps on the Services page: a row for each Compose project, whatever
+// number of containers it has, and for each container that isn't part of
+// one.
 
 // newIn are an app's services with a newer image out.
 func (m *Model) newIn(project string) []string {
@@ -98,124 +72,148 @@ func (m *Model) projectDir(name string) string {
 
 // --- the list ---
 
-// rowFrom is the narrowest a list can be and have an app on one line.
-const rowFrom = 56
-
-func (m *Model) appsPage(w int) block {
-	t := m.th
-	inner := w - 4
-	selected := m.selectedID()
-	say := func(body ...string) block {
-		return m.cardBlock(cardSpec{title: "Apps", body: body, selected: -1, focus: noFocus()}, w, 0)
-	}
-	switch {
-	case m.facts.NoDocker:
-		return say(t.subtle.Render("Docker isn't installed on this server."))
-	case !m.haveFacts:
-		return say(t.dim.Render("Looking for containers…"))
-	case m.facts.DockerErr != "" && len(m.facts.Containers) == 0:
-		s := section{title: "Apps", intro: wrap("Docker can only be read with admin access, which is locked.", inner),
-			entries: []entry{{id: "admin", lines: m.action("Unlock admin access", inner)}}}
-		return m.cardBlock(m.sectionCard(tabApps, s, inner, selected), w, 0)
-	}
-
-	apps := section{title: "Running here"}
-	var alone []priv.Container
-	for _, p := range m.projects() {
-		if p.name == "" {
-			alone = p.containers
-			continue
-		}
-		apps.entries = append(apps.entries, entry{id: "proj:" + p.name, lines: m.appRow(p.name, p.containers, inner)})
-	}
-	for _, c := range alone {
-		apps.entries = append(apps.entries, entry{id: "ctr:" + c.Name, lines: m.appRow(c.Name, []priv.Container{c}, inner)})
-	}
-	if inner >= rowFrom {
-		apps.badge = t.dim.Render(fmt.Sprintf("%6s %6s", "CPU", "Memory")) + "  "
-	}
-	var blocks []block
-	add := func(s section) {
-		blocks = append(blocks, m.cardBlock(m.sectionCard(tabApps, s, inner, selected), w, 0))
-	}
-	if len(apps.entries) > 0 {
-		add(apps)
-	}
-	if idle := m.idleApps(); len(idle) > 0 {
-		add(m.idleSection(idle, inner))
-	}
-	if len(m.facts.Containers) == 0 {
-		s := section{title: "Starting over", entries: []entry{{id: "restoreall", lines: m.action("Restore apps from backups", inner)}}}
-		s.outro = wrap(t.dim.Render("Nothing runs here yet. Apps can be restored from backups in Settings."), inner)
-		add(s)
-	}
-	add(m.dockerUse(inner))
-	return vstack(w, blocks...)
+// appUse is what an app's containers use between them.
+type appUse struct {
+	cpu  float64
+	mem  uint64
+	have bool
 }
 
-// appRow is one app: its name, a dot for each container, and what it
-// uses. On a narrow list that takes two lines.
-func (m *Model) appRow(name string, list []priv.Container, inner int) []string {
-	t := m.th
-	var cpu float64
-	var mem uint64
-	have := false
-	var dots strings.Builder
-	worst, trouble := health.OK, ""
-	order := append([]priv.Container{}, list...)
-	// The ones that run come first, so the dots read as how many do.
-	sort.SliceStable(order, func(i, j int) bool { return order[i].State == "running" && order[j].State != "running" })
-	for _, c := range order {
-		lvl, icon := m.containerLook(c)
-		dots.WriteString(icon)
-		if lvl > worst && lvl >= health.Warn {
-			worst = lvl
-			trouble = health.ContainerStatus(c, m.now)
-			if c.Health == "unhealthy" {
-				trouble = "unhealthy"
-			}
-		}
+func (m *Model) useOf(list []priv.Container) appUse {
+	var u appUse
+	for _, c := range list {
 		if st, ok := m.dock.stats[c.Name]; ok {
-			cpu, mem, have = cpu+st.CPU, mem+st.MemUsed, true
+			u.cpu, u.mem, u.have = u.cpu+st.CPU, u.mem+st.MemUsed, true
 		}
 	}
+	return u
+}
+
+// appsTables are the apps that are here, and the folders of ones that
+// weren't started.
+func (m *Model) appsTables() []design.Table {
+	t := design.Table{Title: "Apps"}
+	switch {
+	case m.facts.NoDocker:
+		return nil
+	case !m.haveFacts:
+		t.Empty = "Looking for containers…"
+		return []design.Table{t}
+	case m.facts.DockerErr != "" && len(m.facts.Containers) == 0:
+		return locked("Apps", "Docker can only be read with admin access")
+	}
+	type app struct {
+		id, name string
+		list     []priv.Container
+	}
+	var apps []app
+	for _, p := range m.projects() {
+		if p.name != "" {
+			apps = append(apps, app{"proj:" + p.name, p.name, p.containers})
+			continue
+		}
+		for _, c := range p.containers {
+			apps = append(apps, app{"ctr:" + c.Name, c.Name, []priv.Container{c}})
+		}
+	}
+	var cpus, mems []float64
+	for _, a := range apps {
+		u := m.useOf(a.list)
+		cpus, mems = append(cpus, u.cpu), append(mems, float64(u.mem))
+	}
+	cpu, mem := scaled(cpuFloor, cpus...), scaled(memFloor, mems...)
+	// What's down comes first, then what has a new version, then the rest.
+	order := map[string]int{}
+	down := 0
+	for _, a := range apps {
+		row := m.appRow(a.id, a.name, a.list)
+		u := m.useOf(a.list)
+		switch {
+		case u.have:
+			row.Main, row.Also = cpuAmount(u.cpu, cpu), memAmount(u.mem, mem)
+		case countUp(a.list) == 0:
+			row.Main, row.Wide = &design.Amount{Kind: design.CPU, Value: "not running", Off: true}, true
+		default:
+			row.Text = "running"
+		}
+		switch {
+		case row.Level != design.Calm:
+			order[row.ID] = 2 - int(row.Level)
+			down++
+		case row.Tag.Text != "":
+			order[row.ID] = 2
+		default:
+			order[row.ID] = 3
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	sort.SliceStable(t.Rows, func(i, j int) bool { return order[t.Rows[i].ID] < order[t.Rows[j].ID] })
+	t.Cols = []string{"CPU", "Memory"}
+	t.Note = fmt.Sprint(len(apps))
+	if down > 0 {
+		t.Note += fmt.Sprintf(", %d in trouble", down)
+	}
+	t.Note = m.asItIsNow(t.Note)
+	if len(m.facts.Containers) == 0 {
+		// Nothing runs here: a new server, perhaps, with backups to bring
+		// its apps back from.
+		t.Note, t.Cols = "nothing runs here yet", nil
+		t.Rows = append(t.Rows, adding("restoreall", "Restore apps from backups"))
+	}
+	out := []design.Table{t}
+	if idle := m.idleApps(); len(idle) > 0 {
+		n := design.Table{Title: "Not started", Note: "in " + tildePath(m.appsDir())}
+		for _, a := range idle {
+			n.Rows = append(n.Rows, design.Line{ID: "app:" + a.dir, Name: a.name, Text: filepath.Base(a.compose)})
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// appRow is one app: its name, and what's wrong with it or how long it's
+// been up.
+func (m *Model) appRow(id, name string, list []priv.Container) design.Line {
+	row := design.Line{ID: id, Name: name}
+	worst := health.OK
+	var since time.Time
 	isNew := false
 	for _, c := range list {
+		lvl, _ := m.containerLook(c)
+		if lvl > worst && lvl >= health.Warn {
+			worst = lvl
+			row.Tag.Text = health.ContainerStatus(c, m.now)
+			switch {
+			case c.Health == "unhealthy":
+				row.Tag.Text = "unhealthy"
+			case c.State != "running":
+				row.Tag.Text = "down"
+			}
+		}
+		if c.State == "running" && c.Started.After(since) {
+			since = c.Started
+		}
 		if _, ok := m.newImage(c.Name); ok {
 			isNew = true
 		}
 	}
-	note := ""
+	row.Level = levelOf(worst)
+	row.Tag.Level = row.Level
 	switch {
-	case trouble != "":
-		note = lipgloss.NewStyle().Foreground(t.statusColor(worst)).Render(trouble)
+	case row.Tag.Text != "":
 	case isNew:
-		note = t.infoText.Render("new image")
+		row.Tag = design.Note{Text: "new version"}
+	case countUp(list) < len(list):
+		row.Side = fmt.Sprintf("%d of %d up", countUp(list), len(list))
+	case !since.IsZero():
+		row.Side = "up " + human.Duration(m.now.Sub(since))
 	}
-	cpuText, memText := "", ""
-	if have {
-		cpuText, memText = fmt.Sprintf("%.1f%%", cpu), human.Bytes(mem)
+	if len(list) > 1 {
+		row.Sub = fmt.Sprintf("%d of %s up", countUp(list), human.Plural(len(list), "container", "containers"))
+	} else {
+		row.Sub = list[0].Image
 	}
-	marks := func(room int) string {
-		s := dots.String()
-		if lipgloss.Width(s) > room {
-			s = fmt.Sprintf("%d of %d up", countUp(list), len(list))
-		}
-		if note != "" {
-			s += " " + note
-		}
-		return fit(s, room)
-	}
-	if inner < rowFrom {
-		first, ok := spread(t.bold.Render(name), memText, inner)
-		if !ok {
-			first = fit(t.bold.Render(name), inner)
-		}
-		return []string{first, marks(inner-8) + t.subtle.Render(fmt.Sprintf("%8s", cpuText))}
-	}
-	nameW := min(inner/3, 24)
-	return []string{t.bold.Render(fit(name, nameW)) + " " + marks(inner-nameW-15) + " " +
-		t.subtle.Render(fmt.Sprintf("%6s", cpuText)) + " " + fmt.Sprintf("%6s", memText)}
+	return row
 }
 
 func countUp(list []priv.Container) int {
@@ -228,36 +226,33 @@ func countUp(list []priv.Container) int {
 	return n
 }
 
-// dockerUse is the room Docker takes, as one item.
-func (m *Model) dockerUse(inner int) section {
-	t := m.th
-	s := section{title: "Room Docker takes"}
-	if len(m.dock.df) == 0 {
-		s.entries = []entry{{id: "prune", lines: []string{t.dim.Render(fit("Measuring…", inner))}}}
-		return s
+// dockerTables is the room Docker takes, by what it's for.
+func (m *Model) dockerTables() []design.Table {
+	if m.facts.NoDocker || len(m.facts.Containers) == 0 && m.facts.DockerErr != "" {
+		return nil
 	}
-	var total, free uint64
-	var parts []string
+	t := design.Table{Title: "Docker", Cols: []string{"Size"}, Empty: "Measuring…"}
+	var total uint64
+	var sizes []float64
 	for _, u := range m.dock.df {
 		size := priv.ParseSize(u.Size)
 		total += size
-		if u.Type != "Local Volumes" {
-			free += priv.ParseSize(strings.Fields(u.Reclaimable + " 0")[0])
+		sizes = append(sizes, float64(size))
+	}
+	part := scaled(1<<30, sizes...)
+	for i, u := range m.dock.df {
+		row := design.Line{ID: "prune:" + strings.ToLower(strings.ReplaceAll(dfName(u.Type), " ", "-")), Name: dfName(u.Type), Main: diskAmount(uint64(sizes[i]), part(sizes[i])), Wide: true}
+		if r := reclaimable(u); r != "" {
+			// Volumes are data, so what's not in use there isn't for
+			// clearing.
+			row.Side = r + " unused"
 		}
-		if size > 0 {
-			parts = append(parts, t.subtle.Render(strings.ReplaceAll(dfName(u.Type), " ", "\u00a0")+"\u00a0")+human.Bytes(size))
-		}
+		t.Rows = append(t.Rows, row)
 	}
-	s.badge = t.subtle.Render(human.Bytes(total))
-	var lines []string
-	for _, line := range wrap(strings.Join(parts, "  "), inner) {
-		lines = append(lines, fit(line, inner))
+	if len(t.Rows) > 0 {
+		t.Note = human.Bytes(total)
 	}
-	if free > 0 {
-		lines = append(lines, fit(t.dim.Render(human.Bytes(free)+" isn't in use"), inner))
-	}
-	s.entries = []entry{{id: "prune", lines: lines}}
-	return s
+	return []design.Table{t}
 }
 
 // dfName is Docker's name for a kind of thing as opsie writes it.
@@ -299,49 +294,37 @@ func askFirst(f health.Fix, name string) health.Fix {
 // --- in the details ---
 
 // containerLinks are an app's containers, each opening its own details.
-func (m *Model) containerLinks(p project, inner int) []link {
-	t := m.th
-	longest := 0
-	for _, c := range p.containers {
-		longest = max(longest, lipgloss.Width(c.Name))
-	}
-	nameW := min(longest, inner/2)
+func (m *Model) containerLinks(p project) []link {
 	var out []link
 	for _, c := range p.containers {
-		lvl, icon := m.containerLook(c)
-		status := health.ContainerStatus(c, m.now)
-		style := t.subtle
-		if lvl >= health.Warn {
-			style = lipgloss.NewStyle().Foreground(t.statusColor(lvl))
-		}
+		lvl, _ := m.containerLook(c)
+		say := health.ContainerStatus(c, m.now)
 		if c.Health == "unhealthy" {
-			status = c.Health
+			say = c.Health
 		}
 		if _, ok := m.newImage(c.Name); ok {
-			status, style = "new image", t.infoText
+			say = "new image"
 		}
-		right := ""
 		if st, ok := m.dock.stats[c.Name]; ok {
-			right = t.subtle.Render(fmt.Sprintf("%6s", fmt.Sprintf("%.1f%%", st.CPU))) + fmt.Sprintf(" %6s", human.Bytes(st.MemUsed))
+			say += fmt.Sprintf(" · %.1f%% · %s", st.CPU, human.Bytes(st.MemUsed))
 		}
-		left := icon + " " + fit(c.Name, nameW) + "  "
-		room := inner - lipgloss.Width(left) - lipgloss.Width(right) - 1
-		out = append(out, link{key: "ctr:" + c.Name, line: left + fit(style.Render(status), max(room, 0)) + " " + right})
+		if lvl < health.Warn {
+			lvl = health.OK
+		}
+		out = append(out, link{key: "ctr:" + c.Name, name: c.Name, say: say, status: lvl})
 	}
 	return out
 }
 
-// appExtras is what comes after an app's containers: its backups.
-func (m *Model) appExtras(name string, inner int) []string {
-	t := m.th
-	var out []string
-	if list := m.projectBackups(name); len(list) > 0 {
-		last := list[0]
-		out = append(out, t.heading("Backups", "", inner, false),
-			fit(t.okText.Render("✓")+" "+m.backupWhen(last.Created)+"  "+t.subtle.Render(human.Bytes(last.Size)), inner))
-		if len(list) > 1 {
-			out = append(out, fit(t.dim.Render(fmt.Sprintf("  %d kept, the oldest from %s", len(list), list[len(list)-1].Created.Local().Format("2 Jan"))), inner))
-		}
+// lastBackup says when an app was backed up last.
+func (m *Model) lastBackup(name string, b *detailBuilder) {
+	list := m.projectBackups(name)
+	if len(list) == 0 {
+		return
 	}
-	return out
+	say := m.backupWhen(list[0].Created) + " · " + human.Bytes(list[0].Size)
+	if len(list) > 1 {
+		say += fmt.Sprintf(" · %d kept", len(list))
+	}
+	b.opens("Backed up", say, "backup:"+name)
 }

@@ -4,15 +4,13 @@ package tui
 import (
 	"context"
 	"encoding/json"
-	"image/color"
-	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/audit"
-	"github.com/aloglu/opsie/internal/config"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/metrics"
@@ -38,16 +36,12 @@ func (s *series) push(v float64) {
 type Model struct {
 	env *app.Env
 	th  theme
-	// ground is the terminal's background as it answered, dark or light.
-	ground ground
-	// bg is the background itself, when it answered.
-	bg color.Color
 	// du and clean are disk measurements, made when asked for.
 	du    map[string]duEntry
 	clean cleanState
 	// hist is what the background checks recorded.
 	hist histState
-	// cron is what the crontabs hold, read with the System page.
+	// cron is what the crontabs hold, read with the Services page.
 	cron cronState
 	// bk is what's in the backup folder.
 	bk backupsState
@@ -55,6 +49,8 @@ type Model struct {
 	appSizes map[string]appSize
 	// move is the last run of Back up everything or Restore from backups.
 	mv *moveState
+	// tails are the last lines of the logs that details showed.
+	tails map[string]tailEntry
 	// audit is the action log, as last read.
 	audit auditCache
 	// net is the interfaces and speed tests; agents the AI agents' usage.
@@ -105,23 +101,19 @@ type Model struct {
 
 	tab   tabID
 	lists [tabCount]list
-	// grow is how many rows the charts gain when the screen has height
-	// to spare.
-	grow int
-	// moment is the time the first page shows in a design, or zero for now.
+	// moment is the time the page shows, or zero for now.
 	moment time.Time
-	// menu is set while a phone's menu is open in a design, and menuPage is
-	// the page selected in it.
+	// menu is set while a phone's menu is open, and menuPage is the page
+	// selected in it.
 	menu     bool
 	menuPage string
-	// pad is how many more rows a card's charts take to match a taller
-	// card beside it.
-	pad int
+	// from is where you were before something was opened on another page.
+	from *origin
 
 	dock  dockerState
 	svc   svcState
 	procs procState
-	logs  *logView
+	logs  logState
 
 	modal *modal
 	// find is the Find box, when it's open.
@@ -141,10 +133,8 @@ type Model struct {
 	// Reexec is set when opsie updated itself and should restart.
 	Reexec bool
 
-	hits []hit
-	// spots are where the page's items were drawn, in page coordinates,
-	// for moving between columns.
-	spots []hit
+	// targets are what can be tapped, as last drawn.
+	targets []design.Target
 }
 
 type flashKind int
@@ -167,17 +157,13 @@ type flash struct {
 func New(env *app.Env) *Model {
 	m := &Model{
 		env:       env,
+		th:        newTheme(),
 		now:       time.Now(),
 		collector: metrics.NewCollector(),
 	}
-	useThemes(env)
-	m.applyTheme()
 	m.loadSnoozes()
 	for i := range m.lists {
 		m.lists[i].follow = true
-	}
-	if name := env.Config.Design; !slices.Contains(designNames(), name) {
-		m.setFlash("There's no design called "+name+", so this is "+classic, flashWarn, 8*time.Second)
 	}
 	if env.ConfigErr != nil {
 		m.setFlash("Config has an error, using defaults: "+env.ConfigErr.Error(), flashError, 10*time.Second)
@@ -231,7 +217,6 @@ type (
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(
 		m.loadLastSeen(),
-		tea.RequestBackgroundColor,
 		m.sampleNow(),
 		startAdmin(),
 		clockTick(),
@@ -353,15 +338,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.BackgroundColorMsg:
-		m.ground = groundLight
-		if msg.IsDark() {
-			m.ground = groundDark
-		}
-		m.bg = msg.Color
-		m.applyTheme()
-		return m, nil
-
 	case clockMsg:
 		m.now = time.Time(msg)
 		return m, clockTick()
@@ -424,7 +400,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// The tabs that read files rather than poll keep up with the checks.
 		var again tea.Cmd
-		if m.tab == tabAgents || m.tab == tabNetwork || m.tab == tabNow {
+		if m.tab == tabAgents || m.tab == tabNow || m.tab == tabSettings {
 			again = m.tabPoll()
 		}
 		return m, tea.Batch(m.scheduleFacts(), again, m.spendPoll(), online)
@@ -469,6 +445,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case backupsMsg:
 		m.backupsUpdated(msg)
 		return m, nil
+	case tailMsg:
+		m.tailRead(msg)
+		return m, nil
 	case netMsg:
 		m.netUpdated(msg)
 		return m, nil
@@ -489,7 +468,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.dockerUpdated(msg)
 
 	case dockerDueMsg:
-		if int(msg) == m.dock.gen && m.tab == tabApps {
+		if int(msg) == m.dock.gen && m.wantsDocker() {
 			return m, m.pollDocker()
 		}
 		return m, nil
@@ -515,7 +494,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.procsUpdated(msg)
 
 	case procsDueMsg:
-		if int(msg) == m.procs.gen && m.tab == tabSystem {
+		if int(msg) == m.procs.gen && m.wantsProcs() {
 			return m, m.pollProcs()
 		}
 		return m, nil
@@ -524,7 +503,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.logsUpdated(msg)
 
 	case logsDueMsg:
-		if m.logs != nil && int(msg) == m.logs.gen {
+		if m.tab == tabLogs && int(msg) == m.logs.gen {
 			return m, m.fetchLogs()
 		}
 		return m, nil
@@ -593,6 +572,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.find.input, cmd = m.find.input.Update(msg)
 		return m, cmd
 	}
+	if m.tab == tabLogs && m.logs.typing {
+		var cmd tea.Cmd
+		m.logs.input, cmd = m.logs.input.Update(msg)
+		return m, cmd
+	}
 	if m.modal != nil && m.modal.stage == stageInput {
 		var cmd tea.Cmd
 		m.modal.input, cmd = m.modal.input.Update(msg)
@@ -636,36 +620,3 @@ func (m *Model) quit() tea.Cmd {
 	}
 	return tea.Quit
 }
-
-// applyTheme picks the colors from the settings.
-func (m *Model) applyTheme() {
-	g, bg := groundFor(m.env.Config, m.ground), m.bg
-	if g != m.ground {
-		bg = nil // the settings know better than the terminal
-	}
-	m.th = themeNamed(m.env.Config.Theme, g).over(bg, g)
-	m.th.flat = !m.env.Config.Charts.Levels
-}
-
-// groundFor is g, unless the settings say which ground it is.
-func groundFor(cfg config.Config, g ground) ground {
-	switch cfg.Background {
-	case "dark":
-		return groundDark
-	case "light":
-		return groundLight
-	}
-	return g
-}
-
-// themeOn is the settings' theme for a ground.
-func themeOn(cfg config.Config, g ground) theme {
-	g = groundFor(cfg, g)
-	t := themeNamed(cfg.Theme, g).over(nil, g)
-	t.flat = !cfg.Charts.Levels
-	return t
-}
-
-// themeFor is the theme for output that can't ask the terminal about its
-// background, like the login summary.
-func themeFor(cfg config.Config) theme { return themeOn(cfg, groundUnknown) }

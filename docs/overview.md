@@ -1,12 +1,16 @@
-# Now
+# Overview
 
-opsie opens on **Now**. When something needs you, the title says how many things do, and a banner below it, in the color of the worst, names them: the worst first, then the rest. It's one item like any other: open it for **Needs you**, the list of all of them, problems before warnings, each with a mark that says how bad it is: ✗ for a problem, ▲ for a warning. Open one for what it means and what you can do about it, like **Restart** for a failed service or **Install 2 updates**; anything that changes the server asks first. Going back goes to the list, and from there to Now. When you've dealt with one, it's gone from the list at the next check.
+opsie opens on **Overview**. The charts are at the top. The line under them says how things are, like "One problem and two warnings." When the main disk is filling up fast enough to be full within two weeks, the line under it says when.
+
+**What needs you** is under it, worst first: each failed service, unhealthy container or pending restart on a row of its own, red for a problem and amber for a warning, with what's wrong. Five are there, and the last row opens the rest. Open one for what it means and what you can do about it, like **Restart** for a failed service or **Install 2 updates**; anything that changes the server asks first. It opens on the page it belongs to, and `esc` comes back. When you've dealt with one, it's gone at the next check. 
 
 **Tomorrow** (`z`, in a warning's details) puts it off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
 
-Below that is **The last 24 hours**: CPU, memory, network and disks on one scale of time, each with its reading now and its highest. Under them, **What happened** lists the latest of the last day's restarts, warnings, backups and the busiest stretch, with when; open it for all of them. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Open a chart for its **last hour, 24 hours and 7 days**, each with its scale, its times, its average, and its highest with when it was; a disk that creeps up slowly gets a zoomed scale so the climb shows. CPU also lists its **busiest** stretches of the week: the longest it spent at 80% or more. With no history yet, a chart shows what opsie has seen since it opened and offers **Turn on background checks**.
+**The charts** are the last 24 hours of CPU, memory, network and drive, each with its reading. A tap on a name, or the number beside it, goes to its page. `←` `→` move through the day, and `[` `]` go to when something happened: the readings, **CPU by app** and what's marked under **Today** are then of that time, so you can see what a spike was. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Past its warning line a column is amber, and past the problem line red.
 
-**Worth knowing** is news that needs nothing from you, like a newer image or who can log in. **Fine** names the checks that found nothing; open it for what each one saw.
+**CPU by app** has the apps that used the most at that time. **Today** lists the last day's restarts, warnings, backups and the busiest stretch; opening one goes to when it was.
+
+**Worth knowing** is news that needs nothing from you, like a newer image or who can log in. **Everything that happened** has all that **Today** had no room for, and **Everything that's fine** names the checks that found nothing, with what each one saw.
 
 ## The checks
 

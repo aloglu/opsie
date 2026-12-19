@@ -4,57 +4,272 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 
 	"github.com/aloglu/opsie/internal/daemon"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
-// --- page ---
+// --- pages ---
 
-func (m *Model) securitySections(inner int) []section {
-	t := m.th
-	f := m.facts
-	if !m.haveFacts {
-		return []section{{title: "Security", intro: []string{t.dim.Render("Checking…")}}}
+// triedChart is how often a login failed over the day.
+func (m *Model) triedChart() design.Chart {
+	f := m.facts.Failures
+	s := daySpan
+	c := design.Chart{Kind: design.Seen, Name: "Failed logins", Figure: fmt.Sprint(f.Total), Note: "in 24 hours", Ticks: m.ticks(s)}
+	from, _ := m.window(s)
+	counts := make([]int, s.steps())
+	top := 0
+	for at, n := range f.Times {
+		if i := int(time.Unix(at, 0).Sub(from) / s.step); i >= 0 && i < len(counts) && !time.Unix(at, 0).Before(from) {
+			counts[i] += n
+			top = max(top, counts[i])
+		}
 	}
-	if !f.Admin.Available {
-		return []section{{title: "Security", intro: wrap("SSH, firewall and sudo settings can only be read with admin access, which is locked.", inner),
-			entries: []entry{{id: "admin", lines: m.action("Unlock admin access", inner)}}}}
+	for _, n := range counts {
+		c.Values = append(c.Values, float64(n)/float64(max(top, 10)))
 	}
-	return []section{m.accessSection(inner), m.keysSection(inner), m.sessionsSection(inner), m.loginsSection(inner),
-		m.firewallSection(inner), m.portsSection(inner), m.attemptsSection(inner)}
+	if m.timed() && !m.live() {
+		c.Figure, c.Note = fmt.Sprint(counts[m.stepOf(m.moment)]), "in those 5 minutes"
+	}
+	return c
 }
 
-func (m *Model) accessSection(inner int) section {
-	t := m.th
+func (m *Model) securityCharts() []design.Chart {
+	if !m.haveFacts || !m.facts.Admin.Available || m.facts.FailuresErr != "" {
+		return nil
+	}
+	return []design.Chart{m.triedChart()}
+}
+
+// securityNote says who got in over the last day.
+func (m *Model) securityNote() design.Note {
 	f := m.facts
-	s := section{title: "Access"}
+	if !m.haveFacts || !f.Admin.Available || f.FailuresErr != "" {
+		return design.Note{}
+	}
+	for _, l := range f.Failures.Accepted {
+		if !m.knownKey(l) {
+			how := daemon.KeyName(f, l)
+			if how == "" {
+				how = "a key that isn't here any more"
+			}
+			return design.Note{Text: l.User + " logged in from " + l.From + " with " + how, Level: design.Warn}
+		}
+	}
+	if len(f.Failures.Accepted) == 0 {
+		return design.Note{Text: "Nobody logged in over SSH in the last 24 hours"}
+	}
+	return design.Note{Text: "Nobody got in but with a key listed here"}
+}
+
+// knownKey reports whether a login used one of the keys that can log in.
+func (m *Model) knownKey(l priv.Login) bool {
+	for _, set := range m.facts.Keys {
+		for _, k := range set.Keys {
+			if k.Fingerprint == l.Fingerprint && l.Fingerprint != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *Model) securityTables() []design.Table {
+	f := m.facts
+	if !m.haveFacts {
+		return []design.Table{{Title: "Protection", Empty: "Checking…"}}
+	}
+	if !f.Admin.Available {
+		return locked("Protection", "SSH, firewall and sudo settings can only be read with admin access")
+	}
+	out := []design.Table{m.tryingTable(), m.gotInTable(), m.keysTable(), m.protectionTable()}
+	// What can be reached, and what decides that.
+	out = append(out, m.portsTable())
+	if t := m.rulesTable(); len(t.Rows) > 0 {
+		out = append(out, t)
+	}
+	return out
+}
+
+// tryingTable is where failed logins come from.
+func (m *Model) tryingTable() design.Table {
+	t := design.Table{Title: "Who's trying", Note: "in 24 hours", Cols: []string{"Tries"}, Empty: "Nobody in the last 24 hours."}
+	if m.facts.FailuresErr != "" {
+		t.Empty = "Couldn't read the SSH log: " + m.facts.FailuresErr
+		return t
+	}
+	fl := m.facts.Failures
+	var counts []float64
+	for _, c := range fl.Top {
+		counts = append(counts, float64(c.Count))
+	}
+	part := scaled(10, counts...)
+	for _, c := range fl.Top {
+		row := design.Line{ID: "ip:" + c.IP, Name: c.IP, Wide: true, Main: &design.Amount{Kind: design.Seen, Value: fmt.Sprint(c.Count), Part: part(float64(c.Count))},
+			Side: human.Duration(m.now.Sub(c.Last)) + " ago"}
+		if c.User != "" {
+			row.Sub = "last as " + c.User
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	if n := fl.IPs - len(fl.Top); n > 0 {
+		t.Note = fmt.Sprintf("%d more addresses", n)
+	}
+	return t
+}
+
+// gotInShown is how many of the day's logins are listed.
+const gotInShown = 6
+
+func loginID(l priv.Login) string { return fmt.Sprintf("login:%d:%s", l.At.Unix(), l.From) }
+
+// gotInTable is who's logged in now, and the last who logged in.
+func (m *Model) gotInTable() design.Table {
+	t := design.Table{Title: "Who got in", Note: "alerts for logins from new addresses", Empty: "Nobody in the last 24 hours."}
+	switch m.env.Config.Notify.Logins {
+	case "all":
+		t.Note = "alerts for every login"
+	case "off":
+		t.Note = "login alerts are off"
+	}
+	for _, ss := range m.snap.Sessions {
+		if ss.ID == "" {
+			continue
+		}
+		row := design.Line{ID: "sess:" + ss.ID, Name: ss.User, Text: "here now, from " + orDash(ss.From), Side: human.Duration(m.now.Sub(ss.Started))}
+		if ss.ID == m.facts.Session.ID {
+			row.Text = "you, from " + orDash(ss.From)
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	list := m.facts.Failures.Accepted
+	seen := map[string]bool{}
+	for i := len(list) - 1; i >= 0 && i >= len(list)-gotInShown; i-- {
+		l := list[i]
+		if seen[loginID(l)] {
+			continue
+		}
+		seen[loginID(l)] = true
+		row := design.Line{ID: loginID(l), Name: l.User, Text: "from " + l.From, Side: human.Duration(m.now.Sub(l.At)) + " ago", New: !m.knownKey(l)}
+		if k := daemon.KeyName(m.facts, l); k != "" {
+			row.Text += " with " + k
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	return t
+}
+
+// keysTable is the keys that can log in, and when each last did.
+func (m *Model) keysTable() design.Table {
+	f := m.facts
+	t := design.Table{Title: "Keys", Empty: "No keys can log in, so SSH relies on passwords."}
+	if f.KeysErr != "" {
+		t.Empty = f.KeysErr
+		return t
+	}
+	used := map[string]time.Time{}
+	for _, l := range f.Failures.Accepted {
+		used[l.Fingerprint] = l.At
+	}
+	for _, set := range f.Keys {
+		for _, k := range set.Keys {
+			name := k.Comment
+			if name == "" {
+				name = shortPrint(k.Fingerprint)
+			}
+			row := design.Line{ID: "key:" + set.User + ":" + k.Fingerprint, Name: name, Text: shortType(k.Type) + ", logs in as " + set.User, Side: shortPrint(k.Fingerprint)}
+			at, ok := used[k.Fingerprint]
+			switch {
+			case k.Fingerprint == f.SessionKey:
+				row.Side = "this session"
+			case ok:
+				row.Side = "used " + human.Duration(m.now.Sub(at)) + " ago"
+			case k.Comment == "":
+				row.Side = "" // that's its name already
+			}
+			t.Rows = append(t.Rows, row)
+		}
+	}
+	t.Note = human.Plural(len(t.Rows), "key", "keys")
+	if f.User != "" {
+		t.Rows = append(t.Rows, adding("do:keyadd:"+f.User, "Add a key for "+f.User))
+	}
+	return t
+}
+
+// protectionTable is what keeps others out, and how it's set.
+func (m *Model) protectionTable() design.Table {
+	f := m.facts
+	t := design.Table{Title: "Protection"}
+	add := func(id, name, text string, ok bool) {
+		row := design.Line{ID: id, Name: name, Text: text}
+		if !ok {
+			row.Level = design.Warn
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	r := f.Rules
+	switch {
+	case f.RulesErr != "":
+		add("fw", "Firewall", f.RulesErr, true)
+	case !r.Installed && f.Firewall.Tool == "nftables":
+		add("fw", "Firewall", "nftables, which opsie doesn't change", true)
+	case !r.Installed:
+		add("fw", "Firewall", "none", false)
+	case !r.Active:
+		add("fw", "Firewall", "off", false)
+	default:
+		add("fw", "Firewall", "on, "+strings.TrimSuffix(firstPolicy(r.Default), " (incoming)")+" incoming", true)
+	}
 	if f.SSHDErr != "" {
-		s.intro = wrap("SSH settings: "+f.SSHDErr, inner)
+		add("ssh:passwords", "Password login", f.SSHDErr, true)
 	} else {
-		pw := t.statusIcon(health.OK) + " Password login"
-		pwState := t.okText.Render("off")
-		if health.PasswordsOn(f) {
-			pw, pwState = t.statusIcon(health.Warn)+" Password login", t.warnText.Render("on")
-		}
-		s.entries = append(s.entries, entry{id: "ssh:passwords", lines: m.itemRow(pw, pwState, inner)})
+		on := health.PasswordsOn(f)
+		add("ssh:passwords", "Password login", map[bool]string{true: "on", false: "off"}[on], !on)
 		root := f.SSHD["permitrootlogin"]
-		icon, style := t.statusIcon(health.OK), t.okText
-		if root == "yes" {
-			icon, style = t.statusIcon(health.Warn), t.warnText
+		add("ssh:root", "Root login", rootWord(root), root != "yes")
+	}
+	add("sudo", "sudo", map[bool]string{true: "needs no password", false: "asks for a password"}[f.PasswordlessSudo], true)
+	if f.Fail2banErr == "" {
+		switch f2b := f.Fail2ban; {
+		case f2b.Running:
+			banned := 0
+			for _, j := range f2b.Jails {
+				banned += len(j.Banned)
+			}
+			add("f2b", "fail2ban", fmt.Sprintf("on, %d blocked", banned), true)
+		case f2b.Installed:
+			add("f2b", "fail2ban", "stopped", false)
+		default:
+			add("f2b", "fail2ban", "not installed", true)
 		}
-		s.entries = append(s.entries, entry{id: "ssh:root", lines: m.itemRow(icon+" Root login", style.Render(rootWord(root)), inner)})
 	}
-	icon, state := t.statusIcon(health.OK), t.okText.Render("asks for password")
-	if f.PasswordlessSudo {
-		icon, state = t.statusIcon(health.Info), t.subtle.Render("no password")
+	return t
+}
+
+// rulesTable is the firewall's rules, if opsie manages it.
+func (m *Model) rulesTable() design.Table {
+	r := m.facts.Rules
+	if !r.Installed || !r.Active || m.facts.RulesErr != "" {
+		return design.Table{}
 	}
-	s.entries = append(s.entries, entry{id: "sudo", lines: m.itemRow(icon+" sudo", state, inner)})
-	return s
+	t := design.Table{Title: "Firewall rules", Note: human.Plural(len(r.Rules), "rule", "rules")}
+	seen := map[string]bool{}
+	for _, rule := range r.Rules {
+		if seen[rule.Text()] {
+			continue
+		}
+		seen[rule.Text()] = true
+		t.Rows = append(t.Rows, design.Line{ID: "rule:" + rule.Text(), Name: rule.To, Text: strings.ToLower(strings.TrimSuffix(rule.Action, " IN")) + " from " + rule.From})
+	}
+	t.Rows = append(t.Rows, adding("do:fw:deny", "Block an address"))
+	return t
 }
 
 func rootWord(v string) string {
@@ -78,40 +293,6 @@ func orDash(s string) string {
 	return s
 }
 
-func (m *Model) keysSection(inner int) section {
-	t := m.th
-	f := m.facts
-	total := 0
-	for _, k := range f.Keys {
-		total += len(k.Keys)
-	}
-	s := section{title: "SSH keys", badge: t.subtle.Render(strconv.Itoa(total))}
-	if f.KeysErr != "" {
-		s.intro = wrap(f.KeysErr, inner)
-		return s
-	}
-	for _, set := range f.Keys {
-		for _, k := range set.Keys {
-			left := t.bold.Render(set.User) + " " + t.subtle.Render(shortType(k.Type))
-			if k.Comment != "" {
-				left += " " + k.Comment
-			}
-			right := t.dim.Render(shortPrint(k.Fingerprint))
-			if k.Fingerprint == f.SessionKey {
-				right = t.infoText.Render("this session")
-			}
-			s.entries = append(s.entries, entry{id: "key:" + set.User + ":" + k.Fingerprint, lines: m.itemRow("◆ "+left, right, inner)})
-		}
-	}
-	if total == 0 {
-		s.intro = wrap("No keys can log in, so SSH relies on passwords.", inner)
-	}
-	if f.User != "" {
-		s.entries = append(s.entries, entry{id: "do:keyadd:" + f.User, lines: m.action("Add a key for "+f.User, inner)})
-	}
-	return s
-}
-
 func shortType(t string) string {
 	t = strings.TrimPrefix(t, "ssh-")
 	t = strings.TrimPrefix(t, "sk-ssh-")
@@ -130,95 +311,6 @@ func shortPrint(fp string) string {
 	return fp
 }
 
-func (m *Model) sessionsSection(inner int) section {
-	t := m.th
-	s := section{title: "Sessions", badge: t.subtle.Render(strconv.Itoa(len(m.snap.Sessions)))}
-	if len(m.snap.Sessions) == 0 {
-		s.intro = []string{t.dim.Render("Nobody's logged in.")}
-	}
-	for _, ss := range m.snap.Sessions {
-		left := t.bold.Render(ss.User) + " " + t.subtle.Render(orDash(ss.From))
-		right := t.dim.Render(human.Duration(m.now.Sub(ss.Started)))
-		if ss.ID != "" && ss.ID == m.facts.Session.ID {
-			right = t.infoText.Render("you") + t.dim.Render(" · ") + right
-		}
-		if ss.ID == "" {
-			// A session that can't be opened is only a fact.
-			s.intro = append(s.intro, m.fact("● "+ss.User+" "+orDash(ss.From), human.Duration(m.now.Sub(ss.Started)), inner)...)
-			continue
-		}
-		s.entries = append(s.entries, entry{id: "sess:" + ss.ID, lines: m.itemRow("● "+left, right, inner)})
-	}
-	return s
-}
-
-// loginsSection lists the last successful SSH logins and the key each
-// used.
-func (m *Model) loginsSection(inner int) section {
-	t := m.th
-	f := m.facts
-	s := section{title: "Recent logins"}
-	if f.FailuresErr != "" {
-		s.intro = []string{t.dim.Render("Couldn't read the SSH log.")}
-		return s
-	}
-	list := f.Failures.Accepted
-	if len(list) == 0 {
-		s.intro = []string{t.dim.Render("No SSH logins in the last day.")}
-	}
-	for i := len(list) - 1; i >= 0 && i >= len(list)-5; i-- {
-		l := list[i]
-		left := l.User + " " + l.From
-		if k := daemon.KeyName(f, l); k != "" && inner >= 50 {
-			left += " · " + k
-		}
-		s.intro = append(s.intro, m.fact(left, human.Duration(m.now.Sub(l.At))+" ago", inner)...)
-	}
-	alerts := map[string]string{"new": "Alerts for logins from new addresses.",
-		"all": "Alerts for every login.", "off": "Login alerts are off."}[m.env.Config.Notify.Logins]
-	s.outro = wrap(t.dim.Render(alerts), inner)
-	return s
-}
-
-func (m *Model) firewallSection(inner int) section {
-	t := m.th
-	f := m.facts
-	r := f.Rules
-	s := section{title: "Firewall"}
-	switch {
-	case f.RulesErr != "":
-		s.intro = wrap(f.RulesErr, inner)
-		return s
-	case !r.Installed && f.Firewall.Tool == "nftables":
-		s.badge = t.subtle.Render("nftables")
-		s.intro = wrap("This server uses nftables directly; opsie only manages ufw, so change its rules by hand.", inner)
-		return s
-	case !r.Installed:
-		s.badge = t.warnText.Render("none")
-		s.entries = append(s.entries, entry{id: "fw", lines: m.itemRow(t.statusIcon(health.Warn)+" ufw", t.warnText.Render("not installed"), inner)})
-		return s
-	case !r.Active:
-		s.badge = t.warnText.Render("off")
-		s.entries = append(s.entries, entry{id: "fw", lines: m.itemRow(t.statusIcon(health.Warn)+" ufw", t.warnText.Render("off"), inner)})
-		return s
-	}
-	s.badge = t.okText.Render("on")
-	s.entries = append(s.entries, entry{id: "fw", lines: m.itemRow(t.statusIcon(health.OK)+" ufw", t.subtle.Render(strings.TrimSuffix(firstPolicy(r.Default), " (incoming)")+" incoming"), inner)})
-	for _, rule := range r.Rules {
-		style := t.okText
-		if !strings.HasPrefix(rule.Action, "ALLOW") && !strings.HasPrefix(rule.Action, "LIMIT") {
-			style = t.dangerText
-		}
-		left := "  " + t.bold.Render(rule.To)
-		right := style.Render(strings.ToLower(strings.TrimSuffix(rule.Action, " IN"))) + t.subtle.Render(" from "+rule.From)
-		s.entries = append(s.entries, entry{id: "rule:" + rule.Text(), lines: m.itemRow(left, right, inner)})
-	}
-	s.entries = append(s.entries,
-		entry{id: "do:fw:allow", lines: m.action("Allow a port", inner)},
-		entry{id: "do:fw:deny", lines: m.action("Block an address", inner)})
-	return s
-}
-
 // firstPolicy is ufw's incoming policy from its default line.
 func firstPolicy(d string) string {
 	first, _, _ := strings.Cut(d, ",")
@@ -232,7 +324,7 @@ func (m *Model) exposure(l priv.Listener) (string, health.Status) {
 	case !l.Public:
 		return "this server only", health.OK
 	case l.Docker:
-		return "open · via Docker", health.Info
+		return "open, past the firewall by Docker", health.Info
 	case !r.Active:
 		return "open", health.Info
 	case priv.AllowsPort(r.Rules, l.Port, l.Proto):
@@ -241,69 +333,37 @@ func (m *Model) exposure(l priv.Listener) (string, health.Status) {
 	return "blocked", health.OK
 }
 
-func (m *Model) portsSection(inner int) section {
-	t := m.th
+// portsTable is what listens, and who can reach it.
+func (m *Model) portsTable() design.Table {
 	f := m.facts
-	s := section{title: "Listening"}
+	t := design.Table{Title: "Open ports", Empty: "Nothing listens."}
 	if f.ListenErr != "" {
-		s.intro = wrap(f.ListenErr, inner)
-		return s
+		t.Empty = f.ListenErr
+		return t
 	}
 	open := 0
+	var out, in []design.Line
+	seen := map[string]bool{}
 	for _, l := range f.Listen {
 		word, st := m.exposure(l)
+		row := design.Line{ID: fmt.Sprintf("port:%s:%d:%s", l.Proto, l.Port, l.Process), Name: fmt.Sprintf("%d/%s", l.Port, l.Proto), Text: word, Side: l.Process}
+		if seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
 		if strings.HasPrefix(word, "open") {
 			open++
+			row.New = st == health.Info
+			out = append(out, row)
+			continue
 		}
-		style := t.subtle
-		switch {
-		case strings.HasPrefix(word, "open") && st == health.Info:
-			style = t.warnText
-		case strings.HasPrefix(word, "open"):
-			style = t.okText
-		}
-		left := t.bold.Render(fmt.Sprintf("%d", l.Port)) + t.subtle.Render("/"+l.Proto) + " " + orDash(l.Process)
-		s.entries = append(s.entries, entry{id: fmt.Sprintf("port:%s:%d:%s", l.Proto, l.Port, l.Process), lines: m.itemRow(left, style.Render(word), inner)})
+		in = append(in, row)
 	}
-	s.badge = t.subtle.Render(fmt.Sprintf("%d open", open))
-	return s
-}
-
-func (m *Model) attemptsSection(inner int) section {
-	t := m.th
-	f := m.facts
-	s := section{title: "Failed logins"}
-	if f.FailuresErr != "" {
-		s.intro = wrap(f.FailuresErr, inner)
-		return s
+	t.Note, t.Rows = fmt.Sprintf("%d open to anyone", open), append(out, in...)
+	if f.Rules.Active && f.Rules.Installed {
+		t.Rows = append(t.Rows, adding("do:fw:allow", "Open a port"))
 	}
-	fl := f.Failures
-	s.badge = t.subtle.Render(fmt.Sprintf("%d today", fl.Total))
-	if fl.Total == 0 {
-		s.intro = []string{t.dim.Render("None in the last day.")}
-	} else if len(fl.Users) > 0 {
-		s.intro = wrap(t.subtle.Render("Tried: ")+strings.Join(fl.Users, ", "), inner)
-	}
-	for _, c := range fl.Top {
-		right := t.subtle.Render(fmt.Sprintf("%d× · %s ago", c.Count, human.Duration(m.now.Sub(c.Last))))
-		s.entries = append(s.entries, entry{id: "ip:" + c.IP, lines: m.itemRow("  "+c.IP, right, inner)})
-	}
-	f2b := f.Fail2ban
-	word, style := "not installed", t.subtle
-	switch {
-	case f2b.Running:
-		banned := 0
-		for _, j := range f2b.Jails {
-			banned += len(j.Banned)
-		}
-		word, style = fmt.Sprintf("on · %d banned", banned), t.okText
-	case f2b.Installed:
-		word, style = "stopped", t.warnText
-	}
-	if f.Fail2banErr == "" {
-		s.entries = append(s.entries, entry{id: "f2b", lines: m.itemRow("fail2ban", style.Render(word), inner)})
-	}
-	return s
+	return t
 }
 
 // --- details ---
@@ -431,6 +491,31 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			}}}, true
 		}
 
+	case "login":
+		for _, l := range f.Failures.Accepted {
+			if loginID(l) != key {
+				continue
+			}
+			b.kv("User", l.User)
+			b.kv("From", l.From)
+			b.kv("When", l.At.Local().Format("Mon 2 Jan 15:04")+" · "+human.Duration(m.now.Sub(l.At))+" ago")
+			b.kv("With", orDash(daemon.KeyName(f, l)))
+			st, word := health.OK, "a key listed here"
+			if !m.knownKey(l) {
+				st, word = health.Warn, "not a key listed here"
+				b.text("If that wasn't you, change what can log in, and look at what's running.", plain)
+			}
+			var links []link
+			for _, set := range f.Keys {
+				for _, k := range set.Keys {
+					if k.Fingerprint == l.Fingerprint && l.Fingerprint != "" {
+						links = append(links, link{key: "key:" + set.User + ":" + k.Fingerprint, name: orDash(k.Comment), say: shortType(k.Type)})
+					}
+				}
+			}
+			return detail{title: "Login", headline: headline(t, st, word, ""), body: b.body, links: links, linksTitle: "The key"}, true
+		}
+
 	case "sess":
 		for _, ss := range m.snap.Sessions {
 			if ss.ID != arg {
@@ -518,6 +603,9 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			}
 			b.kv("Attempts", fmt.Sprintf("%d in the last day", c.Count))
 			b.kv("Last", human.Duration(m.now.Sub(c.Last))+" ago")
+			if c.User != "" {
+				b.kv("As", c.User)
+			}
 			fixes := health.BlockFix(f, c.IP)
 			switch {
 			case c.IP == f.Session.IP:

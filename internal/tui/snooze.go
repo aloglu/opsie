@@ -65,20 +65,7 @@ func (m *Model) setSnooze(id string, at time.Time) tea.Cmd {
 	m.lists[tabNow].moved = false
 	m.syncLists()
 	if at.IsZero() {
-		return m.setFlash("It's back on Now", flashOK, 4*time.Second)
+		return m.setFlash("It's back on Overview", flashOK, 4*time.Second)
 	}
 	return m.setFlash("Put off until "+at.Local().Format("Mon 15:04")+". Alerts still arrive", flashOK, 5*time.Second)
-}
-
-// issues counts what needs looking at, without what was put off.
-func (m *Model) issues() (crit, warn int) {
-	for _, r := range m.results {
-		switch {
-		case r.Status == health.Crit:
-			crit++
-		case r.Status == health.Warn && !m.snoozed(r):
-			warn++
-		}
-	}
-	return crit, warn
 }

@@ -34,7 +34,6 @@ var (
 	pale   = design.Hex("#ffb3a5")
 	ember  = design.Hex("#2b0905")
 	rust   = design.Hex("#5a2119")
-	umber  = design.Hex("#4a3717")
 	straw  = design.Hex("#f6d58a")
 	sky    = design.Hex("#86c5ff")
 	mint   = design.Hex("#7ff0d4")
@@ -58,7 +57,7 @@ func (Design) Name() string { return "blocks" }
 
 func (Design) Palette() design.Palette {
 	pal := design.Palette{
-		Ground: ground, Panel: panel, Side: panel,
+		Ground: ground, Panel: panel, Foot: design.Mix(panel, ground, .6),
 		Ink: white, Idle: idle, Soft: soft, Faint: design.Mix(ground, soft, .78),
 		Link: sky, Good: mint,
 		Pick: cream, OnPick: ground, Button: raised,
@@ -129,56 +128,70 @@ func (Design) Nav(p *design.Pen, y int, s *design.Screen) {
 	}
 }
 
+// phoneNav is a tab a page, its sign over its name, and the menu as one
+// more. They share the width out evenly: what's left over goes round all of
+// them.
 func phoneNav(p *design.Pen, y int, s *design.Screen) {
-	p.Rect(0, y, p.W, 3, panel)
-	x := 0
-	tab := func(name string, w int, on bool, l design.Level, do design.Do, id string) {
-		color := said(l, idle)
-		if on {
-			p.Rect(x, y, w, 3, cream)
-			color = ground
-		}
-		name = design.Fit(name, w)
-		p.Text(x+(w-design.Width(name))/2, y+1, name, color, true)
-		p.Tap(x, y, w, 3, do, id)
-		x += w
+	type tab struct {
+		icon, name string
+		on         bool
+		level      design.Level
+		do         design.Do
+		id         string
 	}
-	// A narrow phone has a column less for each, and only the mark of the
-	// menu.
-	menu, hidden := "≡ Menu", design.Calm
-	onHidden, waiting := false, 0
-	wide, pad := 0, 2
+	var tabs []tab
+	menu := tab{icon: "≡", name: "Menu", on: s.Menu, do: design.OpenMenu}
+	waiting := 0
 	for _, pg := range s.Pages {
 		if pg.Main {
-			wide += design.Width(pg.Name) + pad
-		}
-	}
-	if wide+8 > p.W {
-		pad = 1
-	}
-	for _, pg := range s.Pages {
-		if pg.Main {
-			tab(pg.Name, design.Width(pg.Name)+pad, pg.On && !s.Menu, pg.Level, design.Go, pg.ID)
+			tabs = append(tabs, tab{pg.Icon, pg.Name, pg.On && !s.Menu, pg.Level, design.Go, pg.ID})
 			continue
 		}
-		hidden = max(hidden, pg.Level)
+		menu.level = max(menu.level, pg.Level)
 		if pg.Level != design.Calm {
 			waiting++
 		}
 		if pg.On {
-			menu, onHidden = "≡ "+pg.Name, true
+			menu.name, menu.on = pg.Name, true
 		}
 	}
 	switch {
 	case s.Menu:
-		menu = "✕ Close"
-	case !onHidden && waiting > 0 && p.W-x >= 10:
-		menu = fmt.Sprintf("≡ Menu %d", waiting)
+		menu.icon, menu.name = "✕", "Close"
+	case !menu.on && waiting > 0:
+		menu.icon = fmt.Sprintf("≡ %d", waiting)
 	}
-	if p.W-x < 8 {
-		menu = menu[:strings.IndexByte(menu, ' ')]
+	tabs = append(tabs, menu)
+	left := p.W
+	for _, t := range tabs {
+		left -= design.Width(t.name)
 	}
-	tab(menu, p.W-x, s.Menu || onHidden, hidden, design.OpenMenu, "")
+	if last := &tabs[len(tabs)-1]; left < len(tabs) {
+		left += design.Width(last.name) - design.Width(last.icon)
+		last.name, last.icon = last.icon, ""
+	}
+	h := 4
+	if p.Short {
+		h = 3
+	}
+	p.Rect(0, y, p.W, h, panel)
+	x := 0
+	for i, t := range tabs {
+		pad := max(left, 0) / (len(tabs) - i)
+		left -= pad
+		w := design.Width(t.name) + pad
+		color, sign := said(t.level, idle), said(t.level, soft)
+		if t.on {
+			p.Rect(x, y, w, h, cream)
+			color, sign = ground, ground
+		}
+		p.Text(x+(w-design.Width(t.name))/2, y+h/2, design.Fit(t.name, w), color, true)
+		if !p.Short {
+			p.Text(x+(w-design.Width(t.icon))/2, y+1, t.icon, sign, true)
+		}
+		p.Tap(x, y, w, h, t.do, t.id)
+		x += w
+	}
 }
 
 func (Design) Menu(p *design.Pen, y, end int, s *design.Screen) {
@@ -243,8 +256,11 @@ func (Design) Title(p *design.Pen, y int, say design.Note, m design.Moment) int 
 		if say.Level != design.Calm {
 			color = said(say.Level, cream)
 		}
-		p.Text(2, y, design.Fit(say.Text, p.W-4), color, true)
-		return y + 1
+		for _, line := range design.Wrap(say.Text, p.W-4) {
+			p.Text(2, y, line, color, true)
+			y++
+		}
+		return y
 	}
 	p.Rect(0, y, p.W, 1, raised)
 	x := p.Text(2, y, "At "+m.When, cream, true) + 2
@@ -264,7 +280,10 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 	if p.Phone {
 		h := 6
 		if len(list) > 2 {
-			h = 4
+			h = 5
+			if p.Short {
+				h = 4
+			}
 		}
 		last := 0
 		for i, c := range list {
@@ -288,8 +307,6 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 			switch {
 			case p.Short:
 				h = 5
-			case i > 0:
-				h = 7
 			}
 			if i == len(list)-1 {
 				tile(p, 0, y, p.W, h, list[i], m, true)
@@ -308,6 +325,7 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 	}
 	h := 10
 	if p.Short || len(list) == 1 && list[0].Errors != nil {
+		// A log has better use for the rows.
 		h = 7
 	}
 	if len(list) == 1 {
@@ -344,9 +362,9 @@ func (Design) Needs(p *design.Pen, y int, o *design.Overview) int {
 	if len(o.Needs) == 0 {
 		return y
 	}
-	nameW, high := 0, 1
+	nameW, sayW, high := 0, 0, 1
 	for _, n := range o.Needs {
-		nameW = max(nameW, design.Width(n.Name))
+		nameW, sayW = max(nameW, design.Width(n.Name)), max(sayW, design.Width(n.Say))
 	}
 	if p.Phone {
 		high = 2
@@ -374,10 +392,18 @@ func (Design) Needs(p *design.Pen, y int, o *design.Overview) int {
 		}
 		if p.Phone {
 			p.Text(2, y, design.Fit(n.Name, p.W-4), color, true)
-			p.Text(2, y+1, design.Fit(n.Say, p.W-4), color, false)
+			say := n.Say
+			if n.More != "" {
+				say += " · " + n.More
+			}
+			p.Text(2, y+1, design.Fit(say, p.W-4), color, false)
 		} else {
 			p.Text(2, y, design.Fit(n.Name, nameW), color, true)
 			p.Text(5+nameW, y, design.Fit(n.Say, p.W-nameW-15), color, false)
+			// More about it is in a column of its own, if there's room.
+			if x := max(5+nameW+sayW+3, 42); p.W-x-10 >= 12 {
+				p.Text(x, y, design.Fit(n.More, p.W-x-10), color, false)
+			}
 		}
 		y += high
 	}
@@ -432,7 +458,7 @@ func tile(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, hours 
 	}
 
 	row := y
-	if h >= 9 {
+	if h >= 5 {
 		row++
 	}
 	mark := ""
@@ -445,13 +471,19 @@ func tile(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, hours 
 	p.Text(x+2, row, design.Fit(c.Name, n-5), name, true)
 	p.Right(x+n-1, row, mark, name, false)
 	digits := row + 1
-	if h >= 7 {
+	if h >= 9 {
 		digits++
 	}
 	end := p.Big(x+2, digits, c.Figure, figure)
 	p.Text(end, digits, design.Fit(c.Unit, x+n-end), figure, true)
 	if h >= 7 {
-		p.Text(x+2, digits+4, design.Fit(c.Note, n-3), name, false)
+		note := []string{c.Note}
+		if a, b, ok := strings.Cut(c.Note, " · "); ok && design.Width(c.Note) > n-3 && digits+5 < y+h {
+			note = []string{a, b} // a row each
+		}
+		for i, s := range note {
+			p.Text(x+2, digits+4+i, design.Fit(s, n-3), name, false)
+		}
 	}
 	if c.Page != "" {
 		p.Tap(x, y, n, h, design.Go, c.Page)
@@ -511,49 +543,78 @@ func filled(part float64, w int) int {
 
 // --- tables ---
 
+// columns are where a table's parts are.
+type columns struct {
+	name, main, also, side, about int // how wide
+}
+
+// columnsOf shares the width out: first what has to be read, and the bars
+// get the rest.
+func columnsOf(p *design.Pen, t *design.Table) columns {
+	var c columns
+	longest, side, about := 0, 0, false
+	for _, r := range t.Rows {
+		if r.Add {
+			continue
+		}
+		longest = max(longest, design.Width(r.Name))
+		side = max(side, design.Width(r.Side), design.Width(r.Tag.Text))
+		about = about || r.Sub != ""
+	}
+	if p.Phone {
+		c.name = min(max(longest+3, 14), 18)
+		if p.W < 40 {
+			c.name = min(c.name, p.W/3+1)
+		}
+		bars := p.W - c.name - 2
+		c.main = bars / 2
+		c.also = bars - c.main - 1
+		return c
+	}
+	// The tables of a page keep to the same columns, as far as they can.
+	c.name = 22
+	for c.name < longest+3 && c.name+6 <= p.W/4 {
+		c.name += 6
+	}
+	if side > 0 {
+		c.side = min(max(side+2, 16), 24)
+	}
+	bars := p.W - c.name - c.side - 2
+	if about && p.W >= wide {
+		c.about = bars * 45 / 100
+		bars -= c.about
+	}
+	c.main = bars * 6 / 10
+	c.also = bars - c.main - 1
+	return c
+}
+
+// wide is the width from which a table has room for a column about each
+// row.
+const wide = 100
+
 func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 	w := p.W
-	y++
-	nameW := 18
-	if w > 70 {
-		nameW = 22
-	}
-	tail := 14
-	if p.Phone {
-		longest := 0
-		for _, r := range t.Rows {
-			if !r.Add {
-				longest = max(longest, design.Width(r.Name))
-			}
-		}
-		nameW, tail = min(max(longest+3, 14), 18), 1
-		if w < 40 {
-			nameW = min(nameW, w/3+1)
-		}
-	}
-	bars := w - nameW - tail
-	mainW := bars * 6 / 10
-	if p.Phone {
-		mainW = bars / 2
-	}
-	alsoX := nameW + mainW + 1
-	alsoW := bars - mainW - 1
-	sideX := nameW + bars + 1
+	c := columnsOf(p, t)
+	bars := c.main + 1 + c.also
+	alsoX := c.name + c.main + 1
+	sideX := c.name + bars + 1
+	aboutX := c.name + bars + c.side + 1
 
 	// The names of the columns are in the title's row, as far as it leaves
 	// them room.
-	end := p.Text(2, y, design.Fit(t.Title, w-4), cream, true)
-	named := false
-	for i, x := range []int{nameW + 1, alsoX + 1, sideX} {
-		if c := t.Col(i); c != "" && x > end && (i < 2 || !p.Phone) {
-			end = p.Text(x, y, design.Fit(c, w-x), soft, false)
-			named = named || i == 2
+	if y++; t.Title+t.Note != "" || len(t.Cols) > 0 {
+		end := p.Text(2, y, design.Fit(t.Title, w-4), cream, true)
+		for i, x := range []int{c.name + 1, alsoX + 1, sideX} {
+			if s := t.Col(i); s != "" && x > end && (i < 2 || c.side > 0) {
+				end = p.Text(x, y, design.Fit(s, w-x), soft, false)
+			}
 		}
+		if note := t.Note; note != "" && end+2+design.Width(note) < w-2 {
+			p.Right(w-2, y, note, soft, false)
+		}
+		y++
 	}
-	if note := t.Note; note != "" && !named && end+2+design.Width(note) < w {
-		p.Right(w-1, y, note, soft, false)
-	}
-	y++
 	if len(t.Rows) == 0 {
 		for _, l := range design.Wrap(t.Empty, w-4) {
 			p.Text(2, y, l, soft, false)
@@ -565,7 +626,7 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 	for i := range t.Rows {
 		r := &t.Rows[i]
 		h := 1
-		if r.Sub != "" && !p.Beside && p.Picked(r.ID) {
+		if r.Sub != "" && c.about == 0 && p.Picked(r.ID) {
 			h = 2
 		}
 		on := p.Item(r.ID, 0, y, w, h)
@@ -578,9 +639,6 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 		}
 		if on {
 			back, name = cream, ground
-			if p.Away {
-				back = design.Mix(cream, ground, .45)
-			}
 		}
 		p.Rect(0, y, w, h, back)
 
@@ -610,7 +668,7 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			}
 			p.Text(x+1, y, design.Fit(a.Value, w-1), ink, on || a.Off)
 		}
-		p.Text(2, y, design.Fit(r.Name, nameW-3), name, true)
+		p.Text(2, y, design.Fit(r.Name, c.name-3), name, true)
 		side, color := r.Side, soft
 		if r.Tag.Text != "" {
 			side, color = r.Tag.Text, straw
@@ -618,8 +676,9 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 				color = pale
 			}
 		}
+		about := soft
 		if on {
-			color = ground
+			color, about = ground, tan
 		}
 		if r.Main == nil {
 			say := idle
@@ -629,25 +688,31 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			case r.New:
 				say = straw
 			}
-			room := w - nameW - 2
-			if side != "" {
-				// A told row has its side at the end, where there's room.
-				if n := design.Width(side); n < room/2 {
-					p.Right(w-1, y, side, color, false)
-					room -= n + 2
-				}
+			// Where there are columns a told row keeps to them; in a table
+			// that only tells, its side is at the end.
+			room := w - c.name - 3
+			switch {
+			case c.about > 0:
+				room = bars - 2
+				p.Text(sideX, y, design.Fit(side, c.side-2), color, false)
+			case side != "" && design.Width(side) < room/2:
+				p.Right(w-2, y, side, color, false)
+				room -= design.Width(side) + 2
 			}
-			p.Text(nameW+1, y, design.Fit(r.Text, room), say, false)
+			p.Text(c.name+1, y, design.Fit(r.Text, room), say, false)
 		} else {
 			if r.Wide {
-				bar(nameW, bars, r.Main)
+				bar(c.name, bars, r.Main)
 			} else {
-				bar(nameW, mainW, r.Main)
-				bar(alsoX, alsoW, r.Also)
+				bar(c.name, c.main, r.Main)
+				bar(alsoX, c.also, r.Also)
 			}
-			if !p.Phone {
-				p.Text(sideX, y, design.Fit(side, tail-1), color, false)
+			if c.side > 0 {
+				p.Text(sideX, y, design.Fit(side, c.side-2), color, false)
 			}
+		}
+		if c.about > 0 {
+			p.Text(aboutX, y, design.Fit(r.Sub, w-aboutX-2), about, false)
 		}
 		if h == 2 {
 			p.Text(2, y+1, design.Fit(r.Sub, w-4), tan, false)
@@ -660,26 +725,35 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 // --- the log ---
 
 func (Design) LogLine(p *design.Pen, y, rows int, l *design.LogLine, on bool) (int, design.RGB) {
-	who, text, marked := 11, 22, 21
+	// The times are in a gutter, which is where the color of a line is: a
+	// block of it is found at a glance, and the text stays easy to read.
+	gutter, who := 12, 11
 	if p.Phone {
-		who, text, marked = 7, 15, 14
+		gutter, who = 9, 7
 	}
-	back, when, source, ink := ground, soft, idle, white
+	side, when, source, ink := even, soft, idle, white
 	switch l.Level {
 	case design.Warn:
-		source = amber
+		side, when, source, ink = amber, ember, amber, straw
 	case design.Bad:
-		back, when, source = rust, design.Hex("#f2a898"), pale
+		side, when, source, ink = coral, ember, pale, pale
 	}
 	if on {
-		back, when, source, ink = cream, tan, ground, ground
+		when, source, ink = tan, ground, ground
+		if l.Level != design.Calm {
+			when = ember
+		} else {
+			side = cream
+		}
+		p.Rect(0, y, p.W, rows, cream)
 	}
-	p.Rect(0, y, p.W, rows, back)
-	if l.Level == design.Warn && !on {
-		p.Rect(0, y, marked, rows, umber)
+	p.Rect(0, y, gutter, rows, side)
+	p.Text(2, y, l.When, when, l.Level != design.Calm)
+	text := gutter + 1
+	if l.Who != "" {
+		p.Text(text, y, design.Fit(l.Who, who-1), source, true)
+		text += who
 	}
-	p.Text(1, y, l.When, when, false)
-	p.Text(who, y, design.Fit(l.Who, text-who-1), source, true)
 	return text, ink
 }
 
@@ -691,7 +765,7 @@ func (Design) Heading(p *design.Pen, y int, title string) int {
 }
 
 func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
-	back, ink := cream, ground
+	back, ink := raised, white
 	switch l {
 	case design.Warn:
 		back, ink = amber, ember
@@ -703,7 +777,7 @@ func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
 }
 
 func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.Moment) int {
-	h := min(max(rows/len(list), 4), 7)
+	h := min(max(rows/len(list), 4), 9)
 	last := 0
 	for i, c := range list {
 		if len(c.Parts) == 0 {

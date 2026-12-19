@@ -55,8 +55,8 @@ type Design interface {
 // Palette is the colors of what every design has and the frame draws.
 type Palette struct {
 	// Ground is behind everything, Panel behind what's over the page, and
-	// Side behind details beside a list.
-	Ground, Panel, Side RGB
+	// Foot behind the buttons of that.
+	Ground, Panel, Foot RGB
 	// Ink is text, and Idle, Soft and Faint are ever quieter.
 	Ink, Idle, Soft, Faint RGB
 	// Link is text that opens something, and Good what's fine.
@@ -111,11 +111,13 @@ const (
 	// Close closes what's open. Stay does nothing: it's the rest of a popup.
 	Close
 	Stay
-	// Answer answers the question: ID is "yes" or "no".
+	// Answer answers the question: ID is "yes", "other" or "no".
 	Answer
-	// Narrow presses the log's chip ID, and Filter starts typing.
+	// Narrow presses the log's chip ID.
 	Narrow
-	Filter
+	// Jump goes to the next item while details are open, or with the ID
+	// "back" to the one before.
+	Jump
 	// ReadLine selects the log's line ID, which is its number.
 	ReadLine
 	// PickFound opens ID, which was found.
@@ -136,9 +138,6 @@ type Pen struct {
 	*Canvas
 	// Phone is the narrow layout, and Short a screen without rows to spare.
 	Phone, Short bool
-	// Beside is set when the selected item's details are in view beside the
-	// list, and Away when they have the keys.
-	Beside, Away bool
 
 	pal      Palette
 	selected string

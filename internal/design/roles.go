@@ -93,8 +93,8 @@ func (p *Pen) styled(x, y int, s string, plain Role) int {
 			break
 		}
 		s = s[n:]
-		codes, ok := strings.CutPrefix(seq, "\x1b[")
-		if codes, ok = strings.CutSuffix(codes, "m"); !ok {
+		codes, ok := strings.CutSuffix(strings.TrimPrefix(seq, "\x1b["), "m")
+		if !ok {
 			continue
 		}
 		list := strings.Split(codes, ";")

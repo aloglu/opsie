@@ -2,413 +2,119 @@ package tui
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/design"
-	"github.com/aloglu/opsie/internal/design/all"
 	"github.com/aloglu/opsie/internal/health"
-	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/human"
 )
 
-// This is where opsie meets its designs: what a page says, as plain
-// content with no colors in it, and what comes of the keys and taps. How
-// it looks is in internal/design, and no design is named here: see the
-// README.md there. They draw the first page so far; every other page, and
-// what opens over this one, is still drawn by the rest of this package,
-// which is the look called classic.
+// Overview: what needs you, the day, who was behind it, what happened, and
+// what's merely worth knowing.
 
-const classic = "classic"
-
-// designNames are the looks to choose from in Settings.
-func designNames() []string { return append([]string{classic}, all.Names()...) }
-
-// designed is the design that draws the first page, if one is chosen. A
-// name opsie doesn't have, such as a design that was removed, is classic.
-func (m *Model) designed() (design.Design, bool) { return all.Named(m.env.Config.Design) }
-
-// drawn is the design that draws what's on the screen now, if one does.
-func (m *Model) drawn() (design.Design, bool) {
-	if m.tab != tabNow || m.modal != nil || m.logs != nil || m.find != nil {
-		return nil, false
-	}
-	return m.designed()
-}
-
-func (m *Model) drawDesign(d design.Design) string {
-	l := &m.lists[m.tab]
-	s := m.screen()
-	out := design.Draw(d, m.width, m.height, s, design.View{Scroll: l.scroll, Follow: l.follow})
-	l.scroll, l.follow = out.Scroll, false
-	// The arrows go through the items in their order, which is the same in
-	// every design, and not by where this one puts them.
-	m.spots = m.spots[:0]
-	for _, t := range out.Targets {
-		m.hits = append(m.hits, hit{x: t.X, y: t.Y, w: t.W, h: t.H, click: m.tapped(t)})
-	}
-	return out.Text
-}
-
-// tapped is what a tap on a target does.
-func (m *Model) tapped(t design.Target) func(m *Model) tea.Cmd {
-	return func(m *Model) tea.Cmd {
-		switch t.Do {
-		case design.Open:
-			return m.openItem(m.tab, t.ID)
-		case design.Go:
-			return m.goPage(t.ID)
-		case design.Travel:
-			m.travel(int(math.Round(t.At * float64(daySteps-1))))
-		case design.Now:
-			m.travel(daySteps - 1)
-		case design.OpenMenu:
-			m.toggleMenu()
-		case design.OpenJob:
-			if _, open := m.jobBadge(); open != nil {
-				return open(m)
-			}
-		case design.Press:
-			for _, h := range m.overviewHints() {
-				if h.key == t.ID && h.press != nil {
-					return h.press(m)
-				}
-			}
-		case design.Dismiss:
-			m.flash = flash{}
-		}
-		return nil
-	}
-}
-
-func (m *Model) goPage(id string) tea.Cmd {
-	m.menu = false
-	tab, ok := tabNamed(id)
-	if !ok {
-		return nil
-	}
-	return m.switchTab(tab)
-}
-
-func levelOf(s health.Status) design.Level {
-	switch s {
-	case health.Warn:
-		return design.Warn
-	case health.Crit:
-		return design.Bad
-	}
-	return design.Calm
-}
-
-// --- the frame ---
-
-func (m *Model) screen() *design.Screen {
-	host, _, _ := strings.Cut(m.snap.Host.Hostname, ".")
-	s := &design.Screen{Host: host, Clock: m.now.Format("15:04"), Selected: m.selectedID(), Menu: m.menu, MenuPage: m.menuPage, Overview: m.overview()}
-	for _, tb := range tabs {
-		s.Pages = append(s.Pages, design.Page{ID: tb.name, Key: tb.key, Name: tb.name, On: tb.id == m.tab,
-			Level: levelOf(m.tabStatus(tb.id)), Main: mainTab(tb.id), Say: ansi.Strip(m.railFigure(tb.id))})
-	}
-	for _, h := range m.overviewHints() {
-		s.Hints = append(s.Hints, design.Hint{Key: h.key, Label: h.label})
-	}
-	if badge, _ := m.jobBadge(); badge != "" {
-		// The badge opens with the mark for how it went.
-		s.Job.Text = ansi.Strip(badge)
-		switch {
-		case strings.HasPrefix(s.Job.Text, "✗"):
-			s.Job.Level = design.Bad
-		case strings.HasPrefix(s.Job.Text, "▲"):
-			s.Job.Level = design.Warn
-		}
-	}
-	if f := m.flash; f.text != "" && time.Now().Before(f.until) {
-		s.Flash.Text = f.text
-		switch f.kind {
-		case flashWarn:
-			s.Flash.Level = design.Warn
-		case flashError:
-			s.Flash.Level = design.Bad
-		}
-	}
-	return s
-}
-
-// mainTab reports whether a page is along the bottom of a phone, and not
-// in its menu.
-func mainTab(id tabID) bool { return id == tabNow || id == tabApps || id == tabSystem }
-
-func (m *Model) overviewHints() []hint {
-	out := []hint{
-		{key: "↑↓", label: "select"},
-		{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openSelected() }},
-	}
-	if m.haveDay() {
-		out = append(out, hint{key: "←→", label: "move in time"}, hint{key: "[ ]", label: "events"})
-	}
-	if !m.moment.IsZero() {
-		out = append(out, hint{key: "esc", label: "now", press: func(m *Model) tea.Cmd { m.moment = time.Time{}; return nil }})
-	}
-	return append(out,
-		hint{key: "/", label: "find", press: func(m *Model) tea.Cmd { return m.openFind() }},
-		hint{key: "F5", label: "check again", press: func(m *Model) tea.Cmd { return m.refresh() }},
-		hint{key: "q", label: "quit", press: func(m *Model) tea.Cmd { return m.quit() }},
-		hint{key: "?", label: "keys", press: func(m *Model) tea.Cmd { return m.openKeys() }},
-	)
-}
-
-// designKey handles the keys that only a designed page has, and reports
-// whether it was one.
-func (m *Model) designKey(key string) (tea.Cmd, bool) {
-	if _, ok := m.drawn(); !ok {
-		return nil, false
-	}
-	if m.menu && design.IsPhone(m.width) {
-		return m.menuKey(key)
-	}
-	at := m.step()
-	switch key {
-	case "left", "h":
-		m.travel(at - 2)
-	case "right", "l":
-		m.travel(at + 2)
-	case "[", "]":
-		m.nextEvent(key == "]")
-	case "esc":
-		m.travel(daySteps - 1)
-	case "m":
-		if !design.IsPhone(m.width) {
-			return nil, false
-		}
-		m.toggleMenu()
-	default:
-		return nil, false
-	}
-	return nil, true
-}
-
-// --- a phone's menu ---
-
-func (m *Model) menuPages() []string {
-	var out []string
-	for _, tb := range tabs {
-		if !mainTab(tb.id) {
-			out = append(out, tb.name)
+// alerts are the results that need looking at, the worst first.
+func (m *Model) alerts() []health.Result {
+	var out []health.Result
+	for _, r := range m.results {
+		if r.Status >= health.Warn && !m.snoozed(r) {
+			out = append(out, r)
 		}
 	}
 	return out
 }
 
-func (m *Model) toggleMenu() {
-	m.menu, m.menuPage = !m.menu, m.menuPages()[0]
-}
-
-func (m *Model) menuKey(key string) (tea.Cmd, bool) {
-	pages := m.menuPages()
-	at := slices.Index(pages, m.menuPage)
-	switch key {
-	case "up", "k":
-		m.menuPage = pages[max(at-1, 0)]
-	case "down", "j":
-		m.menuPage = pages[min(at+1, len(pages)-1)]
-	case "enter":
-		return m.goPage(m.menuPage), true
-	case "esc", "m", "q":
-		m.menu = false
-	default:
-		// The rest, like a page's number, work as they do without it.
-		m.menu = false
-		return nil, false
-	}
-	return nil, true
-}
-
-// --- the time machine ---
-
-// The day is drawn in steps of five minutes that stay where they are, so a
-// chart only changes when there's something new in it.
-const (
-	dayStep  = 5 * time.Minute
-	daySteps = int(24 * time.Hour / dayStep)
-)
-
-// day is the 24 hours the page is about. The last step is the one now is in.
-func (m *Model) day() (from, to time.Time) {
-	to = m.now.Truncate(dayStep).Add(dayStep)
-	return to.Add(-24 * time.Hour), to
-}
-
-// stepOf is the step of the day a time is in, kept within it.
-func (m *Model) stepOf(at time.Time) int {
-	from, _ := m.day()
-	return min(max(int(at.Sub(from)/dayStep), 0), daySteps-1)
-}
-
-// step is the step the page shows: the last one, unless you moved.
-func (m *Model) step() int {
-	if m.moment.IsZero() || !m.haveDay() {
-		return daySteps - 1
-	}
-	return m.stepOf(m.moment)
-}
-
-func (m *Model) live() bool { return m.step() == daySteps-1 }
-
-// travel moves the page to a step of the day. The last one is now, and
-// keeps up with the time.
-func (m *Model) travel(step int) {
-	if !m.haveDay() {
-		return
-	}
-	sel := m.lists[m.tab].sel
-	id := m.selectedID()
-	m.moment = time.Time{}
-	if step = max(step, 0); step < daySteps-1 {
-		from, _ := m.day()
-		m.moment = from.Add(time.Duration(step) * dayStep)
-	}
-	// What was behind it changes with the time. The selection stays on the
-	// same thing, or if it's gone, on the same line.
-	if ids := m.items(m.tab); len(ids) > 0 && !slices.Contains(ids, id) {
-		l := &m.lists[m.tab]
-		l.sel = min(sel, len(ids)-1)
-		l.id = ids[l.sel]
-	}
-	m.syncLists()
-}
-
-// nextEvent goes to the next thing that happened, or the one before.
-func (m *Model) nextEvent(later bool) {
-	at := m.step()
-	to := 0
-	if later {
-		to = daySteps - 1
-	}
-	for _, e := range m.events() {
-		s := m.stepOf(e.at)
-		if later && s > at {
-			m.travel(s)
-			return
-		}
-		if !later && s < at {
-			to = s
+// notes are the results worth knowing about that don't need anything, with
+// the warnings that were put off.
+func (m *Model) notes() []health.Result {
+	var out []health.Result
+	for _, r := range m.results {
+		if r.Status == health.Info || r.Status == health.Unknown || m.snoozed(r) {
+			out = append(out, r)
 		}
 	}
-	m.travel(to)
+	return out
 }
 
-// --- what the page says ---
+func (m *Model) fine() []health.Result {
+	var out []health.Result
+	for _, r := range m.results {
+		if r.Status == health.OK {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 func (m *Model) overview() *design.Overview {
-	o := &design.Overview{Title: m.nowTitle(), Needs: m.needs(), Behind: m.behindIt(), Events: m.today(), Also: m.also()}
-	step := m.step()
-	from, _ := m.day()
-	o.Moment = design.Moment{Live: m.live(), At: float64(step) / float64(daySteps-1), When: from.Add(time.Duration(step) * dayStep).Format("15:04"), Fixed: !m.haveDay()}
-	for _, e := range m.events() {
-		if m.stepOf(e.at) == step {
-			o.Moment.Event = design.Note{Text: e.text, Level: levelOf(e.status)}
-		}
-	}
+	o := &design.Overview{Title: m.nowTitle(), Soon: m.soon(), Needs: m.needs(), Behind: m.behindIt(), Events: m.today(), Also: m.also(), Moment: m.momentIn(m.span())}
 	if !m.haveSnap {
 		return o
 	}
-	var hours []design.Tick
-	if m.haveDay() {
-		at := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
-		for ; at.Before(m.now); at = at.Add(3 * time.Hour) {
-			if at.After(from) {
-				hours = append(hours, design.Tick{At: at.Sub(from).Hours() / 24, Text: at.Format("15:04")})
-			}
-		}
-	}
 	for _, r := range m.readings() {
-		c := m.dayOf(r, step)
-		c.Ticks = hours
+		c := m.chart(r, m.span())
+		if r.id == "mem" {
+			at := r.last
+			if !m.live() {
+				_, at = m.values(r, m.span())
+			}
+			c.Note = human.Bytes(uint64(float64(m.snap.Mem.Total)*(100-min(at, 100))/100)) + " free"
+		}
 		o.Charts = append(o.Charts, c)
 	}
 	return o
 }
 
-// dayOf is a reading as a chart of the day, with its figure at a step.
-func (m *Model) dayOf(r reading, step int) design.Chart {
-	c := design.Chart{Name: r.name}
-	tab := tabSystem
-	switch r.id {
-	case "cpu":
-		c.Kind, c.Note = design.CPU, human.Plural(max(m.snap.Cores, 1), "core", "cores")
-	case "mem":
-		c.Kind = design.Memory
-	case "net":
-		c.Kind, tab = design.Network, tabNetwork
-	case "io":
-		c.Kind, tab = design.Disk, tabStorage
-	}
-	for _, tb := range tabs {
-		if tb.id == tab {
-			c.Page, c.Key = tb.name, tb.key
+// soon is what will need you before long: the main disk, when it's filling
+// up.
+func (m *Model) soon() design.Note {
+	if d := mainDisk(m.snap.Disks); d.Mount != "" {
+		if say, near := m.fullWord(d); near {
+			return design.Note{Text: say + ".", Level: design.Warn}
 		}
 	}
-
-	// Without a recorded day it's the last few minutes.
-	values := slices.Clone([]float64(r.live))
-	at := r.last
-	if m.haveDay() {
-		from, to := m.day()
-		values = make([]float64, daySteps)
-		for i, b := range history.Buckets(m.hist.samples, from, to, daySteps, r.pick) {
-			values[i] = b.Max
-		}
-		values[daySteps-1] = max(values[daySteps-1], r.last)
-		if !m.live() {
-			at = values[step]
-		}
-	}
-	top := r.top
-	if top == 0 {
-		for _, v := range values {
-			top = max(top, v)
-		}
-		// So a day of next to nothing doesn't look busy.
-		top = max(top, 1024)
-		c.Note = "top is " + human.Rate(top)
-		c.Figure, c.Unit = figure(human.Rate(at))
-	} else {
-		c.Figure, c.Unit = fmt.Sprintf("%.0f", at), "%"
-		c.Warn, c.Bad = r.warn/top, r.crit/top
-		switch {
-		case at >= r.crit:
-			c.Level = design.Bad
-		case at >= r.warn:
-			c.Level = design.Warn
-		}
-	}
-	if r.id == "mem" {
-		c.Note = human.Bytes(uint64(float64(m.snap.Mem.Total)*(100-min(at, 100))/100)) + " free"
-	}
-	for _, v := range values {
-		c.Values = append(c.Values, v/top)
-	}
-	return c
+	return design.Note{}
 }
 
-// figure parts a reading like "2.3K/s" into its number and its unit.
-func figure(s string) (number, unit string) {
-	i := strings.IndexFunc(s, func(r rune) bool { return r != '.' && (r < '0' || r > '9') })
-	if i < 0 {
-		return s, ""
+// nowTitle says how things are in a sentence.
+func (m *Model) nowTitle() string {
+	if !m.haveFacts {
+		return "Looking around…"
 	}
-	number, unit = s[:i], strings.TrimSpace(s[i:])
-	// Four digits are too many for a big figure: 1010K/s is 1.0M/s.
-	if next := map[byte]string{'K': "M", 'M': "G", 'G': "T"}[unit[0]]; next != "" && len(number) > 3 && !strings.Contains(number, ".") {
-		number, unit = "1.0", next+unit[1:]
+	list := m.alerts()
+	if len(list) == 0 {
+		if m.soon().Text != "" {
+			return "Nothing needs you yet."
+		}
+		return "All is well."
 	}
-	return number, unit
+	crit := 0
+	for _, r := range list {
+		if r.Status == health.Crit {
+			crit++
+		}
+	}
+	var out []string
+	if crit > 0 {
+		out = append(out, spelled(crit)+" "+strings.TrimPrefix(human.Plural(crit, "problem", "problems"), fmt.Sprint(crit)+" "))
+	}
+	if n := len(list) - crit; n > 0 {
+		out = append(out, spelled(n)+" "+strings.TrimPrefix(human.Plural(n, "warning", "warnings"), fmt.Sprint(n)+" "))
+	}
+	return capitalize(strings.Join(out, " and ")) + "."
+}
+
+// spelled is a number as it's written in a sentence.
+func spelled(n int) string {
+	words := []string{"no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
+	if n < len(words) {
+		return words[n]
+	}
+	return fmt.Sprint(n)
 }
 
 // needsShown is how many of the things that need you are on the page, the
@@ -424,7 +130,7 @@ func (m *Model) needs() []design.Need {
 			more := design.Need{ID: "need:attention", Name: fmt.Sprintf("%d more", len(list)-i), Say: "see them all", Level: levelOf(r.Status)}
 			return append(out, more)
 		}
-		out = append(out, design.Need{ID: "need:" + r.ID, Name: r.Title, Say: r.Summary, Level: levelOf(r.Status)})
+		out = append(out, design.Need{ID: "need:" + r.ID, Name: r.Title, Say: r.Summary, Level: levelOf(r.Status), More: firstLine(r.Detail)})
 	}
 	return out
 }
@@ -446,7 +152,7 @@ func (m *Model) behindIt() []design.Ranking {
 	if len(m.hist.apps) > 0 {
 		out.Empty = "Nothing was recorded then."
 	}
-	from, to := m.day()
+	from, to := m.window(daySpan)
 	step := m.step()
 	// An app's bar is how much of the day's busiest app it is, so the same
 	// length means the same thing at any time.
@@ -454,7 +160,7 @@ func (m *Model) behindIt() []design.Ranking {
 	most := map[string]float64{}
 	if m.live() {
 		// The step now is in may have nothing yet, so it's the last reading.
-		if n := len(m.hist.apps); n > 0 && m.now.Sub(m.hist.apps[n-1].At) < 2*dayStep {
+		if n := len(m.hist.apps); n > 0 && m.now.Sub(m.hist.apps[n-1].At) < 2*daySpan.step {
 			most = m.hist.apps[n-1].CPU
 		}
 	}
@@ -545,11 +251,10 @@ func (m *Model) overviewItems() []string {
 }
 
 // openOverview opens one of the page's items: an event takes the page to
-// when it was, and anything else shows its details.
+// when it was, and anything else is opened on its own page, if it has one.
 func (m *Model) openOverview(id string) tea.Cmd {
 	m.lists[tabNow].pick(id, m.items(tabNow))
 	kind, name, _ := strings.Cut(id, ":")
-	key := itemKey(tabNow, name)
 	switch kind {
 	case "event":
 		for _, e := range m.events() {
@@ -559,14 +264,238 @@ func (m *Model) openOverview(id string) tea.Cmd {
 		}
 		return nil
 	case "app":
-		key = "proj:" + name
-		if !slices.ContainsFunc(m.projects(), func(p project) bool { return p.name == name }) {
-			key = "ctr:" + name
-			if _, ok := m.container(name); !ok {
-				return m.setFlash(name+" isn't here any more", flashInfo, 4*time.Second)
-			}
+		if slices.ContainsFunc(m.projects(), func(p project) bool { return p.name == name }) {
+			return m.visit(tabServices, "proj:"+name)
+		}
+		if _, ok := m.container(name); ok {
+			return m.visit(tabServices, "ctr:"+name)
+		}
+		return m.setFlash(name+" isn't here any more", flashInfo, 4*time.Second)
+	}
+	key := itemKey(id)
+	if kind == "need" {
+		if tab := resultTab(name); tab != tabNow && name != "attention" {
+			return m.visit(tab, key)
 		}
 	}
 	m.modal = &modal{key: key}
 	return m.modalOpened()
+}
+
+// attentionWord says how many things need you.
+func attentionWord(n int) string {
+	words := []string{"", "One thing", "Two things", "Three things", "Four things", "Five things"}
+	if n < len(words) {
+		return words[n] + " need" + map[bool]string{true: "s", false: ""}[n == 1] + " you"
+	}
+	return fmt.Sprintf("%d things need you", n)
+}
+
+// attentionDetail is everything that needs you, worst first, each opening
+// its own details.
+func (m *Model) attentionDetail(b *detailBuilder) detail {
+	t := m.th
+	list := m.alerts()
+	d := detail{title: "Needs you", linksTitle: "Worst first"}
+	if len(list) == 0 {
+		b.text("Nothing needs you now.", t.subtle)
+		d.headline = headline(t, health.OK, "all clear", "")
+		d.body = b.body
+		return d
+	}
+	d.headline = headline(t, list[0].Status, m.countThem(list), "")
+	b.text("Warnings can be put off until tomorrow; problems can't.", t.subtle)
+	d.body = b.body
+	for _, r := range list {
+		d.links = append(d.links, link{key: "result:" + r.ID, name: r.Title, say: r.Summary, status: r.Status})
+	}
+	return d
+}
+
+// countThem says how many problems and warnings there are.
+func (m *Model) countThem(list []health.Result) string {
+	crit := 0
+	for _, r := range list {
+		if r.Status == health.Crit {
+			crit++
+		}
+	}
+	var out []string
+	if crit > 0 {
+		out = append(out, human.Plural(crit, "problem", "problems"))
+	}
+	if n := len(list) - crit; n > 0 {
+		out = append(out, human.Plural(n, "warning", "warnings"))
+	}
+	return strings.Join(out, ", ")
+}
+
+// --- what happened ---
+
+// event is something that happened in the last day.
+type event struct {
+	at     time.Time
+	text   string
+	status health.Status
+	// run is the kept run it is, which opens with its steps; 0 if none.
+	run int64
+}
+
+// events are what happened in the last day, oldest first: backups, what
+// was done from opsie, what the checks found, and the CPU being busy.
+func (m *Model) events() []event {
+	since := m.now.Add(-max(m.span().d, daySpan.d))
+	in := func(at time.Time) bool { return at.After(since) && !at.After(m.now.Add(time.Minute)) }
+	var out []event
+
+	// A night's backups are one thing that happened.
+	runs := slices.Clone(m.watcher.Backups)
+	sort.Slice(runs, func(i, j int) bool { return runs[i].At.Before(runs[j].At) })
+	for i := 0; i < len(runs); {
+		first, ok, failed := runs[i].At, 0, 0
+		j := i
+		for ; j < len(runs) && runs[j].At.Sub(first) < time.Hour; j++ {
+			if runs[j].OK {
+				ok++
+			} else {
+				failed++
+			}
+		}
+		i = j
+		if !in(first) {
+			continue
+		}
+		e := event{at: first, text: "Backed up " + human.Plural(ok, "app", "apps")}
+		if failed > 0 {
+			e.status = health.Warn
+			e.text = capitalize(human.Plural(failed, "backup", "backups") + " failed")
+			if ok > 0 {
+				e.text += ", " + fmt.Sprint(ok) + " worked"
+			}
+		}
+		out = append(out, e)
+	}
+	// Actions done from here are runs, with their steps; the audit lines
+	// they wrote are part of them.
+	m.loadRuns()
+	for _, r := range m.runs {
+		if !in(r.Ended) {
+			continue
+		}
+		e := event{at: r.Started, text: r.Done, run: r.ID}
+		switch r.State {
+		case "failed":
+			e.status, e.text = health.Warn, r.Title+": failed"
+		case "stopped":
+			e.text = r.Title + ": stopped"
+		default:
+			if r.Partly {
+				e.status = health.Warn
+			}
+		}
+		out = append(out, e)
+	}
+	inRun := func(at time.Time) bool {
+		return slices.ContainsFunc(m.runs, func(r runRecord) bool { return r.covers(at) })
+	}
+	for _, a := range m.auditList() {
+		if !in(a.Time) || a.Unfinished || inRun(a.Time) {
+			continue
+		}
+		text := describeAction(a.Entry)
+		e := event{at: a.Time, text: text}
+		if a.Result == "failed" {
+			e.status = health.Warn
+			e.text = text + ": failed"
+		}
+		out = append(out, e)
+	}
+	for _, h := range m.history {
+		if !in(h.At) || (h.Kind != "problem" && h.Kind != "recovered") {
+			continue
+		}
+		e := event{at: h.At, text: h.Line(), status: h.Status}
+		if h.Kind == "recovered" {
+			e.text, e.status = h.Title+": fine again", health.OK
+		}
+		out = append(out, e)
+	}
+	if at, d := m.busiest(since); d >= 5*time.Minute {
+		out = append(out, event{at: at, text: "The CPU was busy for " + human.Duration(d), status: health.Warn})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	return out
+}
+
+// busiest is the longest the CPU was over 80% since a time, and when that
+// started.
+func (m *Model) busiest(since time.Time) (at time.Time, d time.Duration) {
+	var start, last time.Time
+	for _, s := range m.hist.samples {
+		if s.At.Before(since) {
+			continue
+		}
+		if s.CPU < 80 || (!last.IsZero() && s.At.Sub(last) > 10*time.Minute) {
+			start, last = time.Time{}, time.Time{}
+		}
+		if s.CPU < 80 {
+			continue
+		}
+		if start.IsZero() {
+			start = s.At
+		}
+		last = s.At
+		if run := last.Sub(start); run > d {
+			at, d = start, run
+		}
+	}
+	return at, d
+}
+
+// eventsDetail is everything that happened, newest first. What was done
+// from opsie opens with its steps and what it printed.
+func (m *Model) eventsDetail(b *detailBuilder) detail {
+	t := m.th
+	list := m.events()
+	if len(list) == 0 {
+		b.text("Nothing "+m.lately()+".", t.subtle)
+	}
+	var links []link
+	for i := len(list) - 1; i >= 0; i-- {
+		e := list[i]
+		when := e.at.Local().Format("Mon 15:04")
+		if e.run != 0 {
+			links = append(links, link{key: runKey(e.run), name: e.text, say: when, status: e.status})
+			continue
+		}
+		text := e.text
+		if e.status >= health.Warn {
+			text = t.statusText(e.status).Render(text)
+		}
+		b.row(t.dim.Render(when) + "  " + text)
+	}
+	title := "More"
+	if len(links) > 0 {
+		title = "Done from opsie"
+	}
+	links = append(links, link{key: "audit", name: "Everything done from opsie"})
+	return detail{title: "What happened", headline: headline(t, health.Info, m.lately(), ""), body: b.body, links: links, linksTitle: title}
+}
+
+func (m *Model) lately() string {
+	if m.span() == weekSpan {
+		return "in the last 7 days"
+	}
+	return "in the last 24 hours"
+}
+
+// fineDetail is every check that found nothing, each opening what it saw.
+func (m *Model) fineDetail(b *detailBuilder) detail {
+	t := m.th
+	var links []link
+	for _, r := range m.fine() {
+		links = append(links, link{key: "result:" + r.ID, name: r.Title, say: r.Summary})
+	}
+	b.text("These checks found nothing wrong.", t.subtle)
+	return detail{title: "Fine", headline: headline(t, health.OK, human.Plural(len(links), "check", "checks"), ""), body: b.body, links: links, linksTitle: "Checks"}
 }

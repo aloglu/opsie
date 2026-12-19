@@ -34,7 +34,7 @@ handoff:
 handoff-check:
 	@./docs/overhaul/handoff.sh check
 
-# preview prints one frame at W×H: make preview W=45 H=32 [SCREEN=help|detail|find|apps|system|container:NAME|project:NAME|prune|logs:NAME]
+# preview prints one frame at W×H: make preview W=45 H=32 [SCREEN=cpu|services:ctr:NAME|menu|find:TEXT|logs:NAME|...]
 preview: build
 	./bin/opsie preview $(W)x$(H) $(SCREEN)
 

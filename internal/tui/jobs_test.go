@@ -13,7 +13,6 @@ import (
 
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/priv"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // finishJob runs the job that's running to its end, here, and takes its
@@ -84,7 +83,7 @@ func restartWorker() health.Fix {
 }
 
 func bodyOf(m *Model, key string) string {
-	return ansi.Strip(strings.Join(m.detailFor(key, 70).body, "\n"))
+	return bodyText(m.detailFor(key))
 }
 
 func fixLabels(d detail) []string {
@@ -112,8 +111,8 @@ func TestActionRunsAsAJob(t *testing.T) {
 	if body := bodyOf(m, "ctr:worker"); !strings.Contains(body, "Restart worker") || !strings.Contains(body, "1 of 2") {
 		t.Errorf("its view doesn't show it running:\n%s", body)
 	}
-	if badge, _ := m.jobBadge(); !strings.Contains(ansi.Strip(badge), "◷ Restart worker") {
-		t.Errorf("header badge while it runs: %q", ansi.Strip(badge))
+	if badge, _ := m.jobBadge(); !strings.Contains(badge.Text, "◷ Restart worker") {
+		t.Errorf("header badge while it runs: %q", badge.Text)
 	}
 
 	// Esc leaves it running.
@@ -129,14 +128,14 @@ func TestActionRunsAsAJob(t *testing.T) {
 		t.Errorf("asked the helper %v; want the restart, then a look that it runs", got)
 	}
 	badge, open := m.jobBadge()
-	if !strings.Contains(ansi.Strip(badge), "✓ Restarted worker") || open == nil {
-		t.Errorf("header badge after it's done, unseen: %q", ansi.Strip(badge))
+	if !strings.Contains(badge.Text, "✓ Restarted worker") || open == nil {
+		t.Errorf("header badge after it's done, unseen: %q", badge.Text)
 	}
 	if body := bodyOf(m, "ctr:worker"); !strings.Contains(body, "Restarted worker, and it works: running") {
 		t.Errorf("its view doesn't say it works:\n%s", body)
 	}
-	if badge, _ := m.jobBadge(); badge != "" {
-		t.Errorf("the badge stays once its view is seen: %q", ansi.Strip(badge))
+	if badge, _ := m.jobBadge(); badge.Text != "" {
+		t.Errorf("the badge stays once its view is seen: %q", badge.Text)
 	}
 }
 
@@ -181,8 +180,8 @@ func TestFailureHoldsTheRest(t *testing.T) {
 	m.closeModal()
 	finishJob(t, m)
 	// Not seen yet: the header says so until it is.
-	if badge, _ := m.jobBadge(); !strings.Contains(ansi.Strip(badge), "✗ Restart worker: failed") {
-		t.Errorf("badge %q", ansi.Strip(badge))
+	if badge, _ := m.jobBadge(); !strings.Contains(badge.Text, "✗ Restart worker: failed") {
+		t.Errorf("badge %q", badge.Text)
 	}
 	if failed.state != runFailed || m.jobs[1].state != runHeld {
 		t.Fatalf("states %v, %v; want failed, held", failed.state, m.jobs[1].state)
@@ -190,8 +189,8 @@ func TestFailureHoldsTheRest(t *testing.T) {
 	if m.running() != nil {
 		t.Fatal("a job runs after a failure")
 	}
-	d := m.detailFor("ctr:worker", 70)
-	body := ansi.Strip(strings.Join(d.body, "\n"))
+	d := m.detailFor("ctr:worker")
+	body := bodyText(d)
 	for _, want := range []string{"failed at 1 of 2", "boom", "held: the job before it failed"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the view doesn't say %q:\n%s", want, body)

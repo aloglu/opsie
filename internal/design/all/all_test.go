@@ -220,8 +220,8 @@ func TestEveryDesignDrawsTables(t *testing.T) {
 func TestEveryDesignDrawsDetails(t *testing.T) {
 	for _, d := range Designs {
 		for _, w := range widths {
-			s := open(sheet())
-			s.Detail.Steps = running().Detail.Steps
+			s := sheet()
+			s.Detail.Steps, s.Detail.StepsTitle = running().Detail.Steps, "Update photos"
 			at := fmt.Sprintf("%s at %d", d.Name(), w)
 			out := design.Draw(d, w, 90, s, design.View{})
 			fits(t, at, out.Text, w, 90)
@@ -237,12 +237,71 @@ func TestEveryDesignDrawsDetails(t *testing.T) {
 			if want := []string{"l", "r", "m", "s", design.CloseKey}; !slices.Equal(keys, want) {
 				t.Errorf("%s: the buttons are %v, not %v", at, keys, want)
 			}
-			if links = slices.Compact(links); !slices.Equal(links, []string{"site:photos"}) {
+			if links = slices.Compact(links); !slices.Equal(links, []string{"site:photos", "in:a", "in:b", "ctr:a", "ctr:b"}) {
 				t.Errorf("%s: the links are %v", at, links)
 			}
-			has(t, at, ansi.Strip(out.Text), []string{"Killed 3", "CPU", "Memory", "2.4.1", "photos.example.org", "~/apps/photos", "Pull the new image", "12s", "It last wrote", "server listening", "×14", "Raise limit", "Close"}, w)
+			has(t, at, ansi.Strip(out.Text), []string{"Killed 3", "CPU", "Memory", "2.4.1", "photos.example.org", "~/apps/photos", "Update photos", "Pull the new image", "12s", "Containers", "photos-db", "up 9d", "It last wrote", "server listening", "×14", "Raise limit", "Close"}, w)
 			if out.Most != 0 {
 				t.Errorf("%s: it all fits, but %d rows are out of sight", at, out.Most)
+			}
+		}
+	}
+}
+
+// What's behind a link can be reached with the keys: the one that's lit is
+// scrolled to, and stands out.
+func TestEveryDesignShowsTheLitLink(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := sheet()
+			s.Detail.Text = append(s.Detail.Text, strings.Repeat("a long story ", 200))
+			plain := design.Draw(d, w, 30, s, design.View{})
+			for _, l := range s.Detail.Links {
+				s.Detail.Lit = l.ID
+				out := design.Draw(d, w, 30, s, design.View{Seek: true})
+				if !slices.ContainsFunc(out.Targets, func(g design.Target) bool { return g.Do == design.FollowLink && g.ID == l.ID }) {
+					t.Errorf("%s at %d: %s is lit but not in sight", d.Name(), w, l.ID)
+				}
+				if out.Inside == plain.Inside {
+					t.Errorf("%s at %d: it didn't scroll to %s", d.Name(), w, l.ID)
+				}
+			}
+		}
+	}
+}
+
+// A question has all its answers, and what doesn't fit of its text can be
+// scrolled to.
+func TestEveryDesignAsks(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			for _, h := range []int{16, 24, 50} {
+				s := asked(sheet())
+				s.Ask.Other, s.Ask.Picked = "Without a backup", design.Other
+				for i := range 30 {
+					s.Ask.Say = append(s.Ask.Say, fmt.Sprintf("step %d", i))
+				}
+				at := fmt.Sprintf("%s at %dx%d", d.Name(), w, h)
+				out := design.Draw(d, w, h, s, design.View{})
+				var ids []string
+				for _, g := range out.Targets {
+					if g.Do == design.Answer {
+						ids = append(ids, g.ID)
+					}
+				}
+				for _, id := range []string{"no", "other", "yes"} {
+					if !slices.Contains(ids, id) {
+						t.Errorf("%s: no way to answer %s: %v", at, id, ids)
+					}
+				}
+				if out.AskMost == 0 {
+					t.Errorf("%s: it can't all fit, but there's nothing to scroll", at)
+				}
+				out = design.Draw(d, w, h, s, design.View{Ask: 999})
+				fits(t, at, out.Text, w, h)
+				if !strings.Contains(ansi.Strip(out.Text), "step 29") {
+					t.Errorf("%s: the end of it can't be reached", at)
+				}
 			}
 		}
 	}
@@ -265,13 +324,20 @@ func TestEveryDesignDrawsTheLog(t *testing.T) {
 				}
 			}
 			for i := range s.Log.Lines {
-				want = append(want, strconv.Itoa(i))
+				if !s.Log.Lines[i].Mark {
+					want = append(want, strconv.Itoa(i))
+				}
 			}
 			if !slices.Equal(lines, want) {
 				t.Errorf("%s: the lines are %v", at, lines)
 			}
-			if w >= 45 && !slices.Equal(chips, []string{"all", "err", "own"}) {
+			// The keys of the page are in the last row, but a phone has them as
+			// chips.
+			if design.IsPhone(w) && w >= 45 && !slices.Equal(chips, []string{"all", "err", "own"}) {
 				t.Errorf("%s: the chips are %v", at, chips)
+			}
+			if !design.IsPhone(w) {
+				has(t, at, ansi.Strip(out.Text), []string{"What it wrote", "line 70 of 80", "Today"}, w)
 			}
 			// The selected line is whole, over as many rows as it takes.
 			text := strings.Join(strings.Fields(ansi.Strip(out.Text)), " ")
@@ -348,7 +414,7 @@ func TestPalettesRead(t *testing.T) {
 				t.Errorf("%s: %s has a contrast of %.1f, under %.1f", d.Name(), name, c, least)
 			}
 		}
-		for at, back := range map[string]design.RGB{"the page": p.Ground, "a popup": p.Panel, "details": p.Side} {
+		for at, back := range map[string]design.RGB{"the page": p.Ground, "a popup": p.Panel, "a popup's buttons": p.Foot} {
 			reads("text on "+at, p.Ink, back, 7)
 			reads("idle text on "+at, p.Idle, back, 4.5)
 			reads("quiet text on "+at, p.Soft, back, 4.5)
@@ -369,7 +435,7 @@ func TestPalettesRead(t *testing.T) {
 }
 
 func TestDesignNames(t *testing.T) {
-	seen := map[string]bool{"classic": true, "": true}
+	seen := map[string]bool{"": true}
 	for _, d := range Designs {
 		if seen[d.Name()] {
 			t.Errorf("two designs are called %q", d.Name())

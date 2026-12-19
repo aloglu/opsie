@@ -2,7 +2,7 @@
 
 opsie can be drawn in more than one way. Each way is a **design**, and each design is **one folder** here. The setting is `design` in `config.toml`, or **Settings → Design**.
 
-A design is not a theme. A theme (`internal/tui/themes`, `theme = "…"`) is a file of colours for the classic look. A design is code that decides what goes where and what it looks like.
+A design is more than colours: it's code that decides what goes where and what it looks like.
 
 ## What belongs to what
 
@@ -12,8 +12,7 @@ A design is not a theme. A theme (`internal/tui/themes`, `theme = "…"`) is a f
 | `internal/design/all/all.go` | The list of designs | Delete the two lines that say `<name>` |
 | `internal/design/*.go` | Shared: the canvas, the content, the frame | **Keep** |
 | `internal/design/all/*_test.go` | Shared: what every design has to do, and a made-up server to draw | **Keep** |
-| `internal/tui/overview.go` | Shared: what opsie says, and what keys and taps do | **Keep** |
-| The rest of `internal/tui/` | The classic look, and opsie itself | **Keep** |
+| `internal/tui/` | opsie itself: what it says, and what keys and taps do | **Keep** |
 
 ## Remove a design
 
@@ -21,7 +20,7 @@ A design is not a theme. A theme (`internal/tui/themes`, `theme = "…"`) is a f
 2. In `internal/design/all/all.go`, delete its import and its line in `Designs`.
 3. Run `make check`.
 
-That's all of it. Nothing else may name a design, so there's nothing else to look for. A `config.toml` that still names it gets `classic`, and a message that says so. Don't remove anything shared because it looks unused afterwards: another design may be about to use it. If it should go too, that's a change of its own.
+That's all of it. Nothing else may name a design, so there's nothing else to look for. A `config.toml` that still names it gets the first design in the list. Don't remove anything shared because it looks unused afterwards: another design may be about to use it. If it should go too, that's a change of its own.
 
 ## Add a design
 
@@ -43,7 +42,7 @@ They're checked by the tests in `internal/design/all`.
 
 ```bash
 OPSIE_DESIGN=<name> OPSIE_HISTORY=/var/lib/opsie ./bin/opsie preview 130x44
-OPSIE_DESIGN=<name> OPSIE_HISTORY=/var/lib/opsie ./bin/opsie preview 45x40 now:21:25   # at that time
+OPSIE_DESIGN=<name> OPSIE_HISTORY=/var/lib/opsie ./bin/opsie preview 45x40 overview:21:25   # at that time
 OPSIE_DESIGN=<name> ./bin/opsie preview 45x40 menu                                      # a phone's menu
 ```
 
@@ -55,4 +54,4 @@ FRAMES=/tmp/frames go test ./internal/design/all -run TestFrames
 
 ## How far it's built
 
-Blocks can draw every part of opsie. opsie uses it for its first page; the other pages, and what opens over the first one, are still classic, which is going away. The plan, each design's spec and the progress log are in [docs/overhaul](../../docs/overhaul/README.md); read its PROGRESS.md before you build on this.
+Blocks draws all of opsie, and is the default. Ribbon and Horizon come next. The plan, each design's spec and the progress log are in [docs/overhaul](../../docs/overhaul/README.md); read its PROGRESS.md before you build on this.

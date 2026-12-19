@@ -44,13 +44,13 @@ type (
 	}
 )
 
-// explore opens the folder sizes of path.
+// explore opens the folder sizes of path, or measures them again.
 func (m *Model) explore(path string, again bool) tea.Cmd {
-	m.modal = &modal{key: "du:" + path}
 	if again {
 		delete(m.du, path)
+		return m.loadDu(path)
 	}
-	return m.loadDu(path)
+	return m.openLink("du:" + path)
 }
 
 func (m *Model) loadDu(path string) tea.Cmd {
@@ -167,38 +167,28 @@ func (m *Model) duDetail(path string, b *detailBuilder) detail {
 			big = append(big, c)
 		}
 	}
-	// Everything here drawn as its share of the folder: the folders, the
-	// files beside them, and the small folders together.
-	if b.para || len(b.body) > 0 {
-		b.body = append(b.body, "")
+	// Everything here as its share of the folder: the folders, which open,
+	// the files beside them, and the small folders together.
+	of := func(size uint64) string {
+		return fmt.Sprintf("%s · %.0f%%", human.Bytes(size), share(size, u.Size)*100)
 	}
-	b.para = false
-	row := func(name string, size uint64, style lipgloss.Style) {
-		line := m.shareRow(style.Render(name), size, u.Size, b.inner)
-		b.body = append(b.body, line)
-	}
+	var links []link
 	for _, c := range big {
-		row(filepath.Base(c.Path)+"/", c.Size, lipgloss.NewStyle())
+		links = append(links, link{key: "du:" + c.Path, name: filepath.Base(c.Path) + "/", say: of(c.Size)})
 	}
 	if u.Files > 0 {
-		row("files here", u.Files, t.subtle)
+		b.kv("Files here", of(u.Files))
 	}
 	if small > 0 {
-		row(fmt.Sprintf("%d smaller", small), smallSize, t.subtle)
+		b.kv(fmt.Sprintf("%d smaller", small), of(smallSize))
 	}
 	if len(u.Children) == 0 {
 		b.text("No folders inside, only files.", t.subtle)
 	}
 	b.text("Measured "+human.Duration(m.now.Sub(e.at))+" ago. Disks mounted inside this one aren't counted.", t.dim)
-	// Each folder is a button that opens it.
-	var folders []health.Fix
-	for _, c := range big {
-		folders = append(folders, health.Fix{Label: filepath.Base(c.Path) + "/", Special: "explore:" + c.Path})
-	}
-	fixes = append(folders, fixes...)
 	fixes = append(fixes, m.upFix(path)...)
 	fixes = append(fixes, health.Fix{Label: "Measure again", Special: "explore!:" + path})
-	return detail{title: title, headline: headline(t, health.Info, human.Bytes(u.Size), ""), body: b.body, fixes: fixes}
+	return detail{title: title, headline: headline(t, health.Info, human.Bytes(u.Size), ""), body: b.body, fixes: fixes, links: links, linksTitle: "Folders in it"}
 }
 
 func (m *Model) upFix(path string) []health.Fix {
@@ -206,7 +196,7 @@ func (m *Model) upFix(path string) []health.Fix {
 		return nil
 	}
 	parent := filepath.Dir(path)
-	return []health.Fix{{Label: "‹ " + tildePath(parent), Special: "explore:" + parent}}
+	return []health.Fix{{Label: "Up to " + tildePath(parent), Special: "explore:" + parent}}
 }
 
 func (m *Model) cleanDetail(b *detailBuilder) detail {

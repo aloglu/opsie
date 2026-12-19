@@ -10,7 +10,6 @@ import (
 
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/facts"
-	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
@@ -19,14 +18,6 @@ import (
 // hidden `opsie preview WxH` command.
 func Preview(env *app.Env, width, height int, screen string) string {
 	m := New(env)
-	// A preview can't ask a terminal about its background, so it's told.
-	switch os.Getenv("OPSIE_GROUND") {
-	case "dark":
-		m.ground = groundDark
-	case "light":
-		m.ground = groundLight
-	}
-	m.applyTheme()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -55,16 +46,8 @@ func Preview(env *app.Env, width, height int, screen string) string {
 		m.Update(msg())
 	}
 
-	// run executes a command and feeds its message back, like the program
-	// loop would.
-	run := func(cmd func() tea.Cmd) {
-		if c := cmd(); c != nil {
-			if msg := c(); msg != nil {
-				m.Update(msg)
-			}
-		}
-	}
-	// runAll is run for commands that batch others.
+	// runAll executes commands and feeds their messages back, like the
+	// program loop would.
 	var runAll func(c tea.Cmd)
 	runAll = func(c tea.Cmd) {
 		if c == nil {
@@ -82,90 +65,61 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	}
 	name, arg, _ := strings.Cut(screen, ":")
 	switch name {
-	case "", "now":
-		// now:21:45 is the page at that time, in a design.
-		if at, err := time.ParseInLocation("15:04", arg, m.now.Location()); err == nil {
-			y, mo, d := m.now.Date()
-			if at = at.AddDate(y, int(mo)-1, d-1); at.After(m.now) {
-				at = at.AddDate(0, 0, -1)
-			}
-			m.travel(m.stepOf(at))
-		}
 	case "menu":
-		m.toggleMenu()
+		runAll(m.toggleMenu())
+	case "help", "keys":
+		m.openKeys()
+	case "find":
+		runAll(m.pollServices())
+		runAll(m.pollDocker())
+		m.openFind()
+		m.find.input.SetValue(arg)
 	case "explore":
 		if arg == "" {
 			arg = "/"
 		}
 		runAll(m.explore(arg, false))
-	case "clean":
-		runAll(m.runFix(health.Fix{Special: "clean"}))
-	case "help":
-		m.openKeys()
-	case "detail":
-		if arg != "" {
-			m.openItem(tabNow, arg)
-		} else {
-			m.openSelected()
+	case "logs":
+		// logs:chat is a container's log, logs:unit:docker.service a service's.
+		source := ownLog
+		if strings.HasPrefix(arg, "unit:") {
+			source = arg
+		} else if arg != "" {
+			source = "ctr:" + arg
 		}
-	case "find":
-		runAll(m.pollServices())
-		m.openFind()
-		m.find.input.SetValue(arg)
-	case "security", "updates", "services", "procs", "system", "settings", "storage", "network", "agents":
-		if name == "procs" {
-			name = "processes"
+		runAll(m.openLog(source))
+	default:
+		if name == "" {
+			name = "overview"
 		}
-		m.tab, _ = tabNamed(name)
-		runAll(m.tabPoll())
-		if m.tab == tabStorage {
-			// Measuring / asked for the biggest folders in it, in a command
-			// nothing here ran: ask again.
+		tab, ok := tabNamed(name)
+		if !ok {
+			return "opsie has no page called " + name + ".\n"
+		}
+		m.hist = histState{}
+		runAll(m.switchTab(tab))
+		if tab == tabServices || tab == tabNetwork {
+			runAll(m.pollDocker()) // a second reading gives network speeds
+		}
+		for range 3 * map[bool]int{true: 1}[tab == tabStorage] {
+			// Measuring a disk asks for the biggest folders in it, in a
+			// command nothing here ran: ask again.
 			for path, e := range m.du {
 				if e.loading {
 					delete(m.du, path)
 				}
 			}
-			for range 3 {
-				runAll(m.storagePoll())
-				for path, e := range m.du {
-					if e.loading {
-						delete(m.du, path)
-					}
-				}
+			runAll(m.storagePoll())
+		}
+		if at, err := time.ParseInLocation("15:04", arg, m.now.Location()); err == nil {
+			// overview:21:45 is the page at that time.
+			y, mo, d := m.now.Date()
+			if at = at.AddDate(y, int(mo)-1, d-1); at.After(m.now) {
+				at = at.AddDate(0, 0, -1)
 			}
-		}
-		if arg != "" && strings.HasPrefix(arg, "unit:") {
-			runAll(m.pollServices())
-		}
-		if strings.HasPrefix(arg, "logs:") {
-			run(func() tea.Cmd { return m.openUnitLogs(strings.TrimPrefix(arg, "logs:")) })
+			m.travel(m.stepOf(at))
 		} else if arg != "" {
-			m.openItem(m.tab, arg)
-		}
-	case "backup":
-		m.tab = tabApps
-		run(m.pollDocker)
-		runAll(m.runFix(health.Fix{Special: "backup:" + arg}))
-	case "docker", "apps", "container", "project", "prune", "logs":
-		m.tab = tabApps
-		m.dock.dfAt = time.Time{}
-		run(m.pollDocker)
-		run(m.pollDocker) // a second reading gives network speeds
-		switch name {
-		case "container":
-			m.openItem(tabApps, "ctr:"+arg)
-		case "project":
-			m.openItem(tabApps, "proj:"+arg)
-			run(func() tea.Cmd { return m.preflight(arg) })
-		case "prune":
-			m.openItem(tabApps, "prune")
-		case "logs":
-			run(func() tea.Cmd { return m.openLogs(arg) })
-		case "docker", "apps":
-			if arg != "" {
-				m.openItem(tabApps, arg)
-			}
+			runAll(m.openItem(tab, arg))
 		}
 	}
 	return m.render()

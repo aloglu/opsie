@@ -52,7 +52,7 @@ func sample() *design.Screen {
 	o := &design.Overview{
 		Title: "One problem and a warning.",
 		Needs: []design.Need{
-			{ID: "need:a", Name: "photos", Say: "not answering since 00:21", Level: design.Bad},
+			{ID: "need:a", Name: "photos", Say: "not answering since 00:21", More: "Killed 3 times at its 512M limit.", Level: design.Bad},
 			{ID: "need:b", Name: "Storage", Say: "full on Tuesday", Level: design.Warn},
 		},
 		Charts: []design.Chart{
@@ -76,7 +76,7 @@ func base(page string) *design.Screen {
 	s := &design.Screen{Host: "harbor", Clock: "01:14",
 		Hints: []design.Hint{{Key: "↑↓", Label: "select"}, {Key: "⏎", Label: "open"}, {Key: "/", Label: "find"}, {Key: "?", Label: "keys"}}}
 	for i, n := range []string{"Overview", "CPU", "Memory", "Network", "Storage", "Services", "Logs", "Security", "Agents", "Settings"} {
-		p := design.Page{ID: n, Key: fmt.Sprint((i + 1) % 10), Name: n, On: n == page, Main: i < 2 || i == 5 || i == 6}
+		p := design.Page{ID: n, Key: fmt.Sprint((i + 1) % 10), Name: n, On: n == page, Main: i < 2 || i == 5 || i == 6, Icon: "▣"}
 		switch n {
 		case "Memory":
 			p.Say, p.Chart = "of 11.5G", &design.Chart{Kind: design.Memory, Figure: "3.5", Unit: "G", Values: level}
@@ -141,8 +141,10 @@ func detail() *design.Detail {
 		Charts: []design.Chart{
 			{Kind: design.CPU, Name: "CPU", Figure: "1.9", Unit: "%", Note: "top is 100%", Values: busy, Ticks: hours()},
 			{Kind: design.Memory, Name: "Memory", Figure: "96", Unit: "M", Note: "limit is 512M", Values: level, Ticks: hours()}},
-		Facts:    []design.Fact{{Name: "Version", Value: "2.4.1"}, {Name: "Site", Value: "photos.example.org", ID: "site:photos"}, {Name: "Backup", Value: "every night at 03:00"}},
-		Text:     []string{design.Quiet.Say("Made by Compose in ") + design.Link.Say("~/apps/photos")},
+		Facts:      []design.Fact{{Name: "Version", Value: "2.4.1"}, {Name: "Site", Value: "photos.example.org", ID: "site:photos"}, {Name: "Backup", Value: "every night at 03:00"}},
+		Text:       []string{design.Quiet.Say("Made by Compose in ") + design.Link.Say("~/apps/photos")},
+		Tables:     []design.Table{{Title: "Kept", Rows: []design.Line{{ID: "in:a", Name: "Nightly", Text: "every night"}, {ID: "in:b", Name: "Disk warning", Main: amount(design.Disk, "80%", .8), Wide: true, Side: "75%"}}}},
+		LinksTitle: "Containers", Links: []design.Row{{ID: "ctr:a", Name: "photos-server", Say: "stopped 1h ago", Level: design.Bad}, {ID: "ctr:b", Name: "photos-db", Say: "up 9d"}},
 		LogTitle: "It last wrote",
 		Log: []design.LogLine{{When: "00:19:05", Who: "docker", Say: "photos exited with 137, starting it again", Level: design.Warn}, {When: "00:19:24", Who: "photos", Say: "server listening on :2283"},
 			{When: "00:52:00", Who: "docker", Say: "health check failed, connect ECONNREFUSED 127.0.0.1:2283", Level: design.Bad, Times: 14}},
@@ -150,14 +152,10 @@ func detail() *design.Detail {
 	}
 }
 
-func open(s *design.Screen) *design.Screen {
-	s.Detail.Open = true
-	return s
-}
-
 func running() *design.Screen {
-	s := open(sheet())
+	s := sheet()
 	s.Detail.Charts, s.Detail.Log = nil, nil
+	s.Detail.StepsTitle = "Update photos"
 	s.Detail.Steps = []design.Step{{Say: "Pull the new image", Took: "12s", State: design.Done}, {Say: "Start it", Took: "4s", Last: "Container photos Starting", State: design.Running},
 		{Say: "Check that its site answers"}, {Say: "Clean up", State: design.Skipped}, {Say: "Copy it", State: design.Failed}}
 	return s
@@ -169,16 +167,16 @@ func asked(s *design.Screen) *design.Screen {
 }
 
 func typed() *design.Screen {
-	s := asked(open(sheet()))
+	s := asked(sheet())
 	s.Ask.Input = &design.Input{Value: "512 MB or so", At: 12, Error: "Say a number, like 512M or 1G."}
 	s.Ask.Wait = "Wait 3 seconds."
-	s.Ask.Sure = true
+	s.Ask.Picked = design.Yes
 	return s
 }
 
 func logs() *design.Screen {
 	s := base("Logs")
-	l := &design.Log{Moment: now, Follow: "following", Selected: 70, Empty: "Nothing matches. esc clears it.",
+	l := &design.Log{Moment: now, Title: "What it wrote", Note: "line 70 of 80", Filter: "refused", Selected: 70, Empty: "Nothing matches. esc clears it.",
 		Chart: &design.Chart{Kind: design.Seen, Name: "Every log", Figure: "326", Note: "lines, errors red", Values: curve(96, .3, [3]float64{.1, .01, .3}, [3]float64{.97, .02, .6}), Errors: curve(96, 0, [3]float64{.97, .02, .5}), Ticks: hours()},
 		Chips: []design.Chip{{ID: "all", Label: "All", On: true}, {ID: "err", Label: "Errors"}, {ID: "own", Label: "opsie's own"}}}
 	for i := range 80 {
@@ -191,6 +189,9 @@ func logs() *design.Screen {
 		case 0:
 			a = design.LogLine{When: a.When, Who: "proxy-with-a-name", Say: "GET photos.example.org/api/entries?limit=50 502 1ms, upstream refused the connection " + strings.Repeat("and so on ", 9)}
 		}
+		if i == 10 || i == 11 {
+			a = design.LogLine{Mark: true, Say: []string{"", "Today"}[i-10]}
+		}
 		l.Lines = append(l.Lines, a)
 	}
 	s.Log = l
@@ -200,7 +201,7 @@ func logs() *design.Screen {
 func found() *design.Screen {
 	s := sheet()
 	s.Selected = "find:2"
-	s.Find = &design.Find{Input: design.Input{Value: "pho", At: 3}, Empty: "Nothing like that.", Groups: []design.Group{
+	s.Find = &design.Find{Input: design.Input{Value: "pho", At: 3}, Selected: "find:1", Empty: "Nothing like that.", Groups: []design.Group{
 		{Title: "Do", Rows: []design.Row{{ID: "find:1", Name: "Restart photos", Say: "photos"}}},
 		{Title: "Go to", Rows: []design.Row{{ID: "find:2", Name: "photos", Say: "not answering", Level: design.Bad}, {ID: "find:3", Name: "photos.example.org", Say: "Network"}}}}}
 	return s
@@ -215,9 +216,9 @@ var screens = []struct {
 	{"menu", func() *design.Screen { s := sample(); s.Menu, s.MenuPage = true, "Network"; return s }},
 	{"sheet", sheet},
 	{"past", func() *design.Screen { s := sheet(); s.Sheet.Moment, s.Detail.Moment = then, then; return s }},
-	{"open", func() *design.Screen { return open(sheet()) }},
+	{"open", func() *design.Screen { return sheet() }},
 	{"running", running},
-	{"ask", func() *design.Screen { return asked(open(sheet())) }},
+	{"ask", func() *design.Screen { return asked(sheet()) }},
 	{"typed", typed},
 	{"logs", logs},
 	{"find", found},

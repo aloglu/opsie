@@ -17,7 +17,6 @@ Pictures: `images/ribbon-*.png`. Reference: `reference/ribbon.js` (`R`). Code, w
 | dim | `#7d6a99` | times under charts and in the log |
 | off | `#3b2a50` | pips that aren't lit |
 | panel | `#271838` | popup, chips |
-| side | `#211430` | details beside the list |
 | button | `#46305f` | buttons; the event of the moment |
 | bad, warn | `#ff6b5e` `#ffb05c` | levels |
 | pale | `#ffa99f` | a problem, as text |
@@ -79,7 +78,7 @@ A bar is a row of `▰`. Those up to the part (at least one, if it isn't nothing
 
 ## Selected
 
-A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), .5)`, from the left to the right end. All text on it is ink; pips keep their colours. While its details beside the list have the keys: .25 in place of .5.
+A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), .5)`, from the left to the right end. All text on it is ink; pips keep their colours.
 
 ## What needs you
 

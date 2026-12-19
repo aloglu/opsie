@@ -3,6 +3,7 @@ package priv
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -48,6 +49,14 @@ func TestParseAuthLog(t *testing.T) {
 	}
 	if f.Top[0].IP != "192.0.2.112" || f.Top[0].Count != 2 {
 		t.Fatalf("top %+v", f.Top)
+	}
+	if f.Top[0].User != "admin" || f.Top[0].Last.Unix() != 1794235878 {
+		t.Errorf("who it was last, and when: %+v", f.Top[0])
+	}
+	// How many failed in each five minutes, for the chart: a try that logs
+	// more than one line counts once, as in the total.
+	if want := map[int64]int{1794234900: 1, 1794235500: 1, 1794235800: 2}; !maps.Equal(f.Times, want) {
+		t.Errorf("by five minutes %v, want %v", f.Times, want)
 	}
 	if f.Users[0] != "root" {
 		t.Fatalf("users %v", f.Users)

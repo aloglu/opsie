@@ -1,6 +1,6 @@
 # Background checks and alerts
 
-opsie can keep checking when the dashboard is closed. Open **Background checks** in the checklist and choose **Turn on**. It installs a small system service, `opsie.service`, that runs the same checks every 30 seconds, keeps a history (shown in that item), and sends an alert when something goes wrong and again when it's fixed.
+opsie can keep checking when the dashboard is closed. Open **Background checks** (on Overview, or in **Settings → Checks**) and choose **Turn on**. It installs a small system service, `opsie.service`, that runs the same checks every 30 seconds, keeps a history (shown in that item), and sends an alert when something goes wrong and again when it's fixed.
 
 Alerts are careful not to cry wolf:
 
@@ -9,7 +9,7 @@ Alerts are careful not to cry wolf:
 - something that gets worse (a warning that becomes a problem) alerts again; something still broken after `repeat_hours` gets a reminder
 - during `quiet_hours`, only problems get through; warnings wait until the morning
 
-Tell it where to send them in the **Settings** page, or in `config.toml` by hand (the service reads the same file and picks up changes on its own), then use **Send a test alert**:
+Tell it where to send them in **Settings → Alerts**, or in `config.toml` by hand (the service reads the same file and picks up changes on its own), then use **Send a test alert**:
 
 ```toml
 [notify]
@@ -27,7 +27,7 @@ repeat_hours = 12                # 0 never reminds
 
 With `logins = "new"` (the default) you also get an alert when someone logs in over SSH from an address that hasn't logged in before, with the account and key; `"all"` alerts on every login. The addresses it already knows are learned quietly the first time it runs, and forgotten after 90 days unused. Set `weekly = "sun 18:00"` for a **weekly summary**: the uptime, what came up during the week, what still needs attention, CPU and memory on average and at their highest, free disk space, and last night's backups. **Send this week's summary** in Settings shows you one now.
 
-They also record CPU, memory, swap, load, network and disk use once a minute for eight days (about 1.5 MB), which the dashboard draws as history charts, and each app's CPU once a minute for a day (a few hundred KB) for the chart in its details on Apps. That's read from the containers' control groups, which costs next to nothing, rather than from `docker stats`.
+They also record CPU, memory, swap, load, network and disk use once a minute for eight days (about 1.5 MB), which the dashboard draws as charts you can move through, and each app's CPU once a minute for a day (a few hundred KB) for the chart in its details and for who was behind a spike. That's read from the containers' control groups, which costs next to nothing, rather than from `docker stats`.
 
 The service runs as root from its own copy of opsie in `/usr/local/libexec/opsie`, which only root can change, so it never runs a file your account could swap. `opsie update` brings it up to date along with opsie, or the item offers to when the versions differ. Its history and status are in `/var/lib/opsie`.
 

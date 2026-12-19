@@ -2,12 +2,9 @@ package tui
 
 import (
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +21,7 @@ import (
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/cron"
 	"github.com/aloglu/opsie/internal/daemon"
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
@@ -301,14 +299,14 @@ var screens = map[string]func(m *Model){
 	"prune-unused": func(m *Model) { newTabs(m); m.switchTab(tabStorage); m.openItem(tabStorage, "prune") },
 	"detail":       func(m *Model) { m.openSelected() },
 	"confirm": func(m *Model) {
-		m.openItem(tabNow, "reboot")
-		m.chooseFix(m.detailFor(m.modal.key, 40).fixes[0])
+		m.openItem(tabSettings, "power")
+		m.chooseFix(m.detailFor(m.modal.key).fixes[0])
 	},
 	"help":      func(m *Model) { m.openKeys() },
-	"docker":    func(m *Model) { m.switchTab(tabApps) },
-	"container": func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "ctr:web") },
-	"project":   func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "proj:site") },
-	"prune":     func(m *Model) { m.switchTab(tabApps); m.openItem(tabApps, "prune") },
+	"docker":    func(m *Model) { m.switchTab(tabServices) },
+	"container": func(m *Model) { m.switchTab(tabServices); m.openItem(tabServices, "ctr:web") },
+	"project":   func(m *Model) { m.switchTab(tabServices); m.openItem(tabServices, "proj:site") },
+	"prune":     func(m *Model) { m.switchTab(tabServices); m.openItem(tabServices, "prune") },
 	"tunnel": func(m *Model) {
 		m.switchTab(tabNetwork)
 		m.openItem(tabNetwork, "tunnel:cloudflared-tunnel-with-a-long-name")
@@ -318,14 +316,24 @@ var screens = map[string]func(m *Model){
 		m.openItem(tabNetwork, "route:a-very-long-subdomain-name.example.com/api")
 	},
 	"app": func(m *Model) {
-		m.switchTab(tabApps)
-		m.openItem(tabApps, "app:/home/debian/apps/a-sleeping-app-with-a-long-name")
+		m.switchTab(tabServices)
+		m.openItem(tabServices, "app:/home/debian/apps/a-sleeping-app-with-a-long-name")
 	},
-	"docker-last": func(m *Model) { m.switchTab(tabApps); m.move(1 << 20) },
-	"logs": func(m *Model) {
-		m.switchTab(tabApps)
-		m.logs = &logView{container: "web", follow: true, wrap: true, loaded: true,
-			lines: parseLogs("2026-11-10T13:00:00.000000000Z GET / 200 " + strings.Repeat("very long line ", 20) + "\n2026-11-10T13:00:01Z ERROR something broke\nno timestamp here\n")}
+	"docker-last": func(m *Model) { m.switchTab(tabServices); m.move(1 << 20) },
+	"logs":        func(m *Model) { m.openLog(ownLog) },
+	"logs-container": func(m *Model) {
+		logOfWeb(m, "2026-11-10T13:00:00.000000000Z GET / 200 "+strings.Repeat("very long line ", 20)+"\n2026-11-10T13:00:01Z ERROR something broke\nno timestamp here\n")
+	},
+	"logs-held": func(m *Model) {
+		logOfWeb(m, strings.Repeat("2026-11-10T13:00:00Z line\n2026-11-10T13:00:00Z other\n", 100))
+		m.move(-20)
+	},
+	"logs-typing": func(m *Model) { logOfWeb(m, "2026-11-10T13:00:00Z line\n"); press(m, "/nothing") },
+	"menu":        func(m *Model) { newTabs(m); m.toggleMenu() },
+	"keys":        func(m *Model) { m.openKeys() },
+	"thresholds": func(m *Model) {
+		m.switchTab(tabSettings)
+		m.lists[tabSettings].pick("set:thresholds.load_crit", m.items(tabSettings))
 	},
 	"security": func(m *Model) { m.switchTab(tabSecurity) },
 	"settings": func(m *Model) { m.switchTab(tabSettings) },
@@ -333,11 +341,11 @@ var screens = map[string]func(m *Model){
 		m.switchTab(tabSettings)
 		m.move(1 << 20)
 	},
-	"setting-choice": func(m *Model) { m.switchTab(tabSettings); m.openItem(tabSettings, "set:theme") },
+	"setting-choice": func(m *Model) { m.switchTab(tabSettings); m.openItem(tabSettings, "set:design") },
 	"setting-input": func(m *Model) {
 		m.switchTab(tabSettings)
 		m.openItem(tabSettings, "set:notify.ntfy_url")
-		m.chooseFix(m.detailFor(m.modal.key, 40).fixes[0])
+		m.chooseFix(m.detailFor(m.modal.key).fixes[0])
 	},
 	"updates": func(m *Model) { m.switchTab(tabSecurity) },
 	"security-last": func(m *Model) {
@@ -354,21 +362,21 @@ var screens = map[string]func(m *Model){
 		m.openItem(tabSecurity, "do:keyadd:debian")
 		m.modal.input.SetValue("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthEC3exNQSmVGJF5mrLIKNsnnnFtMLZKfIOeAzHOfD me@laptop")
 	},
-	"port":      func(m *Model) { m.switchTab(tabSecurity); m.openItem(tabSecurity, "port:tcp:5355:systemd-resolve") },
-	"pkg":       func(m *Model) { m.switchTab(tabSecurity); m.openItem(tabSecurity, "pkg:libssl3t64") },
-	"stale":     func(m *Model) { m.switchTab(tabSecurity); m.openItem(tabSecurity, "stale:systemd") },
-	"services":  func(m *Model) { m.switchTab(tabSystem) },
-	"unit":      func(m *Model) { m.switchTab(tabSystem); m.openItem(tabSystem, "unit:ssh.service") },
-	"timer":     func(m *Model) { m.switchTab(tabSystem); m.openItem(tabSystem, "timer:apt-daily.timer") },
-	"procs":     func(m *Model) { m.switchTab(tabSystem) },
-	"procs-mem": func(m *Model) { m.switchTab(tabSystem); m.setProcSort(true) },
-	"proc":      func(m *Model) { m.switchTab(tabSystem); m.openItem(tabSystem, "pid:4242") },
-	"unit-logs": func(m *Model) {
-		m.logs = &logView{container: "ssh.service", unit: true, follow: true, wrap: true, loaded: true, lines: parseLogs("2026-11-10T13:00:00Z Accepted publickey\n")}
-	},
-	"logs-nowrap": func(m *Model) {
-		m.logs = &logView{container: "web", follow: false, offset: 2, loaded: true, lines: parseLogs(strings.Repeat("2026-11-10T13:00:00Z line\n", 100))}
-	},
+	"port":      func(m *Model) { m.switchTab(tabNetwork); m.openItem(tabNetwork, "port:tcp:5355:systemd-resolve") },
+	"pkg":       func(m *Model) { m.switchTab(tabSettings); m.openItem(tabSettings, "pkg:libssl3t64") },
+	"stale":     func(m *Model) { m.switchTab(tabSettings); m.openItem(tabSettings, "stale:systemd") },
+	"services":  func(m *Model) { m.switchTab(tabServices) },
+	"unit":      func(m *Model) { m.switchTab(tabServices); m.openItem(tabServices, "unit:ssh.service") },
+	"timer":     func(m *Model) { m.switchTab(tabServices); m.openItem(tabServices, "timer:apt-daily.timer") },
+	"procs":     func(m *Model) { m.switchTab(tabCPU) },
+	"procs-mem": func(m *Model) { m.switchTab(tabMemory) },
+	"proc":      func(m *Model) { m.switchTab(tabCPU); m.openItem(tabCPU, "pid:4242") },
+}
+
+// logOfWeb shows the log of a container on the Logs page.
+func logOfWeb(m *Model, text string) {
+	m.openLog("ctr:web")
+	m.Update(logsMsg{source: "ctr:web", text: text})
 }
 
 func TestEveryScreenFitsEverySize(t *testing.T) {
@@ -393,14 +401,14 @@ func TestTooSmallSaysSo(t *testing.T) {
 
 func TestWorstResultIsSelectedFirst(t *testing.T) {
 	m := testModel(t)
-	if got := m.selectedID(); got != "attention" {
-		t.Fatalf("selected %s first, want what needs you", got)
+	if got := m.selectedID(); got != "need:"+m.alerts()[0].ID {
+		t.Fatalf("selected %s first, want the worst", got)
 	}
 }
 
 func TestSelectionFollowsResultAcrossUpdates(t *testing.T) {
 	m := testModel(t)
-	id := m.notes()[len(m.notes())-1].ID
+	id := "also:" + m.notes()[len(m.notes())-1].ID
 	m.lists[tabNow].pick(id, m.items(tabNow))
 	m.facts.FailedUnits = nil // results shift
 	m.evaluate()
@@ -414,12 +422,12 @@ func TestPhoneLayoutScrollsToSelection(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 40, 16
 	m.render()
-	m.move(len(m.results)) // last
+	m.move(1 << 20) // last
 	frame := m.render()
 	if m.lists[tabNow].scroll == 0 {
 		t.Fatal("expected the page to scroll to the last result")
 	}
-	if on, _, _ := strings.Cut(m.th.selected.Render("x"), "x"); !strings.Contains(frame, on) {
+	if !strings.Contains(ansi.Strip(frame), "Everything that's fine") {
 		t.Fatal("the selected row should be on screen")
 	}
 }
@@ -428,17 +436,18 @@ func TestTapOpensResult(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 45, 40
 	m.render()
-	// The banner of what needs you is at the top.
-	m.handleMouse(tea.MouseClickMsg{X: 5, Y: m.headerRows() + 1, Button: tea.MouseLeft})
-	if m.modal == nil || m.modal.key != "attention" {
-		t.Fatalf("tapping the banner should open what needs you, got %v", m.modal)
+	worst := m.alerts()[0]
+	x, y := find(t, m.render(), worst.Title[:20])
+	m.handleMouse(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	if m.modal == nil || m.modal.key != "result:"+worst.ID {
+		t.Fatalf("a tap should open it, got %v", m.modal)
 	}
 }
 
 func TestDangerousFixNeedsConfirmAndCountdown(t *testing.T) {
 	m := testModel(t)
-	m.openItem(tabNow, "reboot")
-	fixes := m.detailFor(m.modal.key, 40).fixes
+	m.openItem(tabSettings, "power")
+	fixes := m.detailFor(m.modal.key).fixes
 	if len(fixes) == 0 {
 		t.Fatal("reboot result missing")
 	}
@@ -448,14 +457,14 @@ func TestDangerousFixNeedsConfirmAndCountdown(t *testing.T) {
 	if m.modal.stage != stageConfirm {
 		t.Fatalf("stage %v, want confirm", m.modal.stage)
 	}
-	if m.modal.focus != 1 {
-		t.Fatal("Cancel should be focused so Enter alone doesn't reboot")
+	if !asks(m) {
+		t.Fatal("Cancel should be lit so Enter alone doesn't reboot")
 	}
 	m.confirmFix()
 	if m.modal.stage != stageCountdown || m.modal.count != 10 {
 		t.Fatalf("stage %v count %d, want a 10s countdown", m.modal.stage, m.modal.count)
 	}
-	m.modalKey("esc")
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.modal.stage != stageView {
 		t.Fatal("esc should cancel the countdown")
 	}
@@ -478,45 +487,50 @@ func find(t *testing.T, frame, text string) (x, y int) {
 
 func TestTabsSwitchByKeyAndTap(t *testing.T) {
 	m := testModel(t)
-	m.width, m.height = 45, 30
-	m.render()
-	m.handleKey(tea.KeyPressMsg{Code: '2', Text: "2"})
-	if m.tab != tabApps {
-		t.Fatal("2 should open Apps")
-	}
-	// On a phone the pages are at the bottom, three rows tall for a thumb:
-	// the rule's row, which has the block's top half, and two below.
-	nowX, _ := find(t, m.render(), "Now Apps")
-	for y := m.height - 3; y < m.height; y++ {
-		m.switchTab(tabApps)
-		m.render()
-		m.handleMouse(tea.MouseClickMsg{X: nowX + 1, Y: y, Button: tea.MouseLeft})
-		if m.tab != tabNow {
-			t.Fatalf("tapping the first page on row %d should go to Now", y)
+	m.width, m.height = 130, 40
+	for _, tb := range tabs {
+		press(m, tb.key)
+		if m.tab != tb.id {
+			t.Fatalf("%s should open %s", tb.key, tb.name)
 		}
 	}
-	// Wider, they're in the header, and wider still in a rail on the left.
+	// On a phone the main pages are at the bottom, three rows tall for a
+	// thumb; wider, they're all in the top row.
+	m.width, m.height = 45, 30
+	x, _ := find(t, m.render(), "Services")
+	for y := m.height - 3; y < m.height; y++ {
+		m.switchTab(tabNow)
+		m.render()
+		m.handleMouse(tea.MouseClickMsg{X: x + 1, Y: y, Button: tea.MouseLeft})
+		if m.tab != tabServices {
+			t.Fatalf("tapping Services on row %d should go there", y)
+		}
+	}
 	for _, width := range []int{90, 130} {
 		m.width = width
 		m.switchTab(tabNow)
-		x, y := find(t, m.render(), "Apps")
+		x, y := find(t, m.render(), "Services")
 		m.handleMouse(tea.MouseClickMsg{X: x + 1, Y: y, Button: tea.MouseLeft})
-		if m.tab != tabApps {
-			t.Fatalf("width %d: tapping Apps should open it", width)
+		if y != 0 || m.tab != tabServices {
+			t.Fatalf("width %d: tapping Services should open it", width)
 		}
-	}
-	m.handleKey(tea.KeyPressMsg{Code: '0', Text: "0"})
-	if m.tab != tabSettings {
-		t.Fatal("0 should open Settings")
 	}
 }
 
 func TestAppsAreItems(t *testing.T) {
 	m := testModel(t)
-	ids := m.appItems()
-	want := []string{"proj:site", "ctr:worker", "app:/home/debian/apps/a-sleeping-app-with-a-long-name", "prune"}
-	if strings.Join(ids, " ") != strings.Join(want, " ") {
-		t.Fatalf("items %v, want %v", ids, want)
+	got := strings.Join(m.items(tabServices), " ")
+	for _, want := range []string{"proj:site", "ctr:worker", "app:/home/debian/apps/a-sleeping-app-with-a-long-name"} {
+		if !strings.Contains(" "+got+" ", " "+want+" ") {
+			t.Errorf("no %s: %s", want, got)
+		}
+	}
+	if strings.Contains(got, " ctr:web ") {
+		t.Error("an app is one row, whatever its containers")
+	}
+	// What's down comes first.
+	if rows := m.appsTables()[0].Rows; rows[0].Level == design.Calm {
+		t.Errorf("first is %+v", rows[0])
 	}
 }
 
@@ -524,7 +538,7 @@ func TestContainerActionsFitState(t *testing.T) {
 	m := testModel(t)
 	labels := func(key string) string {
 		var out []string
-		for _, f := range m.detailFor(key, 60).fixes {
+		for _, f := range m.detailFor(key).fixes {
 			out = append(out, f.Label)
 		}
 		return strings.Join(out, ",")
@@ -535,7 +549,7 @@ func TestContainerActionsFitState(t *testing.T) {
 	if got := labels("ctr:worker"); got != "Start,Logs,Remove" {
 		t.Errorf("stopped container: %s", got)
 	}
-	for _, f := range m.detailFor("ctr:web", 60).fixes {
+	for _, f := range m.detailFor("ctr:web").fixes {
 		if (f.Label == "Stop") != f.Danger {
 			t.Errorf("%s: danger=%v", f.Label, f.Danger)
 		}
@@ -545,7 +559,7 @@ func TestContainerActionsFitState(t *testing.T) {
 func TestProjectUpdateRespectsRoom(t *testing.T) {
 	m := testModel(t)
 	has := func(label string) bool {
-		for _, f := range m.detailFor("proj:site", 60).fixes {
+		for _, f := range m.detailFor("proj:site").fixes {
 			if f.Label == label {
 				return true
 			}
@@ -602,58 +616,116 @@ func TestParseLogs(t *testing.T) {
 	}
 }
 
-func TestOwnStamps(t *testing.T) {
-	if !ownStamps(parseLogs("2026-11-10T13:00:00Z 2026-11-10 16:57:53.404 +03 LOG x\n2026-11-10T13:00:00Z [13:00:01] y\n")) {
-		t.Error("lines with their own times")
-	}
-	if ownStamps(parseLogs("2026-11-10T13:00:00Z GET / 200\n2026-11-10T13:00:00Z ready\n")) {
-		t.Error("lines without")
-	}
-}
-
+// The Logs page follows the newest line until another is selected, and
+// stays on that line while new ones come in.
 func TestLogsFollowAndScroll(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 45, 20
-	m.logs = &logView{container: "web", follow: true, wrap: true, loaded: true, lines: parseLogs(strings.Repeat("2026-11-10T13:00:00Z x\n", 100))}
-	m.render()
-	m.logsKey("up", 5)
-	if m.logs.follow || m.logs.offset != 1 {
-		t.Fatal("scrolling up should pause following")
+	var text strings.Builder
+	line := func(i int) string {
+		return m.now.Add(time.Duration(i)*time.Second).Format(time.RFC3339) + fmt.Sprintf(" line %d\n", i)
 	}
-	m.logsKey("G", 5)
-	if !m.logs.follow || m.logs.offset != 0 {
-		t.Fatal("G should go back to live")
+	for i := range 100 {
+		text.WriteString(line(i))
 	}
-	m.logsKey("esc", 5)
-	if m.logs != nil {
-		t.Fatal("esc should close the logs")
+	logOfWeb(m, text.String())
+	hasAll(t, shown(m), "line 99")
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	if l, _ := m.logLine(); !m.logs.held || l.Say != "line 98" {
+		t.Fatalf("↑ went to %q", l.Say)
+	}
+	text.WriteString(line(100))
+	m.Update(logsMsg{source: "ctr:web", text: text.String()})
+	if l, _ := m.logLine(); l.Say != "line 98" {
+		t.Fatalf("a new line moved the selection to %q", l.Say)
+	}
+	press(m, "g")
+	hasAll(t, shown(m), "line 0")
+	press(m, "G")
+	if l, _ := m.logLine(); m.logs.held || l.Say != "line 100" {
+		t.Fatalf("G should follow the newest, at %q", l.Say)
+	}
+	// What another source says doesn't land here.
+	m.Update(logsMsg{source: "ctr:worker", text: line(5)})
+	if len(m.logs.lines) != 101 {
+		t.Error("another log's lines came in")
 	}
 }
 
-func TestFooterHintsAreTappable(t *testing.T) {
+// The first tap on a log's line selects it, which shows all of it, also on
+// a phone, and the second opens what wrote it: see the exceptions in
+// docs/design.md.
+func TestTapOnALogLineSelects(t *testing.T) {
+	for _, width := range []int{45, 130} {
+		m := testModel(t)
+		m.width, m.height = width, 30
+		at := m.now.Format(time.RFC3339)
+		logOfWeb(m, at+" first\n"+at+" second\n"+at+" third\n")
+		tap := func() {
+			x, y := find(t, m.render(), "second")
+			m.handleMouse(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		}
+		tap()
+		if l, _ := m.logLine(); m.tab != tabLogs || m.modal != nil || l.Say != "second" {
+			t.Fatalf("width %d: a tap went to %q", width, l.Say)
+		}
+		tap()
+		if m.modal == nil || m.modal.key != "ctr:web" {
+			t.Fatalf("width %d: the second tap opened %v", width, m.modal)
+		}
+	}
+}
+
+// / on Logs filters its lines rather than opening Find, which is ctrl+k
+// there as everywhere: an exception, in docs/design.md.
+func TestSlashFiltersLogs(t *testing.T) {
 	m := testModel(t)
-	m.width, m.height = 45, 30
-	m.render()
-	var found bool
-	for _, h := range m.hits {
-		if h.y+h.h == m.height {
-			found = true
-		}
+	m.width, m.height = 100, 30
+	logOfWeb(m, "2026-11-10T13:00:00Z GET /a 200\n2026-11-10T13:00:01Z ERROR it broke\n2026-11-10T13:00:02Z GET /b 200\n")
+	press(m, "/get q")
+	if m.find != nil || !m.logs.typing || m.logs.input.Value() != "get q" {
+		t.Fatalf("/ on Logs: find %v, %q", m.find, m.logs.input.Value())
 	}
-	if !found {
-		t.Fatal("expected tappable hints on the bottom row")
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if f := shown(m); strings.Contains(f, "broke") || !strings.Contains(f, "GET /a") || !strings.Contains(f, "GET /b") {
+		t.Errorf("filtered:\n%s", f)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	press(m, "v")
+	if f := shown(m); !strings.Contains(f, "broke") || strings.Contains(f, "GET") {
+		t.Errorf("only errors:\n%s", f)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	hasAll(t, shown(m), "broke", "GET /a")
+	press(m, "E")
+	if l, _ := m.logLine(); l.Say != "ERROR it broke" {
+		t.Errorf("E went to %q", l.Say)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl})
+	if m.find == nil {
+		t.Fatal("ctrl+k should open Find on Logs too")
+	}
+	m.find = nil
+	for _, tb := range tabs {
+		if tb.id == tabLogs {
+			continue
+		}
+		m.switchTab(tb.id)
+		press(m, "/")
+		if m.find == nil {
+			t.Errorf("/ on %s should open Find", tb.name)
+		}
+		m.find = nil
 	}
 }
 
-func TestChartFitsWidth(t *testing.T) {
-	th := newTheme()
-	for _, w := range []int{1, 5, 40} {
-		rows := th.chart([]float64{1, 50, 100, 0}, w, 3, 100, func(float64) colorT { return th.accent })
-		for _, r := range rows {
-			if lipgloss.Width(r) != w {
-				t.Fatalf("chart row %d wide, want %d", lipgloss.Width(r), w)
-			}
-		}
+// The same line again and again is one, with how many, and a time isn't
+// said twice.
+func TestDrawnLog(t *testing.T) {
+	got := drawnLog(parseLogs("2026-11-10T13:00:00Z tick\n2026-11-10T13:00:05Z tick\n2026-11-10T13:00:06Z 2026-11-10 16:00:06.404 +03 LOG x\n2026-11-10T13:00:07Z time=2026-11-10T13:00:07.1Z level=warn msg=y\n"))
+	if len(got) != 3 || got[0].Times != 2 || got[0].When != "13:00:05" || got[1].Say != "LOG x" || got[2].Say != "level=warn msg=y" || got[2].Level != design.Warn {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -700,7 +772,7 @@ func TestInputArgsReachTheFix(t *testing.T) {
 
 func TestOwnSessionAndKeyAreProtected(t *testing.T) {
 	m := testModel(t)
-	b := func() *detailBuilder { return &detailBuilder{t: m.th, inner: 40} }
+	b := func() *detailBuilder { return &detailBuilder{t: m.th} }
 	if d, _ := m.securityDetail("sess:60", b()); len(d.fixes) != 0 {
 		t.Fatal("offered to end your own session")
 	}
@@ -713,28 +785,9 @@ func TestOwnSessionAndKeyAreProtected(t *testing.T) {
 }
 
 func TestResultsMarkTheirTab(t *testing.T) {
-	for id, want := range map[string]tabID{"ctr:web": tabApps, "ssh:passwords": tabSecurity, "updates:auto": tabSecurity, "reboot": tabSecurity, "load": tabSystem, "spend:x": tabAgents} {
+	for id, want := range map[string]tabID{"ctr:web": tabServices, "ssh:passwords": tabSecurity, "updates:auto": tabSettings, "reboot": tabSettings, "load": tabCPU, "memory": tabMemory, "disk:/": tabStorage, "site:x": tabNetwork, "spend:x": tabAgents} {
 		if got := resultTab(id); got != want {
 			t.Errorf("%s: tab %d, want %d", id, got, want)
-		}
-	}
-}
-
-// On a phone every page, Settings and Find are along the bottom, at every
-// width, in full where there's room and shorter where there isn't.
-func TestPhoneBarHasEveryPage(t *testing.T) {
-	m := testModel(t)
-	for _, size := range [][2]int{{30, 10}, {30, 30}, {34, 20}, {40, 30}, {60, 30}, {71, 24}} {
-		m.width, m.height = size[0], size[1]
-		for _, tb := range tabs {
-			m.switchTab(tb.id)
-			lines := strings.Split(ansi.Strip(m.render()), "\n")
-			bar := strings.Join(lines[m.height-m.footerRows():], "\n")
-			for _, other := range []string{"Now", "Apps", "Sys", "Disk", "Net", "Sec", "AI", "Set", "Find"} {
-				if !strings.Contains(bar, other) {
-					t.Errorf("at %v on %s the bar lacks %s:\n%s", size, tb.name, other, bar)
-				}
-			}
 		}
 	}
 }
@@ -743,10 +796,14 @@ const testPubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthEC3exNQSmVGJF5mrLIKN
 
 func TestServicesGroupByState(t *testing.T) {
 	m := testModel(t)
-	ids := strings.Join(m.items(tabSystem), " ")
-	want := "unit:a-service-with-a-really-long-name-for-testing.service pid:4242 pid:5000 pid:1 pid:734 procs:sort unit:ssh.service unit:docker.service timer:apt-daily.timer timer:never.timer cron:job:0 cron:job:1 cron:every:daily unit:cron.service clock power"
-	if ids != want {
-		t.Fatalf("items %s", ids)
+	ids := m.items(tabServices)
+	if i := slices.Index(ids, "unit:a-service-with-a-really-long-name-for-testing.service"); i < 0 || i > slices.Index(ids, "unit:ssh.service") {
+		t.Errorf("what failed comes before what runs: %v", ids)
+	}
+	for _, want := range []string{"unit:docker.service", "timer:apt-daily.timer", "cron:job:0", "cron:every:daily", "unit:cron.service"} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("no %s: %v", want, ids)
+		}
 	}
 }
 
@@ -754,7 +811,7 @@ func TestVitalServicesCantBeStopped(t *testing.T) {
 	m := testModel(t)
 	labels := func(key string) string {
 		var out []string
-		for _, f := range m.detailFor(key, 40).fixes {
+		for _, f := range m.detailFor(key).fixes {
 			out = append(out, f.Label)
 		}
 		return strings.Join(out, ",")
@@ -765,54 +822,38 @@ func TestVitalServicesCantBeStopped(t *testing.T) {
 	if got := labels("unit:cron.service"); got != "Start,Logs,Don't start at boot" {
 		t.Fatalf("cron: %s", got)
 	}
-	if f := m.detailFor("unit:docker.service", 40).fixes[0]; !f.Danger {
+	if f := m.detailFor("unit:docker.service").fixes[0]; !f.Danger {
 		t.Fatal("restarting docker should ask first")
-	}
-}
-
-// The day's charts on Now are items, and each opens its history.
-func TestDayChartsAreItems(t *testing.T) {
-	m := testModel(t)
-	m.width, m.height = 130, 60
-	for id, want := range map[string]string{"chart:cpu": "result:load", "chart:mem": "result:memory", "chart:net": "history:net", "chart:io": "history:io"} {
-		m.modal = nil
-		if !strings.Contains(strings.Join(m.items(tabNow), " "), id) {
-			t.Fatalf("no %s on Now", id)
-		}
-		m.openItem(tabNow, id)
-		if m.modal == nil || m.modal.key != want {
-			t.Fatalf("%s opened %+v", id, m.modal)
-		}
-		if body := ansi.Strip(strings.Join(m.detailFor(want, 41).body, "\n")); !strings.Contains(body, "Last 7 days") {
-			t.Errorf("%s has no history:\n%s", id, body)
-		}
 	}
 }
 
 func TestProcsSortAndProtect(t *testing.T) {
 	m := testModel(t)
-	if ids := m.items(tabSystem); ids[1] != "pid:4242" {
-		t.Fatalf("by CPU: %v", ids)
+	first := func(tab tabID) string {
+		for _, id := range m.items(tab) {
+			if strings.HasPrefix(id, "pid:") {
+				return id
+			}
+		}
+		return ""
 	}
-	m.setProcSort(true)
-	if ids := m.items(tabSystem); ids[1] != "pid:5000" {
-		t.Fatalf("by memory: %v", ids)
+	if got := first(tabCPU); got != "pid:4242" {
+		t.Fatalf("CPU is by CPU: %s", got)
 	}
-	m.openItem(tabSystem, "procs:sort")
-	if ids := m.items(tabSystem); m.modal != nil || ids[1] != "pid:4242" {
-		t.Fatalf("back by CPU: %v", ids)
+	if got := first(tabMemory); got != "pid:5000" {
+		t.Fatalf("Memory is by memory: %s", got)
 	}
-	d := m.detailFor("pid:4242", 40)
-	if len(d.fixes) < 3 || d.fixes[0].Args["start"] != "9999" || !d.fixes[0].Danger {
+	d := m.detailFor("pid:4242")
+	if len(d.fixes) < 2 || d.fixes[0].Args["start"] != "9999" || !d.fixes[0].Danger {
 		t.Fatalf("fixes %+v", d.fixes)
 	}
-	if last := d.fixes[len(d.fixes)-1]; last.Special != "open:docker:ctr:site-database-with-a-long-name" {
-		t.Fatalf("container link %+v", last)
+	if !slices.Contains(d.opens(), "ctr:site-database-with-a-long-name") {
+		t.Fatalf("no way to its container: %v", d.opens())
 	}
-	if d := m.detailFor("pid:1", 40); len(d.fixes) != 0 {
+	if d := m.detailFor("pid:1"); len(d.fixes) != 0 {
 		t.Fatal("offered to stop PID 1")
 	}
-	if d := m.detailFor("pid:5000", 40); d.fixes[2].Label != "Normal priority" {
+	if d := m.detailFor("pid:5000"); d.fixes[2].Label != "Normal priority" {
 		t.Fatalf("niced process: %+v", d.fixes)
 	}
 }
@@ -820,40 +861,8 @@ func TestProcsSortAndProtect(t *testing.T) {
 func TestOpenLinksSwitchTabs(t *testing.T) {
 	m := testModel(t)
 	m.runFix(health.Fix{Special: "open:services:unit:ssh.service"})
-	if m.tab != tabSystem || m.modal == nil || m.modal.key != "unit:ssh.service" {
+	if m.tab != tabServices || m.modal == nil || m.modal.key != "unit:ssh.service" {
 		t.Fatalf("tab %d modal %+v", m.tab, m.modal)
-	}
-}
-
-func TestArrowsMoveBetweenColumns(t *testing.T) {
-	m := testModel(t)
-	m.width, m.height = 130, 40
-	m.switchTab(tabSecurity)
-	m.render()
-	sel := func() string { return m.items(m.tab)[m.lists[m.tab].sel] }
-	m.lists[tabSecurity].pick("ssh:passwords", m.items(tabSecurity))
-	m.render()
-	from := *m.spot()
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	m.render()
-	if to := *m.spot(); to.x <= from.x {
-		t.Fatalf("→ went from %s to %s, which isn't to its right", from.id, to.id)
-	}
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
-	m.render()
-	if to := *m.spot(); to.x != from.x {
-		t.Fatalf("← went to %s", to.id)
-	}
-	if m.modal != nil {
-		t.Fatal("the arrows must not open anything")
-	}
-	// One column on a phone: nothing beside, nothing happens.
-	m.width = 45
-	m.render()
-	before := sel()
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	if sel() != before || m.modal != nil {
-		t.Fatal("→ on one column should do nothing")
 	}
 }
 
@@ -862,12 +871,12 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	m.facts.Containers = append(m.facts.Containers, priv.Container{Name: "blog-app", State: "running", Image: "ghost:5", Project: "blog", Service: "app",
 		WorkingDir: "/home/debian/apps/blog", ConfigFiles: "/home/debian/apps/blog/compose.yaml", Started: time.Now().Add(-time.Hour)})
 	m.dock.preflight["blog"] = preflightState{p: priv.Preflight{Free: 20 << 30, Images: 1 << 30, MemAvailable: 2 << 30}}
-	ids := strings.Join(m.appItems(), " ")
+	ids := strings.Join(m.items(tabServices), " ")
 	if !strings.Contains(ids, "proj:blog") || strings.Contains(ids, "ctr:blog-app") {
 		t.Fatalf("items %s", ids)
 	}
 	var labels []string
-	for _, f := range m.detailFor("proj:blog", 40).fixes {
+	for _, f := range m.detailFor("proj:blog").fixes {
 		labels = append(labels, f.Label)
 	}
 	if got := strings.Join(labels, ","); got != "Logs,Shell,Restart,Update,Rebuild,Open folder,Backups,Stop" {
@@ -875,7 +884,7 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	}
 	// The container's row opens the project too.
 	m.width, m.height = 45, 60
-	m.switchTab(tabApps)
+	m.switchTab(tabServices)
 	frame := m.render()
 	row := -1
 	for i, line := range strings.Split(frame, "\n") {
@@ -891,62 +900,52 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 		m.modal = nil
 		m.width, m.height = sz[0], sz[1]
 		checkFrame(t, "single", m.render(), sz[0], sz[1])
-		m.openItem(tabApps, "proj:blog")
+		m.openItem(tabServices, "proj:blog")
 		checkFrame(t, "single-detail", m.render(), sz[0], sz[1])
 	}
 }
 
+// Arrows go through the buttons of details as they're laid out: along a
+// row, and to the row above or below.
 func TestButtonArrowsFollowLayout(t *testing.T) {
 	m := testModel(t)
-	m.switchTab(tabSystem)
-	// With room for one row, ← → choose and ↓ doesn't.
-	m.openItem(tabSystem, "unit:ssh.service")
-	m.width, m.height = 200, 40
-	m.render()
-	if m.modal.rows != 1 {
-		t.Fatalf("expected one row of buttons at 200 columns, got %d", m.modal.rows)
+	rows := func() []design.Target {
+		var out []design.Target
+		for _, t := range m.targets {
+			if t.Do == design.PressButton {
+				out = append(out, t)
+			}
+		}
+		return out
 	}
-	m.modal.focus = 0
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if m.modal.focus != 0 {
-		t.Fatal("↓ moved along a row of buttons")
-	}
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	if m.modal.focus != 1 {
-		t.Fatal("→ should choose the next button in a row")
-	}
-	// Phone: the buttons become a menu of a few rows.
-	m.openItem(tabSystem, "pid:5000")
+	m.openItem(tabCPU, "pid:5000")
 	m.width, m.height = 40, 40
 	m.render()
+	spots := rows()
 	d := m.modal
-	if d.rows < 2 {
-		t.Fatalf("expected the %d buttons to make a menu of a few rows, got %d", len(d.spots), d.rows)
+	if len(spots) < 3 || spots[0].Y == spots[len(spots)-1].Y {
+		t.Fatalf("expected a few rows of buttons: %+v", spots)
 	}
 	// → runs on along the buttons, across rows.
-	d.focus = 0
-	for i := 1; i < len(d.spots); i++ {
+	d.focus, d.link = 0, ""
+	for i := 1; i < len(spots); i++ {
 		m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
 		if d.focus != i {
 			t.Fatalf("→ should reach button %d, focus %d", i, d.focus)
 		}
 	}
-	// ↓ goes to the row below, ↑ back up.
-	d.focus = 0
+	d.focus, d.scroll = 0, d.most
+	m.render()
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if d.spots[d.focus].y != 1 {
-		t.Fatalf("↓ should move to the second row, focus %d at row %d", d.focus, d.spots[d.focus].y)
+	if spots[d.focus].Y <= spots[0].Y {
+		t.Fatalf("↓ should move to the second row, focus %d", d.focus)
 	}
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
-	if d.spots[d.focus].y != 0 {
+	if spots[d.focus].Y != spots[0].Y {
 		t.Fatal("↑ should go back to the first row")
 	}
-	if m.hints()[1].key != "←→↑↓" {
-		t.Fatalf("the hint should name all four arrows, got %q", m.hints()[1].key)
-	}
-	// Every button stays on the screen, with a cell to spare on both sides.
-	for i, sp := range d.spots {
-		if sp.x+sp.w > 40-2 {
+	for i, sp := range spots {
+		if sp.X+sp.W > 40 {
 			t.Fatalf("button %d runs off the screen: %+v", i, sp)
 		}
 	}
@@ -955,30 +954,28 @@ func TestButtonArrowsFollowLayout(t *testing.T) {
 func TestDangerNeverStartsFocused(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 100, 40
-	m.switchTab(tabSystem)
-	m.openItem(tabSystem, "pid:4242")
+	m.switchTab(tabCPU)
+	m.openItem(tabCPU, "pid:4242")
 	m.render()
-	if b := m.buttons()[m.modal.focus]; b.danger {
+	if b := litButton(m); b.danger {
 		t.Fatalf("opened with %q focused", b.label)
 	}
-	// Choose Stop on purpose: the confirmation still starts on Cancel,
-	// and digits can't skip past it.
-	m.modal.focus = 0
+	// Choose Stop on purpose: the question still starts on Cancel, and
+	// digits can't skip past it.
+	m.modal.focus, m.modal.link = 0, ""
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.render()
-	if m.modal.stage != stageConfirm || m.buttons()[m.modal.focus].label != "Cancel" {
-		t.Fatalf("stage %d focus %d", m.modal.stage, m.modal.focus)
+	if !asks(m) {
+		t.Fatalf("stage %d, answer %d", m.modal.stage, m.modal.answer)
 	}
-	m.handleKey(tea.KeyPressMsg{Code: '1', Text: "1"})
-	if m.modal.stage != stageConfirm {
+	press(m, "1")
+	if !asks(m) {
 		t.Fatal("a digit went ahead with the action")
 	}
-	// Enter twice in a row cancels, and back in the view nothing drastic
-	// is focused again.
+	// Enter cancels.
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m.render()
-	if m.modal.stage != stageView || m.buttons()[m.modal.focus].danger {
-		t.Fatalf("after cancel: stage %d, focused %q", m.modal.stage, m.buttons()[m.modal.focus].label)
+	if m.modal.stage != stageView || len(m.jobs) != 0 {
+		t.Fatalf("after cancel: stage %d, %d jobs", m.modal.stage, len(m.jobs))
 	}
 }
 
@@ -994,7 +991,7 @@ func TestTunnelLinksAppsAndWarns(t *testing.T) {
 	if resultTab("tunnel:x") != tabNetwork {
 		t.Error("a tunnel warning should lead to the Network tab")
 	}
-	ids := strings.Join(m.appItems(), " ")
+	ids := strings.Join(m.items(tabServices), " ")
 	if strings.Contains(ids, "tunnel:") || strings.Contains(ids, "route:") {
 		t.Errorf("tunnel still listed under Docker: %s", ids)
 	}
@@ -1002,32 +999,26 @@ func TestTunnelLinksAppsAndWarns(t *testing.T) {
 	if strings.Contains(ids, "app:/home/debian/apps/site ") || strings.HasSuffix(ids, "app:/home/debian/apps/site") {
 		t.Errorf("running app listed as idle: %s", ids)
 	}
-	if page := ansi.Strip(m.render()); strings.Contains(page, "Free up disk space") {
-		t.Error("the Docker card still has a clean-up row; its popup has it")
-	}
-	if !strings.HasSuffix(ids, "app:/home/debian/apps/a-sleeping-app-with-a-long-name prune") {
-		t.Errorf("idle apps should be last: %s", ids)
-	}
 
 	routes := m.routesTo("site", "")
 	if len(routes) != 2 {
 		t.Fatalf("site routes %+v", routes)
 	}
 	m.width, m.height = 45, 200
-	m.switchTab(tabApps)
+	m.switchTab(tabServices)
 	if page := ansi.Strip(m.render()); !strings.Contains(page, "Not started") {
 		t.Errorf("page lacks idle apps:\n%s", page)
 	}
-	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 60).body, "\n")); !strings.Contains(body, "site.example.com") {
+	if body := bodyText(m.detailFor("proj:site")); !strings.Contains(body, "site.example.com") {
 		t.Errorf("the app doesn't say where it's public:\n%s", body)
 	}
 
-	d := m.detailFor("route:site.example.com", 40)
-	if !strings.Contains(ansi.Strip(d.headline), "down") {
-		t.Errorf("route headline %q", ansi.Strip(d.headline))
+	d := m.detailFor("route:site.example.com")
+	if !strings.Contains(d.headline.text, "down") {
+		t.Errorf("route headline %q", d.headline.text)
 	}
-	if len(d.fixes) == 0 || d.fixes[0].Special != "open:docker:proj:site" {
-		t.Errorf("route fixes %+v", d.fixes)
+	if !slices.Contains(d.opens(), "proj:site") {
+		t.Errorf("no way from the route to its app: %v", d.opens())
 	}
 	// The checklist warns about the site that's down.
 	var found bool
@@ -1051,243 +1042,9 @@ func TestTunnelLinksAppsAndWarns(t *testing.T) {
 
 func TestIdleAppStarts(t *testing.T) {
 	m := testModel(t)
-	d := m.detailFor("app:/home/debian/apps/a-sleeping-app-with-a-long-name", 40)
+	d := m.detailFor("app:/home/debian/apps/a-sleeping-app-with-a-long-name")
 	if len(d.fixes) < 2 || d.fixes[0].Op != "compose.up" || d.fixes[0].Args["dir"] != "/home/debian/apps/a-sleeping-app-with-a-long-name" || d.fixes[1].Special != "folder" {
 		t.Fatalf("fixes %+v", d.fixes)
-	}
-}
-
-func TestThemes(t *testing.T) {
-	if th := themeFor(config.Config{Theme: "nope"}); th.name != "dusk" {
-		t.Errorf("an unknown theme should get the default, got %s", th.name)
-	}
-	lin := func(v uint32) float64 {
-		c := float64(v>>8) / 255
-		if c <= 0.04045 {
-			return c / 12.92
-		}
-		return math.Pow((c+0.055)/1.055, 2.4)
-	}
-	lum := func(c colorT) float64 {
-		r, g, b, _ := c.RGBA()
-		return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
-	}
-	oklab := func(c colorT) [3]float64 {
-		r32, g32, b32, _ := c.RGBA()
-		r, g, b := lin(r32), lin(g32), lin(b32)
-		l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
-		m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
-		s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
-		return [3]float64{
-			0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
-			1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
-			0.0259040371*l + 0.7827717662*m - 0.8086757660*s,
-		}
-	}
-	dist := func(a, b colorT) float64 {
-		x, y := oklab(a), oklab(b)
-		return math.Sqrt((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2]))
-	}
-	contrast := func(a, b float64) float64 { return (max(a, b) + 0.05) / (min(a, b) + 0.05) }
-	for _, name := range config.Themes {
-		for g, gname := range map[ground]string{groundDark: "dark", groundLight: "light", groundUnknown: "unknown"} {
-			th := themeNamed(name, g)
-			roles := map[string]colorT{
-				"accent": th.accent, "nav": th.nav, "ok": th.ok, "info": th.info, "warn": th.warn, "danger": th.danger,
-				"grey": th.muted, "primary": th.primary, "secondary": th.secondary,
-			}
-			for i, c := range th.parts {
-				roles[fmt.Sprintf("part %d", i)] = c
-			}
-			for a, ca := range roles {
-				// Colors have to read on the terminal's background: on
-				// black and on white both when it isn't known. The
-				// secondary series only has to be seen.
-				need := 4.5
-				if a == "secondary" || a == "grey" {
-					need = 2.5
-				}
-				if g == groundUnknown {
-					need = min(need, 3) - 0.5
-				}
-				l := lum(ca)
-				onDark, onLight := contrast(l, 0.01), contrast(l, 1)
-				switch {
-				case g == groundDark && onDark < need:
-					t.Errorf("%s on %s: %s is %.1f:1 on a dark background", name, gname, a, onDark)
-				case g == groundLight && onLight < need-0.9:
-					t.Errorf("%s on %s: %s is %.1f:1 on a light background", name, gname, a, onLight)
-				case g == groundUnknown && (onDark < need || onLight < need):
-					t.Errorf("%s on %s: %s is %.1f:1 on dark and %.1f:1 on light", name, gname, a, onDark, onLight)
-				}
-			}
-			// What has to be told apart at a glance: in OKLab, 0.05 is
-			// about as close as two colors can be and still be.
-			apart := [][2]string{
-				{"accent", "nav"}, {"accent", "primary"}, {"primary", "secondary"}, {"ok", "warn"}, {"ok", "danger"}, {"warn", "danger"},
-				{"primary", "warn"}, {"part 0", "part 1"}, {"part 1", "part 2"}, {"part 0", "part 2"}, {"part 2", "part 3"}, {"part 3", "part 4"},
-			}
-			for _, p := range apart {
-				if d := dist(roles[p[0]], roles[p[1]]); d < 0.05 {
-					t.Errorf("%s on %s: %s and %s look alike, %.3f apart", name, gname, p[0], p[1], d)
-				}
-			}
-			// Hierarchy: the primary series stands out more than the
-			// secondary.
-			ground := 0.01
-			if g == groundLight {
-				ground = 1
-			}
-			if g != groundUnknown {
-				if contrast(lum(th.primary), ground) <= contrast(lum(th.secondary), ground) {
-					t.Errorf("%s on %s: the secondary series is as loud as the primary", name, gname)
-				}
-			}
-		}
-	}
-}
-
-// A reading with a warning line is calm up to it, warn past it and danger
-// past the problem line. A column of a chart, or a bar, is one color all
-// the way up, for how high it went. With charts.levels off, it's all calm.
-func TestColumnsAreTheirReadingsColor(t *testing.T) {
-	th := themeNamed("dusk", groundDark)
-	for _, c := range []struct {
-		v    float64
-		want colorT
-	}{{0, th.primary}, {79.9, th.primary}, {80, th.warn}, {94.9, th.warn}, {95, th.danger}} {
-		if got := th.rangeColor(c.v, 80, 95); !sameColor(got, c.want) {
-			t.Errorf("%.1f%% is %v, want %v", c.v, got, c.want)
-		}
-	}
-	if !sameColor(th.levelColor(50, 80, 95), th.text) || !sameColor(th.levelColor(85, 80, 95), th.warn) {
-		t.Error("a number is plain until the warning, then warn's color")
-	}
-	colors := regexp.MustCompile(`38;2;[0-9;]+`)
-	check := func(th theme, what string, want colorT) {
-		t.Helper()
-		pct := func(v float64) colorT { return th.rangeColor(v, 80, 95) }
-		for _, style := range config.ChartStyles {
-			for i, row := range th.plot(style, []float64{90, 90, 90, 90}, 2, 4, 100, pct) {
-				for _, got := range colors.FindAllString(row, -1) {
-					if got != hexOf(want) && got != hexOf(th.track) {
-						t.Errorf("%s, %s: row %d of a column to 90%% is %s, want %s", what, style, i, got, hexOf(want))
-					}
-				}
-			}
-		}
-		g := th.rangeGauge(90, 20, 80, 95)
-		if n := strings.Count(g, hexOf(want)); n != 1 || !strings.Contains(g, strings.Repeat(th.look.fill, 18)) {
-			t.Errorf("%s: a gauge to 90%% should be one run of 18 cells in %s: %q", what, hexOf(want), g)
-		}
-	}
-	check(th, "levels", th.warn)
-	m := testModel(t)
-	m.env.Config.Charts.Levels = false
-	m.ground = groundDark
-	m.applyTheme()
-	check(m.th, "flat", m.th.primary)
-	if !sameColor(m.th.levelColor(85, 80, 95), m.th.warn) {
-		t.Error("flat charts still have numbers in warn's color")
-	}
-	m.env.Config.Charts.Levels = true
-	m.applyTheme()
-	if !sameColor(m.th.rangeColor(90, 80, 95), m.th.warn) {
-		t.Error("charts.levels on colors a column past its line")
-	}
-}
-
-// A theme is a file. One of the user's own can say as little as one color;
-// the rest is dusk's, and its light colors are made from its own.
-func TestThemeFiles(t *testing.T) {
-	dir := t.TempDir()
-	was := themeDir
-	themeDir = dir
-	defer func() { themeDir = was }()
-	os.WriteFile(filepath.Join(dir, "mine.toml"), []byte("corners = \"square\"\n[colors]\naccent = \"#ff8800\"\nparts = [\"#00ff00\", \"nope\"]\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "broken.toml"), []byte("[[[ not toml"), 0o600)
-	dusk, mine := themeNamed("dusk", groundDark), themeNamed("mine", groundDark)
-	if mine.name != "mine" || !sameColor(mine.accent, lipgloss.Color("#ff8800")) || mine.look.tl != "┌" {
-		t.Errorf("mine: %s %v %q", mine.name, mine.accent, mine.look.tl)
-	}
-	if !sameColor(mine.nav, dusk.nav) || !sameColor(mine.primary, dusk.primary) {
-		t.Error("what a theme leaves out should be dusk's")
-	}
-	if len(mine.parts) != 1 {
-		t.Errorf("a color that isn't one is left out: %d parts", len(mine.parts))
-	}
-	light, duskLight := themeNamed("mine", groundLight), themeNamed("dusk", groundLight)
-	if sameColor(light.accent, lipgloss.Color("#ff8800")) || sameColor(light.accent, duskLight.accent) {
-		t.Error("on a light terminal, mine's accent should be its own, deepened")
-	}
-	if !sameColor(light.nav, duskLight.nav) {
-		t.Error("on a light terminal, what mine leaves out should be dusk's light color")
-	}
-	if b := themeNamed("broken", groundDark); b.name != "dusk" {
-		t.Errorf("a theme that can't be read is dusk, got %s", b.name)
-	}
-	if got := config.ThemeNames(dir); !slices.Equal(got, []string{"dusk", "broken", "mine"}) {
-		t.Errorf("names %v", got)
-	}
-}
-
-// The arrows go where the page goes: down a column and on to the next
-// one, however many columns the width gives it.
-func TestArrowsFollowColumns(t *testing.T) {
-	for _, width := range []int{60, 130, 200} {
-		m := testModel(t)
-		m.width, m.height = width, 40
-		m.switchTab(tabSecurity)
-		m.render()
-		ids := m.items(m.tab)
-		sel := func() string { return m.items(m.tab)[m.lists[m.tab].sel] }
-		at := func(id string) hit {
-			for _, s := range m.spots {
-				if s.id == id {
-					return s
-				}
-			}
-			t.Fatalf("width %d: %s isn't drawn", width, id)
-			return hit{}
-		}
-		columns := map[int]bool{}
-		for _, s := range m.spots {
-			columns[s.x] = true
-		}
-		if want := columnsFor(m.contentW()); len(columns) != want {
-			t.Fatalf("width %d: %d columns, want %d", width, len(columns), want)
-		}
-		seen := map[string]bool{sel(): true}
-		for range ids {
-			before := at(sel())
-			m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-			m.render()
-			after := at(sel())
-			if after.id == before.id {
-				break
-			}
-			if seen[after.id] {
-				t.Fatalf("width %d: ↓ came back to %s", width, after.id)
-			}
-			seen[after.id] = true
-			switch {
-			case after.x == before.x && after.y <= before.y:
-				t.Fatalf("width %d: ↓ went up, from %s to %s", width, before.id, after.id)
-			case after.x < before.x:
-				t.Fatalf("width %d: ↓ went left, from %s to %s", width, before.id, after.id)
-			}
-		}
-		if len(seen) != len(ids) {
-			t.Fatalf("width %d: ↓ reached %d of %d items", width, len(seen), len(ids))
-		}
-		// And all the way back.
-		for range ids {
-			m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
-			m.render()
-		}
-		if sel() != ids[0] {
-			t.Fatalf("width %d: ↑ ended on %s, want %s", width, sel(), ids[0])
-		}
 	}
 }
 
@@ -1332,24 +1089,19 @@ func TestSettingsSaveToTheFile(t *testing.T) {
 	m.switchTab(tabSettings)
 
 	// A choice saves straight away and applies.
-	useThemes(m.env)
-	os.MkdirAll(themeDir, 0o700)
-	os.WriteFile(filepath.Join(themeDir, "mine.toml"), []byte("[colors]\naccent = \"#ff8800\"\n"), 0o600)
-	m.openItem(tabSettings, "set:theme")
-	var picked health.Fix
-	for _, f := range m.detailFor(m.modal.key, 40).fixes {
-		if f.Label == "mine" {
-			picked = f
+	m.openItem(tabSettings, "set:notify.level")
+	for _, f := range m.detailFor(m.modal.key).fixes {
+		if f.Label == "crit" {
+			m.chooseFix(f)
 		}
 	}
-	m.chooseFix(picked)
-	if m.th.name != "mine" || m.env.Config.Theme != "mine" {
-		t.Fatalf("theme not applied: %s", m.th.name)
+	if m.env.Config.Notify.Level != "crit" {
+		t.Fatalf("not applied: %s", m.env.Config.Notify.Level)
 	}
 
 	// A typed value is checked first.
 	m.openItem(tabSettings, "set:notify.ntfy_url")
-	m.chooseFix(m.detailFor(m.modal.key, 40).fixes[0])
+	m.chooseFix(m.detailFor(m.modal.key).fixes[0])
 	if m.modal.stage != stageInput {
 		t.Fatal("no input")
 	}
@@ -1365,7 +1117,7 @@ func TestSettingsSaveToTheFile(t *testing.T) {
 	}
 	// Numbers keep their type, and out-of-range ones are refused.
 	m.openItem(tabSettings, "set:check_seconds")
-	m.chooseFix(m.detailFor(m.modal.key, 40).fixes[0])
+	m.chooseFix(m.detailFor(m.modal.key).fixes[0])
 	m.modal.input.SetValue("2")
 	m.submitInput()
 	if m.modal == nil || m.modal.err == "" {
@@ -1377,14 +1129,14 @@ func TestSettingsSaveToTheFile(t *testing.T) {
 		t.Fatalf("check_seconds %d", m.env.Config.CheckSeconds)
 	}
 	data, _ := os.ReadFile(path)
-	for _, want := range []string{`theme = "mine"`, "check_seconds = 60\n", `ntfy_url = "https://ntfy.sh/a-long-secret-topic"`} {
+	for _, want := range []string{`level = "crit"`, "check_seconds = 60\n", `ntfy_url = "https://ntfy.sh/a-long-secret-topic"`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("file lacks %q:\n%s", want, data)
 		}
 	}
 	// Clearing removes it from the file.
 	m.openItem(tabSettings, "set:notify.ntfy_url")
-	fixes := m.detailFor(m.modal.key, 40).fixes
+	fixes := m.detailFor(m.modal.key).fixes
 	if fixes[len(fixes)-1].Special != "config:unset" {
 		t.Fatalf("no clear: %+v", fixes)
 	}
@@ -1399,12 +1151,13 @@ func TestSecretsAreMasked(t *testing.T) {
 	m.env.Config.Notify.TelegramToken = "123456:ABCDEFGHIJKLMNOP"
 	m.width, m.height = 60, 80
 	m.switchTab(tabSettings)
+	m.openItem(tabSettings, "sec:alerts")
 	page := ansi.Strip(m.render())
 	if strings.Contains(page, "ABCDEFGH") || !strings.Contains(page, "••••MNOP") {
 		t.Errorf("token shown:\n%s", page)
 	}
-	m.openItem(tabSettings, "set:notify.telegram_token")
-	f := m.detailFor(m.modal.key, 40).fixes[0]
+	m.openLink("set:notify.telegram_token")
+	f := m.detailFor(m.modal.key).fixes[0]
 	if f.Input == nil || !f.Input.Secret || f.Input.Value != "" {
 		t.Errorf("input %+v", f.Input)
 	}
@@ -1415,39 +1168,27 @@ func TestDiskExplorer(t *testing.T) {
 	m.du = map[string]duEntry{"/var": {at: time.Now(), u: priv.DirUsage{Path: "/var", Size: 12 << 30, Files: 8192, Children: []priv.DirSize{
 		{Path: "/var/lib", Size: 11 << 30}, {Path: "/var/log", Size: 75 << 20}, {Path: "/var/mail", Size: 4096},
 	}}}}
-	d := m.detailFor("du:/var", 40)
+	d := m.detailFor("du:/var")
 	var labels []string
 	for _, f := range d.fixes {
-		labels = append(labels, strings.TrimSpace(f.Label)+"="+f.Special)
+		labels = append(labels, f.Special)
 	}
-	got := strings.Join(labels, " ")
-	if !strings.Contains(got, "lib/=explore:/var/lib") || !strings.Contains(got, "log/=explore:/var/log") || strings.Contains(got, "mail") || !strings.Contains(got, "‹ /=explore:/") {
-		t.Errorf("explorer buttons: %s", got)
+	got := strings.Join(append(labels, d.opens()...), " ")
+	if !strings.Contains(got, "du:/var/lib") || !strings.Contains(got, "du:/var/log") || strings.Contains(got, "mail") || !strings.Contains(got, "explore:/") {
+		t.Errorf("explorer opens: %s", got)
 	}
-	// Each folder is drawn with its share of this one: a size, a
-	// percentage and a bar that long.
-	body := ansi.Strip(strings.Join(d.body, "\n"))
-	if !strings.Contains(body, "1 smaller") {
-		t.Errorf("small folders not summed:\n%s", body)
-	}
-	for _, line := range strings.Split(body, "\n") {
-		if !strings.HasPrefix(line, "lib/") {
-			continue
-		}
-		bar := strings.Count(line, m.th.look.fill)
-		if !strings.Contains(line, "11G") || !strings.Contains(line, "92%") || bar < 10 || strings.Count(line, m.th.look.rest) != 1 {
-			t.Errorf("lib/ should be most of the bar: %q", line)
-		}
+	if body := bodyText(d); !strings.Contains(body, "1 smaller") || !strings.Contains(body, "lib/ 11G · 92%") {
+		t.Errorf("folders and their shares:\n%s", body)
 	}
 	// Docker's folder points at Docker's clean-up instead of deleting.
 	m.du["/var/lib/docker"] = duEntry{at: time.Now(), u: priv.DirUsage{Path: "/var/lib/docker", Size: 5 << 30}}
-	if d := m.detailFor("du:/var/lib/docker", 40); d.fixes[0].Special != "open:prune" {
+	if d := m.detailFor("du:/var/lib/docker"); d.fixes[0].Special != "open:prune" {
 		t.Errorf("docker folder fixes %+v", d.fixes)
 	}
 	// Without admin access it says so rather than hanging.
 	m.du = nil
 	m.runFix(health.Fix{Special: "explore:/home"})
-	if m.modal == nil || !strings.Contains(ansi.Strip(strings.Join(m.detailFor(m.modal.key, 40).body, " ")), "admin access") {
+	if m.modal == nil || !strings.Contains(bodyText(m.detailFor(m.modal.key)), "admin access") {
 		t.Error("locked explorer")
 	}
 }
@@ -1455,7 +1196,7 @@ func TestDiskExplorer(t *testing.T) {
 func TestCleanUpOffersOnlySafeThings(t *testing.T) {
 	m := testModel(t)
 	m.clean = cleanState{at: time.Now(), c: priv.Cleanable{Journal: 2 << 30, AptCache: 300 << 20, Autoremove: []string{"linux-image-6.1.0-old", "libfoo1"}, AutoremoveSize: 400 << 20}}
-	d := m.detailFor("clean", 40)
+	d := m.detailFor("clean")
 	byLabel := map[string]health.Fix{}
 	for _, f := range d.fixes {
 		byLabel[f.Label] = f
@@ -1471,69 +1212,58 @@ func TestCleanUpOffersOnlySafeThings(t *testing.T) {
 	}
 	// Small amounts aren't worth offering.
 	m.clean.c = priv.Cleanable{Journal: 50 << 20, AptCache: 1 << 20}
-	for _, f := range m.detailFor("clean", 40).fixes {
+	for _, f := range m.detailFor("clean").fixes {
 		if f.Op != "" {
 			t.Errorf("offered %s for almost nothing", f.Label)
 		}
 	}
 }
 
+// What's recorded is charted in details: a day of it, an hour or a week
+// with the button that says so, and on the pages.
 func TestHistoryCharts(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 45, 60
-	m.openItem(tabNow, "disk:/")
-	body := ansi.Strip(strings.Join(m.detailFor(m.modal.key, 41).body, "\n"))
-	for _, want := range []string{"Last hour", "Last 24 hours", "Last 7 days", "avg", "high 80% at", "┬", "now"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("missing %q:\n%s", want, body)
+	m.openItem(tabStorage, "result:disk:/")
+	if body := bodyText(m.detailFor(m.modal.key)); !strings.Contains(body, "avg") || !strings.Contains(body, "high 8") {
+		t.Errorf("the disk's chart:\n%s", body)
+	}
+	for _, id := range []string{"history:net", "history:io", "result:memory", "result:load"} {
+		m.modal = &modal{key: id}
+		d := m.detailFor(id)
+		if len(d.body.charts) == 0 || len(d.body.charts[0].Values) == 0 {
+			t.Errorf("%s has no chart", id)
+			continue
+		}
+		i := slices.IndexFunc(d.fixes, func(f health.Fix) bool { return f.Special == "span" })
+		if i < 0 {
+			t.Errorf("%s: no other stretch to see: %+v", id, d.fixes)
+			continue
+		}
+		seen := map[time.Duration]bool{}
+		for range 3 {
+			m.chooseFix(m.detailFor(id).fixes[i])
+			seen[m.modal.span.d] = true
+		}
+		if len(seen) != 3 {
+			t.Errorf("%s: the stretches are %v", id, seen)
 		}
 	}
-	if testing.Verbose() {
-		t.Log("\n" + ansi.Strip(m.render()))
-		m.openItem(tabNow, "history:net")
-		t.Log("\n" + ansi.Strip(m.render()))
-	}
-	// What the disks read and wrote has a history too, and the Overview's
-	// Disks card draws it live.
-	m.openItem(tabNow, "history:io")
-	if m.modal == nil || m.modal.key != "history:io" {
-		t.Fatalf("the disks' activity should open as itself: %+v", m.modal)
-	}
-	body = ansi.Strip(strings.Join(m.detailFor(m.modal.key, 41).body, "\n"))
-	for _, want := range []string{"Busy", "12% of the time", "  Read", "  Written", "avg", "Last 7 days"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("missing %q:\n%s", want, body)
-		}
-	}
-	// Samples recorded before disk activity was aren't a week of zeros.
-	old := m.hist.samples
-	m.hist.samples = []history.Sample{{At: m.now.Add(-time.Hour), CPU: 5}}
-	if body := ansi.Strip(strings.Join(m.detailFor("history:io", 41).body, "\n")); !strings.Contains(body, "Read · nothing recorded") {
-		t.Errorf("old samples:\n%s", body)
-	}
-	m.hist.samples = old
+	hasAll(t, bodyText(m.detailFor("history:io")), "Busy", "12% of the time", "Read", "Written", "avg")
 	m.modal = nil
-	m.lists[tabNow] = list{}
-	for _, size := range [][2]int{{40, 70}, {90, 60}, {130, 60}, {200, 60}} {
-		m.width, m.height = size[0], size[1]
-		for tab, want := range map[tabID][]string{
-			tabNow:     {"The last 24 hours", "CPU", "Memory", "Network", "Disks", "now"},
-			tabStorage: {"Disk activity", "Reading", "Writing", "eight days"},
-			tabNetwork: {"Traffic", "In", "Out"},
-		} {
-			m.switchTab(tab)
-			page := ansi.Strip(m.render())
-			for _, w := range want {
-				if !strings.Contains(page, w) {
-					t.Errorf("%v: %s lacks %q:\n%s", size, tabs[tab].name, w, page)
-				}
+	for tab, want := range map[tabID][]string{
+		tabCPU: {"CPU", "Cores"}, tabMemory: {"Memory", "Where it is"}, tabNetwork: {"In", "Out"}, tabStorage: {"Used on /", "Activity"},
+	} {
+		m.switchTab(tab)
+		var names []string
+		for _, c := range m.pageCharts() {
+			names = append(names, c.Name)
+		}
+		for _, w := range want {
+			if !slices.Contains(names, w) && !(w == "Cores" && len(m.snap.PerCore) == 0) && !(w == "Where it is" && m.snap.MemParts.Total == 0) {
+				t.Errorf("%s has %v, not %s", tabs[tab].name, names, w)
 			}
 		}
-	}
-	m.switchTab(tabNow)
-	m.hist = histState{at: time.Now()}
-	if body := ansi.Strip(strings.Join(m.detailFor("result:memory", 41).body, " ")); !strings.Contains(body, "Since you opened opsie") || !strings.Contains(body, "no history further back") {
-		t.Errorf("empty history:\n%s", body)
 	}
 }
 
@@ -1552,7 +1282,7 @@ func TestContainerNetworkSpeed(t *testing.T) {
 	st := m.dock.stats["web"]
 	st.HaveNet, st.NetRx, st.NetTx = true, 1<<20, 2<<20
 	m.dock.stats["web"] = st
-	body := ansi.Strip(strings.Join(m.detailFor("ctr:web", 60).body, "\n"))
+	body := bodyText(m.detailFor("ctr:web"))
 	if !strings.Contains(body, "↓ 2.0K/s  ↑ 100B/s") || !strings.Contains(body, "↓ 1.0M  ↑ 2.0M") {
 		t.Errorf("detail:\n%s", body)
 	}
@@ -1581,8 +1311,8 @@ func TestBackups(t *testing.T) {
 		}
 	}
 
-	d := m.detailFor("backup:site", 41)
-	body := strings.Join(strings.Fields(ansi.Strip(strings.Join(d.body, " "))), " ")
+	d := m.detailFor("backup:site")
+	body := strings.Join(strings.Fields(bodyText(d)), " ")
 	for _, want := range []string{"site_db", "/srv/uploads", "Encryption", "Set aside by a restore", "keeps the last 5"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("backup detail: missing %q:\n%s", want, body)
@@ -1606,7 +1336,7 @@ func TestBackups(t *testing.T) {
 
 	// An encrypted backup without its key here asks for it, then confirms.
 	m.modal = &modal{key: "bfile:" + lockedFile}
-	d = m.detailFor(m.modal.key, 41)
+	d = m.detailFor(m.modal.key)
 	restore := d.fixes[0]
 	if restore.Op != "backup.restore" || restore.Input == nil || !restore.Input.Secret || !restore.Danger {
 		t.Fatalf("restore %+v", restore)
@@ -1615,8 +1345,8 @@ func TestBackups(t *testing.T) {
 	secret, _, _ := backup.NewKey()
 	m.modal.input.SetValue(secret[:20] + " " + secret[20:])
 	m.submitInput()
-	if m.modal.stage != stageConfirm || m.modal.focus != 1 || m.modal.fix.Args["identity"] == "" {
-		t.Fatalf("after the key: stage %v focus %d", m.modal.stage, m.modal.focus)
+	if m.modal.stage != stageConfirm || m.modal.answer != design.No || m.modal.fix.Args["identity"] == "" {
+		t.Fatalf("after the key: stage %v answer %d", m.modal.stage, m.modal.answer)
 	}
 	if audit.RedactArgs(m.modal.fix.Args)["identity"] != "(hidden)" {
 		t.Error("the secret key would be logged")
@@ -1630,7 +1360,7 @@ func TestBackups(t *testing.T) {
 	if m.modal == nil || m.modal.key != "backupkey" {
 		t.Fatal("the new key isn't shown")
 	}
-	keyBody := ansi.Strip(strings.Join(m.detailFor("backupkey", 30).body, ""))
+	keyBody := bodyText(m.detailFor("backupkey"))
 	if ids, err := backup.ParseIdentities(keyBody); err != nil || len(ids) != 1 {
 		t.Errorf("key not shown:\n%s", keyBody)
 	}
@@ -1639,7 +1369,7 @@ func TestBackups(t *testing.T) {
 		t.Fatalf("encrypt_to is %q", newPublic)
 	}
 	m.bk.b.List[1].Recipient = newPublic
-	d = m.detailFor("bfile:"+lockedFile, 41)
+	d = m.detailFor("bfile:" + lockedFile)
 	if d.fixes[0].Input != nil || d.fixes[0].Args["keyfile"] != m.env.Paths.BackupKey() {
 		t.Errorf("restore with key file %+v", d.fixes[0])
 	}
@@ -1660,8 +1390,9 @@ func TestBackups(t *testing.T) {
 func TestCronSaysWhetherItRuns(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 71, 60
-	m.switchTab(tabSystem)
-	page := ansi.Strip(m.render())
+	m.switchTab(tabServices)
+	hasAll(t, shown(m), "Scheduled jobs", "cron isn't running", "e2scrub_all", "doesn't run")
+	page := rowsText(m.tables(tabServices))
 	for _, want := range []string{"e2scrub_all_cron", "a-backup-script-with-a-long-name.sh", "cron.daily", "isn't running"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("stopped cron: missing %q:\n%s", want, page)
@@ -1672,21 +1403,21 @@ func TestCronSaysWhetherItRuns(t *testing.T) {
 			m.svc.units[i].Active, m.svc.units[i].Sub = "active", "running"
 		}
 	}
-	page = ansi.Strip(m.render())
-	for _, want := range []string{"every Sunday at 03:30", "every 15 minutes"} {
+	page = rowsText(m.tables(tabServices))
+	for _, want := range []string{"e2scrub_all_cron   in ", "a-backup-script-with-a-long-name.sh   in "} {
 		if !strings.Contains(page, want) {
 			t.Errorf("running cron: missing %q:\n%s", want, page)
 		}
 	}
-	m.openItem(tabSystem, "cron:job:0")
-	body := ansi.Strip(strings.Join(m.detailFor(m.modal.key, 60).body, "\n"))
-	for _, want := range []string{"Sun 15 Nov 03:30", "/etc/cron.d/e2scrub_all:1", "root"} {
+	m.openItem(tabServices, "cron:job:0")
+	body := bodyText(m.detailFor(m.modal.key))
+	for _, want := range []string{"every Sunday at 03:30", "Sun 15 Nov 03:30", "/etc/cron.d/e2scrub_all:1", "root"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("detail: missing %q:\n%s", want, body)
 		}
 	}
 	m.cron.tab.Installed = false
-	if body := ansi.Strip(strings.Join(m.detailFor("cron:every:daily", 60).body, " ")); !strings.Contains(body, "isn't installed") || !strings.Contains(body, "man-db") {
+	if body := bodyText(m.detailFor("cron:every:daily")); !strings.Contains(body, "isn't installed") || !strings.Contains(body, "man-db") {
 		t.Errorf("no cron:\n%s", body)
 	}
 }
@@ -1703,25 +1434,25 @@ func TestNewImagesAreNewsNotProblems(t *testing.T) {
 		t.Fatalf("result %+v", r)
 	}
 	m.width, m.height = 60, 120
-	m.switchTab(tabApps)
+	m.switchTab(tabServices)
 	for i := range m.facts.Containers {
 		if c := &m.facts.Containers[i]; c.Project == "site" && c.State == "running" {
 			c.Health = "healthy"
 		}
 	}
-	if page := ansi.Strip(m.render()); !strings.Contains(page, "new image") {
-		t.Errorf("no mark on the project:\n%s", page)
+	if row, _ := rowOf(m, tabServices, "proj:site"); row.Tag.Text != "new version" {
+		t.Errorf("no mark on the project: %+v", row)
 	}
-	if body := ansi.Strip(strings.Join(m.detailFor("proj:site", 50).body, " ")); !strings.Contains(body, "A new image is out for web") || strings.Contains(body, "1 A new") {
+	if body := bodyText(m.detailFor("proj:site")); !strings.Contains(body, "A new image is out for web") || strings.Contains(body, "1 A new") {
 		t.Errorf("project detail: %s", body)
 	}
 }
 
 func TestRestartAtATypedTimeConfirmsIt(t *testing.T) {
 	m := testModel(t)
-	m.openItem(tabNow, "reboot")
+	m.openItem(tabSettings, "power")
 	var later health.Fix
-	for _, f := range m.detailFor(m.modal.key, 40).fixes {
+	for _, f := range m.detailFor(m.modal.key).fixes {
 		if f.Input != nil {
 			later = f
 		}
@@ -1734,22 +1465,8 @@ func TestRestartAtATypedTimeConfirmsIt(t *testing.T) {
 	}
 	m.modal.input.SetValue("03:30")
 	m.submitInput()
-	if m.modal.stage != stageConfirm || !strings.Contains(m.modal.fix.Confirm, "03:30") || m.modal.fix.Args["at"] != "03:30" || m.modal.focus != 1 {
-		t.Fatalf("stage %v confirm %q focus %d", m.modal.stage, m.modal.fix.Confirm, m.modal.focus)
-	}
-}
-
-func TestSelectionCoversWrappedItem(t *testing.T) {
-	th := newTheme()
-	on, _, _ := strings.Cut(th.selected.Render("x"), "x")
-	b := th.card("T", "", []string{"a", "b first", "b second", "c"}, 30, 0, 1, 3, true, nil)
-	for i, want := range []bool{false, true, true, false} {
-		if got := strings.Contains(b.lines[i+1], on); got != want {
-			t.Errorf("line %d highlighted = %v, want %v", i, got, want)
-		}
-		if w := lipgloss.Width(b.lines[i+1]); w != 30 {
-			t.Errorf("line %d is %d wide", i, w)
-		}
+	if m.modal.stage != stageConfirm || !strings.Contains(m.modal.fix.Confirm, "03:30") || m.modal.fix.Args["at"] != "03:30" || m.modal.answer != design.No {
+		t.Fatalf("stage %v confirm %q answer %d", m.modal.stage, m.modal.fix.Confirm, m.modal.answer)
 	}
 }
 
@@ -1757,11 +1474,11 @@ func TestSelectionCoversWrappedItem(t *testing.T) {
 // the images no container uses asks first.
 func TestPruneOffersUnusedImages(t *testing.T) {
 	m := testModel(t)
-	if d := m.detailFor("prune", 60); len(d.fixes) != 2 {
+	if d := m.detailFor("prune"); len(d.fixes) != 2 {
 		t.Fatalf("with no unused images there's nothing more to offer: %+v", d.fixes)
 	}
 	newTabs(m)
-	d := m.detailFor("prune", 60)
+	d := m.detailFor("prune")
 	if len(d.fixes) != 3 {
 		t.Fatalf("fixes %+v", d.fixes)
 	}
@@ -1777,7 +1494,7 @@ func TestPruneOffersUnusedImages(t *testing.T) {
 	}
 	// The leftover layer and the build cache are what the safe one frees;
 	// the layer has no name to list.
-	body := strings.Join(strings.Fields(ansi.Strip(strings.Join(d.body, " "))), " ")
+	body := strings.Join(strings.Fields(bodyText(d)), " ")
 	if !strings.Contains(body, "about 2.4G") || strings.Contains(body, "sha256:bb") {
 		t.Errorf("body:\n%s", body)
 	}
@@ -1788,8 +1505,8 @@ func TestNewTabsOpenTheirItems(t *testing.T) {
 	newTabs(m)
 	m.width, m.height = 130, 40
 	for tab, want := range map[tabID][]string{
-		tabStorage: {"history:io", "vol:/", "du:/var", "clean", "clean:apt", "clean:unneeded", "prune:unused", "prune"},
-		tabNetwork: {"history:net", "speedtest"},
+		tabStorage: {"vol:/", "du:/var", "clean:apt", "prune:unused"},
+		tabNetwork: {"tunnel:cloudflared-tunnel-with-a-long-name", "speedtest"},
 		tabAgents:  {"agent:claude", "agent:codex", "agent:antigravity"},
 	} {
 		m.switchTab(tab)
@@ -1802,13 +1519,13 @@ func TestNewTabsOpenTheirItems(t *testing.T) {
 			}
 			m.modal = nil
 			m.openItem(tab, id)
-			if m.modal == nil || m.detailFor(m.modal.key, 60).title == "Gone" {
+			if m.modal == nil || m.detailFor(m.modal.key).title == "Gone" {
 				t.Errorf("%s on %s opens nothing", id, tabs[tab].name)
 			}
 		}
 	}
 	// A limit that's nearly used up is the color of a problem.
-	if c := m.th.limitColor(93); !sameColor(c, m.th.danger) {
+	if limitLevel(93) != design.Bad || limitLevel(72) != design.Warn || limitLevel(40) != design.Calm {
 		t.Error("93% of a limit should be red")
 	}
 	// The Claude limits are only asked for when the setting is on.
@@ -1828,43 +1545,6 @@ func TestNewTabsOpenTheirItems(t *testing.T) {
 	}
 }
 
-// A card that is one thing is selected by its border, so what it shows
-// stays readable; a row in a list gets the band, which stops short of a
-// bar at its end.
-func TestSelectionDoesNotCoverCharts(t *testing.T) {
-	m := testModel(t)
-	newTabs(m)
-	m.width, m.height = 100, 60
-	band, _, _ := strings.Cut(m.th.selected.Render("x"), "x")
-	edge, _, _ := strings.Cut(m.th.accentText.Render("x"), "x")
-	for _, c := range []struct {
-		tab tabID
-		id  string
-	}{{tabStorage, "vol:/"}, {tabStorage, "chart:disk:/"}, {tabNetwork, "history:net"}} {
-		tab, id := c.tab, c.id
-		m.switchTab(tab)
-		m.lists[tab].pick(id, m.items(tab))
-		frame := m.render()
-		if strings.Contains(frame, band) {
-			t.Errorf("%s: selecting %s painted a band over it", tabs[tab].name, id)
-		}
-		if !strings.Contains(frame, edge+"▌") {
-			t.Errorf("%s: selecting %s should put a line beside it", tabs[tab].name, id)
-		}
-	}
-	// A folder's row has its bar under the band, which keeps its color
-	// when there's a shade to draw the band in.
-	m.th = m.th.over(nil, groundDark)
-	row := "  /var " + m.th.gauge(50, 10, m.th.danger)
-	lit := m.th.highlight(row)
-	if !strings.HasPrefix(ansi.Strip(lit), "▌ /var") || lipgloss.Width(lit) != lipgloss.Width(row) {
-		t.Errorf("the band changed the row: %q", ansi.Strip(lit))
-	}
-	if color, _, _ := strings.Cut(lipgloss.NewStyle().Foreground(m.th.danger).Render("x"), "x"); !strings.Contains(lit, color) {
-		t.Errorf("the bar lost its color: %q", lit)
-	}
-}
-
 func TestServicesOnAgentsTab(t *testing.T) {
 	m := testModel(t)
 	newTabs(m)
@@ -1876,7 +1556,7 @@ func TestServicesOnAgentsTab(t *testing.T) {
 		t.Fatalf("items %s", ids)
 	}
 	m.openItem(tabAgents, "set:agents.openrouter_key")
-	if f := m.detailFor(m.modal.key, 60).fixes; len(f) == 0 || f[0].Input == nil || !f[0].Input.Secret {
+	if f := m.detailFor(m.modal.key).fixes; len(f) == 0 || f[0].Input == nil || !f[0].Input.Secret {
 		t.Fatalf("adding a key should ask for it, hidden: %+v", f)
 	}
 	m.modal = nil
@@ -1885,8 +1565,8 @@ func TestServicesOnAgentsTab(t *testing.T) {
 	if strings.Contains(ids, "set:agents.deepseek_key") || !strings.Contains(ids, "service:openrouter") || !strings.Contains(ids, "service:deepseek") {
 		t.Fatalf("items with keys: %s", ids)
 	}
-	page := ansi.Strip(m.render())
-	for _, want := range []string{"$74.75 left of $100.50", "$4.25 left of $50.00", "starts over monthly", "$0.0042", "¥110.00", "Nothing left", "Left on the key"} {
+	page := ansi.Strip(m.render()) + rowsText(m.tables(tabAgents))
+	for _, want := range []string{"$4.25 left of $50.00", "¥110.00 left, but requests are refused"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -1895,8 +1575,8 @@ func TestServicesOnAgentsTab(t *testing.T) {
 	if strings.Contains(page, "sk-or-v1-test") || strings.Contains(page, "sk-test") {
 		t.Error("a key is on the page")
 	}
-	d := m.detailFor("service:openrouter", 60)
-	if body := ansi.Strip(strings.Join(d.body, "\n")); !strings.Contains(body, "$25.75") || !strings.Contains(body, "12 of 1000 requests") || strings.Contains(body, "sk-or-v1-test") {
+	d := m.detailFor("service:openrouter")
+	if body := bodyText(d); !strings.Contains(body, "$25.75") || !strings.Contains(body, "12 of 1000 requests") || strings.Contains(body, "sk-or-v1-test") {
 		t.Errorf("detail:\n%s", body)
 	}
 }
@@ -1909,7 +1589,7 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 	m.switchTab(tabAgents)
 	fix := func(key, label string) health.Fix {
 		t.Helper()
-		for _, f := range m.detailFor(key, 60).fixes {
+		for _, f := range m.detailFor(key).fixes {
 			if strings.HasPrefix(f.Label, label) {
 				return f
 			}
@@ -1964,13 +1644,14 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 			t.Errorf("items lack %q: %s", want, ids)
 		}
 	}
-	page := ansi.Strip(m.render())
-	for _, want := range []string{"work", "••••2222", "$12.40", "Add another OpenRouter key"} {
+	page := rowsText(m.tables(tabAgents))
+	for _, want := range []string{"work", "••••2222", "$12.40", "Add another key for OpenRouter"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "sk-or-v1") {
+	// What's drawn has at most OpenRouter's own name for it, "sk-or-v1-fir...111".
+	if drawn := ansi.Strip(m.render()); strings.Contains(page, "sk-or-v1") || strings.Contains(drawn, "first1111") || strings.Contains(drawn, "second2222") {
 		t.Error("a key is on the page")
 	}
 
@@ -1997,34 +1678,20 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 	}
 }
 
-func TestChartPeakLeavesHeadroom(t *testing.T) {
-	for _, name := range config.Themes {
-		th := themeNamed(name, groundDark)
-		bars := th.look.bars
-		rows := th.chart([]float64{1, 5, 10}, 3, 3, 10, func(float64) colorT { return th.primary })
-		top := []rune(ansi.Strip(rows[0]))
-		if top[len(top)-1] == bars[len(bars)-1] {
-			t.Errorf("%s: the peak fills its top cell %q and would touch the line above", name, rows[0])
-		}
-		if top[len(top)-1] == ' ' {
-			t.Errorf("%s: the peak doesn't reach the top row", name)
-		}
-	}
-}
-
 func TestVersionInSettings(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 60, 200
 	m.switchTab(tabSettings)
-	if page := ansi.Strip(m.render()); !strings.Contains(page, "Version") || !strings.Contains(page, "dev build") {
+	m.openItem(tabSettings, "sec:updates")
+	if page := ansi.Strip(m.render()); !strings.Contains(page, "dev build") {
 		t.Fatalf("a dev build should say so:\n%s", page)
 	}
 	// An installed release says where it stands, and offers the update
 	// only once a newer one is known.
 	m.env.Dev, m.env.Version = false, "v1.0.0"
 	m.openItem(tabSettings, "set:version")
-	d := m.detailFor(m.modal.key, 50)
-	if body := ansi.Strip(strings.Join(d.body, "\n")); !strings.Contains(body, "v1.0.0") || !strings.Contains(body, "never") {
+	d := m.detailFor(m.modal.key)
+	if body := bodyText(d); !strings.Contains(body, "v1.0.0") || !strings.Contains(body, "never") {
 		t.Errorf("before a check:\n%s", body)
 	}
 	if len(d.fixes) != 1 || d.fixes[0].Special != "update:check" {
@@ -2037,24 +1704,26 @@ func TestVersionInSettings(t *testing.T) {
 	old := update.APIBase
 	update.APIBase = srv.URL
 	defer func() { update.APIBase = old }()
+	// The answer comes after the note that says it's being asked.
+	answer := func(cmd tea.Cmd) tea.Msg { return cmd().(tea.BatchMsg)[1]() }
 	cmd := m.chooseFix(d.fixes[0])
-	if m.modal.stage != stageRunning {
-		t.Fatal("the popup should wait for the answer")
+	if m.modal == nil || !strings.Contains(m.flash.text, "Asking") {
+		t.Fatal("the details should stay open for the answer")
 	}
-	m.Update(cmd())
+	m.Update(answer(cmd))
 	if m.modal == nil || m.modal.stage != stageView || m.updateVersion != "v1.1.0" {
 		t.Fatalf("after the check: %+v, update %q", m.modal, m.updateVersion)
 	}
-	d = m.detailFor(m.modal.key, 50)
-	if len(d.fixes) != 2 || d.fixes[0].Special != "update" || !strings.Contains(ansi.Strip(d.headline), "v1.1.0 is out") {
-		t.Errorf("a newer version should lead with the update: %q %+v", ansi.Strip(d.headline), d.fixes)
+	d = m.detailFor(m.modal.key)
+	if len(d.fixes) != 2 || d.fixes[0].Special != "update" || !strings.Contains(d.headline.text, "v1.1.0 is out") {
+		t.Errorf("a newer version should lead with the update: %q %+v", d.headline.text, d.fixes)
 	}
 	if page := ansi.Strip(m.render()); !strings.Contains(page, "v1.1.0 is out") {
 		t.Errorf("the list should say a newer one is out:\n%s", page)
 	}
 	// A check that fails says so in the popup.
 	srv.Close()
-	m.Update(m.chooseFix(d.fixes[1])())
+	m.Update(answer(m.chooseFix(d.fixes[1])))
 	if m.modal == nil || !strings.Contains(m.modal.err, "Couldn't check") {
 		t.Errorf("a failed check: %+v", m.modal)
 	}
@@ -2072,7 +1741,7 @@ func TestMCPSettingsTab(t *testing.T) {
 	m.tab = tabSettings
 
 	// While remote access is off, Listen address and Passphrase are hidden.
-	ids := m.items(tabSettings)
+	ids := settingItems(m)
 	for _, want := range []string{"set:mcp-service", "set:mcp.allow_mutate", "set:mcp.allow_destructive"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("Settings tab missing %q", want)
@@ -2104,20 +1773,20 @@ func TestMCPSettingsTab(t *testing.T) {
 	}
 
 	// Remote access modal when off asks a direct question with [ Turn on ].
-	d := m.detailFor("set:mcp-service", 60)
-	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:turnon" || !strings.Contains(ansi.Strip(strings.Join(d.body, "\n")), "Turn on remote MCP access?") {
-		t.Fatalf("expected direct Turn on question when off, got body=%q fixes=%+v", d.body, d.fixes)
+	d := m.detailFor("set:mcp-service")
+	if len(d.fixes) != 1 || d.fixes[0].Special != "mcp:turnon" || !strings.Contains(bodyText(d), "Turn on remote MCP access?") {
+		t.Fatalf("expected direct Turn on question when off, got body=%q fixes=%+v", bodyText(d), d.fixes)
 	}
 
 	// Listen address "Use the default" resets to the detected Docker cloudflared default, not 127.0.0.1:7337.
 	m.facts.Tunnels = []priv.Tunnel{{Kind: "container", Name: "cloudflared"}}
 	m.env.Config.MCP.Listen = "127.0.0.1:8888"
-	ld := m.detailFor("set:mcp.listen", 80)
+	ld := m.detailFor("set:mcp.listen")
 	if len(ld.fixes) != 2 || ld.fixes[1].Args["value"] != mcpDefaultUnix {
 		t.Fatalf("expected Use the default to target %q, got %+v", mcpDefaultUnix, ld.fixes)
 	}
 	m.env.Config.MCP.Listen = mcpDefaultUnix
-	ld = m.detailFor("set:mcp.listen", 80)
+	ld = m.detailFor("set:mcp.listen")
 	if len(ld.fixes) != 1 {
 		t.Fatalf("expected Use the default to be hidden when already on detected default, got %+v", ld.fixes)
 	}
@@ -2150,7 +1819,7 @@ func TestMCPSettingsTab(t *testing.T) {
 	// Once remote access is on, rows appear in chronological order:
 	// Remote access -> Listen address -> Passphrase -> Routine fixes -> Destructive actions.
 	installed = true
-	ids = m.items(tabSettings)
+	ids = settingItems(m)
 	wantOrder := []string{"set:mcp-service", "set:mcp.listen", "set:mcp-secret", "set:mcp.allow_mutate", "set:mcp.allow_destructive"}
 	pos := -1
 	for _, want := range wantOrder {
@@ -2165,8 +1834,8 @@ func TestMCPSettingsTab(t *testing.T) {
 	}
 
 	// Passphrase modal shows only passphrase + Copy / Rotate / Set custom.
-	secDetail := m.detailFor("set:mcp-secret", 100)
-	body := ansi.Strip(strings.Join(secDetail.body, "\n"))
+	secDetail := m.detailFor("set:mcp-secret")
+	body := bodyText(secDetail)
 	if !strings.Contains(body, m.env.Config.MCP.Secret) {
 		t.Errorf("secret modal missing passphrase:\n%s", body)
 	}
@@ -2181,9 +1850,9 @@ func TestMCPSettingsTab(t *testing.T) {
 	}
 
 	// Remote access modal when on shows only [ Restart ] [ Turn off ] with no prose.
-	d = m.detailFor("set:mcp-service", 100)
-	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" || d.fixes[1].Op != "mcp.service-remove" || len(d.body) != 0 {
-		t.Fatalf("expected clean on modal with Restart / Turn off, got body=%q fixes=%+v", d.body, d.fixes)
+	d = m.detailFor("set:mcp-service")
+	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" || d.fixes[1].Op != "mcp.service-remove" || !d.body.empty() {
+		t.Fatalf("expected clean on modal with Restart / Turn off, got body=%q fixes=%+v", bodyText(d), d.fixes)
 	}
 
 	// With unix socket + Docker cloudflared missing the mount, shows "on · mount needed" and Mount in cloudflared button.
@@ -2199,7 +1868,7 @@ func TestMCPSettingsTab(t *testing.T) {
 	if got := m.mcpServiceWord(); got != "on · mount needed" {
 		t.Fatalf("mcpServiceWord=%q, want %q", got, "on · mount needed")
 	}
-	d = m.detailFor("set:mcp-service", 100)
+	d = m.detailFor("set:mcp-service")
 	if len(d.fixes) != 3 || d.fixes[0].Op != "compose.mount" || d.fixes[0].Args["dir"] != "/run/opsie-mcp" {
 		t.Fatalf("expected compose.mount fix when mount is missing, got %+v", d.fixes)
 	}
@@ -2209,7 +1878,7 @@ func TestMCPSettingsTab(t *testing.T) {
 	if got := m.mcpServiceWord(); got != "on" {
 		t.Fatalf("mcpServiceWord=%q, want on after mount", got)
 	}
-	d = m.detailFor("set:mcp-service", 100)
+	d = m.detailFor("set:mcp-service")
 	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" {
 		t.Fatalf("expected mount fix to disappear once mounted, got %+v", d.fixes)
 	}

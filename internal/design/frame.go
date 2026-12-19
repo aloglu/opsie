@@ -6,14 +6,13 @@ const (
 	// and everything is in one column. The ten pages' names need this much
 	// to be beside each other.
 	phoneBelow = 76
-	// besideFrom is the width from which an item's details are beside the
-	// list it's in, which is then listWidth wide.
-	besideFrom = 104
-	listWidth  = 64
 	// shortBelow is the height under which the charts are smaller and
-	// scroll away with the rest.
+	// scroll away with the rest, and the empty rows round them go.
 	shortBelow = 32
-	navRows    = 3
+	// navRows is how tall the pages along a phone's bottom are: with a sign
+	// over each name where there are rows for it.
+	navRows      = 4
+	navRowsShort = 3
 )
 
 // View is where things are scrolled to.
@@ -21,8 +20,12 @@ type View struct {
 	Scroll int
 	// Follow scrolls to the selected item.
 	Follow bool
-	// Inside is how far the details are scrolled.
+	// Inside is how far the details are scrolled, and Seek scrolls them to
+	// the link that's lit.
 	Inside int
+	Seek   bool
+	// Ask is how far the question is scrolled.
+	Ask int
 }
 
 // Drawing is a screen that's been drawn.
@@ -31,16 +34,14 @@ type Drawing struct {
 	Targets []Target
 	// Scroll is where the page ended up, within what there is of it.
 	Scroll int
-	// Inside is the same for the details, and Most how far they go.
+	// Inside is the same for the details, and Most how far they go. Ask and
+	// AskMost are the question's.
 	Inside, Most int
+	Ask, AskMost int
 }
 
 // IsPhone reports whether a screen this wide gets the phone layout.
 func IsPhone(w int) bool { return w < phoneBelow }
-
-// IsBeside reports whether a page of tables this wide has the selected
-// item's details beside it.
-func IsBeside(w int) bool { return w >= besideFrom }
 
 // frame draws one screen.
 type frame struct {
@@ -70,6 +71,9 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 	top, end := 1, h-1
 	if f.Phone {
 		top, end = 0, h-navRows
+		if f.Short {
+			end = h - navRowsShort
+		}
 	}
 
 	switch {
@@ -77,7 +81,7 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 		d.Menu(f.Pen, top, end, s)
 	case f.Phone && s.Find != nil:
 		f.find(top, end)
-	case f.Phone && s.Detail != nil && s.Detail.Open:
+	case f.Phone && s.Detail != nil:
 		f.detailPage(end)
 	case s.Log != nil:
 		f.log(top, end)
@@ -88,8 +92,7 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 		d.Nav(f.Pen, end, s)
 	} else {
 		d.Nav(f.Pen, 0, s)
-		f.hints(end, s.Hints)
-		if s.Detail != nil && s.Detail.Open && !f.beside() {
+		if s.Detail != nil {
 			f.detailPopup()
 		}
 		if s.Find != nil {
@@ -102,37 +105,50 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 	if f.Phone {
 		f.flash(end-1, s.Flash)
 	} else {
+		// Over whatever is open: they're the keys that work there.
+		f.hints(end, s.Hints)
 		f.flash(end, s.Flash)
 	}
 	f.out.Text, f.out.Targets = f.String(), f.targets
 	return f.out
 }
 
-func (f *frame) beside() bool { return f.s.Sheet != nil && IsBeside(f.w) }
-
 // page is a page of charts and items. It's drawn as tall as it is, and then
 // as much of it as fits is put on the screen.
 func (f *frame) page(top, end int) {
+	// An empty row sets what's at the top of a page apart, where there are
+	// rows to spare.
+	air := 1
+	if f.Short {
+		air = 0
+	}
 	head := func(p *Pen) int { return 0 }
 	rest := func(p *Pen, y int) int { return y }
 	switch o, s := f.s.Overview, f.s.Sheet; {
 	case o != nil:
 		head = func(p *Pen) int {
-			y := f.d.Needs(p, f.d.Title(p, 0, Note{Text: o.Title}, o.Moment), o)
+			// The charts come first: nothing is over them. What there is to
+			// say is right under them.
+			y := 0
 			if len(o.Charts) > 0 {
-				y = f.d.Charts(p, y, o.Charts, o.Moment)
+				y = f.d.Charts(p, air, o.Charts, o.Moment)
 			}
-			return y
+			return f.say(p, y+air, []Note{{Text: o.Title}, o.Soon}, o.Moment)
 		}
-		rest = func(p *Pen, y int) int { return f.d.Also(p, f.d.Behind(p, y, o), o) }
+		rest = func(p *Pen, y int) int {
+			if len(o.Needs) > 0 {
+				y = f.d.Needs(p, y+air, o)
+			}
+			return f.d.Also(p, f.d.Behind(p, y, o), o)
+		}
 	case s != nil:
 		head = func(p *Pen) int {
 			y := 0
 			if len(s.Charts) > 0 {
-				y = f.d.Charts(p, 0, s.Charts, s.Moment)
+				y = f.d.Charts(p, air, s.Charts, s.Moment)
 			}
 			if s.Note.Text != "" || !s.Moment.Live {
-				y = f.d.Title(p, y, s.Note, s.Moment)
+				y = f.say(p, y+air, []Note{s.Note}, s.Moment)
 			}
 			return y
 		}
@@ -144,24 +160,14 @@ func (f *frame) page(top, end int) {
 		}
 	}
 
-	lw, beside := f.w, f.beside()
-	if beside {
-		lw = listWidth
-	}
-	above, body := f.scroll(f.w, f.pal.Ground), f.scroll(lw, f.pal.Ground)
-	body.Beside, body.Away = beside, beside && f.s.Detail != nil && f.s.Detail.Open
+	above, body := f.scroll(f.w, f.pal.Ground), f.scroll(f.w, f.pal.Ground)
 	pinned := head(above)
-	if !beside && (f.Phone || f.Short || pinned > (end-top)*2/3) {
+	if f.Phone || f.Short || pinned > (end-top)*2/3 {
 		// No room to keep the charts in sight: they scroll with the rest.
 		above, pinned = f.scroll(f.w, f.pal.Ground), 0
 	}
-	// Beside details the charts can't scroll with a list that's narrower
-	// than they are, so where there's no room they give way to it.
-	if beside && pinned > (end-top)*2/3 {
-		pinned = 0
-	}
 	y := 0
-	if pinned == 0 && !beside {
+	if pinned == 0 {
 		y = head(body)
 	}
 	length := rest(body, y)
@@ -172,10 +178,27 @@ func (f *frame) page(top, end int) {
 	f.keep(above.targets, 0, 0, top, pinned)
 	f.paste(body.Canvas, f.out.Scroll, 0, top+pinned, min(room, length-f.out.Scroll))
 	f.keep(body.targets, f.out.Scroll, 0, top+pinned, room)
-	f.bar(lw-1, top+pinned, room, length, f.out.Scroll)
-	if beside {
-		f.detailSide(lw+1, top+pinned, f.w-lw-1, room)
+	f.bar(f.w-1, top+pinned, room, length, f.out.Scroll)
+}
+
+// say is what there is to say about a page, a line each, or away from now
+// the time and what happened then, in as many rows: nothing under it moves
+// when you move through time.
+func (f *frame) say(p *Pen, y int, list []Note, m Moment) int {
+	live := m
+	live.Live = true
+	measure := p
+	if !m.Live {
+		f.d.Title(p, y, Note{}, m)
+		measure = f.scroll(p.W, f.pal.Ground)
 	}
+	end := y
+	for _, n := range list {
+		if n.Text != "" {
+			end = f.d.Title(measure, end, n, live)
+		}
+	}
+	return max(end, y+1)
 }
 
 // scrolled is how far down a page is shown: where it was, or far enough to
@@ -186,7 +209,10 @@ func scrolled(v View, p *Pen, length, room int) int {
 		// The first item brings what's above it into sight too.
 		from, to := p.picked[0], p.picked[1]
 		if first := firstItem(p.targets); first.ID == p.selected {
-			from = 0
+			from = min(from, max(to+1-room, 0))
+			if to < room {
+				from = 0
+			}
 		}
 		if to+1 > at+room {
 			at = to + 1 - room
@@ -244,6 +270,9 @@ func (f *frame) hints(y int, list []Hint) {
 		n := 0
 		for _, h := range list {
 			n += Width(h.Key) + Width(h.Label) + 4
+			if h.Input != nil {
+				n += f.typedWidth()
+			}
 		}
 		return n
 	}
@@ -254,9 +283,17 @@ func (f *frame) hints(y int, list []Hint) {
 	for _, h := range list {
 		f.Tap(x-1, y, Width(h.Key)+Width(h.Label)+3, 1, Press, h.Key)
 		x = f.Text(x, y, h.Key, f.pal.Ink, true) + 1
+		if h.Input != nil {
+			f.input(x, y, f.typedWidth(), h.Input)
+			x += f.typedWidth() + 3
+			continue
+		}
 		x = f.Text(x, y, h.Label, f.pal.Soft, false) + 3
 	}
 }
+
+// typedWidth is how wide a field in the line of keys is.
+func (f *frame) typedWidth() int { return min(40, f.W/3) }
 
 // flash is the latest message, over the row it's given.
 func (f *frame) flash(y int, n Note) {

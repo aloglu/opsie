@@ -10,19 +10,20 @@ opsie is a dashboard for your server that lives in the terminal. These pages go 
 
 ## What each page does
 
-- [Now](overview.md): what needs you, the last 24 hours, and every check.
-- [Apps](docker.md): Docker projects, containers, logs, updates, clean-up.
-- [Backups](backups.md): backing up Docker apps, encryption, restoring, copies off the server.
-- [System](services-and-processes.md): processes, services, timers and cron.
+- [Overview](overview.md): what needs you, the last 24 hours, and every check.
+- [CPU, Memory and Services](services-and-processes.md): processes, where the memory goes, services, timers and cron.
+- [Apps](docker.md), on Services: Docker projects, containers, logs, updates, clean-up.
 - [Storage](storage.md): disks, what's using the space, and what's safe to free.
 - [Network](network.md): traffic, your sites and the path through your Cloudflare Tunnel, and the speed test.
-- [Security](security-and-updates.md): who can get in, what's exposed, and updates.
-- [AI agents](agents.md): Claude Code, Codex, Antigravity, OpenRouter and DeepSeek usage.
+- [Security](security-and-updates.md): who can get in and who's trying, the firewall, and updates.
+- [Logs](using.md): every container's and service's log, and what was done from opsie.
+- [Agents](agents.md): Claude Code, Codex, Antigravity, OpenRouter and DeepSeek usage.
 
 ## Settings and alerts
 
+- [Backups](backups.md): backing up Docker apps, encryption, restoring, copies off the server.
 - [Background checks and alerts](background-checks.md): the background service, notifications, the weekly summary and the login summary.
 - [MCP server (AI agents)](mcp.md): read-only by default MCP access over Cloudflare Tunnel, Tailscale Serve, or stdio.
-- [Configuration](configuration.md): `config.toml`, every setting, and the themes.
+- [Configuration](configuration.md): `config.toml`, every setting.
 
 For developers: [Development](development.md) and [Design rules](design.md), and [the overhaul](overhaul/README.md) that's under way.

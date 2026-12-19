@@ -27,15 +27,18 @@ func TestFindZone(t *testing.T) {
 	}
 }
 
-// Power is the same wherever it opens: from System's Started, and from
-// Security's restart. Restarting and shutting down now count down.
+// Power is the same wherever it opens: from Settings, and from the
+// restart that's waiting. Restarting and shutting down now count down.
 func TestPowerIsTheSameEverywhere(t *testing.T) {
 	m := testModel(t)
 	m.facts.Scheduled = priv.Scheduled{}
-	a, b := m.detailFor("power", 60), m.detailFor("reboot", 60)
+	a, b := m.detailFor("power"), m.detailFor("reboot")
 	if a.title != "Power" || len(a.fixes) != len(b.fixes) {
 		t.Fatalf("power %q %d, reboot %q %d", a.title, len(a.fixes), b.title, len(b.fixes))
 	}
+	// What the server is, is said nowhere else.
+	m.snap.Host.OS, m.snap.Host.Kernel = "Debian 13", "6.12.1"
+	hasAll(t, bodyText(m.detailFor("power")), "Debian 13", "6.12.1", "2 cores")
 	var labels []string
 	for i, f := range a.fixes {
 		labels = append(labels, f.Label)
@@ -63,13 +66,13 @@ func TestSetShutdownShows(t *testing.T) {
 	m.width, m.height = 140, 60
 	m.facts.Scheduled = priv.Scheduled{At: m.now.Add(3 * time.Hour), Mode: "poweroff"}
 	m.evaluate()
-	d := m.detailFor("power", 60)
+	d := m.detailFor("power")
 	if len(d.fixes) == 0 || d.fixes[0].Label != "Cancel the shutdown" || d.fixes[0].Done != "The shutdown is cancelled" {
 		t.Fatalf("fixes: %+v", d.fixes)
 	}
-	m.switchTab(tabSystem)
-	if frame := m.render(); !strings.Contains(frame, "shuts down "+m.facts.Scheduled.At.Local().Format("15:04")) {
-		t.Errorf("System doesn't say the server shuts down")
+	m.switchTab(tabSettings)
+	if page := rowsText(m.tables(tabSettings)); !strings.Contains(page, "shuts down at "+m.facts.Scheduled.At.Local().Format("15:04")) {
+		t.Errorf("Settings doesn't say the server shuts down")
 	}
 }
 
@@ -83,7 +86,7 @@ func TestRestartAllLeavesOutDocker(t *testing.T) {
 	if len(fixes) != 1 || fixes[0].Label != "Restart 3 services" || fixes[0].Op != "restart.stale" || !fixes[0].Danger {
 		t.Fatalf("fixes: %+v", fixes)
 	}
-	body := strings.Join(m.detailFor("stale:all", 60).body, "\n")
+	body := bodyText(m.detailFor("stale:all"))
 	if !strings.Contains(body, "docker is left out") || !strings.Contains(body, "dbus only updates") || !strings.Contains(body, "cloudflared, wg-quick@wg0 are left out: connections") {
 		t.Errorf("detail doesn't say what's left out:\n%s", body)
 	}
@@ -91,8 +94,8 @@ func TestRestartAllLeavesOutDocker(t *testing.T) {
 	if f := health.StaleFixes("cloudflared.service"); len(f) != 1 || !f[0].Danger || f[0].Op != "unit.restart" {
 		t.Errorf("cloudflared on its own: %+v", f)
 	}
-	if !slices.Contains(m.items(tabSecurity), "stale:all") {
-		t.Errorf("Security has no line to restart them all: %v", m.items(tabSecurity))
+	if !slices.Contains(settingItems(m), "stale:all") {
+		t.Errorf("Settings has no line to restart them all: %v", settingItems(m))
 	}
 }
 
@@ -100,20 +103,20 @@ func TestRestartAllLeavesOutDocker(t *testing.T) {
 func TestClockChangesTheZone(t *testing.T) {
 	m := testModel(t)
 	m.facts.Time.Known, m.facts.Time.NTP, m.facts.Time.Synced, m.facts.Time.Timezone = true, true, true, "UTC"
-	d := m.detailFor("clock", 60)
+	d := m.detailFor("clock")
 	if len(d.fixes) != 1 || d.fixes[0].Op != "time.zone" || !d.fixes[0].Danger || d.fixes[0].Input == nil || d.fixes[0].Input.Kind != "timezone" {
 		t.Fatalf("fixes: %+v", d.fixes)
 	}
 }
 
 // Opened from Now's checks, the restart and the clock are the same
-// details as on System.
+// details as in Settings.
 func TestNowOpensPowerAndClock(t *testing.T) {
 	m := testModel(t)
 	m.facts.Time.Known, m.facts.Time.NTP, m.facts.Time.Synced = true, true, true
 	m.evaluate()
 	for id, title := range map[string]string{"reboot": "Power", "clock": "Clock"} {
-		now, sys := m.detailFor("result:"+id, 60), m.detailFor(map[string]string{"reboot": "power", "clock": "clock"}[id], 60)
+		now, sys := m.detailFor("result:"+id), m.detailFor(map[string]string{"reboot": "power", "clock": "clock"}[id])
 		if now.title != title || sys.title != title || len(now.fixes) < len(sys.fixes) {
 			t.Errorf("%s: Now opens %q with %d actions, System %q with %d", id, now.title, len(now.fixes), sys.title, len(sys.fixes))
 		}

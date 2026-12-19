@@ -3,42 +3,62 @@ package tui
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/aloglu/opsie/internal/design"
 )
+
+// The Logs page: one log at a time, oldest first, following the newest
+// line. What was done from opsie is a log like the rest, and the first one.
 
 const (
 	logsEvery = 2 * time.Second
 	logsTail  = "1000"
+	// ownLog is the source that's what was done from opsie.
+	ownLog = "own"
+	// tooMany is how many lines have to repeat to be one.
+	tooMany = 2
 )
 
-// logView follows a container's log.
-type logView struct {
-	// container is the container's name, or the unit's when unit is set.
-	container string
-	unit      bool
-	lines     []logLine
-	err       string
-	loaded    bool
-	// follow keeps the newest lines in view; scrolling up turns it off.
-	follow bool
-	// offset is how many rows the view is scrolled up from the bottom.
-	offset int
-	wrap   bool
+// logState is what the page shows. source is whose log it is, as sourceOf
+// names them, or "" for opsie's own.
+type logState struct {
+	source string
+	lines  []logLine
+	err    string
+	loaded bool
 	busy   bool
 	gen    int
 
-	// Cached wrapped rows so 1s clock ticks don't re-wrap 1,000 lines.
-	cacheGen   int
-	cacheW     int
-	cacheWrap  bool
-	cacheValid bool
-	cacheRows  []string
+	// typing is set while what's looked for is being typed.
+	typing bool
+	input  textinput.Model
+	errors bool
+	// sel is the selected line of those shown; held stops following the
+	// newest.
+	sel  int
+	held bool
+
+	// shown are the lines that are left, kept until something changes.
+	// within are those that have what's looked for, before all but the
+	// errors are left out.
+	shown, within []shownLine
+	shownFor      string
+}
+
+// shownLine is a line of the page. run is the run it tells of, if it's one
+// of opsie's own.
+type shownLine struct {
+	design.LogLine
+	at  time.Time
+	run int64
 }
 
 type logLine struct {
@@ -48,77 +68,87 @@ type logLine struct {
 
 type (
 	logsMsg struct {
-		container string
-		text      string
-		err       error
+		source string
+		text   string
+		err    error
 	}
 	logsDueMsg int
 )
 
-func (m *Model) openLogs(container string) tea.Cmd {
-	m.modal = nil
-	m.logs = &logView{container: container, follow: true, wrap: true}
-	return m.fetchLogs()
+// openLog goes to the Logs page with one log on it.
+func (m *Model) openLog(source string) tea.Cmd {
+	if source == ownLog {
+		source = ""
+	}
+	if source != m.logs.source || m.tab != tabLogs {
+		m.logs = logState{source: source, gen: m.logs.gen + 1}
+	}
+	return m.switchTab(tabLogs)
 }
 
-func (m *Model) openUnitLogs(unit string) tea.Cmd {
-	m.modal = nil
-	m.logs = &logView{container: unit, unit: true, follow: true, wrap: true}
-	return m.fetchLogs()
+// logOf is how to get to the log of an item, or nil if it has none.
+func (m *Model) logOf(id string) func(m *Model) tea.Cmd {
+	source := m.sourceOf(id)
+	if source == "" {
+		return nil
+	}
+	return func(m *Model) tea.Cmd { return m.openLog(source) }
+}
+
+func (m *Model) openLogOf(id string) tea.Cmd {
+	if open := m.logOf(id); open != nil {
+		return open(m)
+	}
+	return nil
 }
 
 func (m *Model) fetchLogs() tea.Cmd {
-	v := m.logs
-	if v == nil || v.busy || m.admin == nil || !m.admin.Alive() {
+	v := &m.logs
+	if v.source == "" || v.busy || m.admin == nil || !m.admin.Alive() {
 		return nil
 	}
 	v.busy = true
-	admin, name := m.admin, v.container
-	op, args := "docker.logs", map[string]string{"container": name, "tail": logsTail}
-	if v.unit {
-		op, args = "unit.logs", map[string]string{"unit": name, "tail": logsTail}
-	}
+	admin, source := m.admin, v.source
+	op, args := readLog(source, logsTail)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var text string
 		err := admin.Call(ctx, op, args, &text)
-		return logsMsg{container: name, text: text, err: err}
+		return logsMsg{source: source, text: text, err: err}
 	}
 }
 
 func (m *Model) logsUpdated(msg logsMsg) tea.Cmd {
-	v := m.logs
-	if v == nil || v.container != msg.container {
+	v := &m.logs
+	if v.source != msg.source {
 		return nil
 	}
 	v.busy, v.loaded = false, true
 	if msg.err != nil {
 		v.err = msg.err.Error()
 	} else {
-		v.err = ""
-		v.lines = parseLogs(msg.text)
+		was, held := m.logLine()
+		v.err, v.lines = "", parseLogs(msg.text)
+		v.gen++
+		if held && v.held {
+			// New lines push the old ones out: the selection stays on its
+			// line, not its place.
+			list := m.logLines()
+			for i := len(list) - 1; i >= 0; i-- {
+				if list[i].at.Equal(was.at) && list[i].Say == was.Say {
+					v.sel = i
+					break
+				}
+			}
+		}
 	}
-	v.gen++
 	gen := v.gen
 	return tea.Tick(logsEvery, func(time.Time) tea.Msg { return logsDueMsg(gen) })
 }
 
-var stampRe = regexp.MustCompile(`^\[?(\d{4}[-/]\d{2}[-/]\d{2}[T ])?\d{2}:\d{2}:\d{2}`)
-
-// ownStamps reports whether most lines start with their own timestamp.
-func ownStamps(lines []logLine) bool {
-	if len(lines) == 0 {
-		return false
-	}
-	n := 0
-	for _, l := range lines {
-		if stampRe.MatchString(l.text) {
-			n++
-		}
-	}
-	return n*5 >= len(lines)*4
-}
+// ownStamp is the time a program starts its lines with itself.
+var ownStamp = regexp.MustCompile(`^(?:(time|ts)="?\d{4}-\d{2}-\d{2}T[^\s"]+"?\s+)|^\[?(\d{4}[-/]\d{2}[-/]\d{2}[T ])?\d{2}:\d{2}:\d{2}([.,]\d+)?( ?(Z|UTC|[+-]\d{2}(:?\d{2})?))?\]?\s+`)
 
 // parseLogs splits `docker logs --timestamps` output, dropping escape
 // codes so a program's colors or cursor moves can't break the layout.
@@ -141,160 +171,439 @@ func parseLogs(text string) []logLine {
 	return out
 }
 
-func (m *Model) logsKey(key string, page int) tea.Cmd {
-	v := m.logs
-	switch key {
-	case "esc", "q", "backspace":
-		m.logs = nil
-	case "up", "k":
-		v.offset++
-		v.follow = false
-	case "down", "j":
-		v.offset--
-	case "pgup", "b":
-		v.offset += page
-		v.follow = false
-	case "pgdown", "f", "space":
-		v.offset -= page
-	case "home", "g":
-		v.offset = 1 << 30
-		v.follow = false
-	case "end", "G":
-		v.offset, v.follow = 0, true
-	case "w":
-		v.wrap = !v.wrap
-	case "r":
-		return m.fetchLogs()
+// logLevel picks out lines that look like errors or warnings.
+func logLevel(text string) design.Level {
+	has := func(words ...string) bool {
+		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(text, w) })
 	}
-	if v.offset <= 0 {
-		v.offset, v.follow = 0, true
+	switch text = strings.ToLower(text); {
+	case has("error", "fatal", "panic", "exception"):
+		return design.Bad
+	case has("warn"):
+		return design.Warn
+	}
+	return design.Calm
+}
+
+// drawnLog is a log as it's drawn: the same line again and again is one,
+// and a time isn't said twice.
+func drawnLog(lines []logLine) []design.LogLine {
+	var out []design.LogLine
+	for _, l := range lines {
+		d := design.LogLine{Say: l.text, Level: logLevel(l.text), Times: 1}
+		if !l.at.IsZero() {
+			d.When = l.at.Local().Format("15:04:05")
+			if rest := ownStamp.ReplaceAllString(l.text, ""); rest != "" {
+				d.Say = rest
+			}
+		}
+		if say, level, leveled, ok := plainJSON(d.Say); ok {
+			d.Say, d.Rest = say, len([]rune(say))
+			if at := strings.Index(say, "  "); at >= 0 {
+				d.Rest = len([]rune(say[:at]))
+			}
+			if leveled {
+				d.Level = level
+			}
+		}
+		if n := len(out); n > 0 && out[n-1].Say == d.Say {
+			out[n-1].Times++
+			out[n-1].When = d.When
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// sourceName is what a source is called.
+func sourceName(source string) string {
+	if source == "" || source == ownLog {
+		return "opsie's own"
+	}
+	_, name, _ := strings.Cut(source, ":")
+	return strings.TrimSuffix(name, ".service")
+}
+
+// ownLines is what was done from opsie, oldest first. What isn't of today
+// comes after a line with its day.
+func (m *Model) ownLines() []shownLine {
+	m.loadRuns()
+	var out []shownLine
+	say := func(at time.Time, text string, level design.Level, run int64) {
+		out = append(out, shownLine{at: at, run: run, LogLine: design.LogLine{When: at.Local().Format("15:04:05"), Say: text, Level: level, Times: 1}})
+	}
+	for _, r := range m.runs {
+		switch {
+		case r.failed():
+			text := r.Title + ": failed"
+			if r.Err != "" {
+				text += ", " + firstLine(strings.Split(r.Err, "\n"))
+			}
+			say(r.Ended, text, design.Bad, r.ID)
+		case r.State == "stopped":
+			say(r.Ended, r.Title+": stopped", design.Warn, r.ID)
+		case r.Partly:
+			say(r.Ended, r.Done, design.Warn, r.ID)
+		default:
+			say(r.Ended, r.Done, design.Calm, r.ID)
+		}
+	}
+	for _, a := range m.auditList() {
+		if slices.ContainsFunc(m.runs, func(r runRecord) bool { return r.covers(a.Time) }) {
+			continue
+		}
+		switch {
+		case a.Unfinished:
+			say(a.Time, describeAction(a.Entry)+": no result, opsie closed while it ran", design.Warn, 0)
+		case a.Result == "failed":
+			say(a.Time, describeAction(a.Entry)+": failed, "+a.Error, design.Bad, 0)
+		default:
+			say(a.Time, describeAction(a.Entry), design.Calm, 0)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b shownLine) int { return a.at.Compare(b.at) })
+	return out
+}
+
+// byDay puts the day before the first line of each, with an empty row over
+// it.
+func byDay(list []shownLine, now time.Time) []shownLine {
+	var out []shownLine
+	day := ""
+	mark := func(at time.Time, say string) {
+		out = append(out, shownLine{at: at, LogLine: design.LogLine{Say: say, Mark: true, Times: 1}})
+	}
+	const format = "Monday 2 January"
+	today, yesterday := now.Local().Format(format), now.Local().AddDate(0, 0, -1).Format(format)
+	for _, l := range list {
+		if !l.at.IsZero() {
+			if d := l.at.Local().Format("Monday 2 January"); d != day {
+				if day = d; len(out) > 0 {
+					mark(l.at, "")
+				}
+				switch d {
+				case today:
+					d = "Today"
+				case yesterday:
+					d = "Yesterday"
+				}
+				mark(l.at, d)
+			}
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// logLines are the lines on the page: the log's, less what was narrowed
+// away.
+func (m *Model) logLines() []shownLine {
+	v := &m.logs
+	want := strings.Fields(strings.ToLower(v.input.Value()))
+	key := strings.Join([]string{v.source, strconv.Itoa(v.gen), strconv.Itoa(len(v.lines)), strconv.FormatBool(v.errors), strings.Join(want, " ")}, "|")
+	if v.source != "" && v.shownFor == key {
+		return v.shown
+	}
+	var all []shownLine
+	if v.source == "" {
+		all = m.ownLines()
+	} else {
+		lines := v.lines
+		for i := 0; i < len(lines); {
+			// The same thing again and again is one line.
+			n := i + 1
+			for n < len(lines) && lines[n].text == lines[i].text {
+				n++
+			}
+			if n-i < tooMany {
+				n = i + 1
+			}
+			d := drawnLog(lines[i:n])[0]
+			all = append(all, shownLine{at: lines[n-1].at, LogLine: d})
+			i = n
+		}
+	}
+	var out []shownLine
+	v.within = nil
+	for _, l := range all {
+		text := strings.ToLower(l.Say)
+		if slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(text, w) }) {
+			continue
+		}
+		v.within = append(v.within, l)
+		if !v.errors || l.Level == design.Bad {
+			out = append(out, l)
+		}
+	}
+	v.shown, v.shownFor = byDay(out, m.now), key
+	return v.shown
+}
+
+// logAt is the selected line: the newest while the page follows.
+func (m *Model) logAt(list []shownLine) int {
+	if !m.logs.held {
+		return max(len(list)-1, 0)
+	}
+	return min(max(m.logs.sel, 0), max(len(list)-1, 0))
+}
+
+func (m *Model) logLine() (shownLine, bool) {
+	list := m.logLines()
+	if len(list) == 0 {
+		return shownLine{}, false
+	}
+	return list[m.logAt(list)], true
+}
+
+// logSources are the logs a chip leads to: those of the containers, the
+// ones in trouble first.
+func (m *Model) logSources() []string {
+	var bad, rest []string
+	for _, c := range m.facts.Containers {
+		if levelOf(must(m.containerLook(c))) != design.Calm {
+			bad = append(bad, "ctr:"+c.Name)
+		} else {
+			rest = append(rest, "ctr:"+c.Name)
+		}
+	}
+	slices.Sort(bad)
+	slices.Sort(rest)
+	return append(bad, rest...)
+}
+
+func (m *Model) logPage() *design.Log {
+	v := &m.logs
+	list := m.logLines()
+	out := &design.Log{Selected: m.logAt(list), Filter: v.input.Value(), Following: !v.held, Title: m.logTitle(), Note: m.logNote(list)}
+	for _, l := range list {
+		out.Lines = append(out.Lines, l.LogLine)
+	}
+	line, _ := m.logLine()
+	out.Chart, out.Moment = m.logChart(line)
+	if v.typing {
+		out.Input = v.field()
+	}
+	out.Chips = []design.Chip{{ID: "more", Label: "Logs"}, {ID: "errors", Label: "Errors", On: v.errors}, {ID: "filter", Label: "Filter"}}
+	if words := strings.TrimSpace(v.input.Value()); words != "" {
+		out.Chips[2] = design.Chip{ID: "filter", Label: words, On: true}
+	}
+	if v.held {
+		out.Chips = append(out.Chips, design.Chip{ID: "follow", Label: "Newest"})
+	}
+
+	switch {
+	case v.source != "" && (m.admin == nil || !m.admin.Alive()) && !v.loaded:
+		out.Empty = "Logs can only be read with admin access."
+	case v.source != "" && !v.loaded:
+		out.Empty = "Reading the log…"
+	case v.err != "" && len(v.lines) == 0:
+		out.Empty = "Couldn't read the log: " + v.err
+	case v.input.Value() != "":
+		out.Empty = "No line has that in it."
+	case v.errors:
+		out.Empty = "No errors here."
+	case v.source == "":
+		out.Empty = "Nothing was done from opsie yet."
+	default:
+		out.Empty = "The log is empty."
+	}
+	return out
+}
+
+func (m *Model) logsHints() []hint {
+	v := &m.logs
+	if v.typing {
+		return []hint{{key: "/", input: v.field()}, {key: "⏎", label: "keep", press: func(m *Model) tea.Cmd { m.logs.typing = false; return nil }},
+			{key: "esc", label: "clear", press: func(m *Model) tea.Cmd { m.stopTyping(); return nil }}}
+	}
+	press := func(key string) func(m *Model) tea.Cmd {
+		return func(m *Model) tea.Cmd { cmd, _ := m.logsKey(key); return cmd }
+	}
+	filter := "filter"
+	if words := strings.TrimSpace(v.input.Value()); words != "" {
+		filter = words
+	}
+	out := []hint{{key: "/", label: filter, press: press("/")}, {key: "s", label: "another log", press: press("s")},
+		{key: "v", label: map[bool]string{true: "all lines", false: "only errors"}[v.errors], press: press("v")},
+		{key: "e E", label: "next error"}, {key: "←→", label: "move in time"}}
+	if v.held {
+		out = append(out, hint{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openLogLine() }},
+			hint{key: "G", label: "follow", press: func(m *Model) tea.Cmd { m.logs.held = false; m.lists[tabLogs].follow = true; return nil }})
+	}
+	if v.input.Value() != "" || v.errors {
+		out = append(out, hint{key: "esc", label: "show all", press: press("esc")})
+	}
+	return append(out, hint{key: "ctrl+k", label: "find", press: func(m *Model) tea.Cmd { return m.openFind() }})
+}
+
+// logsKey handles the keys that are the page's own; done is false for the
+// rest.
+func (m *Model) logsKey(key string) (cmd tea.Cmd, done bool) {
+	v := &m.logs
+	switch key {
+	case "/":
+		return m.startTyping(), true
+	case "v":
+		return m.logsNarrow("errors"), true
+	case "o":
+		return m.logsNarrow(ownLog), true
+	case "s":
+		return m.logsNarrow("more"), true
+	case "e", "E", "]", "[":
+		m.nextError(key == "e" || key == "]")
+		return nil, true
+	case "left", "right":
+		m.logStep(map[string]int{"left": -1, "right": 1}[key])
+		return nil, true
+	case "esc":
+		switch {
+		case v.input.Value() != "":
+			m.stopTyping()
+		case v.errors:
+			return m.logsNarrow("errors"), true
+		default:
+			v.held = false
+			m.lists[tabLogs].follow = true
+		}
+		return nil, true
+	}
+	return nil, false
+}
+
+// field is what's being typed.
+func (v *logState) field() *design.Input {
+	return &design.Input{Value: v.input.Value(), Hint: "only lines with…", At: v.input.Position()}
+}
+
+func (m *Model) startTyping() tea.Cmd {
+	v := &m.logs
+	text := v.input.Value()
+	v.input = textinput.New()
+	v.input.CharLimit = 80
+	v.input.SetValue(text)
+	v.typing = true
+	return v.input.Focus()
+}
+
+func (m *Model) stopTyping() {
+	m.logs.typing = false
+	m.logs.input.SetValue("")
+	m.lists[tabLogs].follow = true
+}
+
+func (m *Model) filterKey(msg tea.KeyPressMsg) tea.Cmd {
+	v := &m.logs
+	switch msg.String() {
+	case "enter":
+		v.typing = false
+	case "esc":
+		m.stopTyping()
+	case "up":
+		m.logsMove(-1)
+	case "down":
+		m.logsMove(1)
+	default:
+		var cmd tea.Cmd
+		v.input, cmd = v.input.Update(msg)
+		v.held = false
+		m.lists[tabLogs].follow = true
+		return cmd
 	}
 	return nil
 }
 
-func (m *Model) logsHints() []hint {
-	v := m.logs
-	out := []hint{{key: "esc", label: "back", press: func(m *Model) tea.Cmd { m.logs = nil; return nil }}}
-	// One of the two jumps, whichever goes somewhere: back to the newest
-	// lines when scrolled up, to the oldest when following.
-	if v.follow {
-		out = append(out, hint{key: "g", label: "oldest", press: func(m *Model) tea.Cmd { return m.logsKey("g", 0) }})
-	} else {
-		out = append(out, hint{key: "G", label: "newest", press: func(m *Model) tea.Cmd { return m.logsKey("G", 0) }})
+// logsMove selects another line. The newest is followed again.
+func (m *Model) logsMove(delta int) {
+	list := m.logLines()
+	i := m.logAt(list) + delta
+	// A day isn't something to select.
+	by := 1
+	if delta < 0 {
+		by = -1
 	}
-	wrapLabel := "wrap"
-	if v.wrap {
-		wrapLabel = "no wrap"
-	}
-	return append(out,
-		hint{key: "w", label: wrapLabel, press: func(m *Model) tea.Cmd { return m.logsKey("w", 0) }},
-		hint{key: "r", label: "reload", press: func(m *Model) tea.Cmd { return m.logsKey("r", 0) }},
-		hint{key: "↑↓", label: "scroll"},
-	)
-}
-
-// logStyle picks out lines that look like errors or warnings.
-func (m *Model) logStyle(text string) lipgloss.Style {
-	lower := strings.ToLower(text)
-	switch {
-	case strings.Contains(lower, "error"), strings.Contains(lower, "fatal"), strings.Contains(lower, "panic"), strings.Contains(lower, "exception"):
-		return m.th.dangerText
-	case strings.Contains(lower, "warn"):
-		return m.th.warnText
-	}
-	return lipgloss.NewStyle()
-}
-
-func (m *Model) logsBody(w, h, top int) []string {
-	t := m.th
-	v := m.logs
-	inner := w - 4
-	var rows []string
-	if v.cacheValid && v.cacheGen == v.gen && v.cacheW == inner && v.cacheWrap == v.wrap {
-		rows = v.cacheRows
-	} else {
-		// Show Docker's timestamps unless the program writes its own, so the
-		// time isn't there twice.
-		stamp := inner >= 40 && !ownStamps(v.lines)
-		const stampW = 9 // "15:04:05 "
-
-		// Render every line to rows of the card's width.
-		for _, l := range v.lines {
-			prefix, indent := "", ""
-			textW := inner
-			if stamp {
-				prefix = t.dim.Render(fit(l.at.Local().Format("15:04:05"), stampW))
-				if l.at.IsZero() {
-					prefix = strings.Repeat(" ", stampW)
-				}
-				indent = strings.Repeat(" ", stampW)
-				textW -= stampW
-			}
-			style := m.logStyle(l.text)
-			if !v.wrap {
-				rows = append(rows, prefix+style.Render(fit(l.text, textW)))
-				continue
-			}
-			if !stamp {
-				// A hanging indent tells continued lines from new ones.
-				indent = "  "
-				textW -= 2
-			}
-			for i, part := range wrap(l.text, max(textW, 1)) {
-				if i == 0 {
-					rows = append(rows, prefix+style.Render(part))
-				} else {
-					rows = append(rows, indent+style.Render(part))
-				}
-			}
-		}
-		v.cacheGen, v.cacheW, v.cacheWrap, v.cacheRows, v.cacheValid = v.gen, inner, v.wrap, rows, true
-	}
-
-	view := max(h-2, 1)
-	maxOffset := max(len(rows)-view, 0)
-	if v.follow {
-		v.offset = 0
-	}
-	v.offset = min(max(v.offset, 0), maxOffset)
-	start := max(len(rows)-view-v.offset, 0)
-	body := rows[start:min(start+view, len(rows))]
-	switch {
-	case !v.loaded:
-		body = []string{t.dim.Render("Loading…")}
-	case v.err != "" && len(v.lines) == 0:
-		body = wrap("Couldn't read the log: "+v.err, inner)
-	case len(v.lines) == 0:
-		body = []string{t.dim.Render("The log is empty.")}
-	}
-	// Short logs sit at the bottom, like a terminal.
-	if pad := view - len(body); pad > 0 && v.loaded && len(v.lines) > 0 {
-		body = append(make([]string, pad), body...)
-	}
-
-	badge := t.okText.Render("● live")
-	if !v.follow {
-		badge = t.warnText.Render("‖ paused")
-		if v.offset > 0 {
-			badge = t.warnText.Render("‖ " + strconv.Itoa(min(v.offset, 9999)) + " up")
+	for i = max(i, 0); i < len(list) && list[i].Mark; i += by {
+		if i == 0 {
+			by = 1
 		}
 	}
-	if v.err != "" && len(v.lines) > 0 {
-		badge = t.dangerText.Render("✗ stale")
+	m.pickLine(i, list)
+}
+
+func (m *Model) pickLine(i int, list []shownLine) {
+	v := &m.logs
+	v.sel = min(max(i, 0), max(len(list)-1, 0))
+	v.held = v.sel < len(list)-1
+	m.lists[tabLogs].follow = true
+}
+
+func (m *Model) nextError(later bool) {
+	list := m.logLines()
+	by := 1
+	if !later {
+		by = -1
 	}
-	title := "Logs · " + v.container
-	if v.unit {
-		title = "Logs · " + strings.TrimSuffix(v.container, ".service")
+	for i := m.logAt(list) + by; i >= 0 && i < len(list); i += by {
+		if list[i].Level == design.Bad {
+			m.pickLine(i, list)
+			m.logs.held = true
+			return
+		}
 	}
-	card := t.card(title, badge, body, w, view, -1, -1, false, nil)
-	// Tapping the badge goes back to live.
-	m.hits = append(m.hits, hit{x: w - lipgloss.Width(badge) - 3, y: top, w: lipgloss.Width(badge) + 2, h: 1, click: func(m *Model) tea.Cmd { return m.logsKey("G", 0) }})
-	out := make([]string, 0, h)
-	for _, line := range card.lines {
-		out = append(out, fit(line, w))
+}
+
+// logsNarrow does what a chip does.
+func (m *Model) logsNarrow(id string) tea.Cmd {
+	switch id {
+	case "errors":
+		m.logs.errors, m.logs.held = !m.logs.errors, false
+		m.lists[tabLogs].follow = true
+		return nil
+	case "more":
+		return m.openLogsList()
+	case "filter":
+		return m.startTyping()
+	case "follow":
+		m.logs.held = false
+		m.lists[tabLogs].follow = true
+		return nil
 	}
-	for len(out) < h {
-		out = append(out, strings.Repeat(" ", w))
+	return m.openLog(id)
+}
+
+// tapLogLine selects a line, which shows all of it, and opens the one
+// that's selected already.
+func (m *Model) tapLogLine(i int) tea.Cmd {
+	list := m.logLines()
+	if i < len(list) && list[i].Mark {
+		return nil
 	}
-	return out[:h]
+	if m.logs.held && i == m.logAt(list) {
+		return m.openLogLine()
+	}
+	m.pickLine(i, list)
+	m.logs.held = true
+	return nil
+}
+
+// openLogLine opens what a line is about: what was done, with its steps,
+// or whatever wrote it.
+func (m *Model) openLogLine() tea.Cmd {
+	l, ok := m.logLine()
+	switch {
+	case !ok || l.Mark:
+		return nil
+	case !m.logs.held:
+		// Nothing is lit while it follows: the newest is first.
+		m.pickLine(len(m.logLines())-1, m.logLines())
+		m.logs.held = true
+		return nil
+	case m.logs.source != "":
+		return m.visit(tabServices, m.logs.source)
+	case l.run != 0:
+		m.modal = &modal{key: runKey(l.run)}
+	default:
+		m.modal = &modal{key: "audit"}
+	}
+	return nil
 }

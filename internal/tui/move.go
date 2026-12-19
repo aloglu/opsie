@@ -155,16 +155,9 @@ func (m *Model) reportLines(screen string, b *detailBuilder) {
 		return
 	}
 	t := m.th
-	b.para = true
-	b.row(t.bold.Render("Last time"))
+	b.heading("Last time")
 	for _, l := range m.moving().report {
-		for i, line := range wrap(l.text, max(b.inner-2, 8)) {
-			lead := "  "
-			if i == 0 {
-				lead = t.statusIcon(l.status) + " "
-			}
-			b.body = append(b.body, lead+line)
-		}
+		b.row(t.statusIcon(l.status) + " " + l.text)
 	}
 }
 
@@ -253,7 +246,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		need += bk.Bytes
 		b.row(t.statusIcon(health.Info) + " " + bk.Project + t.dim.Render("  "+what))
 		if to := m.landsIn(bk); to != "" {
-			b.body = append(b.body, t.dim.Render(fit("  goes to "+tildePath(to), b.inner)))
+			b.row(t.dim.Render("  goes to " + tildePath(to)))
 		}
 		if bk.Encrypted() && !m.haveKeyFor(bk.Recipient) {
 			needKey = true
@@ -267,7 +260,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		case m.facts.NoDocker:
 			b.text("Docker isn't installed on this server. Install it first; the apps can't start without it.", t.warnText)
 		default:
-			b.text("A cloudflared tunnel is restored but not started, so visitors don't reach both servers. Start it from Apps when you switch.", t.subtle)
+			b.text("A cloudflared tunnel is restored but not started, so visitors don't reach both servers. Start it from Services when you switch.", t.subtle)
 			restore := health.Fix{Label: "Restore " + human.Plural(len(todo), "app", "apps"), Special: "move:restore", Danger: true,
 				Confirm: "Restore " + human.Plural(len(todo), "app", "apps") + " from their newest backups and start them? Apps already here aren't touched."}
 			if needKey {
@@ -354,7 +347,6 @@ func (m *Model) moveDone(msg moveDoneMsg) tea.Cmd {
 	if msg.reload {
 		cfg, err := config.Load(m.env.Paths.ConfigFile())
 		m.env.Config, m.env.ConfigErr = cfg, err
-		m.applyTheme()
 		m.evaluate()
 	}
 	if m.modal != nil {
@@ -606,7 +598,7 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 				failed++
 				report = append(report, moveLine{health.Crit, app + ": " + err.Error()})
 			case res.Held:
-				report = append(report, moveLine{health.Warn, app + ": restored to " + tildePath(res.Folder) + " and not started, because it's the tunnel. Start it from Apps once the old server's is stopped."})
+				report = append(report, moveLine{health.Warn, app + ": restored to " + tildePath(res.Folder) + " and not started, because it's the tunnel. Start it from Services once the old server's is stopped."})
 			case res.Started:
 				report = append(report, moveLine{health.OK, app + ": restored to " + tildePath(res.Folder) + " and started"})
 			default:

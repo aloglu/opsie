@@ -44,13 +44,21 @@ type Failures struct {
 	Top      []IPCount `json:"top,omitempty"`
 	Users    []string  `json:"users,omitempty"` // most-tried usernames
 	Accepted []Login   `json:"accepted,omitempty"`
+	// Times is how many failed in each five minutes, by when those began
+	// (Unix time), for a chart of the day.
+	Times map[int64]int `json:"times,omitempty"`
 }
+
+// FailureStep is how long each of Failures.Times is.
+const FailureStep = 5 * time.Minute
 
 // IPCount is how many failed attempts came from an address.
 type IPCount struct {
 	IP    string    `json:"ip"`
 	Count int       `json:"count"`
 	Last  time.Time `json:"last"`
+	// User is who it last tried to be.
+	User string `json:"user,omitempty"`
 }
 
 // Login is a successful SSH login.
@@ -179,6 +187,10 @@ func ParseAuthLog(out string) Failures {
 				continue
 			}
 			f.Total++
+			if f.Times == nil {
+				f.Times = map[int64]int{}
+			}
+			f.Times[at.Truncate(FailureStep).Unix()]++
 			users[m[1]]++
 			c := byIP[m[2]]
 			if c == nil {
@@ -186,7 +198,7 @@ func ParseAuthLog(out string) Failures {
 				byIP[m[2]] = c
 			}
 			c.Count++
-			c.Last = at
+			c.Last, c.User = at, m[1]
 			break
 		}
 	}
@@ -881,7 +893,7 @@ func aptGet(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, path, append([]string{"-y", "-q",
 		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}, args...)...)
 	// needrestart, if installed, only lists what needs restarting; opsie
-	// shows that on the Updates tab.
+	// shows that in Settings.
 	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l", "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
