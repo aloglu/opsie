@@ -72,7 +72,9 @@ The owner says "theme" for what the code calls a *design*.
 | *owner* | Every page is headed by a chart, or on Services by tiles | 2026-12-19. Settings has none, as it has nothing that's measured |
 | *owner* | Services has a live tile for each app, in a colour worked out from its name, no two alike, in place of a chart and a list | Charts of all apps' CPU were built first and "need an overhaul" |
 | *owner* | Every row of tiles has the same number of them, at any size, by a logic that adapts, never a fixed number of columns | "Each row should have equal number of tiles, regardless of the terminal size". Full rows of 3, 3, 3 and 4 were built first and weren't good enough |
+| *owner* | Services starts with the first row of its lists lit, not a tile | "The tiles can still be highlighted but needs user input", 2026-12-19 |
 | | Two sums, *All apps* and *System*, join the tiles when the number doesn't divide | 13 only goes into rows of one, and the owner has 13 apps |
+| *owner* | In Blocks' lists an amount is a figure with a thin line after it, and nothing behind it | "Line is a clear winner", of five mockups, 2026-12-19. The others (a shaded cell, a filled row, a day in each row, a band over the list) weren't chosen. Ribbon and Horizon have their own pips and meters |
 | *owner* | Information is there when a page opens: see [When things come in](BEHAVIOUR.md#when-things-come-in) | "Way too late throughout the app" |
 | *owner* | The first **button** of a popup is always lit | "By first item, I meant the first button", not the first link |
 | *owner* | Buttons are in order, and coloured, by how important or destructive they are, and so is the question. From one table of what things do, never button by button | "No hard coding here, structure based changes as always" |

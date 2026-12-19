@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/human"
@@ -32,6 +33,7 @@ const (
 )
 
 func cpuAmount(v float64, part func(float64) float64) *design.Amount {
+	v = math.Round(v*10) / 10 // what says 0.0% has no line either
 	return &design.Amount{Kind: design.CPU, Value: fmt.Sprintf("%.1f%%", v), Part: part(v)}
 }
 

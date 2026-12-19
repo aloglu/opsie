@@ -75,22 +75,26 @@ type list struct {
 	sel int
 	id  string
 	// moved is set once you pick an item yourself; until then the
-	// selection stays on the first one, which is the worst.
+	// selection stays where the page starts: see firstItem.
 	moved  bool
 	scroll int
 	follow bool
 }
 
 // sync keeps the same item selected when the list changes under it, or if
-// it's gone, the same place.
-func (l *list) sync(ids []string) {
+// it's gone, the same place. first is where the selection starts, and with
+// nothing there nothing is selected.
+func (l *list) sync(ids []string, first int) {
 	if len(ids) == 0 {
 		l.sel = 0
 		return
 	}
 	switch at := slices.Index(ids, l.id); {
+	case !l.moved && first >= len(ids):
+		l.sel, l.id = len(ids), ""
+		return
 	case !l.moved:
-		l.sel = 0
+		l.sel = first
 	case at >= 0:
 		l.sel = at
 	default:
@@ -113,6 +117,10 @@ func (l *list) pick(id string, ids []string) {
 		l.sel, l.id, l.moved, l.follow = i, id, true, true
 	}
 }
+
+// firstItem is where the selection starts on a tab: at the first row of its
+// lists. Tiles come before them, but are only selected by going there.
+func (m *Model) firstItem(tab tabID) int { return len(m.tiles(tab)) }
 
 // items are the selectable things on a tab, in order.
 func (m *Model) items(tab tabID) []string {
@@ -184,7 +192,7 @@ func firstLine(list []string) string {
 }
 
 func (m *Model) syncLists() {
-	m.lists[m.tab].sync(m.items(m.tab))
+	m.lists[m.tab].sync(m.items(m.tab), m.firstItem(m.tab))
 }
 
 func (m *Model) move(delta int) {
@@ -317,7 +325,7 @@ func (m *Model) switchTab(tab tabID) tea.Cmd {
 	m.modal, m.find, m.from = nil, nil, nil
 	m.menu, m.moment = false, time.Time{}
 	m.lists[tab].follow = true
-	m.lists[tab].sync(m.items(tab))
+	m.lists[tab].sync(m.items(tab), m.firstItem(tab))
 	return m.tabPoll()
 }
 

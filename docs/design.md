@@ -14,7 +14,7 @@ Exceptions are extremely rare. Each one is listed below with its reason. If it i
 
 - **A page is a list of items.** Selecting an item and pressing `enter`, or tapping it, opens its details. A page has no buttons of its own: actions live in details (`TestPagesHaveNoButtons`).
 - **Nothing loops.** `↑` `↓` go through everything on the page in one order, the same in every design and at every size, and stop at the first and the last (`TestArrowsNeverLoop`).
-- **Every page starts at its top** when you come to it. Coming back from details goes back to the item you opened (`TestPagesStartAtTheTop`).
+- **Every page starts at its top** when you come to it, with the first row of its lists lit. Tiles are only lit by going to them (`TestServicesStartsOnItsList`). Coming back from details goes back to the item you opened (`TestPagesStartAtTheTop`).
 - **The selection stays on its item** when what's listed changes under it (`TestSelectionFollowsItsItem`).
 - **Charts are at the top, and nothing is over them** (`TestChartsAreAtTheTop`). Services has its apps there, a tile each, and no list of them besides (`TestServicesTiles`). Every row has the same number of tiles, at any width and with any number of apps; where that can't be, *All apps* and *System* join them (`TestTileRows`).
 - **Nothing in a phone's bar moves** when something is lit or opened (`TestPhoneBarStaysPut`).
@@ -55,7 +55,7 @@ Exceptions are extremely rare. Each one is listed below with its reason. If it i
 ## Charts
 
 - **A column is the highest it reached in its stretch**, so a short spike isn't averaged away (`TestColumnsKeepTheHighest`).
-- **An area is an amount.** A bar or a chart is as full as its value is of what it can be, never decoration (`TestAreaIsAnAmount`).
+- **An area is an amount.** A chart is as full, and a line in a list as long, as its value is of what it can be, never decoration (`TestAreaIsAnAmount`, `TestLinesAreAmounts`).
 - **History in details** is a day, with a button for the last hour and the last 7 days, and the average and the highest with when it was (`TestHistoryCharts`). Before there's any, it's what opsie has seen since it opened, with the button that turns the background checks on (`TestNoHistoryOffersTheChecks`).
 - **Agents are told apart** by their companies' colours (`TestAgentsAreToldApart`).
 - **Colour says how something is** past its warning or problem line. What colour that is belongs to the design; opsie only says the level.

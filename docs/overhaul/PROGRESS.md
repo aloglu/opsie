@@ -1,19 +1,19 @@
 # Progress
 
-<!-- handoff: code=68d572c6ca6f328d entries=12 -->
+<!-- handoff: code=a32afc88bb74e63c entries=15 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
 - **Working on:** nothing half-way. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** 6.1, memory and network of each app, recorded.
+- **Next step:** 6.1, memory and network of each app, recorded; and CPU and memory of the system's services with them, for the same charts in their details.
 - **Half done:** nothing. What's marked *(stage 6)* in [BEHAVIOUR.md](BEHAVIOUR.md) isn't there yet, and nothing in the app pretends it is.
 - **Broken:** nothing known.
 
 ### Questions for the owner
 
-None open. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
+None open. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -68,6 +68,24 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, Services starts on its list
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the owner's change: the first row of the lists is lit when Services opens, not a tile (`firstItem` in `tabs.go`, which `list.sync` starts from). Until there is such a row, nothing is lit. The page still starts at its top (`render`). A resize syncs the selection too, as another width can take more tiles.
+- **Checked:** `make check`; new test `TestServicesStartsOnItsList`; `TestTilesAreAGrid` and `TestArrowsNeverLoop` go to the first tile first, and `TestPagesStartAtTheTop` expects the list's first row. Looked at with real data at 160×45 and 46×44.
+- **Left:** nothing half-way. The owner said "I like it!" to *Line*, and it's committed with this and the entry below it.
+
+### 2026-12-19, amounts in lists are lines
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the owner chose *Line*. In Blocks an amount in a list is its figure and a thin line (`amount`, `line`, `before` and `columnsOf` in `blocks.go`), in every table, in details and in Overview's ranking, in place of bars over the row; BLOCKS.md, "Tables", has all of it. The colour for a bar's empty part (*rest*) is gone. *CPU by app* on Overview is relative to the busiest shown, as every other list is; it was to the day's busiest, which left only stubs. CPU that says 0.0% has no line.
+- **Checked:** `make check`; new tests `TestLinesAreAmounts`, `TestLinesRead`. Looked at with real data: CPU, Storage, Network and Overview at 160×45, Agents, Security, Storage and Overview at 120×40, Storage and CPU at 80×24, CPU, Storage, Agents and Overview at 46×44.
+- **Left:** nothing half-way. The pictures in `images/` still show the reference's bars, as they show the reference. Not committed.
+
+### 2026-12-19, CPU of the system's services
+- **Who:** Claude Code, Opus 5.5
+- **Did:** *System services* shows CPU next to memory, the busiest first, and so do a service's details: `cpuBetween` and `servicesUpdated` in `services.go`. The owner asked why only memory was there. Also five mockups for how amounts in lists are drawn.
+- **Checked:** `make check`; new test `TestServicesCPU`. Looked at in the running app, 8 seconds on Services: live figures, busiest first. The preview (`opsie preview`) shows `…`, as it draws after one reading.
+- **Left:** the owner's pick of the five, in the entry above. Not committed.
 
 ### 2026-12-19, equal rows of tiles, buttons by what they do
 - **Who:** Claude Code, Opus 5.5

@@ -41,22 +41,22 @@ var (
 	black  = design.Hex("#000000")
 )
 
-// hue is the colors a reading owns: its field, what fills it, what's
-// brightest, and the empty part of a bar.
-type hue struct{ field, fill, bright, rest design.RGB }
+// hue is the colors a reading owns: its field, what fills it, and
+// what's brightest.
+type hue struct{ field, fill, bright design.RGB }
 
 var hues = [design.Kinds]hue{
-	design.CPU:     {design.Hex("#1c3f94"), design.Hex("#2f6be0"), design.Hex("#86c5ff"), design.Hex("#1b2b55")},
-	design.Memory:  {design.Hex("#4a2a86"), design.Hex("#7b4fd0"), design.Hex("#d0b3ff"), design.Hex("#33215a")},
-	design.Network: {design.Hex("#0c5752"), design.Hex("#149384"), design.Hex("#7ff0d4"), design.Hex("#123a3a")},
-	design.Disk:    {design.Hex("#7a3217"), design.Hex("#c9602b"), design.Hex("#ffc08a"), design.Hex("#4b2417")},
-	design.Tokens:  {design.Hex("#3f5a14"), design.Hex("#6f9a20"), design.Hex("#d3f07a"), design.Hex("#2b3a17")},
-	design.Seen:    {design.Hex("#3a3f52"), design.Hex("#667091"), design.Hex("#c9d2ea"), design.Hex("#2b2e3d")},
+	design.CPU:     {design.Hex("#1c3f94"), design.Hex("#2f6be0"), design.Hex("#86c5ff")},
+	design.Memory:  {design.Hex("#4a2a86"), design.Hex("#7b4fd0"), design.Hex("#d0b3ff")},
+	design.Network: {design.Hex("#0c5752"), design.Hex("#149384"), design.Hex("#7ff0d4")},
+	design.Disk:    {design.Hex("#7a3217"), design.Hex("#c9602b"), design.Hex("#ffc08a")},
+	design.Tokens:  {design.Hex("#3f5a14"), design.Hex("#6f9a20"), design.Hex("#d3f07a")},
+	design.Seen:    {design.Hex("#3a3f52"), design.Hex("#667091"), design.Hex("#c9d2ea")},
 	// Clay, black and white, blue and indigo.
-	design.Claude:     {design.Hex("#8a4029"), design.Hex("#cb6544"), design.Hex("#ffc2a8"), design.Hex("#4a281e")},
-	design.OpenAI:     {design.Hex("#4a4a4e"), design.Hex("#85858a"), design.Hex("#f4f4f4"), design.Hex("#343437")},
-	design.Google:     {design.Hex("#1d4a9e"), design.Hex("#3d7cec"), design.Hex("#a8cbff"), design.Hex("#1b3159")},
-	design.OpenRouter: {design.Hex("#3a3c9a"), design.Hex("#6467f2"), design.Hex("#c3c4ff"), design.Hex("#292a5c")},
+	design.Claude:     {design.Hex("#8a4029"), design.Hex("#cb6544"), design.Hex("#ffc2a8")},
+	design.OpenAI:     {design.Hex("#4a4a4e"), design.Hex("#85858a"), design.Hex("#f4f4f4")},
+	design.Google:     {design.Hex("#1d4a9e"), design.Hex("#3d7cec"), design.Hex("#a8cbff")},
+	design.OpenRouter: {design.Hex("#3a3c9a"), design.Hex("#6467f2"), design.Hex("#c3c4ff")},
 }
 
 func (Design) Name() string { return "blocks" }
@@ -689,32 +689,50 @@ func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field de
 
 // --- tables ---
 
-// columns are where a table's parts are.
+// columns are where a table's parts are: how wide each is, with the room
+// after it.
 type columns struct {
-	name, main, also, side, about int // how wide
+	name, main, also, side, about int
+	// figure and second are the widest figures of the two amounts, which
+	// end under each other; their lines start after that.
+	figure, second int
+	// measured is whether any row has an amount.
+	measured bool
 }
 
-// columnsOf shares the width out: first what has to be read, and the bars
-// get the rest.
+// amounts is how wide the two are together.
+func (c columns) amounts() int { return c.main + c.also }
+
+// columnsOf shares the width out: first what has to be read, and the lines
+// get what's left, up to a length that can be taken in at a glance.
 func columnsOf(p *design.Pen, t *design.Table) columns {
-	var c columns
-	longest, side, about := 0, 0, false
+	c := columns{figure: max(least, design.Width(t.Col(0))), second: max(least, design.Width(t.Col(1)))}
+	longest, side := 0, 0
 	for _, r := range t.Rows {
 		if r.Add {
 			continue
 		}
 		longest = max(longest, design.Width(r.Name))
 		side = max(side, design.Width(r.Side), design.Width(r.Tag.Text))
-		about = about || r.Sub != ""
+		if r.Main != nil {
+			c.measured = true
+			c.figure = max(c.figure, design.Width(r.Main.Value))
+		}
+		if r.Also != nil {
+			c.second = max(c.second, design.Width(r.Also.Value))
+		}
+		if r.Sub != "" && !p.Phone && p.W >= wide {
+			c.about = 1
+		}
 	}
 	if p.Phone {
-		c.name = min(max(longest+3, 14), 18)
+		c.name = min(max(longest+4, 14), 18)
 		if p.W < 40 {
 			c.name = min(c.name, p.W/3+1)
 		}
-		bars := p.W - c.name - 2
-		c.main = bars / 2
-		c.also = bars - c.main - 1
+		left := p.W - c.name - 1
+		c.main = left / 2
+		c.also = left - c.main
 		return c
 	}
 	// The tables of a page keep to the same columns, as far as they can.
@@ -725,15 +743,22 @@ func columnsOf(p *design.Pen, t *design.Table) columns {
 	if side > 0 {
 		c.side = min(max(side+2, 16), 24)
 	}
-	bars := p.W - c.name - c.side - 2
-	if about && p.W >= wide {
-		c.about = bars * 45 / 100
-		bars -= c.about
+	left := p.W - c.name - c.side - 2
+	if p.W >= wide {
+		// Whatever its side says, so that the next table's is under it.
+		left = (p.W - c.name - 18) * 55 / 100
 	}
-	c.main = bars * 6 / 10
-	c.also = bars - c.main - 1
+	c.main = left / 2
+	c.also = left - c.main
+	if c.about > 0 {
+		c.about = p.W - c.name - left - c.side
+	}
 	return c
 }
+
+// least is the room a figure has in any table, so that those of a page are
+// under each other.
+const least = 6
 
 // wide is the width from which a table has room for a column about each
 // row.
@@ -742,16 +767,15 @@ const wide = 100
 func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 	w := p.W
 	c := columnsOf(p, t)
-	bars := c.main + 1 + c.also
-	alsoX := c.name + c.main + 1
-	sideX := c.name + bars + 1
-	aboutX := c.name + bars + c.side + 1
+	alsoX := c.name + c.main
+	sideX := c.name + c.amounts()
+	aboutX := sideX + c.side
 
 	// The names of the columns are in the title's row, as far as it leaves
-	// them room.
+	// them room, and over the figures where those end.
 	if y++; t.Title+t.Note != "" || len(t.Cols) > 0 {
 		end := p.Text(2, y, design.Fit(t.Title, w-4), cream, true)
-		for i, x := range []int{c.name + 1, alsoX + 1, sideX} {
+		for i, x := range []int{c.name + before(t.Col(0), c.figure), alsoX + before(t.Col(1), c.second), sideX} {
 			if s := t.Col(i); s != "" && x > end && (i < 2 || c.side > 0) {
 				end = p.Text(x, y, design.Fit(s, w-x), soft, false)
 			}
@@ -793,27 +817,6 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			y += h
 			continue
 		}
-		bar := func(x, w int, a *design.Amount) {
-			if a == nil {
-				return
-			}
-			u := hues[a.Kind]
-			rest := u.rest
-			if on {
-				rest = design.Mix(back, u.fill, .25)
-			}
-			fill := filled(a.Part, w)
-			p.Rect(x, y, w, 1, rest)
-			p.Rect(x, y, fill, 1, u.fill)
-			ink := white
-			switch {
-			case on && fill < design.Width(a.Value)+1:
-				ink = ground
-			case a.Off:
-				ink = pale
-			}
-			p.Text(x+1, y, design.Fit(a.Value, w-1), ink, on || a.Off)
-		}
 		p.Text(2, y, design.Fit(r.Name, c.name-3), name, true)
 		side, color := r.Side, soft
 		if r.Tag.Text != "" {
@@ -836,22 +839,22 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			}
 			// Where there are columns a told row keeps to them; in a table
 			// that only tells, its side is at the end.
-			room := w - c.name - 3
+			room := w - c.name - 2
 			switch {
-			case c.about > 0:
-				room = bars - 2
+			case c.about > 0 || c.measured && c.side > 0 && design.Width(r.Text) <= c.amounts()-2:
+				room = c.amounts() - 2
 				p.Text(sideX, y, design.Fit(side, c.side-2), color, false)
 			case side != "" && design.Width(side) < room/2:
 				p.Right(w-2, y, side, color, false)
 				room -= design.Width(side) + 2
 			}
-			p.Text(c.name+1, y, design.Fit(r.Text, room), say, false)
+			p.Text(c.name, y, design.Fit(r.Text, room), say, false)
 		} else {
 			if r.Wide {
-				bar(c.name, bars, r.Main)
+				amount(p, c.name, y, c.amounts(), c.figure, r.Main, on)
 			} else {
-				bar(c.name, c.main, r.Main)
-				bar(alsoX, c.also, r.Also)
+				amount(p, c.name, y, c.main, c.figure, r.Main, on)
+				amount(p, alsoX, y, c.also, c.second, r.Also, on)
 			}
 			if c.side > 0 {
 				p.Text(sideX, y, design.Fit(side, c.side-2), color, false)
@@ -866,6 +869,59 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 		y += h
 	}
 	return y
+}
+
+// amount draws a figure and the line that says how much it is, in w
+// columns with the room after it. Figures are in a column figure wide and
+// lines start under each other, so both can be compared down the list.
+func amount(p *design.Pen, x, y, w, figure int, a *design.Amount, on bool) {
+	if a == nil {
+		return
+	}
+	after := 2
+	if p.Phone {
+		after = 1
+	}
+	figure = min(figure, w-after)
+	ink := white
+	switch {
+	case on:
+		ink = ground
+	case a.Off:
+		ink = pale
+	case a.Part <= 0:
+		ink = soft // nothing to look at
+	}
+	value := design.Fit(a.Value, figure)
+	p.Text(x+before(value, figure), y, value, ink, a.Off || a.Part > 0)
+	// One of a cell or two would say nothing.
+	if long := w - figure - 1 - after; long > 2 && !a.Off {
+		u := hues[a.Kind]
+		color := u.fill
+		if !on {
+			color = design.Mix(u.fill, u.bright, design.Clamp(a.Part)*.7)
+		}
+		p.Text(x+figure+1, y, line(a.Part, long), color, false)
+	}
+}
+
+// before is the room before a figure in its column. Figures end under each
+// other; where they're phrases, like "90% of 5 hours", they start there.
+func before(s string, figure int) int {
+	if figure > 10 {
+		return 0
+	}
+	return max(figure-design.Width(s), 0)
+}
+
+// line is as long as its part of w, to half a cell, and there if it's
+// anything at all.
+func line(part float64, w int) string {
+	if part <= 0 {
+		return ""
+	}
+	halves := max(int(design.Clamp(part)*float64(w)*2+.5), 1)
+	return strings.Repeat("━", halves/2) + strings.Repeat("╸", halves%2)
 }
 
 // --- the log ---
@@ -981,25 +1037,19 @@ func ranking(p *design.Pen, x, y, w int, r design.Ranking, o *design.Overview) i
 		p.Text(x+2, y, design.Fit(r.Empty, w-3), soft, false)
 		return y + 1
 	}
-	u := hues[r.Kind]
-	nameW := min(18, w*2/5)
+	nameW, figure := min(18, w*2/5), least
+	for _, s := range r.Rows {
+		figure = max(figure, design.Width(s.Value))
+	}
 	for i, s := range r.Rows {
 		on := p.Item(s.ID, x, y, w, 1)
-		row, name, rest := zebra(i), said(s.Level, white), u.rest
+		row, name := zebra(i), said(s.Level, white)
 		if on {
-			row, name, rest = cream, ground, design.Mix(cream, u.fill, .25)
+			row, name = cream, ground
 		}
 		p.Rect(x, y, w, 1, row)
 		p.Text(x+2, y, design.Fit(s.Name, nameW-3), name, true)
-		bar := w - nameW
-		fill := int(design.Clamp(s.Part)*float64(bar) + .5)
-		p.Rect(x+nameW, y, bar, 1, rest)
-		p.Rect(x+nameW, y, fill, 1, u.fill)
-		value := white
-		if on && fill < design.Width(s.Value)+1 {
-			value = ground
-		}
-		p.Text(x+nameW+1, y, design.Fit(s.Value, bar-1), value, on)
+		amount(p, x+nameW, y, w-nameW, figure, &design.Amount{Kind: r.Kind, Value: s.Value, Part: s.Part}, on)
 		y++
 	}
 	return y

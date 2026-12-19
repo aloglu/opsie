@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -154,9 +155,6 @@ func (m *Model) behindIt() []design.Ranking {
 	}
 	from, to := m.window(daySpan)
 	step := m.step()
-	// An app's bar is how much of the day's busiest app it is, so the same
-	// length means the same thing at any time.
-	top := 0.0
 	most := map[string]float64{}
 	if m.live() {
 		// The step now is in may have nothing yet, so it's the last reading.
@@ -170,15 +168,15 @@ func (m *Model) behindIt() []design.Ranking {
 		}
 		here := !m.live() && m.stepOf(s.At) == step
 		for app, v := range s.CPU {
-			top = max(top, v)
 			if here {
 				most[app] = max(most[app], v)
 			}
 		}
 	}
 	names := byMost(most)
+	cpu := scaled(cpuFloor, slices.Collect(maps.Values(most))...)
 	for _, app := range names[:min(len(names), behindShown)] {
-		out.Rows = append(out.Rows, design.Share{ID: "app:" + app, Name: app, Value: cpuPct(most[app]), Part: most[app] / max(top, 1)})
+		out.Rows = append(out.Rows, design.Share{ID: "app:" + app, Name: app, Value: cpuPct(most[app]), Part: cpu(most[app])})
 	}
 	return []design.Ranking{out}
 }

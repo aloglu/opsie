@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,9 +24,19 @@ import (
 // servicesEvery is how often the Services page refreshes its services while it's open.
 const servicesEvery = 5 * time.Second
 
+// systemd only says how much CPU time a service has used in all, so what
+// it uses now takes two readings: the second follows soon after the first,
+// and one from too long ago says nothing about now.
+const (
+	servicesAgain = time.Second
+	servicesStale = time.Minute
+)
+
 type svcState struct {
 	units  []systemd.Unit
 	timers []systemd.Timer
+	at     time.Time          // when units were read here; zero for remembered ones
+	cpu    map[string]float64 // by name, what each uses now: 100 is one core
 	err    string
 	loaded bool
 	busy   bool
@@ -34,6 +47,7 @@ type (
 	servicesMsg struct {
 		units  []systemd.Unit
 		timers []systemd.Timer
+		at     time.Time
 		err    error
 	}
 	servicesDueMsg int
@@ -51,8 +65,9 @@ func (m *Model) pollServices() tea.Cmd {
 		if err != nil {
 			return servicesMsg{err: err}
 		}
+		at := time.Now()
 		timers, err := systemd.Timers(ctx)
-		return servicesMsg{units: units, timers: timers, err: err}
+		return servicesMsg{units: units, timers: timers, at: at, err: err}
 	})
 }
 
@@ -62,12 +77,37 @@ func (m *Model) servicesUpdated(msg servicesMsg) tea.Cmd {
 	if msg.err != nil {
 		s.err = msg.err.Error()
 	} else {
-		s.err, s.units, s.timers = "", msg.units, msg.timers
+		s.cpu = cpuBetween(s.units, msg.units, msg.at.Sub(s.at))
+		s.err, s.units, s.timers, s.at = "", msg.units, msg.timers, msg.at
 	}
 	m.syncLists()
 	s.gen++
 	gen := s.gen
-	return tea.Tick(servicesEvery, func(time.Time) tea.Msg { return servicesDueMsg(gen) })
+	wait := servicesEvery
+	if s.err == "" && s.cpu == nil {
+		wait = servicesAgain
+	}
+	return tea.Tick(wait, func(time.Time) tea.Msg { return servicesDueMsg(gen) })
+}
+
+// cpuBetween is how much CPU each service used between two readings, or
+// nil when they're too far apart. One that was started in between isn't in
+// it.
+func cpuBetween(was, is []systemd.Unit, took time.Duration) map[string]float64 {
+	if took <= 0 || took > servicesStale {
+		return nil
+	}
+	before := make(map[string]systemd.Unit, len(was))
+	for _, u := range was {
+		before[u.Name] = u
+	}
+	out := map[string]float64{}
+	for _, u := range is {
+		if b, ok := before[u.Name]; ok && u.Running() && b.Since.Equal(u.Since) && u.CPU >= b.CPU {
+			out[u.Name] = float64(u.CPU-b.CPU) / float64(took) * 100
+		}
+	}
+	return out
 }
 
 // wantsServices reports whether anything on screen shows service data.
@@ -118,14 +158,23 @@ func (m *Model) unitsTables() []design.Table {
 	t.Empty = "None."
 	stopped := design.Table{Title: "Enabled, not running"}
 	var failed, rows []design.Line
-	var mems []float64
+	var cpus, mems []float64
 	for _, u := range s.units {
+		cpus = append(cpus, s.cpu[u.Name])
 		if u.HaveMemory {
 			mems = append(mems, float64(u.Memory))
 		}
 	}
-	mem := scaled(memFloor, mems...)
-	for _, u := range s.units {
+	cpu, mem := scaled(cpuFloor, cpus...), scaled(memFloor, mems...)
+	// The busiest first, as processes are. What's shown as alike is by
+	// memory, which hardly moves, so that rows don't change places for
+	// nothing.
+	units := slices.Clone(s.units)
+	slices.SortStableFunc(units, func(a, b systemd.Unit) int {
+		shown := func(u systemd.Unit) int { return int(math.Round(s.cpu[u.Name] * 10)) }
+		return cmp.Or(cmp.Compare(shown(b), shown(a)), cmp.Compare(b.Memory, a.Memory))
+	})
+	for _, u := range units {
 		row := design.Line{ID: "unit:" + u.Name, Name: u.Short(), Sub: u.Description}
 		up := ""
 		if !u.Since.IsZero() {
@@ -140,7 +189,10 @@ func (m *Model) unitsTables() []design.Table {
 			failed = append(failed, row)
 		case u.Running():
 			if u.HaveMemory {
-				row.Main, row.Wide = memAmount(u.Memory, mem), true
+				row.Main, row.Also = &design.Amount{Kind: design.CPU, Value: "…"}, memAmount(u.Memory, mem)
+				if v, ok := s.cpu[u.Name]; ok {
+					row.Main = cpuAmount(v, cpu)
+				}
 			} else {
 				row.Text = "running"
 			}
@@ -159,7 +211,7 @@ func (m *Model) unitsTables() []design.Table {
 	if len(failed) > 0 {
 		t.Note = fmt.Sprintf("%d failed", len(failed))
 	}
-	t.Cols = []string{"Memory"}
+	t.Cols = []string{"CPU", "Memory"}
 	t.Rows = append(failed, rows...)
 	if len(stopped.Rows) == 0 {
 		return []design.Table{t}
@@ -234,6 +286,9 @@ func (m *Model) unitDetail(name string, b *detailBuilder) detail {
 	}
 	if u.HaveMemory {
 		b.kv("Memory", human.Bytes(u.Memory))
+	}
+	if v, ok := m.svc.cpu[u.Name]; ok {
+		b.kv("CPU", fmt.Sprintf("%.1f%%", v)+t.dim.Render(" · 100% is one core"))
 	}
 	if u.CPU > 0 {
 		b.kv("CPU time", human.Duration(u.CPU))

@@ -369,13 +369,12 @@ func (m *Model) checkUpdate() tea.Cmd {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	model, cmd := m.update(msg)
 	switch msg.(type) {
-	case tea.KeyPressMsg, tea.MouseMsg, tea.WindowSizeMsg:
+	case tea.KeyPressMsg, tea.MouseMsg:
 	default:
-		// Whatever came in may have changed what the page lists: the
-		// selection stays on the same item, not the same place.
-		if m.lists[m.tab].moved {
-			m.syncLists()
-		}
+		// Whatever came in may have changed what the page lists, and so may
+		// another width, which can take more tiles: the selection stays on
+		// the same item, not the same place.
+		m.syncLists()
 	}
 	return model, cmd
 }

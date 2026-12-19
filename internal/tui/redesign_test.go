@@ -779,8 +779,56 @@ func TestPagesStartAtTheTop(t *testing.T) {
 	m.lists[tabServices].pick(ids[2], ids)
 	m.switchTab(tabStorage)
 	m.switchTab(tabServices)
-	if got := m.selectedID(); got != ids[0] {
-		t.Errorf("back on System, %q is selected, want the top, %q", got, ids[0])
+	if got, want := m.selectedID(), ids[len(m.tiles(tabServices))]; got != want {
+		t.Errorf("back on Services, %q is selected, want the first in its lists, %q", got, want)
+	}
+}
+
+// Services starts on the first row of its lists, never on a tile, whatever
+// comes in or however wide it gets, and shows its top even where that row is
+// out of sight.
+func TestServicesStartsOnItsList(t *testing.T) {
+	m := testModel(t)
+	newTabs(m)
+	m.facts.Containers = nil
+	for i := range 10 {
+		m.facts.Containers = append(m.facts.Containers, priv.Container{Name: fmt.Sprintf("app-%d", i), State: "running"})
+	}
+	m.svc = svcState{}
+	m.width, m.height = 120, 40
+	m.switchTab(tabServices)
+	if id := m.selectedID(); strings.HasPrefix(id, "ctr:") || strings.HasPrefix(id, "sum:") {
+		t.Errorf("before systemd is read, %q is lit", id)
+	}
+	m.Update(servicesMsg{at: time.Now(), units: []systemd.Unit{
+		{Name: "ssh.service", Active: "active", Sub: "running", HaveMemory: true, Memory: 5 << 20},
+		{Name: "cron.service", Active: "active", Sub: "running", HaveMemory: true, Memory: 2 << 20},
+	}})
+	first := func(when string) {
+		t.Helper()
+		m.render()
+		want := ""
+		for _, tb := range m.tables(tabServices) {
+			if want == "" && len(tb.Rows) > 0 {
+				want = tb.Rows[0].ID
+			}
+		}
+		if got := m.selectedID(); got != want || want == "" {
+			t.Errorf("%s %q is lit, not %q", when, got, want)
+		}
+		if at := m.lists[tabServices].scroll; at != 0 {
+			t.Errorf("%s the page starts %d rows down", when, at)
+		}
+	}
+	first("at 120 columns")
+	for _, size := range [][2]int{{200, 50}, {80, 24}, {46, 44}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		first(fmt.Sprintf("at %d columns", size[0]))
+	}
+	// Going there lights a tile, and brings it into sight.
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	if at := slices.Index(m.items(tabServices), m.selectedID()); at < 0 || at >= len(m.tiles(tabServices)) {
+		t.Errorf("↑ lit item %d, not a tile", at)
 	}
 }
 
@@ -866,6 +914,9 @@ func TestArrowsNeverLoop(t *testing.T) {
 			total := len(m.items(tb.id))
 			if tiles := m.tiles(tb.id); len(tiles) > 0 {
 				total -= len(tiles) - len(design.TileRows(m.design(), width, tiles)) // ↓ goes by rows there: TestTilesAreAGrid
+			}
+			if m.firstItem(tb.id) > 0 {
+				m.handleKey(tea.KeyPressMsg{Code: tea.KeyHome}) // it starts past them: TestServicesStartsOnItsList
 			}
 			var path []string
 			seen := map[string]bool{m.selectedID(): true}
@@ -1366,6 +1417,7 @@ func TestTilesAreAGrid(t *testing.T) {
 		t.Fatalf("the tiles are %+v", tiles)
 	}
 	at := func() int { return slices.Index(m.items(tabServices), m.selectedID()) }
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyHome}) // it starts on the list under them
 	const left, right, up, down = tea.KeyLeft, tea.KeyRight, tea.KeyUp, tea.KeyDown
 	for i, step := range []struct {
 		key  rune

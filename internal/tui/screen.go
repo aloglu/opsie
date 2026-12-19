@@ -60,6 +60,11 @@ func (m *Model) render() string {
 	s := m.screen()
 	l := &m.lists[m.tab]
 	v := design.View{Scroll: l.scroll, Follow: l.follow}
+	if !l.moved && m.firstItem(m.tab) > 0 {
+		// What's lit first is under the tiles, perhaps out of sight. The page
+		// starts at its top all the same.
+		v.Follow = false
+	}
 	switch {
 	case m.find != nil:
 		v.Inside = m.find.scroll

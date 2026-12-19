@@ -1,6 +1,6 @@
 # Blocks
 
-**Colour is the surface, and an area is always an amount.** Every reading owns a solid field of its own colour. A bar is its row's own background. What's selected is a solid block of cream. There are no lines, borders, frames or empty ornaments: things are told apart by the surfaces they're on.
+**Colour is the surface, and an area is always an amount.** Every reading owns a solid field of its own colour. In a list an amount is a thin line after its figure, so that the charts on top stay the loudest. What's selected is a solid block of cream. There are no borders, frames, rules or empty ornaments: things are told apart by the surfaces they're on.
 
 Pictures: `images/blocks-*.png`. Reference: `reference/blocks.js` (`A`). Code: `internal/design/blocks/`.
 
@@ -27,20 +27,20 @@ Read [BEHAVIOUR.md](BEHAVIOUR.md) first; this is only what things look like. `mi
 | straw | `#f6d58a` | a tag that isn't a problem; a told row with something new |
 | ember | `#2b0905` | text on coral and amber |
 
-Each kind of reading has four: the **field** behind its chart, what **fills** it, its **bright** end (and its label's text), and the **rest** of a bar that isn't filled.
+Each kind of reading has three: the **field** behind its chart, what **fills** it, and its **bright** end (and its label's text).
 
-| Kind | field | fill | bright | rest |
-|---|---|---|---|---|
-| CPU | `#1c3f94` | `#2f6be0` | `#86c5ff` | `#1b2b55` |
-| Memory | `#4a2a86` | `#7b4fd0` | `#d0b3ff` | `#33215a` |
-| Network | `#0c5752` | `#149384` | `#7ff0d4` | `#123a3a` |
-| Disk | `#7a3217` | `#c9602b` | `#ffc08a` | `#4b2417` |
-| Tokens | `#3f5a14` | `#6f9a20` | `#d3f07a` | `#2b3a17` |
-| Seen | `#3a3f52` | `#667091` | `#c9d2ea` | `#2b2e3d` |
-| Claude | `#8a4029` | `#cb6544` | `#ffc2a8` | `#4a281e` |
-| OpenAI | `#4a4a4e` | `#85858a` | `#f4f4f4` | `#343437` |
-| Google | `#1d4a9e` | `#3d7cec` | `#a8cbff` | `#1b3159` |
-| OpenRouter | `#3a3c9a` | `#6467f2` | `#c3c4ff` | `#292a5c` |
+| Kind | field | fill | bright |
+|---|---|---|---|
+| CPU | `#1c3f94` | `#2f6be0` | `#86c5ff` |
+| Memory | `#4a2a86` | `#7b4fd0` | `#d0b3ff` |
+| Network | `#0c5752` | `#149384` | `#7ff0d4` |
+| Disk | `#7a3217` | `#c9602b` | `#ffc08a` |
+| Tokens | `#3f5a14` | `#6f9a20` | `#d3f07a` |
+| Seen | `#3a3f52` | `#667091` | `#c9d2ea` |
+| Claude | `#8a4029` | `#cb6544` | `#ffc2a8` |
+| OpenAI | `#4a4a4e` | `#85858a` | `#f4f4f4` |
+| Google | `#1d4a9e` | `#3d7cec` | `#a8cbff` |
+| OpenRouter | `#3a3c9a` | `#6467f2` | `#c3c4ff` |
 
 Roles in text: Ink white, Soft soft, Faint `mix(ground, soft, .7)`, Link `#86c5ff`, Good `#7ff0d4`, Warn amber, Bad pale. On cream, all text is ground, and what's quiet is tan.
 
@@ -102,17 +102,14 @@ Right under the title's row, which also holds the column names and the note in *
 
 | | Desktop | Phone |
 |---|---|---|
-| name, white, bold, at column 2 | 22 columns; 6 more at a time, up to a quarter of the width, when the longest name needs it, so that the tables of a page line up | the longest name + 3, from 14 to 18 |
-| the bars | what's left, less 2 columns at the right end | the same |
-| – the main bar | 60% of that | 50% |
-| – 1 column | | |
-| – the second bar | the rest | the rest |
-| side or tag, 1 column after | the longest + 2, from 16 to 24; none when no row has one | none |
-| more about it, in *soft* | from 100 columns, when a row has any: 45% of what the bars had | none |
+| name, white, bold, at column 2 | 22 columns; 6 more at a time, up to a quarter of the width, when the longest name needs it, so that the tables of a page line up | the longest name + 4, from 14 to 18 |
+| the amounts, half each, 2 columns between (phone 1) | what's left, less 2; from 100 columns 55% of that, as if every table had a side | what's left, less 1 |
+| side or tag | the longest + 2, from 16 to 24; none when no row has one | none |
+| more about it, in *soft* | from 100 columns, when a row has any: the rest | none |
 
-A **bar** is the background of its cells: *fill* for its part (at least 1 column if it isn't nothing), *rest* for the rest, with the value on it at its left + 1, white. Both bars always have their whole width, so columns line up. A *Wide* row has one bar over both.
+An **amount** is its figure, white and bold, and after 1 column a thin line as long as its part of what's left, to half a column (`━`, and `╸` for the last half; at least that if it isn't nothing), in `mix(fill, bright, .7 × part)`. Nothing is drawn behind it or after it. Figures are in a column of their own, as wide as the widest, and at least 6: they end under each other, and lines start under each other. Where one is longer than 10 they're phrases ("90% of 5 hours"), and start under each other. A column's name stands over the figures the same way. Nothing at all ("0.0%") is *soft*, not bold, with no line. With under 3 columns for it there's no line either. A failure in place of an amount is *pale*, bold, with no line. A *Wide* row has the place of both. The owner chose this of five, over bars that filled their row: an empty bar was as loud as a full one, and figures stood across its edge (`TestLinesAreAmounts`).
 
-A **told** row has its text where the first bar would start, in *idle*; *straw* if it's something new. Its side text is at the right end, or in the side column where rows have more about them.
+A **told** row has its text where the figures start, in *idle*; *straw* if it's something new. Its side text is in the side column where others have amounts or there's more about them, and at the right end in a table that only tells.
 
 A table without a title, a note and column names starts with its rows.
 
@@ -125,11 +122,11 @@ The tag is pale for a problem, straw for anything else; side text is soft.
 | problem | *rust* | white |
 | selected | *cream* | ground |
 
-On a selected row the empty part of a bar is `mix(cream, fill, .25)`, the full part stays *fill*, and the value is ground and bold, unless it's on enough of the fill (value + 1 columns), where it's white. What's more about it is in tan, in its column or, where there's none, in a second row of cream under it.
+On a selected row the line is *fill* and the figure ground. What's more about it is in tan, in its column or, where there's none, in a second row of cream under it.
 
 ## Overview's lower half
 
-**Who was behind it**: three rankings beside each other (until there are three, *Last 24 hours* is beside them, but on a phone), 2 columns apart, 5 rows; under each other on a phone, 4 rows. A title ("CPU", "CPU at 18:45"), then rows as in a table with one bar. Names of things that are down are pale.
+**Who was behind it**: three rankings beside each other (until there are three, *Last 24 hours* is beside them, but on a phone), 2 columns apart, 5 rows; under each other on a phone, 4 rows. A title ("CPU", "CPU at 18:45"), then rows as in a table with one amount. Names of things that are down are pale.
 
 **Last 24 hours**: rows with the time in *soft* at column 2 and what happened at column 9. The event at the moment is on *raised*, bold. **Worth knowing**: rows in two columns from 100 columns on, name left, what there is to say at the right end.
 
@@ -181,9 +178,10 @@ Found while building Overview with real data. These hold, not the reference:
 - There's a title on Overview, under its charts ("One problem and two warnings."), and *Worth knowing* at its end.
 - The label turns amber or coral when its reading is bad.
 - In a tile of bars, a part that's at its warning or problem line is amber or coral.
+- Amounts in lists are figures with a line; the reference had bars over the whole row.
 - A told row may have a side text too, at its right end.
 - The scrollbar is the page's colours mixed .2 with white, not .4: the reference's was too strong.
 
 ## Don't
 
-Don't put a line, a border or a box around anything. Don't use a colour that isn't an amount, a level or a kind to make something "nicer". Don't put space between tiles. Don't use half-blocks at corners. Don't make more than one thing on the page cream, but for titles and the page you're on. Don't cram: text needs its two columns from an edge, and a page's first line its empty row.
+Don't put a line, a border or a box around anything: a line is only ever an amount, after its figure. Don't use a colour that isn't an amount, a level or a kind to make something "nicer". Don't put space between tiles. Don't use half-blocks at corners. Don't make more than one thing on the page cream, but for titles and the page you're on. Don't cram: text needs its two columns from an edge, and a page's first line its empty row.

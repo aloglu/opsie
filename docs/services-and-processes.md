@@ -19,7 +19,7 @@ Beside the day's chart, **Where it is** adds up to all of it: what the **process
 The **Services** page has everything that runs here, what's in trouble first:
 
 - Your **apps**, the Docker projects and containers, a tile each: see [Apps](docker.md).
-- **System services**, systemd's view: failed ones first, then what's running, with its memory and how long it's been up. Open one to restart, reload, start or stop it, choose whether it starts at boot, clear a failure, or read its **log** from the journal. `l` goes straight to the log of what's selected.
+- **System services**, systemd's view: failed ones first, then what's running, the busiest first, with its CPU (100% is one core), its memory and how long it's been up. Open one to restart, reload, start or stop it, choose whether it starts at boot, clear a failure, or read its **log** from the journal. `l` goes straight to the log of what's selected.
 - **Enabled, not running**: services that start at boot but aren't up now.
 - **Scheduled jobs**: timers and cron together, by when they run next. Timers can be run right away. Cron's are the jobs in `/etc/crontab`, `/etc/cron.d`, users' own crontabs and the `cron.daily`-style folders, each with its schedule in words, who it runs as and the file it's in, in its details; they're for looking only. If cron isn't installed or isn't running, it says so, since then none of them run: Debian leaves these files around even when systemd timers do the work.
 
