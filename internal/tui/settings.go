@@ -45,6 +45,10 @@ type setting struct {
 	// typed is set on a number that isn't changed in passing, with ← and →:
 	// files are deleted by it, or it isn't an amount.
 	typed bool
+	// asks is the question before it's turned on, where that lets someone
+	// else change the server: it's answered knowing what that means, and the
+	// arrows leave it alone.
+	asks string
 	// hidden settings are changed from another screen.
 	hidden bool
 }
@@ -134,8 +138,10 @@ var settingGroups = []settingGroup{
 	}},
 	{"MCP", []setting{
 		{key: "mcp.listen", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337", help: "Loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, best for cloudflared in Docker), or a private IP:port."},
-		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents restart containers and services, run backups, install updates and block addresses."},
-		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents reboot, change SSH, sudo and firewall settings, remove containers, and restore or delete backups."},
+		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents restart containers and services, run backups, install updates and block addresses.",
+			asks: "Any AI agent that's signed in to opsie can then restart and stop apps and services, install updates, run backups and block addresses, without asking you first. What they do is in Logs."},
+		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents reboot, change SSH, sudo and firewall settings, remove containers, and restore or delete backups.",
+			asks: "This is for what can't be undone. Any AI agent that's signed in to opsie can then shut the server down, delete containers and backups, and change who can log in, which can lock you out, without asking you first. What they do is in Logs."},
 		{key: "mcp.secret", label: "OAuth passphrase", kind: "text", secret: true, optional: true, hidden: true},
 	}},
 }
@@ -432,8 +438,11 @@ const loadFull = 4
 // beside is the value before a setting's, or the one after: of its options
 // in the order its details have them, round and round, or a step down or up
 // for a number, which ends where its range does. ok is false where there's
-// none, and for what has to be typed. values are those of all settings.
+// none, for what has to be typed, and for what asks first. values are those of all settings.
 func (s setting) beside(values map[string]any, step int) (value string, ok bool) {
+	if s.asks != "" {
+		return "", false
+	}
 	if s.kind == "choice" {
 		n := len(s.options)
 		at := slices.Index(s.options, formatValue(values[s.key]))
@@ -595,7 +604,11 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 			if o == cur {
 				label = "✓ " + o
 			}
-			fixes = append(fixes, health.Fix{Label: label, Special: "config:set", Args: args("value", o)})
+			f := health.Fix{Label: label, Special: "config:set", Args: args("value", o)}
+			if s.asks != "" && o == "on" && cur != "on" {
+				f.Full, f.Confirm, f.Danger = "Turn on "+strings.ToLower(s.name()), s.asks, true
+			}
+			fixes = append(fixes, f)
 		}
 		return detail{title: s.name(), body: b.body, fixes: fixes}
 	}

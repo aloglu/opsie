@@ -1,26 +1,31 @@
 name: Release
 
-# Attach prebuilt binaries to a release once it's published.
+# A release is built and signed by scripts/release.sh, not here: GitHub never
+# has the key. This checks one that's published: that it's signed, and that it
+# is what its source builds to.
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build binaries for
+        description: Release tag to check
         required: true
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
-  binaries:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the release tag
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ env.TAG }}
           fetch-depth: 0
 
       - name: Set up Go
@@ -29,14 +34,21 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Check the signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --dir published
+          scripts/verify.sh published "$TAG"
+
+      - name: Build it and compare
+        run: |
+          scripts/release.sh build "$TAG"
+          for arch in amd64 arm64; do
+            mkdir "published/$arch"
+            tar -xzf "published/opsie_linux_$arch.tar.gz" -C "published/$arch"
+            cmp "published/$arch/opsie" "dist/$arch/opsie"
+          done
+
       - name: Test
         run: go test ./...
-
-      - name: Build and upload
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

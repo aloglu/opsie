@@ -15,6 +15,8 @@ The owner requires this:
 
 ## The rest
 
+**Everything that goes to GitHub is signed, without exception** (the owner's rule): commits, tags and releases. Never push an unsigned commit, and make releases only with `scripts/release.sh`, when the owner says so: see [Releasing](docs/development.md#releasing).
+
 - [docs/development.md](docs/development.md): building, testing and previewing. `make check` is what CI runs.
 - [docs/design.md](docs/design.md): the rules for how the interface behaves, each with its test.
 - [internal/design/README.md](internal/design/README.md): the designs (looks) opsie can be drawn in. **Read it before removing, adding or changing one**: it says what belongs to a design and what is shared.

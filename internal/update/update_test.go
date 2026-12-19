@@ -5,14 +5,22 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -58,18 +66,42 @@ func archive(t *testing.T, content string) []byte {
 	return buf.Bytes()
 }
 
-func serve(t *testing.T, data []byte, sum string) {
+// files are a release's, signed with a key made for the test.
+func files(t *testing.T, tag string, data []byte) map[string][]byte {
 	t.Helper()
-	name := AssetName(runtime.GOARCH)
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := appendField(appendField(nil, []byte("ssh-ed25519")), public)
+	old := signers
+	signers = []string{base64.StdEncoding.EncodeToString(key)}
+	t.Cleanup(func() { signers = old })
+
+	sum := sha256.Sum256(data)
+	sums := []byte("# opsie " + tag + "\n" + hex.EncodeToString(sum[:]) + "  " + AssetName(runtime.GOARCH) + "\n")
+	hash := sha512.Sum512(sums)
+	signed, blob := []byte("SSHSIG"), []byte("SSHSIG\x00\x00\x00\x01")
+	blob = appendField(blob, key)
+	for _, part := range []string{signedFor, "", "sha512"} {
+		signed, blob = appendField(signed, []byte(part)), appendField(blob, []byte(part))
+	}
+	signed = appendField(signed, hash[:])
+	blob = appendField(blob, appendField(appendField(nil, []byte("ssh-ed25519")), ed25519.Sign(private, signed)))
+	return map[string][]byte{
+		AssetName(runtime.GOARCH): data, "checksums.txt": sums,
+		"checksums.txt.sig": pem.EncodeToMemory(&pem.Block{Type: "SSH SIGNATURE", Bytes: blob}),
+	}
+}
+
+func serve(t *testing.T, tag string, files map[string][]byte) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/download/v1.0.0/checksums.txt":
-			w.Write([]byte(sum + "  " + name + "\n"))
-		case "/download/v1.0.0/" + name:
+		if data, ok := files[strings.TrimPrefix(r.URL.Path, "/download/"+tag+"/")]; ok {
 			w.Write(data)
-		default:
-			http.NotFound(w, r)
+			return
 		}
+		http.NotFound(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	old := DownloadBase
@@ -81,9 +113,7 @@ func TestInstallReleaseReplacesBinary(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("releases are Linux-only")
 	}
-	data := archive(t, "new binary")
-	sum := sha256.Sum256(data)
-	serve(t, data, hex.EncodeToString(sum[:]))
+	serve(t, "v1.0.0", files(t, "v1.0.0", archive(t, "new binary")))
 	target := filepath.Join(t.TempDir(), "opsie")
 	os.WriteFile(target, []byte("old"), 0o755)
 	if err := InstallRelease(context.Background(), "v1.0.0", target); err != nil {
@@ -98,18 +128,89 @@ func TestInstallReleaseReplacesBinary(t *testing.T) {
 	}
 }
 
-func TestInstallReleaseRejectsBadChecksum(t *testing.T) {
+// Whoever can change what's on GitHub can't have opsie install it.
+func TestInstallReleaseTakesOnlyWhatsSigned(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("releases are Linux-only")
 	}
-	serve(t, archive(t, "evil"), "0000000000000000000000000000000000000000000000000000000000000000")
-	target := filepath.Join(t.TempDir(), "opsie")
-	os.WriteFile(target, []byte("old"), 0o755)
-	if err := InstallRelease(context.Background(), "v1.0.0", target); err == nil {
-		t.Fatal("a checksum mismatch must fail")
+	name := AssetName(runtime.GOARCH)
+	evil := archive(t, "evil")
+	for what, change := range map[string]func(*testing.T, map[string][]byte){
+		"another archive": func(_ *testing.T, f map[string][]byte) { f[name] = evil },
+		"its checksum too": func(_ *testing.T, f map[string][]byte) {
+			sum := sha256.Sum256(evil)
+			f[name], f["checksums.txt"] = evil, []byte("# opsie v1.0.0\n"+hex.EncodeToString(sum[:])+"  "+name+"\n")
+		},
+		"no signature":       func(_ *testing.T, f map[string][]byte) { delete(f, "checksums.txt.sig") },
+		"an empty signature": func(_ *testing.T, f map[string][]byte) { f["checksums.txt.sig"] = nil },
+		"a cut signature": func(_ *testing.T, f map[string][]byte) {
+			b, _ := pem.Decode(f["checksums.txt.sig"])
+			f["checksums.txt.sig"] = pem.EncodeToMemory(&pem.Block{Type: b.Type, Bytes: b.Bytes[:len(b.Bytes)-9]})
+		},
+		"another key":              func(*testing.T, map[string][]byte) { signers = []string{"AAAA"} },
+		"an older release, signed": func(t *testing.T, f map[string][]byte) { maps.Copy(f, files(t, "v0.9.0", evil)) },
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := files(t, "v1.0.0", archive(t, "new"))
+			change(t, f)
+			serve(t, "v1.0.0", f)
+			target := filepath.Join(t.TempDir(), "opsie")
+			os.WriteFile(target, []byte("old"), 0o755)
+			if err := InstallRelease(context.Background(), "v1.0.0", target); err == nil {
+				t.Error("it's installed")
+			}
+			if got, _ := os.ReadFile(target); string(got) != "old" {
+				t.Error("the old binary must be left alone")
+			}
+		})
 	}
-	if got, _ := os.ReadFile(target); string(got) != "old" {
-		t.Fatal("the old binary must be left alone")
+}
+
+// What ssh-keygen signs is what's checked, and only for a release.
+func TestSignatureOfSSHKeygen(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen here")
+	}
+	dir := t.TempDir()
+	key, file := filepath.Join(dir, "key"), filepath.Join(dir, "sums")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("ssh-keygen", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	run("-q", "-t", "ed25519", "-N", "", "-C", "", "-f", key)
+	public, _ := os.ReadFile(key + ".pub")
+	old := signers
+	defer func() { signers = old }()
+	signers = []string{strings.Fields(string(public))[1]}
+	os.WriteFile(file, []byte("sums\n"), 0o600)
+	for purpose, good := range map[string]bool{signedFor: true, "git": false} {
+		os.Remove(file + ".sig")
+		run("-q", "-Y", "sign", "-n", purpose, "-f", key, file)
+		sig, _ := os.ReadFile(file + ".sig")
+		if err := checkSignature([]byte("sums\n"), sig); (err == nil) != good {
+			t.Errorf("signed for %s: %v", purpose, err)
+		}
+		if checkSignature([]byte("other\n"), sig) == nil {
+			t.Error("it does for another text too")
+		}
+	}
+}
+
+func TestInstallScriptHasTheSameSigners(t *testing.T) {
+	script, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, _ := strings.Cut(string(script), "SIGNERS=\"")
+	list, _, _ = strings.Cut(list, "\"")
+	var have []string
+	for _, line := range strings.Split(list, "\n") {
+		have = append(have, strings.TrimPrefix(line, "ssh-ed25519 "))
+	}
+	if !slices.Equal(have, signers) {
+		t.Errorf("install.sh has %v, opsie %v", have, signers)
 	}
 }
 

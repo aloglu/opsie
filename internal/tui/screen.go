@@ -369,6 +369,9 @@ func (m *Model) ask() *design.Ask {
 	d := m.modal
 	t := m.th
 	a := &design.Ask{No: "Cancel", Yes: d.fix.Label, Tone: toneOfDoing(d.fix), Picked: d.answer}
+	if d.fix.Special == "config:set" && a.Yes == "on" {
+		a.Yes = "Turn on" // as an answer "on" says nothing
+	}
 	name, _ := subjectOf(d.fix)
 	if name == "" && !d.direct {
 		name = design.Clean(m.detailFor(d.key).title)

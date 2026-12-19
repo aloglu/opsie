@@ -23,8 +23,8 @@ func AssetName(goarch string) string {
 	return "opsie_linux_" + goarch + ".tar.gz"
 }
 
-// InstallRelease downloads tag's archive, checks it against the release's
-// checksums, and replaces target with the binary inside.
+// InstallRelease downloads tag's archive, checks that it's what opsie's author
+// signed for that version, and replaces target with the binary inside.
 func InstallRelease(ctx context.Context, tag, target string) error {
 	if runtime.GOOS != "linux" {
 		return errors.New("opsie releases are built for Linux only")
@@ -33,6 +33,16 @@ func InstallRelease(ctx context.Context, tag, target string) error {
 	sums, err := fetch(ctx, tag, "checksums.txt")
 	if err != nil {
 		return err
+	}
+	signature, err := fetch(ctx, tag, "checksums.txt.sig")
+	if err != nil {
+		return err
+	}
+	if err := checkSignature(sums, signature); err != nil {
+		return err
+	}
+	if first, _, _ := strings.Cut(string(sums), "\n"); first != "# opsie "+tag {
+		return fmt.Errorf("the download is another version than %s, so it wasn't installed", tag)
 	}
 	want, err := checksumFor(sums, name)
 	if err != nil {

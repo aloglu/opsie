@@ -18,7 +18,7 @@ fail() { echo "handoff: $1" >&2; echo "See docs/overhaul/README.md, \"Rules for 
 # What the stamp covers: the code and the docs, all but the log itself.
 # Files git ignores are left out, so a checkout elsewhere gives the same.
 code() {
-	git ls-files -co --exclude-standard -- cmd internal docs .github AGENTS.md README.md Makefile go.mod go.sum install.sh | sort -u |
+	git ls-files -co --exclude-standard -- cmd internal docs .github AGENTS.md README.md Makefile go.mod go.sum install.sh scripts | sort -u |
 		while IFS= read -r f; do
 			[ "$f" != "$log" ] && [ -f "$f" ] || continue
 			printf '%s ' "$f"

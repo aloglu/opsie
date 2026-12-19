@@ -162,7 +162,7 @@ By default, only **14 read-only tools** are exposed:
 - **Network and security:** `network_status`, `security_status`, `updates_status`
 - **Backups, agents, and audit:** `backups_status`, `agents_usage`, `audit_log`
 
-To enable actions, toggle them in **Settings → MCP** (which automatically restarts `opsie-mcp.service` if remote access is on) or edit `config.toml` and restart the service:
+To enable actions, toggle them in **Settings → MCP** (which asks first, and restarts `opsie-mcp.service` if remote access is on) or edit `config.toml` and restart the service:
 
 ```toml
 [mcp]

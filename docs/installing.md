@@ -8,7 +8,7 @@ opsie runs on Linux (amd64 and arm64).
 curl -fsSL https://raw.githubusercontent.com/aloglu/opsie/main/install.sh | sh
 ```
 
-The [script](../install.sh) downloads the prebuilt binary from the latest release, checks it against the release's checksums, and puts it in `~/.local/bin`. It doesn't need sudo or Go, and it tells you if that folder isn't on your PATH yet.
+The [script](../install.sh) downloads the prebuilt binary from the latest release, checks that opsie's author signed it, and puts it in `~/.local/bin`. It doesn't need sudo or Go, but it does need `ssh-keygen` (in the package `openssh-client`, or `openssh`), and it tells you if that folder isn't on your PATH yet.
 
 Then run `opsie`.
 
@@ -28,7 +28,17 @@ opsie checks for a new release once a day and shows it in the checklist. To inst
 opsie update
 ```
 
-It shows what changed in every release since yours, installs the newest one, swaps the binary in place, and refreshes installed background services (`opsie.service` and `opsie-mcp.service`). From inside the dashboard, open the update item and choose **Update opsie**; it restarts into the new version when it's done.
+It shows what changed in every release since yours, installs the newest one if opsie's author signed it, swaps the binary in place, and refreshes installed background services (`opsie.service` and `opsie-mcp.service`). From inside the dashboard, open the update item and choose **Update opsie**; it restarts into the new version when it's done.
+
+### Signatures
+
+Releases from v1.4.0 on are signed with a key that isn't on GitHub, so whoever gets into the GitHub account can't have your server install something else. Both `install.sh` and `opsie update` refuse what isn't signed, with no way round it. To check one yourself, with the key in [install.sh](../install.sh):
+
+```bash
+echo "opsie ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAko7Cu6rqEkb3uLmM3/g5CqPzYmNcJPhoB3qsuzetQn" > signers
+ssh-keygen -Y verify -f signers -I opsie -n opsie-release -s checksums.txt.sig < checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+```
 
 ## Uninstall
 

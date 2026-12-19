@@ -24,5 +24,16 @@ While the interface is being rebuilt, [docs/overhaul](overhaul/README.md) has th
 
 ## Releasing
 
-1. Write the release on GitHub with a new tag (`v0.2.0`). Put the changes in the notes as a bullet list; `opsie update` shows those bullets to everyone updating.
-2. Publish it. The release workflow tests, builds the Linux binaries with GoReleaser, and attaches them with `checksums.txt`.
+**Everything that goes to GitHub is signed, without exception**: every commit, every tag, every release. Set git up for it once (`gpg.format ssh`, `user.signingkey`, `commit.gpgsign true`), and don't make a release or a tag on GitHub's website: it can't sign with your key.
+
+On `main`, with everything committed:
+
+```bash
+scripts/release.sh publish v1.4.0 notes.md
+```
+
+The notes are a bullet list; `opsie update` shows those bullets to everyone updating. The script checks that each new commit is signed, runs `make check`, builds the Linux binaries, signs their checksums with git's signing key (or `OPSIE_SIGNING_KEY`), makes a signed tag, publishes the release with all its files, and then pushes `main`. It asks nothing in between, so run it when you mean it. GitHub builds nothing: its workflow only checks the signature, builds the tag again and compares.
+
+- `scripts/release.sh build v1.4.0` only builds, into `dist/`. The same source gives the same files anywhere.
+- Who may sign is in `internal/update/signature.go` and in `install.sh`. The version is signed too, so an old release can't be passed off as a new one.
+- **The key:** an opsie only installs what's signed with a key it already knows. If it's lost, nobody can update but by installing again, so keep a copy somewhere safe, off the server. To go over to another, add it in both places, release that signed with the old key, and sign with the new one from then on. If it's stolen, do that at once, without the old one in the list.

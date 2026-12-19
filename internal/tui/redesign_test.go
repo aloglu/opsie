@@ -1235,7 +1235,7 @@ func TestArrowsChangeSettings(t *testing.T) {
 	for _, r := range settingRows(m) {
 		s, _ := settingFor(strings.TrimPrefix(r.ID, "set:"))
 		if r.Turns {
-			if s.typed || s.secret {
+			if s.typed || s.secret || s.asks != "" {
 				t.Errorf("%s shouldn't change with the arrows", r.ID)
 			}
 			continue
@@ -1964,5 +1964,72 @@ func TestButtonsGoFromHarmless(t *testing.T) {
 		if got := m.ask().Tone; got != want {
 			t.Errorf("%s asks in tone %d, not %d", op, got, want)
 		}
+	}
+}
+
+// Letting agents change the server is never done in passing: not with an
+// arrow, and in the details only after a question that says what it means.
+// Taking it back is done at once.
+func TestLettingAgentsActAsksFirst(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 130, 45
+	m.env.Paths.Config = t.TempDir()
+	m.switchTab(tabSettings)
+	n := 0
+	for _, g := range settingGroups {
+		for _, s := range g.settings {
+			if s.asks == "" {
+				if strings.HasPrefix(s.key, "mcp.allow") {
+					t.Errorf("%s doesn't ask", s.key)
+				}
+				continue
+			}
+			n++
+			value := func() string { return formatValue(m.env.Config.Values()[s.key]) }
+			choose := func(option string) {
+				t.Helper()
+				for _, f := range m.detailFor("set:" + s.key).fixes {
+					if strings.TrimPrefix(f.Label, "✓ ") == option {
+						m.chooseFix(f)
+						return
+					}
+				}
+				t.Fatalf("%s has no %q", s.key, option)
+			}
+			m.turn("set:"+s.key, 1)
+			m.turn("set:"+s.key, -1)
+			if value() != "off" {
+				t.Fatalf("an arrow turns %s on", s.key)
+			}
+			m.modal = &modal{key: "set:" + s.key}
+			choose("on")
+			if value() != "off" || m.modal == nil || m.modal.stage != stageConfirm {
+				t.Fatalf("%s is turned on without a question", s.key)
+			}
+			text := strings.Join(strings.Fields(ansi.Strip(strings.Join(m.confirmText(m.modal.fix, ""), " "))), " ")
+			if !strings.Contains(text, "without asking you first") || !strings.Contains(ansi.Strip(m.render()), "Turn on") {
+				t.Errorf("the question doesn't say what it means: %s", text)
+			}
+			arrow(m, "enter") // Cancel is lit
+			if value() != "off" {
+				t.Fatalf("%s is on after Cancel", s.key)
+			}
+			m.modal = &modal{key: "set:" + s.key}
+			choose("on")
+			arrow(m, "right")
+			arrow(m, "enter")
+			if value() != "on" {
+				t.Fatalf("%s isn't on after saying yes", s.key)
+			}
+			m.modal = &modal{key: "set:" + s.key}
+			choose("off")
+			if value() != "off" {
+				t.Errorf("turning %s off asks, too", s.key)
+			}
+			m.modal = nil
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d settings ask", n)
 	}
 }

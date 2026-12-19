@@ -194,6 +194,8 @@ No charts and no time. **Everything there is to set, on the page itself**, in se
 - a choice, and on or off: the one before or after, in the order its details have them, and from the last to the first. With two, either arrow switches;
 - a number: a step, the least it can be (1%, 0.1 of a load, 5 seconds of the check interval, 0.5 of the refresh interval), or 1 where that's 0. It ends where its range does, and a warning at its problem; that arrow is quiet then.
 
+**Letting AI agents change the server asks first** (the owner's rule: "intentional and informed decisions"): *Routine fixes* and *Destructive actions* have no arrows, and turning one on in its details asks, with what an agent can then do. Turning it off doesn't ask. It's `asks` in `settings.go`; a setting that gives anyone else a say over the server gets one too (`TestLettingAgentsActAsksFirst`).
+
 It's written to `config.toml` and works right away, and the message says the new value. What has to be typed isn't changed with them, and neither is how many backups are kept, as files are deleted by that (`typed` in `settings.go`). `enter` or a tap opens any of them: the choices as buttons, or a field. `esc` comes back to the row, and `[` `]` go to the next one's. How it's worked out: `beside` and `turn` in `settings.go`.
 
 Names and values with their units, with `default` at the right of what you haven't changed. It's in `sections.go`. Find has each section, also by the titles in it, and goes to it: its name at the top of the page, its first row lit.

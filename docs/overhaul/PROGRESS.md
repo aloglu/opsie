@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=dfd8f5070e3a6d2e entries=41 -->
+<!-- handoff: code=4cb01d19614d732d entries=42 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -13,7 +13,7 @@ The line above is written by `make handoff`; don't edit it. Rules: [README.md](R
 
 ### Questions for the owner
 
-**Is Blocks done?** (stage 7). Not yet, the owner said on 2026-12-19, and asked for quicker readings and smoother changes first; those are built, and "very good" (2026-12-20). The Settings page was redone as the owner's "last change"; it "looks good" but for its arrows and where settings were, which are redone and wait for a look. Names in Settings and on buttons are shorter, as approved, and wait for a look. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
+**Is Blocks done?** (stage 7). Not yet, the owner said on 2026-12-19, and "almost there" on 2026-12-20. They asked for quicker readings and smoother changes first; those are built, and "very good" (2026-12-20). The Settings page was redone as the owner's "last change"; it "looks good" but for its arrows and where settings were, which are redone and wait for a look. Names in Settings and on buttons are shorter, as approved, and wait for a look. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, step 7, agents' permissions ask first, and signed releases
+- **Who:** Claude Code, Opus 5.5
+- **Did:** Both as the owner decided. *Routine fixes* and *Destructive actions* have no arrows in Settings, and turning one on asks, with what it means (`asks` in `settings.go`). Releases are built and signed here by `scripts/release.sh`, with the key that signs the commits; `opsie update` (`signature.go`) and `install.sh` refuse anything else, and an older version passed off as a new one. GitHub's workflow only checks them. GoReleaser is gone, as GitHub doesn't build them any more. The rule that everything on GitHub is signed is in AGENTS.md.
+- **Checked:** `TestLettingAgentsActAsksFirst`, the tests of `internal/update`, one of them with a real `ssh-keygen`; a build made twice, the same to the byte; that build signed with the real key and installed with `install.sh` from a folder, and refused when it was changed, unsigned, or another version. `scripts/release.sh publish` and the workflow weren't run: the first release will be the first time.
+- **Left:** tags up to v1.3.0 aren't signed, nor are those releases, and `install.sh` refuses them: on `main` it must come out with v1.4.0, which the script sees to. GitHub itself doesn't refuse unsigned commits yet; that's a setting of the repository, for the owner.
 
 ### 2026-12-20, step 7, an audit, and no pictures in MCP
 - **Who:** Claude Code, Opus 5.5
