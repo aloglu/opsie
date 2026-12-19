@@ -138,7 +138,7 @@ func (m *Model) networkCharts() []design.Chart {
 		default:
 			r.note = human.Bytes(n.TxTotal) + " since boot"
 		}
-		out = append(out, m.chart(r, m.span()))
+		out = append(out, m.chart(r, m.graphSpan()))
 	}
 	return out
 }
@@ -442,7 +442,7 @@ func (m *Model) speedRow() design.Line {
 		r := m.net.results[0]
 		row.Text, row.Side = "↓ "+bitRate(r.Down)+"  ↑ "+bitRate(r.Up), human.Duration(m.now.Sub(r.At))+" ago"
 	default:
-		return adding("do:speedtest", "Run a speed test")
+		return adding("do:speedtest", "Speed test")
 	}
 	return row
 }
@@ -534,7 +534,7 @@ func (m *Model) speedDetail(b *detailBuilder) detail {
 	case m.net.test != nil:
 		d.headline = state{status: health.Info, text: m.speedWord()}
 	default:
-		d.fixes = []health.Fix{{Label: "Run a speed test", Special: "speedtest:run"}}
+		d.fixes = []health.Fix{{Label: "Speed test", Special: "speedtest:run"}}
 	}
 	if len(m.net.results) > 0 {
 		b.text("The letters are the data center's nearest airport. This is the server's speed, not a visitor's.", t.dim)

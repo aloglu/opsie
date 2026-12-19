@@ -68,14 +68,14 @@ func (m *Model) clockDetail(b *detailBuilder) detail {
 	case !tm.NTP:
 		st, word = health.Warn, "sync off"
 		b.text("Network time sync is off, so the clock will drift.", lipgloss.NewStyle())
-		fixes = append(fixes, health.Fix{Label: "Turn on time sync", Op: "time.ntp-on", Done: "Time sync is on"})
+		fixes = append(fixes, health.Fix{Label: "Sync time", Full: "Turn on time sync", Op: "time.ntp-on", Done: "Time sync is on"})
 	case !tm.Synced:
 		st, word = health.Warn, "not synced"
 		b.text("Time sync hasn't reached a time server yet. If this lasts, check outgoing NTP (UDP 123) isn't blocked.", lipgloss.NewStyle())
 	}
 	if tm.Known {
 		b.text("Cron jobs, the nightly backups and set restarts follow the time zone.", t.subtle)
-		fixes = append(fixes, health.Fix{Label: "Change time zone", Op: "time.zone", Danger: true,
+		fixes = append(fixes, health.Fix{Label: "Set time zone", Op: "time.zone", Danger: true,
 			Confirm: "Change the time zone to {zone}? Cron jobs, the nightly backups and set restarts follow the new time. Logs keep the times they were written with.",
 			Done:    "The time zone is {zone}",
 			Input:   &health.Input{Prompt: "Time zone", Arg: "zone", Placeholder: "a city, like Istanbul", Kind: "timezone"}})

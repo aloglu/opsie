@@ -58,7 +58,12 @@ type Result struct {
 
 // Fix is an action that addresses a result.
 type Fix struct {
+	// Label is the button: a verb, or two or three words, as the details it
+	// is in say of what. Full is the whole of it, for where those can't be
+	// seen: in Find, in the question and as a job. It has what it's
+	// done to in it. Only set where the label and that aren't enough.
 	Label string `json:"label"`
+	Full  string `json:"full,omitempty"`
 	// Op and Args are sent to the admin helper. Special fixes ("unlock",
 	// "update") are handled by the dashboard itself instead.
 	Op      string            `json:"op,omitempty"`
@@ -196,7 +201,7 @@ func admin(f facts.Facts) []Result {
 	} else {
 		r.Summary = "unavailable"
 		r.Detail = []string{"opsie couldn't start its admin helper: " + f.Admin.Err, "Until it runs, checks that need root are skipped and actions are off."}
-		r.Fixes = []Fix{{Label: "Try again", Special: "unlock"}}
+		r.Fixes = []Fix{{Label: "Retry", Special: "unlock"}}
 	}
 	return []Result{r}
 }
@@ -258,7 +263,7 @@ func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 			Summary: fmt.Sprintf("%.0f%% · %s free", d.Percent, human.Bytes(d.Free)),
 			Detail: []string{fmt.Sprintf("%s of %s used on %s (%s).",
 				human.Bytes(d.Used), human.Bytes(d.Total), d.Device, d.FSType)},
-			Fixes: []Fix{{Label: "What's using space", Special: "explore:" + d.Mount}, {Label: "Free up space", Special: "clean"}},
+			Fixes: []Fix{{Label: "Explore", Special: "explore:" + d.Mount}, {Label: "Clean up", Full: "Free up space", Special: "clean"}},
 		}
 		switch {
 		case d.Percent >= t.DiskCrit:
@@ -291,12 +296,12 @@ func services(f facts.Facts) []Result {
 			ID: "unit:" + unit, Status: Crit, Title: unit, Summary: "failed",
 			Detail: []string{
 				"This systemd unit stopped with an error.",
-				"Restarting tries it again. Clearing forgets the failure without starting it, for units you don't need.",
+				"Restarting tries it again. Reset forgets the failure without starting it, for units you don't need.",
 			},
 			Fixes: []Fix{
 				{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": unit}, Done: "Restarted " + unit},
 				{Label: "Logs", Special: "logs", Args: map[string]string{"unit": unit}},
-				{Label: "Clear failure", Op: "unit.reset-failed", Args: map[string]string{"unit": unit}, Done: "Cleared " + unit},
+				{Label: "Reset", Full: "Clear the failure of " + unit, Op: "unit.reset-failed", Args: map[string]string{"unit": unit}, Done: "Cleared " + unit},
 			},
 		})
 	}
@@ -510,7 +515,7 @@ func clock(f facts.Facts) Result {
 	case !t.NTP:
 		r.Status, r.Summary = Warn, "sync off"
 		r.Detail = []string{"Network time sync is off, so the clock will drift. TLS, logs and scheduled jobs all depend on the right time."}
-		r.Fixes = []Fix{{Label: "Turn on time sync", Op: "time.ntp-on", Done: "Time sync is on"}}
+		r.Fixes = []Fix{{Label: "Sync time", Full: "Turn on time sync", Op: "time.ntp-on", Done: "Time sync is on"}}
 	case !t.Synced:
 		r.Status, r.Summary = Warn, "not synced"
 		r.Detail = []string{"Time sync hasn't reached a time server yet. If this lasts, check outgoing NTP (UDP 123) isn't blocked."}
@@ -544,4 +549,12 @@ func orDash(s string) string {
 		return "—"
 	}
 	return s
+}
+
+// Name is what an action is called away from its details.
+func (f Fix) Name() string {
+	if f.Full != "" {
+		return f.Full
+	}
+	return f.Label
 }

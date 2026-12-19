@@ -579,7 +579,7 @@ func TestProjectUpdateRespectsRoom(t *testing.T) {
 		t.Fatal("plenty of room should offer pull and rebuild")
 	}
 	m.dock.preflight["site"] = preflightState{p: priv.Preflight{Free: 1 << 30, Images: 2 << 30, MemAvailable: 2 << 30}}
-	if has("Update") || !has("Free up space") {
+	if has("Update") || !has("Clean up") {
 		t.Fatal("no room: don't offer the pull, offer to free space")
 	}
 	m.dock.preflight["site"] = preflightState{p: priv.Preflight{Free: 20 << 30, Images: 2 << 30, MemAvailable: 256 << 20}}
@@ -867,7 +867,7 @@ func TestVitalServicesCantBeStopped(t *testing.T) {
 	if got := labels("unit:ssh.service"); got != "Logs,Reload,Restart" {
 		t.Fatalf("ssh: %s", got)
 	}
-	if got := labels("unit:cron.service"); got != "Start,Logs,Don't start at boot" {
+	if got := labels("unit:cron.service"); got != "Start,Logs,Disable" {
 		t.Fatalf("cron: %s", got)
 	}
 	if f := fixCalled(t, m, "unit:docker.service", "Restart"); !f.Danger {
@@ -1203,14 +1203,13 @@ func TestSettingsSaveToTheFile(t *testing.T) {
 func TestSecretsAreMasked(t *testing.T) {
 	m := testModel(t)
 	m.env.Config.Notify.TelegramToken = "123456:ABCDEFGHIJKLMNOP"
-	m.width, m.height = 60, 80
+	m.width, m.height = 60, 200
 	m.switchTab(tabSettings)
-	m.openItem(tabSettings, "sec:alerts")
 	page := ansi.Strip(m.render())
 	if strings.Contains(page, "ABCDEFGH") || !strings.Contains(page, "••••MNOP") {
 		t.Errorf("token shown:\n%s", page)
 	}
-	m.openLink("set:notify.telegram_token")
+	m.openItem(tabSettings, "set:notify.telegram_token")
 	f := m.detailFor(m.modal.key).fixes[0]
 	if f.Input == nil || !f.Input.Secret || f.Input.Value != "" {
 		t.Errorf("input %+v", f.Input)
@@ -1255,13 +1254,13 @@ func TestCleanUpOffersOnlySafeThings(t *testing.T) {
 	for _, f := range d.fixes {
 		byLabel[f.Label] = f
 	}
-	if f := byLabel["Trim the system log"]; f.Op != "journal.vacuum" || !f.Danger {
+	if f := byLabel["Trim logs"]; f.Op != "journal.vacuum" || !f.Danger {
 		t.Errorf("journal %+v", f)
 	}
-	if f := byLabel["Clear downloaded packages"]; f.Op != "apt.clean" {
+	if f := byLabel["Clear cache"]; f.Op != "apt.clean" {
 		t.Errorf("apt clean %+v", f)
 	}
-	if f := byLabel["Remove 2 unneeded packages"]; f.Op != "apt.autoremove" || !f.Danger || f.Args["expect"] != "linux-image-6.1.0-old libfoo1" || !strings.Contains(f.Confirm, "libfoo1") {
+	if f := byLabel["Remove unused"]; f.Op != "apt.autoremove" || !f.Danger || f.Args["expect"] != "linux-image-6.1.0-old libfoo1" || !strings.Contains(f.Confirm, "libfoo1") {
 		t.Errorf("autoremove %+v", f)
 	}
 	// Small amounts aren't worth offering.
@@ -1376,10 +1375,10 @@ func TestBackups(t *testing.T) {
 	for _, f := range d.fixes {
 		labels = append(labels, f.Label)
 	}
-	if !strings.HasPrefix(strings.Join(labels, ","), "Back up now,") || !strings.Contains(strings.Join(labels, ","), "encrypted") {
+	if !strings.HasPrefix(strings.Join(labels, ","), "Back up,") || !strings.Contains(strings.Join(labels, ","), "encrypted") {
 		t.Fatalf("fixes %v", labels)
 	}
-	if !d.fixes[0].Danger || d.fixes[0].Args["stop"] != "1" || fixCalled(t, m, "backup:site", "Back up without stopping").Args["stop"] != "" {
+	if !d.fixes[0].Danger || d.fixes[0].Args["stop"] != "1" || fixCalled(t, m, "backup:site", "Live backup").Args["stop"] != "" {
 		t.Error("stopping the app has to be confirmed")
 	}
 	for _, f := range d.fixes {
@@ -1662,9 +1661,9 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 		m.modal.input.SetValue(key)
 		m.submitInput()
 	}
-	add("Add a key", "sk-or-v1-first1111")
-	add("Add another key", "sk-or-v1-second2222")
-	add("Add another key", "sk-or-v1-first1111") // again: not kept twice
+	add("Add key", "sk-or-v1-first1111")
+	add("Add key", "sk-or-v1-second2222")
+	add("Add key", "sk-or-v1-first1111") // again: not kept twice
 	if got := m.env.Config.Agents.OpenRouterKey; !slices.Equal(got, config.Keys{{Secret: "sk-or-v1-first1111"}, {Secret: "sk-or-v1-second2222"}}) {
 		t.Fatalf("keys %q", got)
 	}
@@ -1678,7 +1677,7 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 
 	// A key can be given a name, which the file keeps with it.
 	m.openItem(tabAgents, "service:openrouter")
-	m.chooseFix(fix(m.modal.key, "Name this key"))
+	m.chooseFix(fix(m.modal.key, "Rename"))
 	m.modal.input.SetValue("work")
 	m.submitInput()
 	if got := m.env.Config.Agents.OpenRouterKey; len(got) != 2 || got[0].Name != "work" || got[0].Secret != "sk-or-v1-first1111" {
@@ -1699,7 +1698,7 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 		}
 	}
 	page := rowsText(m.tables(tabAgents))
-	for _, want := range []string{"work", "••••2222", "$12.40", "Add another key for OpenRouter"} {
+	for _, want := range []string{"work", "••••2222", "$12.40", "Add OpenRouter key"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -1711,7 +1710,7 @@ func TestSeveralOpenRouterKeys(t *testing.T) {
 
 	// Removing asks first, and takes only that key.
 	m.openItem(tabAgents, "service:openrouter#2")
-	remove := fix(m.modal.key, "Remove this key")
+	remove := fix(m.modal.key, "Remove")
 	m.chooseFix(remove)
 	if m.modal == nil || m.modal.stage != stageConfirm {
 		t.Fatal("removing a key should ask first")
@@ -1736,7 +1735,6 @@ func TestVersionInSettings(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 60, 200
 	m.switchTab(tabSettings)
-	m.openItem(tabSettings, "sec:updates")
 	if page := ansi.Strip(m.render()); !strings.Contains(page, "dev build") {
 		t.Fatalf("a dev build should say so:\n%s", page)
 	}

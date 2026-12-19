@@ -127,6 +127,13 @@ type Chart struct {
 	// they aren't 0, is trouble.
 	Values    []float64
 	Warn, Bad float64
+	// Live is set when the last column is of now: Now is the reading itself,
+	// where the others are the highest of their stretch. See Columns.
+	Live bool
+	Now  float64
+	// Rolling is set when Values are the latest readings, one after the
+	// other: each has a column, and all move over for a new one.
+	Rolling bool
 	// Errors are the part of Values that's trouble, if that's counted.
 	Errors []float64
 	// Ticks are the times under it.
@@ -136,6 +143,22 @@ type Chart struct {
 	// Parts are drawn in place of Values, if there are any: what something
 	// is made of now, such as the CPU's cores.
 	Parts []Part
+}
+
+// Columns brings the chart to n columns, each the highest of its stretch.
+// The last one of a live chart is the reading now, which goes up and down
+// with the figure. The day is in the ones before it, whole.
+func (c Chart) Columns(n int) []float64 {
+	if c.Rolling {
+		out := make([]float64, max(n, 0))
+		k := min(len(out), len(c.Values))
+		copy(out[len(out)-k:], c.Values[len(c.Values)-k:])
+		return out
+	}
+	if !c.Live || n < 2 {
+		return Columns(c.Values, n)
+	}
+	return append(Columns(c.Values, n-1), c.Now)
 }
 
 // Part is one bar of a chart that isn't of a time. Part is 0 to 1.
@@ -153,6 +176,9 @@ type Moment struct {
 	At    float64
 	When  string
 	Event Note
+	// Range is what the graphs show, such as "Live", where you can choose
+	// another: a tap on it does.
+	Range string
 	// Fixed is set when there's no recorded day to move through.
 	Fixed bool
 }
@@ -225,6 +251,10 @@ type Tile struct {
 
 // Table is a title and the rows under it.
 type Table struct {
+	// Section is set on the first table of a section of the page, which can have
+	// several: its name is over them. A table without a title of its own is
+	// right under that, with its note beside the name if there's room.
+	Section     *Section
 	Title, Note string
 	// Cols name the main amount, the second one and the side; "" or
 	// missing for none.
@@ -245,6 +275,10 @@ func (t Table) Col(i int) string {
 	return ""
 }
 
+// Section is a part of a page with many tables, and how things are in it, if
+// there's something to say.
+type Section struct{ Name, Say string }
+
 // Line is a row of a table. It's either measured, with a Main amount and
 // maybe a second one, or told, with a Text.
 type Line struct {
@@ -262,6 +296,11 @@ type Line struct {
 	// Sub is more about it: in a column of its own where there's room, or
 	// else under the row while it's selected.
 	Sub string
+	// Turns is set where ← and → change it. A design shows an arrow on both
+	// sides of the value while the row is selected, with the value staying in
+	// its place. Less and More are the ways it can go now: a number ends, and
+	// that arrow is quiet.
+	Turns, Less, More bool
 	// Day is its own day, 0 to 1, for a design that draws it in the row.
 	Day []float64
 	// Add is set on a row that adds something.

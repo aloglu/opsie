@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"os"
 	"os/user"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,18 +39,31 @@ const clockTicks = 100 // USER_HZ, 100 on every Linux opsie runs on
 
 // ProcSampler lists processes; CPU use is measured between samples.
 type ProcSampler struct {
+	// NoKernel is set by who doesn't care for what the kernel's own threads
+	// use. There are more of them than of all else, so they're then only
+	// looked at now and then.
+	NoKernel bool
+
 	mu    sync.Mutex
 	prev  map[int]procTime
 	at    time.Time
 	users map[uint32]string
 	boot  time.Time
 	page  uint64
+	// round counts the samples, and room is what files are read into.
+	round int
+	room  []byte
 }
 
+// procTime is a process as it was last read, without its CPU use, and the
+// CPU time it had used.
 type procTime struct {
-	start uint64
+	proc  Proc
 	ticks uint64
 }
+
+// knownFor is how many samples what hardly changes is kept for.
+const knownFor = 10
 
 // NewProcSampler makes a sampler.
 func NewProcSampler() *ProcSampler {
@@ -74,16 +87,24 @@ func (s *ProcSampler) Sample() []Proc {
 	defer s.mu.Unlock()
 	now := time.Now()
 	elapsed := now.Sub(s.at).Seconds()
-	dirs, _ := filepath.Glob("/proc/[0-9]*")
-	next := make(map[int]procTime, len(dirs))
-	procs := make([]Proc, 0, len(dirs))
-	for _, dir := range dirs {
-		p, ticks, ok := s.read(dir)
+	pids := pidsOf("/proc")
+	next := make(map[int]procTime, len(pids))
+	procs := make([]Proc, 0, len(pids))
+	s.round++
+	for _, pid := range pids {
+		prev, known := s.prev[pid]
+		// The rounds the kernel's threads are read in are spread.
+		if s.NoKernel && known && prev.proc.Kernel && (s.round+pid)%knownFor != 0 {
+			next[pid] = prev
+			procs = append(procs, prev.proc)
+			continue
+		}
+		p, ticks, ok := s.read(pid, prev, known)
 		if !ok {
 			continue
 		}
-		next[p.PID] = procTime{p.Start, ticks}
-		if prev, ok := s.prev[p.PID]; ok && prev.start == p.Start && elapsed > 0 && ticks >= prev.ticks {
+		next[pid] = procTime{proc: p, ticks: ticks}
+		if known && prev.proc.Start == p.Start && elapsed > 0 && ticks >= prev.ticks && !(s.NoKernel && p.Kernel) {
 			p.CPU = float64(ticks-prev.ticks) / clockTicks / elapsed * 100
 		}
 		procs = append(procs, p)
@@ -92,13 +113,64 @@ func (s *ProcSampler) Sample() []Proc {
 	return procs
 }
 
-func (s *ProcSampler) read(dir string) (Proc, uint64, bool) {
-	pid, err := strconv.Atoi(filepath.Base(dir))
+// pidsOf lists the processes in a /proc.
+func pidsOf(dir string) []int {
+	f, err := os.Open(dir)
 	if err != nil {
-		return Proc{}, 0, false
+		return nil
 	}
-	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+	defer f.Close()
+	names, _ := f.Readdirnames(-1)
+	out := make([]int, 0, len(names))
+	for _, n := range names {
+		if n[0] >= '1' && n[0] <= '9' {
+			if pid, err := strconv.Atoi(n); err == nil {
+				out = append(out, pid)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// file reads a small file of /proc into the sampler's own room, until the
+// next one. These are hundreds a second, and os.ReadFile makes more calls
+// than are needed for what's always there at once.
+func (s *ProcSampler) file(path string) ([]byte, bool) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
+		return nil, false
+	}
+	defer syscall.Close(fd)
+	if s.room == nil {
+		s.room = make([]byte, 4096)
+	}
+	n := 0
+	for {
+		if n == len(s.room) {
+			s.room = append(s.room, make([]byte, len(s.room))...)
+		}
+		k, err := syscall.Read(fd, s.room[n:])
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return nil, false
+		}
+		if k == 0 {
+			return s.room[:n], true
+		}
+		n += k
+	}
+}
+
+// read reads one process. Its command line, its user and where it belongs
+// hardly ever change: for one that's known they're read again only now and
+// then, or when it became another program.
+func (s *ProcSampler) read(pid int, was procTime, known bool) (Proc, uint64, bool) {
+	dir := "/proc/" + strconv.Itoa(pid)
+	stat, ok := s.file(dir + "/stat")
+	if !ok {
 		return Proc{}, 0, false
 	}
 	p, ticks, ok := ParseStat(stat)
@@ -107,16 +179,20 @@ func (s *ProcSampler) read(dir string) (Proc, uint64, bool) {
 	}
 	p.Started = s.boot.Add(time.Duration(p.Start) * time.Second / clockTicks)
 	p.RSS *= s.page
+	if old := was.proc; known && old.Start == p.Start && old.Name == p.Name && (s.round+pid)%knownFor != 0 {
+		p.User, p.Cmd, p.Unit, p.Container = old.User, old.Cmd, old.Unit, old.Container
+		return p, ticks, true
+	}
 	if info, err := os.Stat(dir); err == nil {
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
 			p.User = s.userName(st.Uid)
 		}
 	}
 	if !p.Kernel {
-		if cmd, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
+		if cmd, ok := s.file(dir + "/cmdline"); ok {
 			p.Cmd = strings.TrimSpace(string(bytes.ReplaceAll(cmd, []byte{0}, []byte{' '})))
 		}
-		if cg, err := os.ReadFile(filepath.Join(dir, "cgroup")); err == nil {
+		if cg, ok := s.file(dir + "/cgroup"); ok {
 			p.Unit, p.Container = ParseCgroup(string(cg))
 		}
 	}

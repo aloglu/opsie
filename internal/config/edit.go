@@ -23,6 +23,11 @@ func Set(path, key string, value any) error {
 	if i := strings.LastIndex(key, "."); i >= 0 {
 		table, name = key[:i], key[i+1:]
 	}
+	// A link to the file, as people who keep their settings in a repository
+	// have, stays one.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

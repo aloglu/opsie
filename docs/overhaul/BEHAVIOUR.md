@@ -40,6 +40,19 @@ Everything must fit from 30×10 to 200×60 without a line too wide or too many (
 
 A page is **charts**, then at most one **note**, then **what needs you** that the page is about, drawn as on Overview, then **tables**. The note is the one thing to know (what matters, such as "Full on Tuesday at this pace, 30G is safe to free"; it wraps where it must). Each of what needs you opens the same details as on Overview. Only Overview and Logs are more than that.
 
+### What the graphs show
+
+The owner: "we should have live, 12, and 24 hrs. Live being the default." `graphs` in `config.toml` (`live`, `12h`, `24h`), *Graph range* in Settings under Customize, and `h` (*range* in the hints, the owner's choice) on Overview, CPU, Memory, Network and Storage, in that order and round. One choice for all pages.
+
+- **Live**: the latest readings, a column each (`Chart.Rolling`), as many as fit, without times under them. A tap on such a chart goes nowhere; on its name, to its page.
+- **12 hours** and **24 hours**: what's recorded, in steps of five minutes; a time every 2 or 3 hours. The last column is the reading now.
+- **`Moment.Range`** says which it is ("Live", "Last 12 hours"), and a tap on it (`design.Range`) does what `h` does. It's at the right of the line under the charts. Pages without a note have that line for it alone, so nothing moves when you go through time. The only way to change it in passing on a phone.
+- **Time**: `←`, `[`, an event or a tap goes into the recorded day from any of them. From live that shows the 24 hours; from 12 hours too, if the moment is older than that. `esc`, or coming back to the last step, shows what's chosen again. Choosing live goes to now.
+- **Storage**: *Used on /* is always a week, and what `←` `→` go through is that week. *Activity* is live, or of that week with either other choice, so `h` only goes between those two there.
+- **Security and Services' details** have their day: what they show isn't read all the time.
+- **In details** `h` goes on from what the page shows, for those details only: live, hour, 12 hours, 24 hours, 7 days. A disk has no live.
+- **Without a recorded day** everything is live, and there's no `h`.
+
 ### What's in a table
 
 A table has a title, a note at its right ("10, one down"), up to three column names, and rows. A row is one of two:
@@ -47,13 +60,13 @@ A table has a title, a note at its right ("10, one down"), up to three column na
 - **Measured**: a name, a main amount, a second amount (both with how much of the most that is), and one of a tag or a side text. Tags are for what needs doing and have a level: `down`, `update`, `safe to free`. Side texts only tell: `up 9d`, `5.0G unused`.
 - **Told**: a name and a text. For what isn't an amount.
 
-Each row has a level, and may have a *sub* text: more about it, in a column of its own from 100 columns on, and else under the row while it's selected. Rows that add something ("+ Add a key") come last, with a `+`.
+Each row has a level, and may have a *sub* text: more about it, in a column of its own from 100 columns on, and else under the row while it's selected. Rows that add something ("+ Add key") come last, with a `+`.
 
 **Parts** are relative, in every list, Overview's too: the fullest in a column is the most anything has there, or 3% for CPU, 64M and 10K/s if that's more, so an idle server's aren't all full. An amount with a limit of its own (an agent's plan, an alert's threshold) is a part of that limit.
 
 ### Overview
 
-1. **Four charts**: CPU, Memory, Network, Drive. 24 hours. Each leads to its page. **Nothing is ever over them** (the owner's rule).
+1. **Four charts**: CPU, Memory, Network, Drive. Live, or [12 or 24 hours](#what-the-graphs-show). Each leads to its page. **Nothing is ever over them** (the owner's rule).
 2. **The title**, right under them ("One problem and two warnings.", "All is well."). When the main disk is full within two weeks at this pace, that's a line of its own under it, as a warning ("/ is full on Wednesday at this pace."), and the title of a server with nothing else is "Nothing needs you yet.". Away from now, the time and what happened then are in their place, in as many rows, so nothing moves.
 3. **What needs you**, worst first: a sign of how bad it is, the name, what's wrong, more about it. Five at most, then one item for the rest. Nothing at all when all is well.
 4. **Who was behind it** at that moment: three lists beside each other, *CPU by app*, *Memory by app* and *Network by app* (in and out together), six apps each, the most first. Now it's the last minute recorded; another moment is the most each reached in its five minutes. A row opens the app, here. Without a record it says why: the background checks are off, or they're from an opsie that only kept the CPU (*Not recorded yet.*). `TestBehindItHasAll`.
@@ -134,10 +147,10 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 - Chart: failed logins, with the day's count. Note: `Nobody got in but with a key listed here`, or who did with something else.
 - *Who's trying*: the busiest addresses, with their tries today, when last, and as whom. Note: how many more there are.
 - *Who got in*: sessions open now, then the day's logins.
-- *Keys*: each key that can log in, and when it was last used. "+ Add a key".
+- *Keys*: each key that can log in, and when it was last used. "+ Add key".
 - *Protection*: firewall, password login, root login, sudo, fail2ban.
-- *Open ports*: what listens, and who can reach it. Then "+ Open a port" if there's a firewall opsie manages.
-- *Firewall rules*, with "+ Block an address".
+- *Open ports*: what listens, and who can reach it. Then "+ Open port" if there's a firewall opsie manages.
+- *Firewall rules*, with "+ Block address".
 
 ### Agents
 
@@ -155,25 +168,35 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
   An agent that has none yet is of the kind `Tokens`.
 - *Limits*: a row for each agent, with *5 hours* and *Week* as columns beside each other. Each is what's used (`91%`), a line as long as that on a track that's the whole limit, and when it starts over (`in 3h 10m`, `Sat 07:20`). Models with a limit of their own have a row of their own (`Claude Code, Opus`). In the agent's colour, a warning from 70% and a problem from 90%. How old it is, if that's over ten minutes, is at the end. Where the columns don't fit, and on a phone, each limit has a row under the agent's name (`Line.Limits`, `TestLimitsTable`).
 - *This week*: tokens and the model used the most.
-- *Money*: OpenRouter's keys, this month. "+ Add a key".
+- *Money*: OpenRouter's keys, this month. "+ Add key".
 
 ### Settings
 
-No charts and no time. A short list of **sections**, each with how things are in it and, as its sub text, what's in it. Opening one shows its tables in the details; a setting opens in their place, and `esc` goes back to the section, to that row. A section takes the colour of the worst thing in it.
+No charts and no time. **Everything there is to set, on the page itself**, in sections under each other. A section has its name over it, with how things are in it where its rows don't say that, and one or more tables; a table that isn't all of its section has a title of its own.
 
-| | Section | Says | Holds |
-|---|---|---|---|
-| *Look after it* | Updates | `2 updates` | opsie's version, the apps with a newer image, Debian's packages, when the lists were checked, what installs on its own, services that still run old code |
-| | Backups | `1 of 13 apps, the last 1d 16h ago` | each app's last one, backing up or restoring everything; *Schedule*; *Off-server copies* |
-| | This server | `up 9d` | restart or shut down, the clock |
-| *Keep watch* | Alerts | `sent to ntfy` | *Alert me when*: the thresholds as amounts, with how it is now, where `-` and `+` change the lit one by 1% (load by 0.1), never a warning past its problem; *Where alerts go* |
-| | Checks | `every 30 seconds, also while opsie is closed` | background checks, how often; *Sites*; *Images* |
-| *Set up* | Apps and Docker | `~/apps` | the apps' folder; ports public on purpose |
-| | Agents | `Claude, OpenRouter` | accounts, and when spending is low |
-| | MCP server | `on` | remote access, what agents may do |
-| | opsie | `blocks` | the design, the summary at login, actions taken, the keys, quit |
+| Section | Says | Holds |
+|---|---|---|
+| Agents | | accounts, and when spending is low |
+| Alerts | `sent to ntfy` | *Thresholds* as amounts, with how it is now; *Rules*: the minimum level, logins, quiet hours, reminders, the week's summary; *Channels*: ntfy, Telegram, a webhook |
+| Backups | `1 of 13 apps, the last 1d 16h ago` | *General*: which apps, when, where and how many, encryption, backing up or restoring everything, with the note `only on this server`; *Remote*; *Object storage*; *History*, each app's last one |
+| Customize | | the design, animations, what the graphs show, how often live stats are read, the login summary |
+| MCP | | remote access, what agents may do |
+| Monitoring | | *General*: background checks, how often; *Sites* |
+| System | | the apps' folder, allowed ports, the clock, restart or shut down |
+| Updates | `2 updates` | opsie's version, the apps with a newer image, Debian's packages, when the lists were checked, automatic updates, services that still run old code, image checks |
 
-Names and values, with `default` at the right of what you haven't changed. It's in `sections.go`. Find has each section, also by the titles in it.
+**Names are nouns**, one or two words, in the usual term for the thing (*Retention*, not *Keep*), for sections, tables and settings alike (the owner's rule, names approved one by one 2026-12-20). In a section of several tables each has a title; the first is *General* when it has none of its own. A setting whose short name only makes sense in its section (*Interval*, under Backups) has a full one too, `full` in `settings.go`: Find, its details and messages say *Backup interval*.
+
+**Where a setting goes**: with what it's about, not with what it does. Whether to look for new images is with the updates, how long a site may be slow with the sites, low spending with the agents. The sections are in alphabetical order, which the code sees to; in each, what's read or changed most is first. Only settings, and what's done about them: the keys (`?`), quitting (`q`) and what was done (`o` on Logs, or Find) aren't here. Within one, what's set comes before what only tells (each app's last backup). A table of one row isn't a table: it joins another.
+
+**`←` `→` change the lit one at once**, where there's a set of values to go through. The row has an arrow on both sides of the value (`< all >`), to tap too:
+
+- a choice, and on or off: the one before or after, in the order its details have them, and from the last to the first. With two, either arrow switches;
+- a number: a step, the least it can be (1%, 0.1 of a load, 5 seconds of the check interval, 0.5 of the refresh interval), or 1 where that's 0. It ends where its range does, and a warning at its problem; that arrow is quiet then.
+
+It's written to `config.toml` and works right away, and the message says the new value. What has to be typed isn't changed with them, and neither is how many backups are kept, as files are deleted by that (`typed` in `settings.go`). `enter` or a tap opens any of them: the choices as buttons, or a field. `esc` comes back to the row, and `[` `]` go to the next one's. How it's worked out: `beside` and `turn` in `settings.go`.
+
+Names and values with their units, with `default` at the right of what you haven't changed. It's in `sections.go`. Find has each section, also by the titles in it, and goes to it: its name at the top of the page, its first row lit.
 
 ## When things come in
 
@@ -185,9 +208,34 @@ The owner: "The information comes in way too late throughout the app." So:
 - **Nothing waits for something slower.** What containers use, their list, and the room Docker takes are three messages; so are the agents' logs, each one's limits, and the services. Don't put a slow reading in the same message as a quick one.
 - **"Reading…" is only for what was never read.** Reading again leaves the last answer in sight (`TestMeasuringKeepsTheLast`).
 - **What containers use** is read from the kernel's control groups by the helper (`containers.go` in `priv`), as often as the server's own use. `docker stats` takes two seconds for the same numbers, and is only for servers that keep their control groups elsewhere.
+- **Everything live is read every second**, the server's own use, processes, containers and services, all on the same beat (`beat` in `model.go`); `refresh_seconds` changes it. What systemd's services use comes from the kernel's control groups too (`systemd.Uses`), and the rest about them from systemd every five seconds.
+- **Pages that aren't open are kept warm** (`nextReading`): processes and what containers use every five seconds, the list of containers every 15, services every 20. So a page has current numbers in its first frame, and what comes in right after only changes them a little (`TestPagesAreKeptWarm`).
+- **Containers are listed by Docker itself**, over its socket (`inspectAll` in `priv`), in a third of the time of the `docker` command, which is for when the socket isn't at its usual place.
 - **The agents' logs** are read on from where the last reading stopped, also the last launch's (`reader.go` in `agents`, `agents.cache`).
 
 Measured on the owner's server, 2026-12-19, from the key to a page that's full: Services 0.7 s before and 0.06 to 0.1 s now, Network 2.2 s and under 0.05 s, Storage 1.3 s and under 0.05 s. Before making something slower than that, look for another way.
+
+## How things move
+
+The owner: "graphs moving much more smoother. As well as the numbers switching smoother." The rules are in [design.md](../design.md#motion). How it works:
+
+- `design.Glide` (`internal/design/glide.go`) changes the *content* before a design draws it, so every design has it without doing a thing. `Aim` takes new content and finds what's measured in it, by page and ID; `Move` puts it where it is by now. It starts fast and slows down as it gets there.
+- What glides: a chart's figure, columns, last column and bars; the amounts in tables and rankings; tiles' figures and facts; the needle of the moment. A number in a text keeps its form on the way (`1010K/s`, `5.0%`). Names, states and levels are those of now.
+- What wasn't on the screen before is there at once, and so is a chart of another length.
+- `motion` (`internal/tui/motion.go`) asks for 30 frames a second while something is on its way: 400 ms for a reading, 160 ms for a key; 18 a second in the slow second half. It stops as soon as nothing more can be seen of it. The setting `motion` turns it off. A frame draws the same content again, without making it.
+- **What comes in waits for the next frame** (`waiting`), 12 ms if none is on its way, so that readings that come in together are drawn once. Keys and taps are drawn at once. What the lists, the hints and the page all ask for is worked out once a frame (`once`).
+- **Keep frames cheap**: no reading of files, no looking things up and no slow sums while drawing. A color that goes by an amount goes in steps (`inSteps` in Blocks), or whole rows are sent again for every frame.
+
+Measured on the owner's server at 160×46, 2026-12-20, before and after: CPU got its current processes 340 ms after the key, and now every page is full and current in its first frame, 6 to 21 ms after it. What it takes while it's open:
+
+| | Every 2 s, no motion | Now | Now, motion off |
+|---|---|---|---|
+| Overview | 1.3% of a core, 3 KB/s | 3.5%, 4 KB/s | 1.6%, 1 KB/s |
+| CPU | 2.4%, 4 KB/s | 3.8%, 19 KB/s | 1.9%, 6 KB/s |
+| Services | 5.6%, 2 KB/s | 4.1 to 4.6%, 16 KB/s | 2.2%, 5 KB/s |
+| CPU on a phone's screen | | 2.4%, 11 KB/s | 1.8%, 3 KB/s |
+
+About half of what's left is Bubble Tea's renderer, which reads the whole screen again for every frame; fewer frames is all that helps there. What processes do is read with as few calls as there can be (`ProcSampler`): what hardly changes about one is kept for ten rounds, and so is all about the kernel's own threads.
 
 ## The time machine
 
@@ -207,7 +255,7 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 | `↑` `↓` `k` `j` | Select. Through everything on the page in one order; stops at the ends |
 | `pgup` `pgdn` | 15 rows; `space` goes down too |
 | `g` `G` | First, last |
-| `←` `→`, `[` `]` | Time, events (on Logs: errors). Nothing on Settings. **With details open, `[` `]` go to those of the item before and after**, in the list they were opened from |
+| `←` `→`, `[` `]` | Time, events (on Logs: errors). On Settings `←` `→` change what's selected. **With details open, `[` `]` go to those of the item before and after**, in the list they were opened from |
 | `enter` | Open what's selected |
 | `esc` | One step back: closes the question, then the item, then goes back to where you came from, then clears the filter, then goes to now. Never quits |
 | `/` | Find: pages, things, actions and settings everywhere, in a popup 20 rows tall at most, as tall whatever is found. The same on every page, and nothing else opens it |
@@ -218,7 +266,6 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 | `?` | All the keys |
 | `q` | Closes what's open; on a page, quits |
 | Logs | `f` filter the lines, `v` only errors, `e` `E` the next error down the list and up it, `[` `]` the one before and after in time, `s` another log, `o` opsie's own, `g` follow the newest |
-| `-` `+` | Change the selected threshold |
 
 `h` and `l` aren't left and right on a page: `l` is the log. There are no letters that belong to one page but Logs' (1.2.1 had `s`, `c`, `t` and `a`): what they did is an item, or in Find.
 
@@ -232,9 +279,9 @@ Opening an item shows its **details**. What they hold is the same wherever they'
 
 1. The **head**: the title and how it is, on the colour of its level, `‹ 12 of 51 ›` when there are others to go to, and the way out: `esc Close` or `esc Back` (on a phone `✕`).
 2. What it means, in a sentence or two, if there's something to say.
-3. **Charts** of it, at the page's moment. Where there's history, the button `h` goes from a day to the last hour to 7 days. Its note has the average and the highest.
+3. **Charts** of it, at the page's moment. Where there's history, the button `h` goes from live to the last hour, 12 hours, 24 hours and 7 days. Its note has the average and the highest.
 4. **Facts**: name and value. One that opens something is in the link's colour, and `↑` `↓` reach it like a row. One a row where there are under 70 columns, beside each other otherwise.
-5. The rest of its text, then tables as on a page whose rows open (a section of Settings), and links to other things.
+5. The rest of its text, then tables as on a page whose rows open, and links to other things.
 6. **It last wrote**: its last lines of log, up to 8, newest first as on Logs. `It wrote by 18:45` away from now.
 7. **Buttons**, at the bottom on a band of their own, always in sight; what's between scrolls. With no buttons there's no band.
 
@@ -245,9 +292,9 @@ Opening an item shows its **details**. What they hold is the same wherever they'
 
 An item of Overview opens **right there**, over Overview, and never takes you to another page by itself (the owner's rule). If it belongs on another page there's a button to that, `Open Memory`, which goes there with the item lit (`homeFix`, `TestOverviewListsWhatNeedsYou`, `TestOpenPage`). What Find finds goes to its own page with it open; `esc` comes back to where you were, at the same time of day. A link in details to something of the same page opens in their place, and `esc` goes back a step.
 
-**The next one**: `[` and `]`, or a tap on `‹` and `›` round `12 of 51` in the head, go straight to the details of the item before or after: of the page under them, or of the details they were opened from (a section's settings). They stop at the ends, and leave out what only does something ("+ Add a key") or only moves the page (an event). Closing lands on the last one shown. In `jump.go`.
+**The next one**: `[` and `]`, or a tap on `‹` and `›` round `12 of 51` in the head, go straight to the details of the item before or after: of the page under them, or of the details they were opened from. They stop at the ends, and leave out what only does something ("+ Add key") or only moves the page (an event). Closing lands on the last one shown. In `jump.go`.
 
-**Buttons**: a letter and a name. `←` `→` choose, also `↑` `↓` from row to row, `enter` presses, the letter presses at once. On a phone they're 3 rows tall, two beside each other, the last one over the whole width if it's alone, no letters, and the last is always `Close` (or `Back`). In a popup that one is in the head, where `tab`, `→` and `↑` from the buttons reach it.
+**Buttons**: a letter and a name, which is a verb, or two or three words at most (the owner's rule; the names were approved as a list 2026-12-20), as the title says of what. `Fix.Label` is that, and `Fix.Full` the whole of it, with what it's done to, for its question, Find and the jobs (`Name()`). `←` `→` choose, also `↑` `↓` from row to row, `enter` presses, the letter presses at once. On a phone they're 3 rows tall, two beside each other, the last one over the whole width if it's alone, no letters, and the last is always `Close` (or `Back`). In a popup that one is in the head, where `tab`, `→` and `↑` from the buttons reach it.
 
 **Their order and colour** come from what they do, and from nothing else. `internal/health/effect.go` has one table that says for everything opsie can do how much it does to the server (its *effect*); no button, view or design says it for itself, and `TestEveryFixHasAnEffect` fails for an action that isn't in it. `health.Arrange` puts them in order and `toneOf` (`detail.go`) gives the colour:
 

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/aloglu/opsie/internal/metrics"
 )
 
 // Rule is one ufw rule.
@@ -52,6 +54,12 @@ func ParseRules(out string) []Rule {
 		rules = append(rules, r)
 	}
 	return rules
+}
+
+// Firewall is what firewall.status says when it's ufw that's installed, which
+// takes ufw most of a tenth of a second to say again.
+func (r RuleSet) Firewall() Firewall {
+	return Firewall{Tool: "ufw", Active: r.Active, Default: r.Default, Rules: len(r.Rules)}
 }
 
 func isAnywhere(from string) bool {
@@ -154,7 +162,7 @@ func opRules(ctx context.Context, _ map[string]string) (any, error) {
 	fw := ParseUFW(verbose)
 	rs.Active, rs.Default = fw.Active, fw.Default
 	if rs.Active {
-		out, err := output(ctx, "ufw", "status", "numbered")
+		out, err := numbered.get(globs("/etc/ufw/*", "/etc/ufw/applications.d/*"), func() (string, error) { return output(ctx, "ufw", "status", "numbered") })
 		if err != nil {
 			return nil, err
 		}
@@ -218,18 +226,41 @@ func opUFWDelete(ctx context.Context, args map[string]string) (any, error) {
 	return nil, run(ctx, "ufw", "--force", "delete", strconv.Itoa(target.Num))
 }
 
+// loggedInFrom are the addresses of everyone logged in.
+var loggedInFrom = func(ctx context.Context) []string {
+	var out []string
+	for _, s := range metrics.Sessions(ctx) {
+		out = append(out, s.From)
+	}
+	return out
+}
+
 func opUFWDeny(ctx context.Context, args map[string]string) (any, error) {
 	ip := strings.TrimSpace(args["ip"])
-	if net.ParseIP(ip) == nil {
-		if _, _, err := net.ParseCIDR(ip); err != nil {
+	one := net.ParseIP(ip)
+	var many *net.IPNet
+	if one == nil {
+		var err error
+		if _, many, err = net.ParseCIDR(ip); err != nil {
 			return nil, fmt.Errorf("%q isn't an address", ip)
 		}
+		// No network anyone has is wider than this.
+		if ones, bits := many.Mask.Size(); bits == 32 && ones < 8 || bits == 128 && ones < 16 {
+			return nil, fmt.Errorf("%s is too many addresses to block at once", ip)
+		}
 	}
-	if mine := net.ParseIP(args["caller_ip"]); mine != nil {
-		one := net.ParseIP(ip)
-		_, many, _ := net.ParseCIDR(ip)
-		if (one != nil && one.Equal(mine)) || (many != nil && many.Contains(mine)) {
-			return nil, errors.New("that would block the address you're connected from")
+	covers := func(addr net.IP) bool {
+		return addr != nil && (one != nil && one.Equal(addr) || many != nil && many.Contains(addr))
+	}
+	if mine := net.ParseIP(args["caller_ip"]); covers(mine) {
+		return nil, errors.New("that would block the address you're connected from")
+	} else if mine == nil {
+		// Whoever asks isn't there themselves, like an AI agent, so those who
+		// are don't know of it.
+		for _, from := range loggedInFrom(ctx) {
+			if covers(net.ParseIP(from)) {
+				return nil, fmt.Errorf("that would block %s, which someone is logged in from", from)
+			}
 		}
 	}
 	// prepend puts the block ahead of any allow rule; it fails when there

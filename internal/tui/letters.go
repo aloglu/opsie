@@ -12,7 +12,7 @@ import (
 var usual = map[string]string{
 	"logs": "l", "restart": "r", "restart all": "r", "update": "u", "stop": "s", "stop all": "s",
 	"start": "a", "start all": "a", "shell": "e", "remove": "x", "delete": "x",
-	"backups": "b", "back up now": "b", "folder": "o", "tomorrow": "z", "details": "w",
+	"backups": "b", "back up": "b", "folder": "o", "snooze": "z", "details": "w",
 }
 
 // kept are letters only their usual action gets, so they mean the same

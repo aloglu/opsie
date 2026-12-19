@@ -11,7 +11,7 @@ import (
 	"github.com/aloglu/opsie/internal/health"
 )
 
-// snoozeFor is how long "Tomorrow" puts a warning off.
+// snoozeFor is how long "Snooze" puts a warning off.
 const snoozeFor = 24 * time.Hour
 
 // snoozes are the warnings that were put off, by result, and until when.

@@ -30,6 +30,8 @@ const servicesEvery = 5 * time.Second
 const (
 	servicesAgain = time.Second
 	servicesStale = time.Minute
+	// servicesWarm is how often while they aren't on the screen.
+	servicesWarm = 20 * time.Second
 )
 
 type svcState struct {
@@ -41,6 +43,13 @@ type svcState struct {
 	loaded bool
 	busy   bool
 	gen    int
+
+	// What they use is read from the kernel, as often as the server's own
+	// use: asking systemd takes many times as long.
+	useBusy bool
+	useGen  int
+	// rank is what they're in order by: see steady.
+	rank map[string]float64
 }
 
 type (
@@ -51,6 +60,11 @@ type (
 		err    error
 	}
 	servicesDueMsg int
+	usesMsg        struct {
+		uses map[string]systemd.Use
+		at   time.Time
+	}
+	usesDueMsg int
 )
 
 func (m *Model) pollServices() tea.Cmd {
@@ -77,17 +91,69 @@ func (m *Model) servicesUpdated(msg servicesMsg) tea.Cmd {
 	if msg.err != nil {
 		s.err = msg.err.Error()
 	} else {
-		s.cpu = cpuBetween(s.units, msg.units, msg.at.Sub(s.at))
+		// The kernel may have been read a moment ago, which is too close to
+		// tell, or while systemd was being asked.
+		if took := msg.at.Sub(s.at); s.cpu == nil || took > m.refreshEvery()/2 {
+			s.use(cpuBetween(s.units, msg.units, took))
+		}
 		s.err, s.units, s.timers, s.at = "", msg.units, msg.timers, msg.at
 	}
 	m.syncLists()
 	s.gen++
 	gen := s.gen
 	wait := servicesEvery
-	if s.err == "" && s.cpu == nil {
+	switch {
+	case s.err == "" && s.cpu == nil:
 		wait = servicesAgain
+	case !m.wantsServices():
+		wait = servicesWarm
 	}
-	return tea.Tick(wait, func(time.Time) tea.Msg { return servicesDueMsg(gen) })
+	return tea.Batch(tea.Tick(wait, func(time.Time) tea.Msg { return servicesDueMsg(gen) }), m.usesLater())
+}
+
+// use takes in what each uses now.
+func (s *svcState) use(cpu map[string]float64) {
+	s.cpu, s.rank = cpu, steady(s.rank, cpu)
+}
+
+func (m *Model) usesLater() tea.Cmd {
+	s := &m.svc
+	if s.useBusy || !m.wantsServices() {
+		return nil
+	}
+	s.useGen++
+	gen := s.useGen
+	return tea.Tick(m.beat(), func(time.Time) tea.Msg { return usesDueMsg(gen) })
+}
+
+// pollUses reads what the services use from the kernel.
+func (m *Model) pollUses() tea.Cmd {
+	if m.svc.useBusy {
+		return nil
+	}
+	m.svc.useBusy = true
+	units := m.svc.units
+	return func() tea.Msg { return usesMsg{uses: systemd.Uses(units), at: time.Now()} }
+}
+
+func (m *Model) usesUpdated(msg usesMsg) tea.Cmd {
+	s := &m.svc
+	s.useBusy = false
+	if took := msg.at.Sub(s.at); len(msg.uses) > 0 && took > m.refreshEvery()/2 {
+		units := slices.Clone(s.units)
+		for i := range units {
+			if u, ok := msg.uses[units[i].Name]; ok {
+				units[i].CPU, units[i].Memory = u.CPU, u.Memory
+			}
+		}
+		s.use(cpuBetween(s.units, units, took))
+		s.units, s.at = units, msg.at
+		m.syncLists()
+	}
+	if len(msg.uses) == 0 {
+		return nil // this server keeps them elsewhere: systemd says it
+	}
+	return m.usesLater()
 }
 
 // cpuBetween is how much CPU each service used between two readings, or
@@ -171,7 +237,7 @@ func (m *Model) unitsTables() []design.Table {
 	// nothing.
 	units := slices.Clone(s.units)
 	slices.SortStableFunc(units, func(a, b systemd.Unit) int {
-		shown := func(u systemd.Unit) int { return int(math.Round(s.cpu[u.Name] * 10)) }
+		shown := func(u systemd.Unit) int { return int(math.Round(s.rank[u.Name] * 10)) }
 		return cmp.Or(cmp.Compare(shown(b), shown(a)), cmp.Compare(b.Memory, a.Memory))
 	})
 	for _, u := range units {
@@ -345,7 +411,7 @@ func unitFixes(u systemd.Unit) []health.Fix {
 	logs := health.Fix{Label: "Logs", Special: "logs", Args: map[string]string{"unit": u.Name}}
 	switch {
 	case u.Failed():
-		out = append(out, restart, logs, health.Fix{Label: "Clear failure", Op: "unit.reset-failed", Args: args, Done: "Cleared " + short})
+		out = append(out, restart, logs, health.Fix{Label: "Reset", Full: "Clear the failure of " + short, Op: "unit.reset-failed", Args: args, Done: "Cleared " + short})
 	case u.Active == "active" || u.Active == "reloading" || u.Active == "activating":
 		if !noRestart {
 			out = append(out, restart)
@@ -364,11 +430,11 @@ func unitFixes(u systemd.Unit) []health.Fix {
 	switch u.FileState {
 	case "enabled":
 		if !priv.Vital(u.Name) {
-			out = append(out, health.Fix{Label: "Don't start at boot", Op: "unit.disable", Args: args, Danger: true,
+			out = append(out, health.Fix{Label: "Disable", Full: "Don't start " + short + " at boot", Op: "unit.disable", Args: args, Danger: true,
 				Confirm: short + " won't start when the server boots anymore. It keeps running now.", Done: short + " won't start at boot"})
 		}
 	case "disabled":
-		out = append(out, health.Fix{Label: "Start at boot", Op: "unit.enable", Args: args, Done: short + " starts at boot"})
+		out = append(out, health.Fix{Label: "Enable", Full: "Start " + short + " at boot", Op: "unit.enable", Args: args, Done: short + " starts at boot"})
 	}
 	return out
 }

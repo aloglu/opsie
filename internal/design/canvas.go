@@ -2,8 +2,11 @@ package design
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -30,6 +33,14 @@ var linear = func() (out [256]float64) {
 	return out
 }()
 
+// channel is light as a color channel again, worked out beforehand.
+var channel = func() (out [1 << 14]uint8) {
+	for i := range out {
+		out[i] = uint8(math.Round(255 * math.Pow(float64(i)/float64(len(out)-1), 1/2.2)))
+	}
+	return out
+}()
+
 // Mix is a color t of the way from a to b.
 func Mix(a, b RGB, t float64) RGB {
 	switch {
@@ -40,7 +51,13 @@ func Mix(a, b RGB, t float64) RGB {
 	}
 	var out RGB
 	for i := range out {
-		out[i] = uint8(math.Round(255 * math.Pow(linear[a[i]]*(1-t)+linear[b[i]]*t, 1/2.2)))
+		light := linear[a[i]]*(1-t) + linear[b[i]]*t
+		if light < 1./1024 {
+			// Nearly black the table's steps are too big.
+			out[i] = uint8(math.Round(255 * math.Pow(light, 1/2.2)))
+			continue
+		}
+		out[i] = channel[int(light*float64(len(channel)-1)+.5)]
 	}
 	return out
 }
@@ -66,18 +83,38 @@ type Canvas struct {
 	tall bool
 }
 
+// spare are the cells of canvases that are done with, for the next frame.
+var spare = sync.Pool{New: func() any { return new([]cell) }}
+
+// newCells is room for a canvas, and done gives it back. After that it
+// can't be drawn on.
+func newCells() []cell { return (*spare.Get().(*[]cell))[:0] }
+
+func (c *Canvas) done() {
+	cells := c.cells
+	c.cells, c.H = nil, 0
+	spare.Put(&cells)
+}
+
 // NewCanvas is a screen filled with one color.
 func NewCanvas(w, h int, ground RGB) *Canvas {
-	c := &Canvas{W: w, ground: ground}
+	c := &Canvas{W: w, ground: ground, cells: newCells()}
 	c.grow(h)
 	return c
 }
 
 func (c *Canvas) grow(h int) {
-	for n := (h - c.H) * c.W; n > 0; n-- {
-		c.cells = append(c.cells, cell{text: " ", fg: c.ground, bg: c.ground})
+	if h <= c.H {
+		return
 	}
-	c.H = max(c.H, h)
+	// A tall one gets rows to spare, so that it isn't moved for every row.
+	n := len(c.cells)
+	c.cells = slices.Grow(c.cells, h*c.W-n)[:h*c.W]
+	blank := cell{text: " ", fg: c.ground, bg: c.ground}
+	for i := n; i < len(c.cells); i++ {
+		c.cells[i] = blank
+	}
+	c.H = h
 }
 
 func (c *Canvas) at(x, y int) *cell {
@@ -113,11 +150,19 @@ func (c *Canvas) put(x, y int, text string) *cell {
 
 // Rect fills a rectangle with a color.
 func (c *Canvas) Rect(x, y, w, h int, color RGB) {
-	for j := y; j < y+h; j++ {
-		for i := x; i < x+w; i++ {
-			if p := c.put(i, j, " "); p != nil {
-				p.fg, p.bg = color, color
-			}
+	from, to := max(x, 0), min(x+w, c.W)
+	if from >= to {
+		return
+	}
+	for j := max(y, 0); j < y+h; j++ {
+		// The ends mend what they land on half of; nothing is left of the rest.
+		if c.put(from, j, " ") == nil {
+			return
+		}
+		c.put(to-1, j, " ")
+		row := c.cells[j*c.W+from : j*c.W+to]
+		for i := range row {
+			row[i] = cell{text: " ", fg: color, bg: color}
 		}
 	}
 }
@@ -125,11 +170,19 @@ func (c *Canvas) Rect(x, y, w, h int, color RGB) {
 // Text writes s over whatever color is there, and returns where it ended.
 func (c *Canvas) Text(x, y int, s string, color RGB, bold bool) int {
 	for s != "" {
-		cluster, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		cluster, w := s[:1], 1
+		if s[0] >= 0x80 || len(s) > 1 && s[1] >= 0x80 {
+			cluster, w = ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		}
 		if cluster == "" {
 			break
 		}
 		s = s[len(cluster):]
+		// A byte that's no text could be a control character to a terminal
+		// that isn't set to UTF-8.
+		if cluster[0] >= 0x80 && !utf8.ValidString(cluster) {
+			cluster, w = "\uFFFD", 1
+		}
 		// Names and log lines come from outside: nothing in them may
 		// steer the terminal.
 		if w < 1 || cluster[0] < ' ' || cluster[0] == 0x7f {
@@ -197,6 +250,7 @@ const eighths = "▁▂▃▄▅▆▇█"
 // column, both 0 to 1, the color that was there, and the column.
 func (c *Canvas) Area(x, y, w, h int, values []float64, color func(at, top float64, was RGB, col int) RGB) {
 	full := float64(h * 8)
+	parts := []rune(eighths)
 	for i := 0; i < w && i < len(values); i++ {
 		top := Clamp(values[i])
 		for r := range h {
@@ -213,9 +267,27 @@ func (c *Canvas) Area(x, y, w, h int, values []float64, color func(at, top float
 				continue
 			}
 			n := min(max(int(math.Round(fill)), 1), 8)
-			p = c.put(x+i, y+r, string([]rune(eighths)[n-1]))
+			p = c.put(x+i, y+r, string(parts[n-1]))
 			p.fg = color((base+fill/2)/full, top, was, i)
 		}
+	}
+}
+
+// Bar fills part of w columns from the left, to an eighth of one: at least
+// that, if it isn't nothing.
+func (c *Canvas) Bar(x, y, w int, part float64, color RGB) {
+	if part <= 0 || w < 1 {
+		return
+	}
+	n := max(int(math.Round(Clamp(part)*float64(w*8))), 1)
+	c.Rect(x, y, n/8, 1, color)
+	if n%8 == 0 {
+		return
+	}
+	if p := c.at(x+n/8, y); p != nil {
+		ground := p.under()
+		p = c.put(x+n/8, y, string([]rune("▏▎▍▌▋▊▉")[n%8-1]))
+		p.fg, p.bg = color, ground
 	}
 }
 
@@ -324,44 +396,53 @@ func (c *Canvas) paste(src *Canvas, from, x, y, h int) {
 
 // String is the screen as a terminal takes it.
 func (c *Canvas) String() string {
-	var b strings.Builder
-	b.Grow(len(c.cells) * 8)
+	b := make([]byte, 0, len(c.cells)*6)
 	color := func(kind string, v RGB) {
-		b.WriteString(kind)
+		b = append(b, kind...)
 		for i, n := range v {
 			if i > 0 {
-				b.WriteByte(';')
+				b = append(b, ';')
 			}
-			b.WriteString(strconv.Itoa(int(n)))
+			b = strconv.AppendUint(b, uint64(n), 10)
 		}
 	}
 	for y := range c.H {
 		if y > 0 {
-			b.WriteByte('\n')
+			b = append(b, '\n')
 		}
-		var last *cell
+		// Only what's different from the cell before is said.
+		var last cell
+		inked, first := false, true
 		for x := range c.W {
 			p := &c.cells[y*c.W+x]
 			if p.text == "" {
 				continue
 			}
 			// A space shows no text color, so it doesn't change it.
-			blank := p.text == " "
-			if last == nil || p.bg != last.bg || (!blank && (p.fg != last.fg || p.bold != last.bold)) {
-				b.WriteString("\x1b[0")
-				if p.bold {
-					b.WriteString(";1")
+			if p.text != " " && (!inked || p.fg != last.fg || p.bold != last.bold) {
+				if p.bold != last.bold {
+					if p.bold {
+						b = append(b, "\x1b[1m"...)
+					} else {
+						b = append(b, "\x1b[22m"...)
+					}
 				}
-				color(";38;2;", p.fg)
-				color(";48;2;", p.bg)
-				b.WriteByte('m')
-				last = p
+				if !inked || p.fg != last.fg {
+					color("\x1b[38;2;", p.fg)
+					b = append(b, 'm')
+				}
+				last.fg, last.bold, inked = p.fg, p.bold, true
 			}
-			b.WriteString(p.text)
+			if first || p.bg != last.bg {
+				color("\x1b[48;2;", p.bg)
+				b = append(b, 'm')
+				last.bg, first = p.bg, false
+			}
+			b = append(b, p.text...)
 		}
-		b.WriteString("\x1b[m")
+		b = append(b, "\x1b[m"...)
 	}
-	return b.String()
+	return string(b)
 }
 
 // Width is how many cells s takes.

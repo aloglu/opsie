@@ -13,7 +13,10 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +34,11 @@ const (
 	regRateWindow   = time.Hour
 	maxClients      = 512
 	maxFormBodySize = 64 << 10
+
+	// What a client says about itself is kept, so it can't be just any size.
+	maxRedirects   = 16
+	maxRedirectURI = 2 << 10
+	maxClientName  = 200
 )
 
 // oauthServer implements MCP OAuth 2.1 (RFC 9728, RFC 8414, RFC 7591, PKCE S256)
@@ -45,9 +53,12 @@ type oauthServer struct {
 	clients     map[string]oauthClient
 	clientOrder []string
 	codes       map[string]authCode
-	csrfs       map[string]csrfEntry
-	authFails   map[string][]time.Time
-	regHits     map[string][]time.Time
+	attempts    hits
+	regHits     hits
+
+	// formKey signs the sign-in form's tokens. It's another one each time
+	// opsie starts.
+	formKey []byte
 }
 
 type oauthClient struct {
@@ -63,14 +74,6 @@ type authCode struct {
 	ExpiresAt     time.Time
 }
 
-type csrfEntry struct {
-	ClientID      string
-	RedirectURI   string
-	CodeChallenge string
-	State         string
-	ExpiresAt     time.Time
-}
-
 type tokenClaims struct {
 	Kind string `json:"k"` // "at" or "rt"
 	CID  string `json:"cid"`
@@ -83,9 +86,9 @@ func newOAuthServer(secretFn func() string, modeLabel string) *oauthServer {
 		modeLabel: modeLabel,
 		clients:   map[string]oauthClient{},
 		codes:     map[string]authCode{},
-		csrfs:     map[string]csrfEntry{},
-		authFails: map[string][]time.Time{},
-		regHits:   map[string][]time.Time{},
+		attempts:  hits{},
+		regHits:   hits{},
+		formKey:   []byte(randomID(32)),
 	}
 }
 
@@ -171,108 +174,109 @@ func (o *oauthServer) verifyToken(raw, wantKind string) (tokenClaims, error) {
 	return c, nil
 }
 
+// issueCSRF makes the token in the sign-in form: when it runs out, and a
+// signature over that and the request the form is for. Nothing is kept, so
+// however many forms are asked for, they take no memory.
 func (o *oauthServer) issueCSRF(clientID, redirectURI, challenge, state string) string {
-	tok := randomID(24)
-	now := time.Now()
-	o.mu.Lock()
-	for k, v := range o.csrfs {
-		if now.After(v.ExpiresAt) {
-			delete(o.csrfs, k)
-		}
-	}
-	o.csrfs[tok] = csrfEntry{
-		ClientID:      clientID,
-		RedirectURI:   redirectURI,
-		CodeChallenge: challenge,
-		State:         state,
-		ExpiresAt:     now.Add(csrfTTL),
-	}
-	o.mu.Unlock()
-	return tok
+	return o.formToken(time.Now().Add(csrfTTL).Unix(), clientID, redirectURI, challenge, state)
 }
 
-func (o *oauthServer) consumeCSRF(tok, clientID, redirectURI, challenge, state string) bool {
-	if tok == "" {
-		return false
+func (o *oauthServer) formToken(exp int64, parts ...string) string {
+	mac := hmac.New(sha256.New, o.formKey)
+	fmt.Fprintf(mac, "%d", exp)
+	for _, p := range parts {
+		fmt.Fprintf(mac, "|%d:%s", len(p), p)
 	}
-	now := time.Now()
-	o.mu.Lock()
-	entry, ok := o.csrfs[tok]
-	if ok {
-		delete(o.csrfs, tok)
-	}
-	o.mu.Unlock()
-	if !ok || now.After(entry.ExpiresAt) {
-		return false
-	}
-	return entry.ClientID == clientID &&
-		entry.RedirectURI == redirectURI &&
-		entry.CodeChallenge == challenge &&
-		entry.State == state
+	return strconv.FormatInt(exp, 10) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func (o *oauthServer) validCSRF(tok, clientID, redirectURI, challenge, state string) bool {
+	at, _, _ := strings.Cut(tok, ".")
+	exp, err := strconv.ParseInt(at, 10, 64)
+	if err != nil || time.Now().Unix() > exp {
+		return false
+	}
+	return hmac.Equal([]byte(tok), []byte(o.formToken(exp, clientID, redirectURI, challenge, state)))
+}
+
+// clientIP is who the attempts are counted for. Cloudflare says who in a
+// header of its own. Any other proxy adds the address it was reached from at
+// the end of X-Forwarded-For; what's before that is the visitor's own word.
+// Whoever has an IPv6 address has a /64 of them, so that counts as one.
 func clientIP(r *http.Request) string {
-	if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
-		return ip
+	list := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	remote, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		remote = r.RemoteAddr
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if first := strings.TrimSpace(strings.Split(xff, ",")[0]); first != "" {
-			return first
+	for _, s := range []string{r.Header.Get("CF-Connecting-IP"), list[len(list)-1], remote} {
+		ip, err := netip.ParseAddr(strings.TrimSpace(s))
+		if err != nil {
+			continue
+		}
+		if ip = ip.Unmap().WithZone(""); ip.Is6() {
+			net, _ := ip.Prefix(64)
+			return net.String()
+		}
+		return ip.String()
+	}
+	return "unknown"
+}
+
+// hits are the times of something, by address.
+type hits map[string][]time.Time
+
+// maxAddresses is how many addresses are remembered before the ones that no
+// longer count go, and, should they all count, any of them.
+const maxAddresses = 4096
+
+// take counts one more for ip, and says whether that's within limit in the
+// last window. One that's over isn't counted.
+func (h hits) take(ip string, limit int, window time.Duration, now time.Time) bool {
+	recent := pruneHits(h[ip], now.Add(-window))
+	if len(recent) >= limit {
+		h[ip] = recent
+		return false
+	}
+	if _, ok := h[ip]; !ok && len(h) >= maxAddresses {
+		for k, v := range h {
+			if len(pruneHits(v, now.Add(-window))) == 0 {
+				delete(h, k)
+			}
+		}
+		for k := range h {
+			if len(h) < maxAddresses {
+				break
+			}
+			delete(h, k)
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
+	h[ip] = append(recent, now)
+	return true
 }
 
 func pruneHits(hits []time.Time, cutoff time.Time) []time.Time {
-	n := 0
-	for _, t := range hits {
-		if t.After(cutoff) {
-			hits[n] = t
-			n++
-		}
-	}
-	return hits[:n]
+	return slices.DeleteFunc(hits, func(t time.Time) bool { return !t.After(cutoff) })
 }
 
-func (o *oauthServer) authLocked(ip string, now time.Time) bool {
+// allowAttempt counts a passphrase before it's looked at, so that many sent
+// at once don't all get in before the first is counted as wrong.
+func (o *oauthServer) allowAttempt(ip string, now time.Time) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	hits := pruneHits(o.authFails[ip], now.Add(-authFailWindow))
-	if len(hits) == 0 {
-		delete(o.authFails, ip)
-		return false
-	}
-	o.authFails[ip] = hits
-	return len(hits) >= authFailLimit
+	return o.attempts.take(ip, authFailLimit, authFailWindow, now)
 }
 
-func (o *oauthServer) recordAuthFailure(ip string, now time.Time) {
+func (o *oauthServer) clearAttempts(ip string) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	hits := pruneHits(o.authFails[ip], now.Add(-authFailWindow))
-	o.authFails[ip] = append(hits, now)
-}
-
-func (o *oauthServer) clearAuthFailures(ip string) {
-	o.mu.Lock()
-	delete(o.authFails, ip)
+	delete(o.attempts, ip)
 	o.mu.Unlock()
 }
 
 func (o *oauthServer) allowRegister(ip string, now time.Time) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	hits := pruneHits(o.regHits[ip], now.Add(-regRateWindow))
-	if len(hits) >= regRateLimit {
-		o.regHits[ip] = hits
-		return false
-	}
-	o.regHits[ip] = append(hits, now)
-	return true
+	return o.regHits.take(ip, regRateLimit, regRateWindow, now)
 }
 
 func withCORS(next http.Handler) http.Handler {
@@ -410,8 +414,12 @@ func (o *oauthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uris is required")
 		return
 	}
+	if len(req.RedirectURIs) > maxRedirects || len(req.ClientName) > maxClientName {
+		oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "too many redirect URIs, or too long a name")
+		return
+	}
 	for _, u := range req.RedirectURIs {
-		if !validRedirectURI(u) {
+		if len(u) > maxRedirectURI || !validRedirectURI(u) {
 			oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect URI must use https or localhost")
 			return
 		}
@@ -509,7 +517,7 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid authorization request")
 			return
 		}
-		if !o.consumeCSRF(csrf, clientID, redirectURI, challenge, state) {
+		if !o.validCSRF(csrf, clientID, redirectURI, challenge, state) {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid or expired form token")
 			return
 		}
@@ -520,17 +528,16 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 		ip := clientIP(r)
 		now := time.Now()
-		if o.authLocked(ip, now) {
+		if !o.allowAttempt(ip, now) {
 			w.Header().Set("Retry-After", "900")
 			o.renderConsentStatus(w, http.StatusTooManyRequests, client, redirectURI, challenge, state, "Too many failed attempts. Try again in 15 minutes.")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(passphrase), []byte(sec)) != 1 {
-			o.recordAuthFailure(ip, now)
 			o.renderConsent(w, client, redirectURI, challenge, state, "Incorrect passphrase.")
 			return
 		}
-		o.clearAuthFailures(ip)
+		o.clearAttempts(ip)
 
 		code := randomID(32)
 		o.mu.Lock()
@@ -675,8 +682,7 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: system-ui, -apple-system, sans-serif; background: #0d1017; color: #e2e8f0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
   .card { background: #161b26; border: 1px solid #283044; border-radius: 16px; padding: 28px; width: 100%; max-width: 380px; }
-  .head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
-  .head img { width: 44px; height: 44px; border-radius: 10px; }
+  .head { margin-bottom: 18px; }
   h1 { font-size: 18px; font-weight: 600; }
   .sub { font-size: 13px; color: #94a3b8; margin-top: 2px; }
   .info { background: #0f131d; border: 1px solid #232a3b; border-radius: 10px; padding: 12px 14px; font-size: 13px; color: #cbd5e1; margin-bottom: 18px; line-height: 1.5; }
@@ -692,11 +698,8 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <body>
 <form class="card" method="POST" action="/oauth/authorize">
   <div class="head">
-    <img src="{{.Icon}}" alt="opsie">
-    <div>
-      <h1>Authorize opsie MCP</h1>
-      <div class="sub">Access mode: {{.Mode}}</div>
-    </div>
+    <h1>Authorize opsie MCP</h1>
+    <div class="sub">Access mode: {{.Mode}}</div>
   </div>
   <div class="info">
     <b>{{.ClientName}}</b> is requesting access to your server via opsie MCP.<br>
@@ -707,7 +710,7 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
   <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
   <input type="hidden" name="state" value="{{.State}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label for="secret">MCP Passphrase (from opsie Settings → MCP server)</label>
+  <label for="secret">MCP Passphrase (from opsie Settings → MCP)</label>
   <input id="secret" name="secret" type="password" autocomplete="current-password" autofocus required>
   {{if .Err}}<div class="err">{{.Err}}</div>{{end}}
   <button type="submit">Approve &amp; Connect</button>
@@ -731,11 +734,14 @@ func (o *oauthServer) renderConsentStatus(w http.ResponseWriter, status int, c o
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	// No form-action: browsers hold the redirect back to the client to it.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
 	_ = consentTmpl.Execute(w, map[string]any{
-		"Icon":          template.URL(svgDataURI(iconDarkSVG)),
 		"Mode":          o.modeLabel,
 		"ClientName":    name,
 		"ClientID":      c.ClientID,

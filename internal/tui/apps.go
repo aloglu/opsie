@@ -123,6 +123,10 @@ func (m *Model) tiles(tab tabID) []design.Tile {
 	if tab != tabServices {
 		return nil
 	}
+	return once(m, "tiles", m.listTiles)
+}
+
+func (m *Model) listTiles() []design.Tile {
 	var out []design.Tile
 	for _, a := range m.appRows() {
 		t := design.Tile{ID: a.row.ID, Name: a.row.Name, Level: a.row.Level, State: a.row.Side}
@@ -315,7 +319,7 @@ func (m *Model) appsTables() []design.Table {
 		// Nothing runs here: a new server, perhaps, with backups to bring
 		// its apps back from.
 		t.Note = "nothing runs here yet"
-		t.Rows = append(t.Rows, adding("restoreall", "Restore apps from backups"))
+		t.Rows = append(t.Rows, adding("restoreall", "Restore apps"))
 		out = append(out, t)
 	}
 	if idle := m.idleApps(); len(idle) > 0 {
@@ -439,8 +443,8 @@ func askFirst(f health.Fix, name string) health.Fix {
 	}
 	f.Danger = true
 	if f.Confirm == "" {
-		f.Confirm = f.Label
-		if name != "" && !strings.Contains(strings.ToLower(f.Label), strings.ToLower(name)) {
+		f.Confirm = f.Name()
+		if f.Full == "" && name != "" && !strings.Contains(strings.ToLower(f.Label), strings.ToLower(name)) {
 			f.Confirm = strings.TrimSuffix(f.Label, " all") + " " + name
 		}
 		f.Confirm += "?"

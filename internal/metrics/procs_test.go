@@ -47,3 +47,31 @@ func TestSampleSelf(t *testing.T) {
 	}
 	t.Fatal("didn't find this process")
 }
+
+// What's kept between samples is the same as what's read again.
+func TestSamplesAgree(t *testing.T) {
+	s := NewProcSampler()
+	find := func(list []Proc) Proc {
+		for _, p := range list {
+			if p.PID == os.Getpid() {
+				return p
+			}
+		}
+		t.Fatal("this process isn't listed")
+		return Proc{}
+	}
+	first := find(s.Sample())
+	if first.Cmd == "" || first.User == "" {
+		t.Errorf("read %+v", first)
+	}
+	for range knownFor + 1 {
+		p := find(s.Sample())
+		if p.Cmd != first.Cmd || p.User != first.User || p.Unit != first.Unit || p.Container != first.Container || p.Start != first.Start {
+			t.Errorf("then read %+v", p)
+		}
+	}
+	s.NoKernel = true
+	if with, without := len(NewProcSampler().Sample()), len(s.Sample()); without < with*8/10 {
+		t.Errorf("%d of %d are listed", without, with)
+	}
+}

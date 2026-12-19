@@ -4,6 +4,7 @@ import (
 	"hash/fnv"
 	"math"
 	"slices"
+	"sync"
 )
 
 // Colors for things that have none of their own, such as apps: which one a
@@ -35,16 +36,21 @@ func LCH(l, c, hue float64) RGB {
 	}
 }
 
-// light is a color's channels as light, as screens have it.
-func (c RGB) light() (out [3]float64) {
-	for i, v := range c {
-		if f := float64(v) / 255; f <= .04045 {
+// screenLight is a color channel as light, as screens have it.
+var screenLight = func() (out [256]float64) {
+	for i := range out {
+		if f := float64(i) / 255; f <= .04045 {
 			out[i] = f / 12.92
 		} else {
 			out[i] = math.Pow((f+.055)/1.055, 2.4)
 		}
 	}
 	return out
+}()
+
+// light is a color's channels as light.
+func (c RGB) light() [3]float64 {
+	return [3]float64{screenLight[c[0]], screenLight[c[1]], screenLight[c[2]]}
 }
 
 // Apart is how different two colors look: 0 is the same, .05 is told apart
@@ -83,10 +89,27 @@ func InkOn(back RGB, inks ...RGB) RGB {
 // color its letters add up to, and goes on to the next until there's one
 // that's well apart from those given before: so an app keeps its color as
 // far as it can when others come and go. None is given twice, unless there
-// are more names than colors.
+// are more names than colors. The last answer is kept, as every frame asks
+// the same; it's not to be changed.
 func Distinct(names []string, from []RGB) map[string]RGB {
 	names = slices.Clone(names)
 	slices.Sort(names)
+	given.Lock()
+	defer given.Unlock()
+	if given.out == nil || !slices.Equal(given.names, names) || !slices.Equal(given.from, from) {
+		given.names, given.from, given.out = names, slices.Clone(from), distinct(slices.Clone(names), from)
+	}
+	return given.out
+}
+
+var given struct {
+	sync.Mutex
+	names []string
+	from  []RGB
+	out   map[string]RGB
+}
+
+func distinct(names []string, from []RGB) map[string]RGB {
 	out := map[string]RGB{}
 	var taken []RGB
 	for _, n := range slices.Compact(names) {

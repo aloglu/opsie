@@ -277,13 +277,26 @@ func readApps(dir string) ([]appFolder, error) {
 	return out, nil
 }
 
-func sameDir(a, b string) bool {
+func (m *Model) sameDir(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
-	return err1 == nil && err2 == nil && ra == rb
+	ra, rb := m.realDir(a), m.realDir(b)
+	return ra != "" && ra == rb
+}
+
+// realDir is where a folder really is, or "" if it isn't there. It's looked
+// up once each time the apps are listed.
+func (m *Model) realDir(dir string) string {
+	real, ok := m.dock.dirs[dir]
+	if !ok {
+		real, _ = filepath.EvalSymlinks(dir)
+		if m.dock.dirs == nil {
+			m.dock.dirs = map[string]string{}
+		}
+		m.dock.dirs[dir] = real
+	}
+	return real
 }
 
 // idleApps are the app folders nothing is running from.
@@ -292,7 +305,7 @@ func (m *Model) idleApps() []appFolder {
 	for _, a := range m.dock.apps {
 		running := false
 		for _, c := range m.facts.Containers {
-			if (c.WorkingDir != "" && sameDir(c.WorkingDir, a.dir)) || (c.WorkingDir == "" && c.Project == strings.ToLower(a.name)) {
+			if (c.WorkingDir != "" && m.sameDir(c.WorkingDir, a.dir)) || (c.WorkingDir == "" && c.Project == strings.ToLower(a.name)) {
 				running = true
 				break
 			}

@@ -72,8 +72,6 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.setSnooze(strings.TrimPrefix(f.Special, "snooze:"), m.now.Add(snoozeFor))
 	case strings.HasPrefix(f.Special, "unsnooze:"):
 		return m.setSnooze(strings.TrimPrefix(f.Special, "unsnooze:"), time.Time{})
-	case f.Special == "quit":
-		return m.quit()
 	case f.Special == "motd:on" || f.Special == "motd:off":
 		return m.loginSummary(f.Special == "motd:on")
 	case f.Special == "config:set" || f.Special == "config:unset" || f.Special == "config:add" || f.Special == "config:remove" || f.Special == "config:name":
@@ -300,7 +298,7 @@ func (m *Model) tabPoll() tea.Cmd {
 	case tabStorage:
 		return tea.Batch(m.storagePoll(), m.loadHistory())
 	case tabServices:
-		return tea.Batch(m.pollDocker(), m.pollServices(), m.loadHistory())
+		return tea.Batch(m.pollDocker(), m.pollUses(), m.pollServices(), m.loadHistory())
 	case tabLogs:
 		return m.fetchLogs()
 	case tabAgents:

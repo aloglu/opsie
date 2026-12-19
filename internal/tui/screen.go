@@ -36,7 +36,11 @@ const (
 )
 
 func (m *Model) View() tea.View {
-	v := tea.NewView(m.render())
+	if x := &m.motion; x.draws() {
+		x.text = m.render()
+	}
+	m.made = nil // a design may have what's in it move
+	v := tea.NewView(m.motion.text)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "opsie"
@@ -57,9 +61,9 @@ func (m *Model) render() string {
 		text := strings.Join(design.Wrap("Make the window a little bigger for opsie.", m.width), "\n")
 		return strings.Repeat("\n", max((m.height-strings.Count(text, "\n")-1)/2, 0)) + text
 	}
-	s := m.screen()
+	s := m.motion.content(time.Now(), m.screen)
 	l := &m.lists[m.tab]
-	v := design.View{Scroll: l.scroll, Follow: l.follow}
+	v := design.View{Scroll: l.scroll, Follow: l.follow, Top: l.top}
 	if !l.moved && m.firstItem(m.tab) > 0 {
 		// What's lit first is under the tiles, perhaps out of sight. The page
 		// starts at its top all the same.
@@ -99,6 +103,10 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 	switch t.Do {
 	case design.Open:
 		return m.openItem(m.tab, t.ID)
+	case design.Less:
+		return m.turn(t.ID, -1)
+	case design.More:
+		return m.turn(t.ID, 1)
 	case design.Go:
 		return m.goPage(t.ID)
 	case design.Travel:
@@ -107,8 +115,16 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 			m.logTravel(t.At)
 			return nil
 		}
-		if m.modal == nil || m.modal.span.d == 0 {
-			m.travel(int(t.At*float64(m.lastStep()) + .5))
+		s := m.span()
+		if m.modal != nil {
+			if m.modal.span != (span{}) {
+				return nil
+			}
+			s = m.detailFor(m.modal.key).body.span
+		}
+		if s.d > 0 {
+			from, _ := m.spanAt(s)
+			m.travelTo(from.Add(time.Duration(t.At*float64(s.steps()-1)+.5) * s.step))
 		}
 	case design.Now:
 		m.travel(m.lastStep())
@@ -118,6 +134,8 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 		if _, open := m.jobBadge(); open != nil {
 			return open(m)
 		}
+	case design.Range:
+		return m.nextRange()
 	case design.Press:
 		for _, h := range m.hints() {
 			if h.key == t.ID && h.press != nil {
@@ -197,7 +215,7 @@ func (m *Model) screen() *design.Screen {
 	case tabLogs:
 		s.Log = m.logPage()
 	default:
-		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), Moment: m.momentIn(m.span()), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
+		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), Moment: m.pageMoment(), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
 	}
 	if d := m.modal; d != nil {
 		if d.direct && d.stage != stageView {
@@ -518,9 +536,6 @@ func (m *Model) hints() []hint {
 		if len(m.around(m.modal)) > 1 {
 			out = append(out, hint{key: "[ ]", label: "previous, next"})
 		}
-		if m.thresholdOf(m.modal.link) != "" {
-			out = append(out, hint{key: "- +", label: "change"})
-		}
 		label := "close"
 		if m.modal.prev != nil || m.from != nil {
 			label = "back"
@@ -539,8 +554,14 @@ func (m *Model) hints() []hint {
 		{key: arrows, label: "select"},
 		{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openSelected() }},
 	}
+	if row := m.selectedSetting(); row.Turns {
+		out = append(out, hint{key: "←→", label: "change"})
+	}
 	if m.timed() {
 		out = append(out, hint{key: "←→", label: "move in time"}, hint{key: "[ ]", label: "events"})
+	}
+	if m.rangeable() {
+		out = append(out, hint{key: "h", label: "range", press: func(m *Model) tea.Cmd { return m.nextRange() }})
 	}
 	if !m.live() {
 		out = append(out, hint{key: "esc", label: "now", press: func(m *Model) tea.Cmd { m.travel(m.lastStep()); return nil }})

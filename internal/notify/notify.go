@@ -66,7 +66,7 @@ func Send(ctx context.Context, n config.Notify, m Message) error {
 func ntfy(ctx context.Context, n config.Notify, m Message) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.NtfyURL, strings.NewReader(m.Text()))
 	if err != nil {
-		return err
+		return bare(err)
 	}
 	req.Header.Set("Title", m.Title)
 	priority, tag := "default", "information_source"
@@ -98,9 +98,8 @@ func telegram(ctx context.Context, n config.Notify, m Message) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	err = do(req)
-	// The token is in the URL; keep it out of error messages.
-	if err != nil {
+	// The token is in the address; keep it out of what Telegram says, too.
+	if err := do(req); err != nil {
 		return errors.New(strings.ReplaceAll(err.Error(), n.TelegramToken, "…"))
 	}
 	return nil
@@ -111,17 +110,28 @@ func webhook(ctx context.Context, n config.Notify, m Message) error {
 	body, _ := json.Marshal(map[string]any{"title": m.Title, "text": m.Text(), "lines": m.Lines, "level": level})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.WebhookURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return bare(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	return do(req)
+}
+
+// bare is an error without the address Go puts in front of what went wrong.
+// Whoever has an ntfy topic, a webhook or a bot's token can use it, and errors
+// end up in files and logs everyone on the server can read.
+func bare(err error) error {
+	var in *url.Error
+	if errors.As(err, &in) {
+		return in.Err
+	}
+	return err
 }
 
 func do(req *http.Request) error {
 	req.Header.Set("User-Agent", "opsie")
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("couldn't reach %s: %w", req.URL.Hostname(), bare(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

@@ -58,3 +58,17 @@ func TestFailuresHideTheTelegramToken(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The address of a topic or a webhook is all it takes to use it, and errors
+// go into files others on the server can read.
+func TestFailuresHideTheAddresses(t *testing.T) {
+	srv := httptest.NewServer(nil)
+	srv.Close() // so nothing answers
+	TelegramBase = srv.URL
+	for _, base := range []string{srv.URL, "http://bad host"} {
+		err := Send(context.Background(), config.Notify{NtfyURL: base + "/SECRET", WebhookURL: base + "/SECRET", TelegramToken: "SECRET", TelegramChat: "1"}, Message{Title: "x"})
+		if err == nil || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%v", err)
+		}
+	}
+}

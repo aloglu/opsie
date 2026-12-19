@@ -61,7 +61,10 @@ func TestDesignFitsEverySize(t *testing.T) {
 	eachDesign(t, func(t *testing.T, m *Model) {
 		for _, s := range sizes {
 			m.width, m.height = s[0], s[1]
-			checkFrame(t, "overview", m.render(), s[0], s[1])
+			for _, r := range graphRanges {
+				m.env.Config.Graphs = r
+				checkFrame(t, "overview "+r, m.render(), s[0], s[1])
+			}
 		}
 		if f := os.Getenv("OPSIE_FRAMES"); f != "" {
 			for name, s := range map[string][2]int{"wide": {130, 50}, "phone": {45, 44}} {

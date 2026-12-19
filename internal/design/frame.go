@@ -20,6 +20,9 @@ type View struct {
 	Scroll int
 	// Follow scrolls to the selected item.
 	Follow bool
+	// Top, with Follow, has what's over the selected item at the top: the
+	// heading you went to.
+	Top bool
 	// Inside is how far the details are scrolled, and Seek scrolls them to
 	// the link that's lit.
 	Inside int
@@ -55,16 +58,19 @@ type frame struct {
 	w, h int
 	out  Drawing
 	*Pen
+	// canvases are all that was drawn on, to use again.
+	canvases []*Canvas
 }
 
 // pen draws on a canvas of this screen.
 func (f *frame) pen(c *Canvas) *Pen {
+	f.canvases = append(f.canvases, c)
 	return &Pen{Canvas: c, Phone: IsPhone(f.w), Short: f.h < shortBelow, pal: f.pal, selected: f.s.Selected}
 }
 
 // scroll is a canvas as tall as what's drawn on it.
 func (f *frame) scroll(w int, ground RGB) *Pen {
-	return f.pen(&Canvas{W: w, ground: ground, tall: true})
+	return f.pen(&Canvas{W: w, ground: ground, tall: true, cells: newCells()})
 }
 
 // Draw draws a screen in a design.
@@ -102,14 +108,16 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 	if s.Ask != nil {
 		f.ask(s.Ask)
 	}
-	if f.Phone {
-		f.flash(end-1, s.Flash)
-	} else {
+	if !f.Phone {
 		// Over whatever is open: they're the keys that work there.
 		f.hints(end, s.Hints)
-		f.flash(end, s.Flash)
 	}
+	// Right above the keys, or a phone's pages, which stay in sight.
+	f.flash(end-1, s.Flash)
 	f.out.Text, f.out.Targets = f.String(), f.targets
+	for _, c := range f.canvases {
+		c.done()
+	}
 	return f.out
 }
 
@@ -147,7 +155,7 @@ func (f *frame) page(top, end int) {
 			if len(s.Charts) > 0 {
 				y = f.d.Charts(p, air, s.Charts, s.Moment)
 			}
-			if s.Note.Text != "" || !s.Moment.Live {
+			if s.Note.Text != "" || !s.Moment.Live || s.Moment.Range != "" {
 				y = f.say(p, y+air, []Note{s.Note}, s.Moment)
 			}
 			return y
@@ -218,8 +226,9 @@ func (f *frame) say(p *Pen, y int, list []Note, m Moment) int {
 	}
 	end := y
 	for _, n := range list {
-		if n.Text != "" {
+		if n.Text != "" || live.Range != "" {
 			end = f.d.Title(measure, end, n, live)
+			live.Range = "" // once, with the first
 		}
 	}
 	return max(end, y+1)
@@ -237,6 +246,15 @@ func scrolled(v View, p *Pen, length, room int) int {
 			if to < room {
 				from = 0
 			}
+		}
+		if v.Top {
+			at = 0
+			for _, t := range p.targets {
+				if t.Do == Open && t.Y+t.H <= p.picked[0] {
+					at = max(at, t.Y+t.H)
+				}
+			}
+			return min(at, max(length-room, 0))
 		}
 		if to+1 > at+room {
 			at = to + 1 - room

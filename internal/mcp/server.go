@@ -123,7 +123,6 @@ func New(ctx context.Context, opt Options) *Server {
 		Description: "Monitor and manage your Linux server — health checklist, metrics, Docker, services, logs, storage, network, tunnels, security, updates, and backups.",
 		Version:     env.Version,
 		WebsiteURL:  "https://github.com/aloglu/opsie",
-		Icons:       serverIcons(),
 	}, &sdk.ServerOptions{
 		Instructions: fmt.Sprintf("opsie monitors and manages this Linux server (permission mode: %s). Every mutating action is recorded in opsie's audit log. If admin_available is false on a response, privileged checks and actions require running opsie mcp with sudo or passwordless sudo for opsie helper.", s.policyModeLabel()),
 	})
@@ -278,7 +277,7 @@ func (s *Server) ServeHTTP(ctx context.Context, addr, secret string) error {
 		return fmt.Errorf("refusing to listen on %q; use 127.0.0.1:7337, unix:/run/opsie-mcp/mcp.sock, or a private interface IP:port and expose via Cloudflare Tunnel or Tailscale Serve", addr)
 	}
 	if strings.TrimSpace(secret) == "" {
-		return errors.New("HTTP mode requires an OAuth passphrase; run `opsie mcp --init` or generate one in Settings -> MCP server")
+		return errors.New("HTTP mode requires an OAuth passphrase; run `opsie mcp --init` or generate one in Settings -> MCP")
 	}
 
 	var (
@@ -321,6 +320,7 @@ func (s *Server) ServeHTTP(ctx context.Context, addr, secret string) error {
 	srv := &http.Server{
 		Handler:           s.HTTPHandler(secret),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 	if s.log != nil {
 		if sockPath != "" {

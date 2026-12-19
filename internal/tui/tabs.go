@@ -28,23 +28,25 @@ const (
 
 // tabs are the pages, in the order of their keys. main ones are along the
 // bottom of a phone; the rest are in its menu. span is the stretch of time
-// the page moves through, or none.
+// the page moves through, or none. watched pages have graphs of what's read
+// all the time, and those can be live.
 var tabs = []struct {
 	id        tabID
 	key, name string
 	main      bool
 	span      span
+	watched   bool
 }{
-	{tabNow, "1", "Overview", true, daySpan},
-	{tabCPU, "2", "CPU", true, daySpan},
-	{tabMemory, "3", "Memory", false, daySpan},
-	{tabNetwork, "4", "Network", false, daySpan},
-	{tabStorage, "5", "Storage", false, weekSpan},
-	{tabServices, "6", "Services", true, daySpan},
-	{tabLogs, "7", "Logs", true, span{}},
-	{tabSecurity, "8", "Security", false, daySpan},
-	{tabAgents, "9", "Agents", false, span{}},
-	{tabSettings, "0", "Settings", false, span{}},
+	{tabNow, "1", "Overview", true, daySpan, true},
+	{tabCPU, "2", "CPU", true, daySpan, true},
+	{tabMemory, "3", "Memory", false, daySpan, true},
+	{tabNetwork, "4", "Network", false, daySpan, true},
+	{tabStorage, "5", "Storage", false, weekSpan, true},
+	{tabServices, "6", "Services", true, daySpan, false},
+	{tabLogs, "7", "Logs", true, span{}, false},
+	{tabSecurity, "8", "Security", false, daySpan, false},
+	{tabAgents, "9", "Agents", false, span{}, false},
+	{tabSettings, "0", "Settings", false, span{}, false},
 }
 
 // tabNamed finds a tab by the name a fix or a preview uses for it: the
@@ -78,6 +80,8 @@ type list struct {
 	moved  bool
 	scroll int
 	follow bool
+	// top is set while what's over the selected item belongs at the top.
+	top bool
 }
 
 // sync keeps the same item selected when the list changes under it, or if
@@ -108,12 +112,12 @@ func (l *list) move(delta int, ids []string) {
 	}
 	l.sel = min(max(l.sel+delta, 0), len(ids)-1)
 	l.id = ids[l.sel]
-	l.moved, l.follow = true, true
+	l.moved, l.follow, l.top = true, true, false
 }
 
 func (l *list) pick(id string, ids []string) {
 	if i := slices.Index(ids, id); i >= 0 {
-		l.sel, l.id, l.moved, l.follow = i, id, true, true
+		l.sel, l.id, l.moved, l.follow, l.top = i, id, true, true, false
 	}
 }
 
@@ -152,6 +156,10 @@ func (m *Model) items(tab tabID) []string {
 
 // tables are what's on a page made of them.
 func (m *Model) tables(tab tabID) []design.Table {
+	return once(m, "tables:"+tabs[tab].name, func() []design.Table { return m.listTables(tab) })
+}
+
+func (m *Model) listTables(tab tabID) []design.Table {
 	switch tab {
 	case tabCPU:
 		return m.cpuTables()
@@ -229,6 +237,15 @@ func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 	if tab == tabNow {
 		return m.openOverview(id)
 	}
+	if name, ok := strings.CutPrefix(id, "sec:"); ok {
+		// A section isn't something to open: you go to it.
+		if first := m.firstOf(name); first != "" {
+			m.modal = nil
+			m.lists[tab].pick(first, m.items(tab))
+			m.lists[tab].top = true
+		}
+		return nil
+	}
 	m.lists[tab].pick(id, m.items(tab))
 	if id == "procs:all" {
 		m.procs.all = !m.procs.all
@@ -238,10 +255,6 @@ func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 	if c, ok := m.container(strings.TrimPrefix(id, "ctr:")); ok && tab == tabServices && c.Project != "" {
 		// A container that's one of an app's is found under the app.
 		m.lists[tab].pick("proj:"+c.Project, m.items(tab))
-	}
-	if s := m.sectionOf(id); tab == tabSettings && s != "" {
-		// And a setting under its section.
-		m.lists[tab].pick(s, m.items(tab))
 	}
 	m.modal = &modal{key: itemKey(id)}
 	return m.entered()
@@ -271,15 +284,15 @@ type origin struct {
 // it comes back to where you were.
 func (m *Model) visit(tab tabID, id string) tea.Cmd {
 	if tab == m.tab {
-		if m.modal != nil {
+		if m.modal != nil && !strings.HasPrefix(id, "sec:") {
 			return m.openLink(itemKey(id))
 		}
 		return m.openItem(tab, id)
 	}
 	from := origin{tab: m.tab, id: m.selectedID(), moment: m.moment, scroll: m.lists[m.tab].scroll}
-	was := m.span()
+	was := tabs[m.tab].span
 	cmd := m.switchTab(tab)
-	if m.span() == was {
+	if tabs[tab].span == was {
 		m.moment = from.moment
 	}
 	open := m.openItem(tab, id)

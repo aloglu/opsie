@@ -279,16 +279,16 @@ func TestWatcherStates(t *testing.T) {
 		t.Fatalf("stale: %+v", r)
 	}
 	w.Checked, w.Version = now.Add(-10*time.Second), "v0.9.0"
-	if r := get(w); r.Status != Info || labels(r) != "Set up alerts,Update them,Show summary at login,Logs,Turn off" {
+	if r := get(w); r.Status != Info || labels(r) != "Set up alerts,Update,Show at login,Logs,Turn off" {
 		t.Fatalf("no targets, old version: %s %+v", labels(r), r)
 	}
 	w.Motd = true
-	if r := get(w); !strings.Contains(labels(r), "Hide summary at login") {
+	if r := get(w); !strings.Contains(labels(r), "Hide at login") {
 		t.Fatalf("motd on: %s", labels(r))
 	}
 	w.Motd = false
 	w.Version, w.Notify.NtfyURL = "v1.0.0", "https://ntfy.sh/x"
-	if r := get(w); r.Status != OK || labels(r) != "Send a test alert,Show summary at login,Logs,Turn off" || r.Summary != "on · alerts by ntfy" {
+	if r := get(w); r.Status != OK || labels(r) != "Send test,Show at login,Logs,Turn off" || r.Summary != "on · alerts by ntfy" {
 		t.Fatalf("on: %s %+v", labels(r), r)
 	}
 	w.SendError = "401 Unauthorized"

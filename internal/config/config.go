@@ -26,6 +26,12 @@ type Config struct {
 	// Design is how everything is drawn. The dashboard knows which there
 	// are, and draws the first of them for "" or one it doesn't have.
 	Design string `toml:"design"`
+	// Motion has readings glide to the next one. Without it they're there at
+	// once, which takes less of the CPU and sends less.
+	Motion bool `toml:"motion"`
+	// Graphs is what the graphs show: "live" for the latest readings, which
+	// move over with each new one, or the last "12h" or "24h".
+	Graphs string `toml:"graphs"`
 	// AppsDir is where your apps' folders are, each with a compose file.
 	// "~" is your home.
 	AppsDir    string     `toml:"apps_dir"`
@@ -322,8 +328,8 @@ type MCP struct {
 // Default returns the settings used when config.toml doesn't say otherwise.
 func Default() Config {
 	return Config{
-		RefreshSeconds: 2,
-		CheckSeconds:   30,
+		RefreshSeconds: 1, Motion: true, Graphs: "live",
+		CheckSeconds: 30,
 		Thresholds: Thresholds{
 			DiskWarn: 85, DiskCrit: 95,
 			MemoryWarn: 90, MemoryCrit: 97,
@@ -404,6 +410,9 @@ func (c *Config) clamp() {
 		c.Agents.LowPercent = d.Agents.LowPercent
 	}
 	n := &c.Notify
+	if c.Graphs != "12h" && c.Graphs != "24h" {
+		c.Graphs = "live"
+	}
 	if n.Level != "warn" && n.Level != "crit" {
 		n.Level = "warn"
 	}

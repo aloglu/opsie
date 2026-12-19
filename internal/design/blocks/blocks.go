@@ -7,6 +7,7 @@
 package blocks
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -231,7 +232,16 @@ func (Design) Title(p *design.Pen, y int, say design.Note, m design.Moment) int 
 		if say.Level != design.Calm {
 			color = said(say.Level, cream)
 		}
-		for _, line := range design.Wrap(say.Text, p.W-4) {
+		room := p.W - 4
+		if m.Range != "" {
+			w := design.Width(m.Range)
+			p.Right(p.W-2, y, m.Range, soft, false)
+			p.Tap(p.W-3-w, y, w+3, 1, design.Range, "")
+			if room -= w + 2; say.Text == "" {
+				return y + 1
+			}
+		}
+		for _, line := range design.Wrap(say.Text, room) {
 			p.Text(2, y, line, color, true)
 			y++
 		}
@@ -443,7 +453,7 @@ func tile(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, hours 
 	}
 	p.Rect(x, y, n, h, label)
 	p.Rect(x+n, y, w-n, h, u.field)
-	area(p, x+n, y, w-n, h, design.Columns(c.Values, w-n), u, c.Warn, c.Bad)
+	area(p, x+n, y, w-n, h, c.Columns(w-n), u, c.Warn, c.Bad)
 	if c.Errors != nil {
 		p.Area(x+n, y, w-n, h, design.Columns(c.Errors, w-n), func(_, _ float64, _ design.RGB, _ int) design.RGB { return coral })
 	}
@@ -464,7 +474,7 @@ func tile(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, hours 
 			}
 		}
 	}
-	if !m.Fixed {
+	if !m.Fixed && !c.Rolling {
 		p.Timeline(x+n, y, w-n, h)
 	}
 
@@ -536,14 +546,14 @@ func parts(p *design.Pen, x, y, w, h int, c design.Chart) {
 		}
 		p.Text(x+2, Y, design.Fit(a.Name, nameW), u.bright, false)
 		p.Rect(bx, Y, bw, 1, u.field)
-		fill := design.Mix(u.fill, u.bright, max(0, a.Part-.4))
+		fill := design.Mix(u.fill, u.bright, max(0, inSteps(a.Part)-.4))
 		switch a.Level {
 		case design.Warn:
 			fill = amber
 		case design.Bad:
 			fill = coral
 		}
-		p.Rect(bx, Y, filled(a.Part, bw), 1, fill)
+		p.Bar(bx, Y, bw, a.Part, fill)
 		p.Right(x+w-2, Y, a.Value, white, true)
 	}
 }
@@ -814,7 +824,22 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 
 	// The names of the columns are in the title's row, as far as it leaves
 	// them room, and over the figures where those end.
-	if y++; t.Title+t.Note != "" || len(t.Cols) > 0 {
+	if y++; t.Section != nil {
+		p.Rect(0, y, w, 1, raised)
+		room := w
+		if t.Title == "" && c.name+design.Width(t.Section.Say)+2+design.Width(t.Note) < w-2 {
+			p.Right(w-2, y, t.Note, soft, false)
+			room -= design.Width(t.Note) + 2
+		}
+		end := p.Text(2, y, design.Fit(t.Section.Name, w-4), cream, true)
+		if x := max(c.name, end+2); x < room-2 {
+			p.Text(x, y, design.Fit(t.Section.Say, room-x-2), idle, false)
+		}
+		if y++; t.Title != "" {
+			y++
+		}
+	}
+	if t.Title != "" || t.Section == nil && t.Note != "" || len(t.Cols) > 0 {
 		end := p.Text(2, y, design.Fit(t.Title, w-4), cream, true)
 		for i, x := range []int{c.name + before(t.Col(0), c.figure), alsoX + before(t.Col(1), c.second), sideX} {
 			if s := t.Col(i); s != "" && x > end && (i < 2 || c.side > 0) {
@@ -855,6 +880,9 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			continue
 		}
 		p.Text(2, y, design.Fit(r.Name, c.name-3), name, true)
+		if on && r.Turns {
+			turns(p, y, c, r)
+		}
 		side, color := r.Side, soft
 		if r.Tag.Text != "" {
 			side, color = r.Tag.Text, straw
@@ -888,10 +916,14 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			p.Text(c.name, y, design.Fit(r.Text, room), say, false)
 		} else {
 			if r.Wide {
-				amount(p, c.name, y, c.amounts(), c.figure, r.Main, on)
+				gap := 0
+				if r.Turns {
+					gap = 2 // for its arrow
+				}
+				amount(p, c.name, y, c.amounts(), c.figure, gap, r.Main, on)
 			} else {
-				amount(p, c.name, y, c.main, c.figure, r.Main, on)
-				amount(p, alsoX, y, c.also, c.second, r.Also, on)
+				amount(p, c.name, y, c.main, c.figure, 0, r.Main, on)
+				amount(p, alsoX, y, c.also, c.second, 0, r.Also, on)
 			}
 			if c.side > 0 {
 				p.Text(sideX, y, design.Fit(side, c.side-2), color, false)
@@ -1024,10 +1056,35 @@ func meter(p *design.Pen, x, y, w, figure, tillW int, l design.Limit, back desig
 	p.Text(x+w-tillW, y, l.Till, quiet, false)
 }
 
+// turns are the arrows around a value that ← and → change. They're in cells
+// that are empty otherwise, and can be tapped.
+func turns(p *design.Pen, y int, c columns, r *design.Line) {
+	from, to := c.name-2, c.name+design.Width(r.Text)+1
+	if r.Main != nil {
+		from, to = c.name+before(r.Main.Value, c.figure)-2, c.name+c.figure+1
+	}
+	if from < 2+min(design.Width(r.Name), c.name-3) {
+		from++ // a long name leaves one cell
+	}
+	for _, a := range []struct {
+		x    int
+		sign string
+		goes bool
+		do   design.Do
+	}{{from, "<", r.Less, design.Less}, {to, ">", r.More, design.More}} {
+		ink := hues[design.CPU].fill
+		if !a.goes {
+			ink = design.Mix(cream, tan, .35)
+		}
+		p.Text(a.x, y, a.sign, ink, true)
+		p.Tap(a.x-1, y, 3, 1, a.do, r.ID)
+	}
+}
+
 // amount draws a figure and the line that says how much it is, in w
 // columns with the room after it. Figures are in a column figure wide and
 // lines start under each other, so both can be compared down the list.
-func amount(p *design.Pen, x, y, w, figure int, a *design.Amount, on bool) {
+func amount(p *design.Pen, x, y, w, figure, gap int, a *design.Amount, on bool) {
 	if a == nil {
 		return
 	}
@@ -1048,13 +1105,13 @@ func amount(p *design.Pen, x, y, w, figure int, a *design.Amount, on bool) {
 	value := design.Fit(a.Value, figure)
 	p.Text(x+before(value, figure), y, value, ink, a.Off || a.Part > 0)
 	// One of a cell or two would say nothing.
-	if long := w - figure - 1 - after; long > 2 && !a.Off {
+	if long := w - figure - 1 - gap - after; long > 2 && !a.Off {
 		u := hues[a.Kind]
 		color := u.fill
 		if !on {
-			color = design.Mix(u.fill, u.bright, design.Clamp(a.Part)*.7)
+			color = design.Mix(u.fill, u.bright, inSteps(a.Part)*.7)
 		}
-		p.Text(x+figure+1, y, line(a.Part, long), color, false)
+		p.Text(x+figure+1+gap, y, line(a.Part, long), color, false)
 	}
 }
 
@@ -1066,6 +1123,11 @@ func before(s string, figure int) int {
 	}
 	return max(figure-design.Width(s), 0)
 }
+
+// The color of a line or a bar goes by how long it is, in steps too small to
+// see. Without them all of it would be drawn again for every frame in which
+// it grows by a bit.
+func inSteps(part float64) float64 { return math.Round(design.Clamp(part)*12) / 12 }
 
 // line is as long as its part of w, to half a cell, and there if it's
 // anything at all.
@@ -1230,7 +1292,7 @@ func ranking(p *design.Pen, x, y, w int, r design.Ranking, o *design.Overview) i
 		}
 		p.Rect(x, y, w, 1, row)
 		p.Text(x+2, y, design.Fit(s.Name, nameW-3), name, true)
-		amount(p, x+nameW, y, w-nameW, figure, &design.Amount{Kind: r.Kind, Value: s.Value, Part: s.Part}, on)
+		amount(p, x+nameW, y, w-nameW, figure, 0, &design.Amount{Kind: r.Kind, Value: s.Value, Part: s.Part}, on)
 		y++
 	}
 	return y

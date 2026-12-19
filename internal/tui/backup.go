@@ -109,7 +109,7 @@ func offServerCost(cfg config.Backup, per uint64, scheduled bool) string {
 	if cfg.KeepRemote > 0 {
 		return out + " opsie keeps the last " + strconv.Itoa(cfg.KeepRemote) + " there, about " + human.Bytes(per*uint64(cfg.KeepRemote)) + " in all."
 	}
-	return out + " Nothing clears the old ones there, so it keeps growing; set Keep off the server in Settings to cap it."
+	return out + " Nothing clears the old ones there, so it keeps growing; set Remote retention in Settings to cap it."
 }
 
 type backupsMsg struct {
@@ -215,8 +215,8 @@ func (m *Model) encryptionDetail(b *detailBuilder) detail {
 		b.text("Backups hold your apps' data, passwords included. Encrypted, only the secret key opens them, so copies kept elsewhere are safe.", plain)
 		b.text("With age. Make a key here, or use your own public key.", t.subtle)
 		return detail{title: "Backup encryption", headline: headline(t, health.Info, "off", "backups aren't encrypted"), body: b.body, fixes: []health.Fix{
-			{Label: "Make a key", Special: "backupkey:new"},
-			{Label: "Use my own key", Special: "config:set", Args: map[string]string{"key": "backup.encrypt_to"},
+			{Label: "Generate key", Special: "backupkey:new"},
+			{Label: "Use own key", Special: "config:set", Args: map[string]string{"key": "backup.encrypt_to"},
 				Input: &health.Input{Prompt: "Public key", Arg: "value", Kind: "agepub", Placeholder: "age1…"}},
 		}}
 	}
@@ -227,8 +227,8 @@ func (m *Model) encryptionDetail(b *detailBuilder) detail {
 	case haveFile && slices.Contains(pub, to):
 		b.kv("Secret key", "on this server, in "+tildePath(m.env.Paths.BackupKey()))
 		b.text("Restores here use it on their own. Keep a copy elsewhere too, like a password manager: copies off the server need it. Then you can remove it from here, and restores ask for it.", t.subtle)
-		fixes = append(fixes, health.Fix{Label: "Show the secret key", Special: "backupkey:show"},
-			health.Fix{Label: "Remove the key from this server", Special: "backupkey:remove", Danger: true,
+		fixes = append(fixes, health.Fix{Label: "Show key", Special: "backupkey:show"},
+			health.Fix{Label: "Remove key", Special: "backupkey:remove", Danger: true,
 				Confirm: "Remove the secret key from this server? Only do this if you've saved it somewhere else: without it, encrypted backups can't be restored. Restores will ask you to paste it."})
 	case haveFile:
 		b.kv("Secret key", "not on this server")
@@ -238,9 +238,9 @@ func (m *Model) encryptionDetail(b *detailBuilder) detail {
 		b.text("Restoring an encrypted backup asks you to paste its secret key.", t.subtle)
 	}
 	fixes = append(fixes,
-		health.Fix{Label: "Make a new key", Special: "backupkey:new", Danger: true,
+		health.Fix{Label: "Replace key", Special: "backupkey:new", Danger: true,
 			Confirm: "Make a new key and encrypt backups to it from now on? Backups made before still need the old secret key; it stays in the key file if it's there."},
-		health.Fix{Label: "Turn encryption off", Special: "config:unset", Args: map[string]string{"key": "backup.encrypt_to"}, Danger: true,
+		health.Fix{Label: "Turn off", Special: "config:unset", Args: map[string]string{"key": "backup.encrypt_to"}, Danger: true,
 			Confirm: "Stop encrypting new backups? The ones already made stay encrypted and still need their key."})
 	return detail{title: "Backup encryption", headline: headline(t, health.OK, "on", ""), body: b.body, fixes: fixes}
 }
@@ -376,7 +376,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		b.kv("Copies to", "only this server"+t.dim.Render(" · set up copies in Settings"))
 	}
 	nightlyOn := slices.Contains(cfg.Nightly, project)
-	nightly := health.Fix{Label: "Back up on a schedule", Special: "config:add", Args: map[string]string{"key": "backup.nightly", "value": project},
+	nightly := health.Fix{Label: "Schedule", Special: "config:add", Args: map[string]string{"key": "backup.nightly", "value": project},
 		Done: project + " is backed up " + schedule(cfg) + " at " + cfg.At}
 	if nightlyOn {
 		word := schedule(cfg) + " · " + cfg.At
@@ -394,7 +394,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		if !m.watcher.Running(m.now) {
 			b.text("The background checks aren't running, so scheduled backups don't either.", t.warnText)
 		}
-		nightly = health.Fix{Label: "Stop scheduled backups", Special: "config:remove", Args: map[string]string{"key": "backup.nightly", "value": project},
+		nightly = health.Fix{Label: "Unschedule", Special: "config:remove", Args: map[string]string{"key": "backup.nightly", "value": project},
 			Done: project + " isn't backed up on a schedule anymore"}
 	}
 
@@ -407,12 +407,13 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		}
 		if running > 0 {
 			fixes = append(fixes,
-				health.Fix{Label: "Back up now", Op: "backup.create", Args: args("1"), Danger: true, Wanted: true, Done: "Backed up " + project,
+				health.Fix{Label: "Back up", Op: "backup.create", Args: args("1"), Danger: true, Wanted: true, Done: "Backed up " + project,
 					Confirm: "Stop " + project + " while it's copied, then start it again? Stopping first means databases are saved whole. It's usually down for under a minute; a big app takes longer."},
-				health.Fix{Label: "Back up without stopping", Op: "backup.create", Args: args(""), Done: "Backed up " + project})
-			b.text("Without stopping, a busy database may need repair after a restore.", t.dim)
+				health.Fix{Label: "Live backup", Full: "Back up " + project + " without stopping", Op: "backup.create", Args: args(""), Done: "Backed up " + project,
+					Confirm: "Back up " + project + " while it keeps running? Its databases may not be saved whole, and need repair after a restore."})
+			b.text("In a live backup the app keeps running: a busy database may need repair after a restore.", t.dim)
 		} else {
-			fixes = append(fixes, health.Fix{Label: "Back up now", Op: "backup.create", Args: args(""), Wanted: true, Done: "Backed up " + project})
+			fixes = append(fixes, health.Fix{Label: "Back up", Op: "backup.create", Args: args(""), Wanted: true, Done: "Backed up " + project})
 		}
 	}
 
@@ -425,7 +426,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 	case s.err != "":
 		b.text(s.err, t.dangerText)
 		if m.admin == nil || !m.admin.Alive() {
-			fixes = append([]health.Fix{{Label: "Unlock admin access", Special: "unlock"}}, fixes...)
+			fixes = append([]health.Fix{{Label: "Unlock", Special: "unlock"}}, fixes...)
 		}
 	case s.at.IsZero():
 		b.text("Looking for backups…", t.dim)
@@ -452,7 +453,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 			for _, p := range a.Paths {
 				b.row("  " + tildePath(p))
 			}
-			fixes = append(fixes, health.Fix{Label: "Delete the set-aside data", Op: "backup.discard", Danger: true,
+			fixes = append(fixes, health.Fix{Label: "Delete old data", Full: "Delete the old data of " + project, Op: "backup.discard", Danger: true,
 				Args: map[string]string{"project": project, "dir": m.backupDir()}, Done: "Deleted the set-aside data",
 				Confirm: "Delete " + project + "'s data from before the restore (" + human.Bytes(a.Size) + ")? This can't be undone."})
 		}
@@ -509,18 +510,16 @@ func (m *Model) backupFileDetail(path string, b *detailBuilder) detail {
 	if len(bk.Skipped) > 0 {
 		b.text("Not in this backup: "+strings.Join(bk.Skipped, ", ")+".", t.warnText)
 	}
-	check := health.Fix{Label: "Check this backup", Op: "backup.verify", Args: map[string]string{"file": bk.Path, "dir": m.backupDir()}}
+	check := health.Fix{Label: "Verify", Full: "Verify the backup of " + bk.Project, Op: "backup.verify", Args: map[string]string{"file": bk.Path, "dir": m.backupDir()}}
 	if k, ok := args["keyfile"]; ok {
 		check.Args["keyfile"] = k
-	} else if bk.Encrypted() {
-		check.Label = "Check it's intact"
 	}
 	fixes := []health.Fix{restore, check}
 	if offsite.Configured(m.env.Config.Backup) {
-		fixes = append(fixes, health.Fix{Label: "Copy off the server", Special: "backupcopy:" + bk.Path})
+		fixes = append(fixes, health.Fix{Label: "Upload", Special: "backupcopy:" + bk.Path})
 	}
 	fixes = append(fixes, []health.Fix{
-		{Label: "Delete this backup", Op: "backup.delete", Args: map[string]string{"file": bk.Path, "dir": m.backupDir()}, Danger: true,
+		{Label: "Delete", Full: "Delete the backup of " + bk.Project, Op: "backup.delete", Args: map[string]string{"file": bk.Path, "dir": m.backupDir()}, Danger: true,
 			Done: "Deleted the backup", Confirm: "Delete the backup of " + bk.Project + " from " + m.backupWhen(bk.Created) + "? This can't be undone."},
 		{Label: "‹ Backups of " + bk.Project, Special: "backup:" + bk.Project},
 	}...)

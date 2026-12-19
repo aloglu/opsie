@@ -158,7 +158,7 @@ func sheet() *design.Screen {
 			{Title: "Limits", Cols: []string{"Used", "", "Starts over"}, Rows: []design.Line{
 				{ID: "limit:a", Name: "Claude Code", Main: amount(design.Claude, "91% of week", .91), Wide: true, Level: design.Warn, Side: "Mon 19:00"},
 				{ID: "site:a", Name: "photos site", Main: &design.Amount{Kind: design.Network, Value: "no answer", Off: true}, Also: amount(design.Disk, "9.1G", .8), Level: design.Bad}}},
-			{Title: "Keys", Note: "2 keys", Rows: []design.Line{{ID: "key:a", Name: "laptop", Text: "ed25519, used 28m ago"}, {ID: "key:b", Name: "Debian", Text: "7 packages", New: true, Side: "today"}, {ID: "key:add", Name: "Add a key", Add: true}}},
+			{Section: &design.Section{Name: "Access", Say: "by key only"}, Title: "Keys", Note: "2 keys", Rows: []design.Line{{ID: "key:a", Name: "laptop", Text: "ed25519, used 28m ago"}, {ID: "key:b", Name: "Debian", Text: "7 packages", New: true, Side: "today"}, {ID: "key:add", Name: "Add a key", Add: true}}},
 			{Title: "Who got in", Empty: "Nobody but you."},
 		},
 	}

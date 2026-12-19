@@ -90,10 +90,22 @@ The owner says "theme" for what the code calls a *design*.
 | *owner* | The scroll bar is only there for three seconds after scrolling, and nothing moves for it | The same day |
 | *owner* | Logs are newest first; time along the charts stays left to right | "Today should be at the top", 2026-12-19 |
 | *owner* | `/` is Find everywhere, and a key means one thing. Logs' filter is `f` | "I hate inconsistent design", 2026-12-19 |
+| *owner* | All settings are on the Settings page, under their sections; `←` `→` change one, `enter` opens it to choose there | "I don't think it makes sense to hide all the settings in a pop up modal", 2026-12-20. A list of sections that opened was built first |
+| *owner* | The lit setting has coloured arrows on both sides, always, and choices go round | "If no setting to the left of that setting, we should toggle/loop", 2026-12-20 |
+| *owner* | Those arrows have no background of their own | "I hate the new colors", of white on blue cells, the same day |
+| *owner* | Messages ("Graph range: live") are in the row above the hints, not over them | 2026-12-20 |
+| *owner* | The graphs are live, or of 12 or 24 hours; live is the default | 2026-12-20 |
+| *owner* | The MCP server has no pictures: no icons, none on its sign-in page | "I don't want any images", 2026-12-20 |
+| *owner* | Settings' sections are in alphabetical order; opsie's own is *Customize*; the keys, quitting and actions taken aren't settings | The same day |
+| *owner* | Names in Settings are short nouns in the usual terms, never half sentences: see [BEHAVIOUR.md](BEHAVIOUR.md#settings) | "Shorter the better without sacrificing on descriptive nature". The names were approved as a list, 2026-12-20. Don't rename them without asking |
+| *owner* | Buttons are a verb, or three words at most | "They too are too long", 2026-12-20. Approved as a list; *Live backup* asks first, as it can leave a database needing repair |
+| *agent* | Numbers don't go round | A threshold that went from 100% to 1% would set off everything |
+| *agent* | `←` `→` don't change how many backups are kept | Files are deleted by it, and an arrow is easily pressed by accident |
 | *agent* | What's opened on Logs opens there too, as on Overview; `esc` goes from one log to everything | Follows from the owner's rule that the same key does the same everywhere |
 | *agent* | The firewall's blocks, and sshd's complaints about strangers, aren't errors on Logs | There are thousands a day, and errors have to mean something |
 | *owner* | Popup on a desktop, full page on a phone, no imitation of rounded corners | See above |
 | *owner* | Changing the backend for this is fine | For example recording what each app used |
+| *owner* | Readings come every second, and what's measured glides to them, unless that's turned off; switching pages shows nothing half read; all of it has to take little of the CPU | "Reduce stutters between switches, make readings much more faster, and graphs moving much more smoother. As well as the numbers switching smoother", 2026-12-19. How: [BEHAVIOUR.md](BEHAVIOUR.md#how-things-move) |
 | *owner* | A design must be removable by anyone, without reading the rest | So a design is one folder and two lines, and tests hold it to that |
 | | A design only draws. What's said, its order, and what keys do are shared | Otherwise every page is written three times, and they drift apart |
 | | Text has a *role* (quiet, warning, key), never a colour; a design's palette gives the role its colour | The details of 90-odd things are built as styled text; this keeps them all, for every design |

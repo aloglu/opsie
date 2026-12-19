@@ -29,6 +29,7 @@ type Unit struct {
 	RefuseStop         bool
 	Fragment           string
 	TriggeredBy        string
+	Group              string // its control group
 	Type               string // simple, oneshot, forking, …
 }
 
@@ -49,7 +50,7 @@ type Timer struct {
 
 var props = []string{"Id", "Description", "LoadState", "ActiveState", "SubState", "UnitFileState", "Result", "MainPID",
 	"MemoryCurrent", "CPUUsageNSec", "TasksCurrent", "NRestarts", "ActiveEnterTimestamp", "CanReload", "CanStop",
-	"RefuseManualStop", "FragmentPath", "TriggeredBy", "Type"}
+	"RefuseManualStop", "FragmentPath", "TriggeredBy", "Type", "ControlGroup"}
 
 // Services lists every loaded service.
 func Services(ctx context.Context) ([]Unit, error) {
@@ -102,7 +103,7 @@ func ParseShow(out string) []Unit {
 		}
 		u := Unit{
 			Name: p["Id"], Description: p["Description"], Active: p["ActiveState"], Sub: p["SubState"],
-			FileState: p["UnitFileState"], Result: p["Result"], Fragment: p["FragmentPath"], TriggeredBy: p["TriggeredBy"], Type: p["Type"],
+			FileState: p["UnitFileState"], Result: p["Result"], Fragment: p["FragmentPath"], TriggeredBy: p["TriggeredBy"], Type: p["Type"], Group: p["ControlGroup"],
 			CanReload: p["CanReload"] == "yes", CanStop: p["CanStop"] != "no", RefuseStop: p["RefuseManualStop"] == "yes",
 		}
 		u.MainPID, _ = strconv.Atoi(p["MainPID"])

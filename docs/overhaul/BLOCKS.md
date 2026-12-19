@@ -62,7 +62,7 @@ In the label, from column 2:
 
 A reading past its warning has an amber label, past its problem line a coral one, with all its text in ember.
 
-The chart is a filled area to an eighth of a cell, with two shades a cell. Colour by height p (0 bottom, 1 top of the tile) in a column that reaches `top`: `mix(field, mix(fill, bright, max(0, p − .25) × 1.1), .55 + .45 × p/top)`. So it's deep at its foot and brighter the higher it goes. Columns past the warning line are amber all the way, past the problem line coral. Errors in a log's chart are a second area, coral, on top.
+The chart is a filled area to an eighth of a cell, with two shades a cell. Colour by height p (0 bottom, 1 top of the tile) in a column that reaches `top`: `mix(field, mix(fill, bright, max(0, p − .25) × 1.1), .55 + .45 × p/top)`. So it's deep at its foot and brighter the higher it goes. Columns past the warning line are amber all the way, past the problem line coral. Errors in a log's chart are a second area, coral, on top. The columns come from `Chart.Columns`, which knows about the last one of a live chart.
 
 Times are white, on the chart's last row, over the picture. The needle of the moment is one column, the cell's own colours mixed .65 with white.
 
@@ -72,7 +72,7 @@ Times are white, on the chart's last row, over the picture. The needle of the mo
 | Other pages | one chart: the whole width; two: half each, or 62% and the rest if the second has bars. 10 rows, Logs and short 7. All with bars: as wide as each other. A phone: 6 rows each, under each other; three with bars 9 rows |
 | In details | under each other, 4 to 9 rows each, as there's room. Same tile |
 
-**Bars in place of a timeline** (cores, where memory is, an agent's week): the whole tile is `mix(field, black, .45)`. Name in *bright*, bold, under an empty row, its note after it if there's room, and its figure, if it has one, at the right end in white, bold. One row a part: its name in *bright*, then a bar with *field* as its empty part and `mix(fill, bright, max(0, part − .4))` as its full part, and the value at the right end, white, bold. The bars start in one column and end in another.
+**Bars in place of a timeline** (cores, where memory is, an agent's week): the whole tile is `mix(field, black, .45)`. Name in *bright*, bold, under an empty row, its note after it if there's room, and its figure, if it has one, at the right end in white, bold. One row a part: its name in *bright*, then a bar with *field* as its empty part and `mix(fill, bright, max(0, part − .4))` as its full part, to an eighth of a column, and the value at the right end, white, bold. The bars start in one column and end in another.
 
 ## Tiles
 
@@ -94,7 +94,7 @@ Selected: the row is *ember*, its text its level's colour mixed .6 with white, a
 
 ## Titles
 
-A section's title is cream and bold, at column 2, with an empty row above it. No line, no mark. The page's title and its note are the same, and go on over a second row where they don't fit.
+A section's title is cream and bold, at column 2, with an empty row above it. No line, no mark. The page's title and its note are the same, and go on over a second row where they don't fit. At the right end of that row, 2 columns in, is what the graphs show (`Moment.Range`: *Live*, *Last 12 hours*) in *soft*. A page with graphs and no note has the row for that alone.
 
 ## Tables
 
@@ -112,6 +112,10 @@ An **amount** is its figure, white and bold, and after 1 column a thin line as l
 A **told** row has its text where the figures start, in *idle*; *straw* if it's something new. Its side text is in the side column where others have amounts or there's more about them, also in a table that only tells, from 100 columns on, if what it tells leaves room for that in every row. Otherwise it's at the right end (`TestTablesLineUp`).
 
 A table without a title, a note and column names starts with its rows.
+
+**A section** (`Table.Section`, on Settings) starts with an empty row, then its name on a band of *raised* over the whole width, cream, bold, at column 2, and how things are in it where the values start, in *idle*. A table with a title follows after another empty row; one without starts right under the band, with its note at the band's right end in *soft*, if there's room.
+
+**What `←` `→` change** has `<` and `>` around its value while it's lit, a cell between: bold, in the CPU's *fill*, a blue that stands out on cream, with nothing behind them (the owner's rule). One that can't go further is nearly cream. They're in cells that are empty otherwise, so nothing moves: the line of an amount starts two cells later in such rows. Where a long name leaves one cell, `<` is right before the value.
 
 The tag is pale for a problem, straw for anything else; side text is soft.
 

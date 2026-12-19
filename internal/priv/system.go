@@ -19,21 +19,54 @@ import (
 // Vital units keep the server reachable or running at all. opsie won't
 // stop or disable them; restarting is still fine.
 var vital = map[string]bool{
-	"ssh.service": true, "sshd.service": true, "dbus.service": true, "dbus-broker.service": true,
-	"systemd-journald.service": true, "systemd-logind.service": true, "systemd-udevd.service": true,
-	"systemd-networkd.service": true, "systemd-resolved.service": true, "networking.service": true,
-	"NetworkManager.service": true, "polkit.service": true,
+	"ssh": true, "sshd": true, "dbus": true, "dbus-broker": true,
+	"systemd-journald": true, "systemd-logind": true, "systemd-udevd": true,
+	"systemd-networkd": true, "systemd-resolved": true, "networking": true,
+	"NetworkManager": true, "polkit": true,
 }
 
 // Vital reports whether stopping or disabling a unit could cut the server
-// off or break it.
-func Vital(unit string) bool { return vital[unit] || strings.HasPrefix(unit, "user@") }
+// off or break it. A socket counts as the service it starts: on Ubuntu it's
+// ssh.socket that SSH listens with.
+func Vital(unit string) bool {
+	name := unit
+	for _, kind := range []string{".service", ".socket"} {
+		name = strings.TrimSuffix(name, kind)
+	}
+	if name == unit {
+		return false
+	}
+	for _, p := range []string{"user@", "ifup@", "dbus-org.freedesktop.", "systemd-journald-", "systemd-udevd-", "systemd-logind-"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return vital[name]
+}
+
+// powerUnits are services that turn the whole server off, restart it or put
+// it to sleep.
+var powerUnits = map[string]bool{
+	"systemd-reboot": true, "systemd-poweroff": true, "systemd-halt": true, "systemd-kexec": true, "systemd-soft-reboot": true, "systemd-exit": true,
+	"systemd-suspend": true, "systemd-hibernate": true, "systemd-hybrid-sleep": true, "systemd-suspend-then-hibernate": true,
+	"emergency": true, "rescue": true,
+}
+
+// wholeSystem reports whether a unit is about the server as a whole, and not
+// one thing on it. Starting reboot.target restarts it, which has an operation
+// of its own, with the access that takes.
+func wholeSystem(unit string) bool {
+	return strings.HasSuffix(unit, ".target") || powerUnits[strings.TrimSuffix(unit, ".service")]
+}
 
 func unitChange(verb string) func(context.Context, map[string]string) (any, error) {
 	return func(ctx context.Context, args map[string]string) (any, error) {
 		unit := args["unit"]
 		if !ValidUnit(unit) {
 			return nil, fmt.Errorf("%q isn't a unit name", unit)
+		}
+		if wholeSystem(unit) && verb != "reset-failed" {
+			return nil, fmt.Errorf("%s is about the whole server, and opsie only changes single services", unit)
 		}
 		if (verb == "stop" || verb == "disable") && Vital(unit) {
 			return nil, fmt.Errorf("opsie won't %s %s: the server needs it to stay reachable. Restart it instead", verb, unit)

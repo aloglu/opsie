@@ -35,7 +35,7 @@ func (m *Model) triedChart() design.Chart {
 		c.Values = append(c.Values, float64(n)/float64(max(top, 10)))
 	}
 	if m.timed() && !m.live() {
-		c.Figure, c.Note = fmt.Sprint(counts[m.stepOf(m.moment)]), "in those 5 minutes"
+		c.Figure, c.Note = fmt.Sprint(counts[min(max(int(m.moment.Sub(from)/s.step), 0), len(counts)-1)]), "in those 5 minutes"
 	}
 	return c
 }
@@ -208,7 +208,7 @@ func (m *Model) keysTable() design.Table {
 	}
 	t.Note = human.Plural(len(t.Rows), "key", "keys")
 	if f.User != "" {
-		t.Rows = append(t.Rows, adding("do:keyadd:"+f.User, "Add a key for "+f.User))
+		t.Rows = append(t.Rows, adding("do:keyadd:"+f.User, "Add key for "+f.User))
 	}
 	return t
 }
@@ -278,7 +278,7 @@ func (m *Model) rulesTable() design.Table {
 		seen[rule.Text()] = true
 		t.Rows = append(t.Rows, design.Line{ID: "rule:" + rule.Text(), Name: rule.To, Text: strings.ToLower(strings.TrimSuffix(rule.Action, " IN")) + " from " + rule.From})
 	}
-	t.Rows = append(t.Rows, adding("do:fw:deny", "Block an address"))
+	t.Rows = append(t.Rows, adding("do:fw:deny", "Block address"))
 	return t
 }
 
@@ -371,7 +371,7 @@ func (m *Model) portsTable() design.Table {
 	}
 	t.Note, t.Rows = fmt.Sprintf("%d open to anyone", open), append(out, in...)
 	if f.Rules.Active && f.Rules.Installed {
-		t.Rows = append(t.Rows, adding("do:fw:allow", "Open a port"))
+		t.Rows = append(t.Rows, adding("do:fw:allow", "Open port"))
 	}
 	return t
 }
@@ -598,7 +598,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 				b.text("Docker publishes it past ufw, so it's open to the internet. To keep it private, publish it on 127.0.0.1 (\"127.0.0.1:8080:80\").", plain)
 			case word == "blocked":
 				b.text("It listens on every address, but the firewall blocks it, so it can't be reached from outside.", plain)
-				fixes = []health.Fix{{Label: "Allow through firewall", Op: "ufw.allow", Args: map[string]string{"port": strconv.Itoa(l.Port), "proto": l.Proto},
+				fixes = []health.Fix{{Label: "Allow", Full: fmt.Sprintf("Allow port %d/%s through the firewall", l.Port, l.Proto), Op: "ufw.allow", Args: map[string]string{"port": strconv.Itoa(l.Port), "proto": l.Proto},
 					Done: fmt.Sprintf("Port %d/%s is open", l.Port, l.Proto)}}
 			default:
 				b.text("It can be reached from the internet.", plain)

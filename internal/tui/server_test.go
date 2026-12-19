@@ -52,7 +52,7 @@ func TestPowerIsTheSameEverywhere(t *testing.T) {
 			t.Errorf("%s must count down", f.Label)
 		}
 	}
-	if !slices.Contains(labels, "Shut down") || !slices.Contains(labels, "Shut down at a time") {
+	if !slices.Contains(labels, "Shut down") || !slices.Contains(labels, "Schedule shutdown") {
 		t.Errorf("no way to shut down: %v", labels)
 	}
 	if fix := health.PoweroffFix(); !strings.Contains(fix.Confirm, "control panel") {
@@ -67,7 +67,7 @@ func TestSetShutdownShows(t *testing.T) {
 	m.facts.Scheduled = priv.Scheduled{At: m.now.Add(3 * time.Hour), Mode: "poweroff"}
 	m.evaluate()
 	d := m.detailFor("power")
-	if len(d.fixes) == 0 || d.fixes[0].Label != "Cancel the shutdown" || d.fixes[0].Done != "The shutdown is cancelled" {
+	if len(d.fixes) == 0 || d.fixes[0].Label != "Cancel shutdown" || d.fixes[0].Done != "The shutdown is cancelled" {
 		t.Fatalf("fixes: %+v", d.fixes)
 	}
 	m.switchTab(tabSettings)

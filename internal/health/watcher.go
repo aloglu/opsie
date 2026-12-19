@@ -76,7 +76,7 @@ func watcher(w Watcher, now time.Time) Result {
 	case !w.Installed && !w.Dev:
 		r.Status, r.Summary = Info, "off"
 		r.Detail = []string{what, "They run as a system service that only root can change, and update with opsie.", alerts}
-		r.Fixes = []Fix{{Label: "Turn on", Op: "service.install", Args: map[string]string{"config": w.ConfigPath}, Done: "Background checks are on"}}
+		r.Fixes = []Fix{{Label: "Turn on", Full: "Turn on background checks", Op: "service.install", Args: map[string]string{"config": w.ConfigPath}, Done: "Background checks are on"}}
 		return r
 	case !running:
 		r.Status, r.Summary = Warn, "not running"
@@ -109,25 +109,25 @@ func watcher(w Watcher, now time.Time) Result {
 		r.Detail = append([]string{"The last alert couldn't be sent: " + w.SendError + ". It's tried again on the next check."}, r.Detail...)
 	}
 	if len(targets) > 0 {
-		r.Fixes = append(r.Fixes, Fix{Label: "Send a test alert", Special: "notify:test"})
+		r.Fixes = append(r.Fixes, Fix{Label: "Send test", Special: "notify:test"})
 	} else {
 		r.Fixes = append(r.Fixes, Fix{Label: "Set up alerts", Special: "tab:settings"})
 	}
 	if !w.Dev {
 		if w.Version != "" && w.Version != w.Mine {
 			r.Detail = append(r.Detail, "They run opsie "+w.Version+"; this is "+w.Mine+".")
-			r.Fixes = append(r.Fixes, Fix{Label: "Update them", Op: "service.install", Args: map[string]string{"config": w.ConfigPath}, Done: "Background checks updated"})
+			r.Fixes = append(r.Fixes, Fix{Label: "Update", Full: "Update the background checks", Op: "service.install", Args: map[string]string{"config": w.ConfigPath}, Done: "Background checks updated"})
 		}
 		if w.Motd {
 			r.Detail = append(r.Detail, "A short summary of what they found shows each time you log in.")
-			r.Fixes = append(r.Fixes, Fix{Label: "Hide summary at login", Special: "motd:off"})
+			r.Fixes = append(r.Fixes, Fix{Label: "Hide at login", Special: "motd:off"})
 		} else {
 			r.Detail = append(r.Detail, "opsie can also show a short summary of what they found each time you log in over SSH.")
-			r.Fixes = append(r.Fixes, Fix{Label: "Show summary at login", Special: "motd:on"})
+			r.Fixes = append(r.Fixes, Fix{Label: "Show at login", Special: "motd:on"})
 		}
 		r.Fixes = append(r.Fixes,
 			Fix{Label: "Logs", Special: "logs", Args: map[string]string{"unit": "opsie.service"}},
-			Fix{Label: "Turn off", Op: "service.remove", Danger: true,
+			Fix{Label: "Turn off", Full: "Turn off background checks", Op: "service.remove", Danger: true,
 				Confirm: "Stop the background checks and remove the service? Nothing will watch the server while the dashboard is closed. The history is kept.",
 				Done:    "Background checks are off"})
 	}

@@ -298,29 +298,92 @@ func containerNames(ctx context.Context) ([]string, error) {
 	if _, err := os.Stat(dockerSock); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	body, err := dockerGet(ctx, "/containers/json?all=1")
+	list, err := listContainers(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, c := range list {
+		if c.name != "" {
+			out = append(out, c.name)
+		}
+	}
+	return out, nil
+}
+
+// listed is a container as Docker lists it.
+type listed struct{ id, name, image string }
+
+// listContainers asks Docker for the containers that run, or for all.
+func listContainers(ctx context.Context, all bool) ([]listed, error) {
+	path := "/containers/json"
+	if all {
+		path += "?all=1"
+	}
+	body, err := dockerGet(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 	defer body.Close()
 	var list []struct {
+		ID    string   `json:"Id"`
 		Names []string `json:"Names"`
+		Image string   `json:"Image"`
 	}
 	if err := json.NewDecoder(body).Decode(&list); err != nil {
 		return nil, err
 	}
-	var out []string
+	out := make([]listed, 0, len(list))
 	for _, c := range list {
+		l := listed{id: c.ID, image: c.Image}
 		for _, n := range c.Names {
 			// A container linked to from another has that name too, with a
 			// slash in it.
 			if n = strings.TrimPrefix(n, "/"); ValidContainer(n) && !strings.Contains(n, "/") {
-				out = append(out, n)
+				l.name = n
 				break
 			}
 		}
+		out = append(out, l)
 	}
 	return out, nil
+}
+
+// inspectAll is everything about every container, as `docker inspect` says
+// it, in about a third of the time that takes. One that's removed meanwhile is
+// left out.
+func inspectAll(ctx context.Context) ([]byte, error) {
+	list, err := listContainers(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]json.RawMessage, len(list))
+	errs := make([]error, len(list))
+	var wg sync.WaitGroup
+	turn := make(chan struct{}, 4)
+	for i, c := range list {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			turn <- struct{}{}
+			defer func() { <-turn }()
+			body, err := dockerGet(ctx, "/containers/"+url.PathEscape(c.id)+"/json")
+			if err != nil {
+				if !strings.Contains(err.Error(), "No such container") {
+					errs[i] = err
+				}
+				return
+			}
+			defer body.Close()
+			rows[i], errs[i] = io.ReadAll(body)
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(r json.RawMessage) bool { return len(r) == 0 })
+	return json.Marshal(rows)
 }
 
 func containerLog(ctx context.Context, name string, lines int, since time.Time) ([]LogEntry, error) {

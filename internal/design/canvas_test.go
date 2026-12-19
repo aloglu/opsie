@@ -3,6 +3,8 @@ package design
 import (
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -80,6 +82,42 @@ func TestWrapKeepsRoles(t *testing.T) {
 			if w := strings.Contains("twothreefourfive", c.text) && i > 0 && i < 3; w && c.fg != pal.WarnText {
 				t.Errorf("line %d: %q lost its role", i, c.text)
 			}
+		}
+	}
+}
+
+// Mixing goes by a table, which has to have every color there is.
+func TestMixKeepsColors(t *testing.T) {
+	for i := range 256 {
+		c := RGB{uint8(i), uint8(i), uint8(i)}
+		if got := Mix(c, c, .5); got != c {
+			t.Errorf("%v mixed with itself is %v", c, got)
+		}
+	}
+}
+
+// A canvas that's used again has nothing left of the last one on it.
+func TestCanvasesStartClean(t *testing.T) {
+	for range 5 {
+		c := NewCanvas(8, 2, RGB{1, 2, 3})
+		for _, p := range c.cells {
+			if p != (cell{text: " ", fg: c.ground, bg: c.ground}) {
+				t.Fatalf("it starts with %+v", p)
+			}
+		}
+		c.Text(0, 0, "left", RGB{9, 9, 9}, true)
+		c.done()
+	}
+}
+
+// What comes from outside, like a log, can't steer the terminal.
+func TestTextHasNoControlCharacters(t *testing.T) {
+	for _, s := range []string{"a\x1b]0;x\x07b", "a\x1b[2Jb", "a\x9b2Jb", "a\u009b2Jb", "a\x9d0;x\x9cb", "é\x9bb", "a\r\n\bb", "a\x7fb", "a\u202eb"} {
+		c := NewCanvas(20, 1, RGB{})
+		c.Text(0, 0, s, RGB{255, 255, 255}, false)
+		out := ansi.Strip(c.String())
+		if !utf8.ValidString(c.String()) || strings.ContainsFunc(out, func(r rune) bool { return unicode.IsControl(r) || r == '\u202e' }) {
+			t.Errorf("%q gets to the terminal as %q", s, out)
 		}
 	}
 }

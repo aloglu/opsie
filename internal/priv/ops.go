@@ -227,6 +227,11 @@ func opDockerList(ctx context.Context, _ map[string]string) (any, error) {
 	if _, err := lookPath("docker"); err != nil {
 		return nil, ErrNoDocker
 	}
+	// Docker itself answers fastest. Where it isn't at its usual place, the
+	// docker command knows where it is.
+	if out, err := inspectAll(ctx); err == nil {
+		return containersIn(out)
+	}
 	ids, err := output(ctx, "docker", "ps", "-aq", "--no-trunc")
 	if err != nil {
 		return nil, err
@@ -251,9 +256,18 @@ func opDockerList(ctx context.Context, _ map[string]string) (any, error) {
 			return nil, err
 		}
 	}
-	list, err := ParseInspect(out)
+	return containersIn(out)
+}
+
+// containersIn are the containers in what inspect says, with the size of
+// their logs.
+func containersIn(inspected []byte) ([]Container, error) {
+	list, err := ParseInspect(inspected)
 	if err != nil {
 		return nil, err
+	}
+	if list == nil {
+		list = []Container{}
 	}
 	for i := range list {
 		list[i].LogSize = logSize(list[i].LogPath)

@@ -197,7 +197,7 @@ func TestFailureHoldsTheRest(t *testing.T) {
 		}
 	}
 	labels := strings.Join(fixLabels(d), " | ")
-	for _, want := range []string{"Go back to 1.36", "Try again", "Go on with the rest", "Drop the rest"} {
+	for _, want := range []string{"Roll back", "Retry", "Continue", "Discard rest"} {
 		if !strings.Contains(labels, want) {
 			t.Errorf("no %q among %s", want, labels)
 		}

@@ -47,7 +47,7 @@ One picture over the whole width, `h` rows: 16 on Overview (short 8, phone 12); 
 3. **Memory, the far range**: an area in `mix(mix(#34507c, ramp(p), .45), ground, .12 + .3 × (1 − p/top))`: misty and even. When memory is alone (its own page) it's drawn as 4.
 4. **The hills**: an area in `mix(ground, ramp(1.02p + .06), .5 + .5 × (p/top)^.7)`. Colour is height: teal at the foot, gold, then red at the peaks.
 5. **The shore**, when there are four charts: the first row of water has `▀` in `mix(ground, disk(.45 + .6v), .3 + .7√v)`: it glows where the drive was busy.
-6. **What hangs in the water**: an area from the waterline *down*, to an eighth of a cell, `mix(ground, ramp(1 − .6 × depth), .85 − .4 × depth)`.
+6. **What hangs in the water**: an area (columns from `Chart.Columns`) from the waterline *down*, to an eighth of a cell, `mix(ground, ramp(1 − .6 × depth), .85 − .4 × depth)`.
 7. **The needle**: a column mixed .65 with ink, from sky to water.
 
 Areas leave the top two rows of the sky free on Overview, one elsewhere.
@@ -80,6 +80,8 @@ They're half a row high, so rows stay apart.
 Under the picture and the reading on Overview, after an empty row: a row each (two on a phone), on `mix(panel, level, .2 × (1 − i/w)²)`. Name in its level's colour, bold, what's wrong in ink, more in *soft* at column 42.
 
 ## Tables
+
+**Sections** (`Table.Section`, on Settings): not drawn yet. Whatever it looks like, a section's name has to stand over the titles of its tables, and a lit row that `Turns` has `<` and `>` around its value without moving it, quiet where it can't go further (`TestEveryDesignDrawsSettings`).
 
 Title in cream, bold. In the same row, in *soft*: `its day` (or `its week`) over the lines, and the amounts' names over their figures, right-aligned. Rows on the ground, with nothing behind them:
 
@@ -116,3 +118,7 @@ Not in the reference: Services has one for each app, each in a colour of its own
 ## Don't
 
 Don't let the picture past the top of the page or into a list. Don't make it taller to show off: the list is what people work in. Don't move it: no drifting clouds, no twinkling. Don't colour by rank.
+
+## What the graphs show
+
+Live, 12 or 24 hours: [BEHAVIOUR.md](BEHAVIOUR.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.

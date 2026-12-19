@@ -131,6 +131,9 @@ type Gatherer struct {
 	at   map[string]time.Time
 	data map[string][]byte
 	errs map[string]string
+	// gen counts the times they were dropped, so that a reading from before
+	// isn't kept after.
+	gen int
 
 	skMu   sync.Mutex
 	skDone bool
@@ -156,6 +159,7 @@ func (g *Gatherer) Invalidate() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.at = map[string]time.Time{}
+	g.gen++
 }
 
 // Invalidate drops the DefaultGatherer's reused readings.
@@ -177,6 +181,7 @@ func (g *Gatherer) cachedCall(ctx context.Context, admin priv.Caller, op string,
 			return errText
 		}
 	}
+	gen := g.gen
 	g.mu.Unlock()
 	errText := ""
 	if err := admin.Call(ctx, op, nil, out); err != nil {
@@ -184,7 +189,9 @@ func (g *Gatherer) cachedCall(ctx context.Context, admin priv.Caller, op string,
 	}
 	g.mu.Lock()
 	raw, _ := json.Marshal(out)
-	g.at[op], g.data[op], g.errs[op] = time.Now(), raw, errText
+	if gen == g.gen {
+		g.at[op], g.data[op], g.errs[op] = time.Now(), raw, errText
+	}
 	g.mu.Unlock()
 	return errText
 }
@@ -296,9 +303,14 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 		}
 		if want(DomainSecurity) {
 			do(func() { f.SSHDErr = call("sshd.config", &f.SSHD) })
-			do(func() { f.FirewallErr = call("firewall.status", &f.Firewall) })
 			do(func() { f.KeysErr = call("ssh.keys", &f.Keys) })
-			do(func() { f.RulesErr = call("firewall.rules", &f.Rules) })
+			do(func() {
+				if f.RulesErr = call("firewall.rules", &f.Rules); f.RulesErr == "" && f.Rules.Installed {
+					f.Firewall = f.Rules.Firewall()
+					return
+				}
+				f.FirewallErr = call("firewall.status", &f.Firewall)
+			})
 			do(func() { f.ListenErr = call("net.listen", &f.Listen) })
 			do(func() { f.SudoErr = call("sudo.status", &f.Sudo) })
 			do(func() { f.Fail2banErr = call("fail2ban.status", &f.Fail2ban) })

@@ -42,13 +42,13 @@ func PasswordFixes(f facts.Facts) []Fix {
 			return nil // turning passwords off would lock you out
 		}
 		return []Fix{{
-			Label: "Turn off password login", Op: "ssh.passwords", Args: map[string]string{"enabled": "no"}, Danger: true,
+			Label: "Disable passwords", Full: "Turn off password login", Op: "ssh.passwords", Args: map[string]string{"enabled": "no"}, Danger: true,
 			Confirm: "Only SSH keys will work after this. You have " + human.Plural(MyKeys(f), "key", "keys") + ", so you'll still get in; anyone who logs in with a password won't. Sessions already open stay open.",
 			Done:    "Password login is off",
 		}}
 	}
 	return []Fix{{
-		Label: "Allow password login", Op: "ssh.passwords", Args: map[string]string{"enabled": "yes"}, Danger: true,
+		Label: "Allow passwords", Full: "Allow password login", Op: "ssh.passwords", Args: map[string]string{"enabled": "yes"}, Danger: true,
 		Confirm: "Anyone will be able to try passwords over SSH again. Allow it?",
 		Done:    "Password login is on",
 	}}
@@ -62,11 +62,11 @@ func RootFixes(f facts.Facts) []Fix {
 	v := f.SSHD["permitrootlogin"]
 	var out []Fix
 	if v != "prohibit-password" && v != "without-password" {
-		out = append(out, Fix{Label: "Root: keys only", Op: "ssh.rootlogin", Args: map[string]string{"value": "prohibit-password"},
+		out = append(out, Fix{Label: "Keys only", Full: "Allow root only with a key", Op: "ssh.rootlogin", Args: map[string]string{"value": "prohibit-password"},
 			Done: "Root can only log in with a key"})
 	}
 	if v != "no" && f.User != "root" {
-		out = append(out, Fix{Label: "Turn off root login", Op: "ssh.rootlogin", Args: map[string]string{"value": "no"}, Danger: true,
+		out = append(out, Fix{Label: "Disable root", Full: "Turn off root login", Op: "ssh.rootlogin", Args: map[string]string{"value": "no"}, Danger: true,
 			Confirm: "Nobody will be able to log in as root over SSH, even with a key. You log in as " + f.User + " and use sudo, so that doesn't affect you.",
 			Done:    "Root login is off"})
 	}
@@ -83,13 +83,13 @@ func SudoFixes(f facts.Facts) []Fix {
 			return nil // sudo couldn't ask for a password that doesn't exist
 		}
 		return []Fix{{
-			Label: "Require a password", Op: "sudo.passwordless", Args: map[string]string{"user": f.User, "enabled": "no"}, Danger: true,
+			Label: "Require password", Full: "Require a password for sudo", Op: "sudo.passwordless", Args: map[string]string{"user": f.User, "enabled": "no"}, Danger: true,
 			Confirm: "sudo will ask for " + f.User + "'s password from now on. opsie will ask for it once each time it starts. Make sure you know the password.",
 			Done:    "sudo asks for a password now",
 		}}
 	}
 	return []Fix{{
-		Label: "Allow without a password", Op: "sudo.passwordless", Args: map[string]string{"user": f.User, "enabled": "yes"}, Danger: true,
+		Label: "Skip password", Full: "Allow sudo without a password", Op: "sudo.passwordless", Args: map[string]string{"user": f.User, "enabled": "yes"}, Danger: true,
 		Confirm: "Anyone who gets into " + f.User + " will get root without knowing its password. Allow it?",
 		Done:    "sudo no longer asks for a password",
 	}}
@@ -105,16 +105,16 @@ func FirewallFixes(f facts.Facts) []Fix {
 	case !r.Installed && f.Firewall.Tool == "nftables":
 		return nil // someone runs nftables by hand; leave it be
 	case !r.Installed:
-		return []Fix{{Label: "Install ufw", Op: "ufw.install", Done: "ufw is installed; turn it on next"}}
+		return []Fix{{Label: "Install ufw", Full: "Install ufw", Op: "ufw.install", Done: "ufw is installed; turn it on next"}}
 	case !r.Active:
 		return []Fix{{
-			Label: "Turn on firewall", Op: "ufw.enable", Danger: true,
+			Label: "Turn on", Full: "Turn on firewall", Op: "ufw.enable", Danger: true,
 			Confirm: "Everything coming in will be blocked except SSH, which is allowed first so this session stays up, and any ports you've already allowed." + blockedNote(f),
 			Done:    "The firewall is on",
 		}}
 	}
 	return []Fix{{
-		Label: "Turn off firewall", Op: "ufw.disable", Danger: true,
+		Label: "Turn off", Full: "Turn off firewall", Op: "ufw.disable", Danger: true,
 		Confirm: "Every listening port will be reachable from the internet. Turn the firewall off?",
 		Done:    "The firewall is off",
 	}}
@@ -140,9 +140,9 @@ func Fail2banFixes(f facts.Facts) []Fix {
 	case f.Fail2banErr != "":
 		return nil
 	case !f.Fail2ban.Installed:
-		return []Fix{{Label: "Install fail2ban", Op: "fail2ban.install", Done: "fail2ban is watching SSH"}}
+		return []Fix{{Label: "Install fail2ban", Full: "Install fail2ban", Op: "fail2ban.install", Done: "fail2ban is watching SSH"}}
 	case !f.Fail2ban.Running:
-		return []Fix{{Label: "Start fail2ban", Op: "unit.restart", Args: map[string]string{"unit": "fail2ban.service"}, Done: "fail2ban is running"}}
+		return []Fix{{Label: "Start fail2ban", Full: "Start fail2ban", Op: "unit.restart", Args: map[string]string{"unit": "fail2ban.service"}, Done: "fail2ban is running"}}
 	}
 	return nil
 }
@@ -152,7 +152,7 @@ func BlockFix(f facts.Facts, ip string) []Fix {
 	if !f.Rules.Active || ip == f.Session.IP {
 		return nil
 	}
-	return []Fix{{Label: "Block this address", Op: "ufw.deny", Args: map[string]string{"ip": ip, "caller_ip": f.Session.IP},
+	return []Fix{{Label: "Block", Full: "Block " + ip, Op: "ufw.deny", Args: map[string]string{"ip": ip, "caller_ip": f.Session.IP},
 		Done: "Blocked " + ip}}
 }
 
@@ -161,12 +161,12 @@ func AutoFixes(f facts.Facts) []Fix {
 	if f.AptErr != "" || f.Apt.AutoOn {
 		return nil
 	}
-	return []Fix{{Label: "Turn on automatic updates", Op: "apt.auto-on", Done: "Security updates will install themselves"}}
+	return []Fix{{Label: "Turn on", Full: "Turn on automatic updates", Op: "apt.auto-on", Done: "Security updates will install themselves"}}
 }
 
 // CheckFix downloads fresh package lists.
 func CheckFix() Fix {
-	return Fix{Label: "Check for updates", Op: "apt.update", Done: "Package lists are up to date"}
+	return Fix{Label: "Check now", Full: "Check for updates", Op: "apt.update", Done: "Package lists are up to date"}
 }
 
 // InstallAllFix installs every pending update.
@@ -176,7 +176,7 @@ func InstallAllFix(f facts.Facts) []Fix {
 		return nil
 	}
 	return []Fix{{
-		Label: "Install " + human.Plural(n, "update", "updates"), Op: "apt.upgrade", Danger: true, Wanted: true,
+		Label: "Install all", Full: "Install " + human.Plural(n, "update", "updates"), Op: "apt.upgrade", Danger: true, Wanted: true,
 		Confirm: "Install " + human.Plural(n, "update", "updates") + " now? Services that get updated restart on their own; this can take a few minutes. Nothing is removed.",
 		Done:    "Updates installed",
 	}}
@@ -190,12 +190,12 @@ const RestartAt = "04:00"
 // cancelling one that's already set.
 func PowerFixes(f facts.Facts) []Fix {
 	if !f.Scheduled.At.IsZero() {
-		cancel := "Cancel the restart"
+		cancel := "Cancel restart"
 		if f.Scheduled.Mode == "poweroff" {
-			cancel = "Cancel the shutdown"
+			cancel = "Cancel shutdown"
 		}
 		return []Fix{
-			{Label: cancel, Op: "system.reboot-cancel", Wanted: true, Done: "The " + strings.TrimPrefix(cancel, "Cancel the ") + " is cancelled"},
+			{Label: cancel, Op: "system.reboot-cancel", Wanted: true, Done: "The " + strings.TrimPrefix(cancel, "Cancel ") + " is cancelled"},
 			RebootFix(),
 			PoweroffFix(),
 		}
@@ -203,13 +203,13 @@ func PowerFixes(f facts.Facts) []Fix {
 	later := "Restart at " + RestartAt
 	return []Fix{
 		RebootFix(),
-		{Label: later, Op: "system.reboot-at", Args: map[string]string{"at": RestartAt}, Danger: true, Done: "The server restarts at " + RestartAt,
+		{Label: "At " + RestartAt, Full: later, Op: "system.reboot-at", Args: map[string]string{"at": RestartAt}, Danger: true, Done: "The server restarts at " + RestartAt,
 			Confirm: "Restart the server at " + RestartAt + "? New logins are refused for the five minutes before, and everyone connected then gets disconnected. You can cancel it until then."},
-		{Label: "Restart at another time", Op: "system.reboot-at", Done: "The server restarts at {at}", Danger: true,
+		{Label: "Schedule restart", Op: "system.reboot-at", Done: "The server restarts at {at}", Danger: true,
 			Confirm: "Restart the server at {at}? New logins are refused for the five minutes before, and everyone connected then gets disconnected. You can cancel it until then.",
 			Input:   &Input{Prompt: "Time", Arg: "at", Placeholder: "04:00", Kind: "clock"}},
 		PoweroffFix(),
-		{Label: "Shut down at a time", Op: "system.poweroff-at", Done: "The server shuts down at {at}", Danger: true,
+		{Label: "Schedule shutdown", Op: "system.poweroff-at", Done: "The server shuts down at {at}", Danger: true,
 			Confirm: "Shut the server down at {at}? New logins are refused for the five minutes before. " + offForGood + " You can cancel it until then.",
 			Input:   &Input{Prompt: "Time", Arg: "at", Placeholder: "23:00", Kind: "clock"}},
 	}
@@ -221,7 +221,7 @@ const offForGood = "Every app stops, and on most servers you rent, only the prov
 
 func RebootFix() Fix {
 	return Fix{
-		Label: "Restart server", Op: "system.reboot", Danger: true, Countdown: 10,
+		Label: "Restart", Full: "Restart server", Op: "system.reboot", Danger: true, Countdown: 10,
 		Confirm: "Restart the server now? Every session, including this one, will disconnect.",
 		Done:    "Restarting…",
 	}
@@ -230,7 +230,7 @@ func RebootFix() Fix {
 // PoweroffFix shuts the server down, after a countdown.
 func PoweroffFix() Fix {
 	return Fix{
-		Label: "Shut down", Op: "system.poweroff", Danger: true, Countdown: 10,
+		Label: "Shut down", Full: "Shut down server", Op: "system.poweroff", Danger: true, Countdown: 10,
 		Confirm: "Shut the server down now? Every session, including this one, will disconnect. " + offForGood,
 		Done:    "Shutting down…",
 	}
@@ -257,7 +257,7 @@ func RestartAllFix(f facts.Facts) []Fix {
 func StaleFixes(unit string) []Fix {
 	switch priv.StaleWay(unit) {
 	case "reexec":
-		return []Fix{{Label: "Reload systemd", Op: "systemd.reexec", Done: "systemd reloaded itself"}}
+		return []Fix{{Label: "Reload systemd", Full: "Reload systemd", Op: "systemd.reexec", Done: "systemd reloaded itself"}}
 	case "reboot":
 		return nil // restarting these upsets everything; a reboot is the way
 	case "alone":
@@ -439,23 +439,23 @@ func dockerPorts(f facts.Facts, ok []string) []Result {
 			r.Status = Crit
 			r.Detail = append(r.Detail, "That's "+risky+", which should only be reached from this server. Exposed databases are found and attacked within hours.")
 		}
-		r.Detail = append(r.Detail, "If only this server or the tunnel needs it, publish it on 127.0.0.1. If it's meant to be public, add it to Public on purpose.")
+		r.Detail = append(r.Detail, "If only this server or the tunnel needs it, publish it on 127.0.0.1. If it's meant to be public, add it to Allowed ports in Settings.")
 		for _, p := range open {
-			label := "Only this server"
+			label := "Make private"
 			if len(open) > 1 {
-				label += " for " + p.HostPort + "/" + p.Proto
+				label += " " + p.HostPort + "/" + p.Proto
 			}
 			if c.Project != "" && c.ConfigFiles != "" {
-				r.Fixes = append(r.Fixes, Fix{Label: label, Op: "compose.bindlocal",
+				r.Fixes = append(r.Fixes, Fix{Label: label, Full: "Make port " + p.HostPort + " of " + c.Name + " private", Op: "compose.bindlocal",
 					Args: map[string]string{"project": c.Project, "service": c.Service, "port": p.HostPort, "proto": p.Proto}, Danger: true,
 					Done:    "Port " + p.HostPort + " is only open to this server now",
 					Confirm: "Change port " + p.HostPort + " in " + c.Project + "'s compose file to 127.0.0.1, then recreate " + c.Name + "? It's down for a few seconds, and from then on only this server and the tunnel reach it. The old file is kept next to it."})
 			}
 		}
 		for _, p := range open {
-			label := "It's meant to be public"
+			label := "Allow"
 			if len(open) > 1 {
-				label += ": " + p.HostPort + "/" + p.Proto
+				label += " " + p.HostPort + "/" + p.Proto
 			}
 			r.Fixes = append(r.Fixes, Fix{Label: label, Special: "config:add", Args: map[string]string{"key": "docker.public_ports", "value": p.Key(c.Name)},
 				Done: "opsie won't warn about " + p.HostPort + "/" + p.Proto + " anymore"})
@@ -466,9 +466,9 @@ func dockerPorts(f facts.Facts, ok []string) []Result {
 		out = append(out, r)
 	}
 	if len(meant) > 0 {
-		out = append(out, Result{ID: "ports:public", Status: Info, Title: "Public on purpose", Summary: strings.Join(meant, ", "),
+		out = append(out, Result{ID: "ports:public", Status: Info, Title: "Allowed ports", Summary: strings.Join(meant, ", "),
 			Detail: []string{"You marked these container ports as meant to be public: " + strings.Join(meant, ", ") + ". Anyone on the internet can reach them; the firewall doesn't apply to them."},
-			Fixes:  []Fix{{Label: "Warn about them again", Special: "config:unset", Args: map[string]string{"key": "docker.public_ports"}}}})
+			Fixes:  []Fix{{Label: "Reset", Special: "config:unset", Args: map[string]string{"key": "docker.public_ports"}}}})
 	}
 	return out
 }
@@ -554,7 +554,7 @@ func dockerLogs(f facts.Facts) []Result {
 		}
 	}
 	for _, c := range big {
-		r.Fixes = append(r.Fixes, Fix{Label: "Empty " + c.Name + "'s log (" + human.Bytes(c.LogSize) + ")", Op: "docker.log-truncate",
+		r.Fixes = append(r.Fixes, Fix{Label: "Empty " + c.Name, Full: "Empty " + c.Name + "'s log", Op: "docker.log-truncate",
 			Args: map[string]string{"container": c.Name}, Danger: true, Done: "Emptied " + c.Name + "'s log",
 			Confirm: "Delete everything in " + c.Name + "'s log? `docker logs` and the log viewer start from now on. It keeps running."})
 	}

@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=fa333a18ccdfa5d4 entries=28 -->
+<!-- handoff: code=dfd8f5070e3a6d2e entries=41 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -8,12 +8,12 @@ The line above is written by `make handoff`; don't edit it. Rules: [README.md](R
 
 - **Working on:** 7. Every page was gone through and what was off is fixed; it waits for the owner's yes. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
 - **Next step:** what the owner says of Blocks: fix that, or with a yes tick 7 and start Ribbon (8). Not before.
-- **Half done:** nothing. What came after 6.4 isn't committed yet.
+- **Half done:** nothing.
 - **Broken:** nothing known.
 
 ### Questions for the owner
 
-**Is Blocks done?** (stage 7). The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
+**Is Blocks done?** (stage 7). Not yet, the owner said on 2026-12-19, and asked for quicker readings and smoother changes first; those are built, and "very good" (2026-12-20). The Settings page was redone as the owner's "last change"; it "looks good" but for its arrows and where settings were, which are redone and wait for a look. Names in Settings and on buttons are shorter, as approved, and wait for a look. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -68,6 +68,89 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, step 7, an audit, and no pictures in MCP
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner wanted the MCP server's pictures gone: `internal/mcp/icons.go` is, and so are the icons it sent and the one on the sign-in page. Don't add any. Then, as asked, a sweep for bugs, security and waste:
+  - **Sign-in** (`internal/mcp/oauth.go`): anyone could fill the memory by asking for the page; its form tokens are signed now, not kept. Tries are counted before they're looked at, so many at once get no more. The visitor's address is the one the nearest proxy adds. What clients register has a size. Headers that keep other pages out.
+  - **Actions** (`internal/priv`): `unit.start reboot.target` got around the permission for restarting; units about the whole server are refused (`wholeSystem`). `Vital` covers sockets, like `ssh.socket`. `ufw.deny` refuses huge ranges, and without `caller_ip` the addresses of everyone logged in.
+  - **Leaks:** an alert that couldn't be sent put the secret ntfy or webhook address in `status.json`, which anyone on the server can read. Copies of Docker's `daemon.json` keep its mode. Bytes that aren't text, and names in the login summary, can't steer the terminal. A file that turns into a link while it's backed up isn't followed.
+  - **Bugs:** a reading that was under way during an action was kept for five minutes as if it was from after (`facts.Gatherer`). Changing a setting turned a linked `config.toml` into a file.
+  - **Waste:** a round of checks took 0.7 s of CPU, now 0.2 s: `apt list` and `ufw status numbered` are asked again only when the files they go by change (`same.go`), ufw's state comes with its rules, and the tunnel asks Docker directly.
+- **Checked:** a test for each but `daemon.json`'s mode and the backed-up file that turns into a link; the race detector, `staticcheck`, `govulncheck` (nothing opsie uses); the readings timed as root before and after; the checks run as root for a minute; the dashboard idle at 150×45: 2 to 3.5% of a core, 1.5 to 2% with animations off. No action was run on the server. Signing in with a real client wasn't tried.
+- **Left:** for the owner: ← and → on Settings turn on *Destructive actions* for agents at a touch, without asking. Updates are checked against the release's own checksums, which aren't signed. The installed services have all this from the next release on.
+
+### 2026-12-20, step 7, range in the hints
+- **Who:** Claude Code, Opus 5.5
+- **Did:** `h` is called *range* in the hints, as the owner chose.
+- **Checked:** `TestGraphRanges` looks for it; all tests.
+- **Left:** nothing.
+
+### 2026-12-20, step 7, messages above the hints
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner didn't want messages over the hints: they're in the row above now, as they were on a phone (`Draw` in `frame.go`).
+- **Checked:** `TestMessagesAreAboveTheKeys` (new), all tests. In a window under 32 rows a message covers the last row of an open popup while it's there.
+- **Left:** another name for `h` in the hints: see the entry above.
+
+### 2026-12-20, step 7, live graphs, 12 and 24 hours
+- **Who:** Claude Code, Opus 5.5
+- **Did:** Found what stopped the owner's charts: `OPSIE_HISTORY=/var/lib/opsie` gives a development build a recorded day, and with one the charts were always 24 hours. The owner asked for live, 12 and 24 hours, live as the default. Setting `graphs`, key `h`, `Moment.Range` and the tap `design.Range`; `ranged`, `graphSpan`, `nextRange`, `travelTo` in `internal/tui/moment.go`. Moving in time goes by the time now, not by the step, as pages can show two stretches. In details `h` also has live and 12 hours. Previews draw 24 hours in place of live.
+- **Checked:** `ranges_test.go` (new); `TestChartsAreAtTheTop` and `TestDesignFitsEverySize` with each range; the running app with a recorded day, Overview at 130×40 and 46×44, CPU and Storage at 130×40: live, 12, 24, back in time and to live. All tests.
+- **Left:** live graphs start empty each time opsie opens. What the owner thinks of *Live* at the right under the graphs, which is new.
+
+### 2026-12-20, step 7, charts without animations
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner saw charts stop with *Animations* off. That isn't intended, and couldn't be reproduced; no code of the app changed. New test `TestChartsMoveOnWithoutMotion` sends five readings in a row with it off.
+- **Checked:** the running app with it on and off, with and without a recorded day, on Overview and CPU, and switched off while it ran (Overview to Network): the charts took in every reading, about one a second. A development build reads `opsie-dev/config.toml`: a test config has to be there. Not checked: phones, popups' charts, hours of running.
+- **Left:** where the owner saw it. With a recorded day only a chart's last column is live, and with animations off that's a jump once a second, so it's easily taken for standing still.
+
+### 2026-12-20, step 7, shorter buttons
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner approved shorter names for some sixty buttons and the `+` rows; all are in. `Fix.Full` has an action's whole name for its question, Find and the jobs, with what it's done to; questions no longer add the popup's title to it ("Clean up Docker Docker disk space?"). *Live backup* says in its question what can go wrong, *Snooze* says in the details how long, and a failed update names the version *Roll back* returns to.
+- **Checked:** every button, question, job name and Find entry of the test server read in a list; `TestButtonsAreShort`; all tests; `make check`; looked at popups at 120×40 and 46×44.
+- **Left:** nothing.
+
+### 2026-12-20, step 7, shorter names in Settings
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner approved new names for the sections, their tables and some twenty settings; all are in (the list is in BEHAVIOUR.md and `settings.go`). Settings whose short name needs its section have a full one for Find, their details and messages (`setting.full`, `name()`). The finding about ports left public is *Allowed ports* too. The guides use the new names. The keys in `config.toml` are as they were.
+- **Checked:** all tests, with a new one for the names (`TestSettingsHaveShortNames`); `make check`; looked at at 100×75 and 46×75.
+- **Left:** the owner finds the buttons in popups too long as well. Shorter ones are proposed; wait for a yes before changing them.
+
+### 2026-12-20, step 7, Customize, and sections by name
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner's notes: the arrows have no background, only their blue; the section *opsie* is *Customize*; *Keys*, *Quit opsie* and *Actions taken* are gone from Settings (`?`, `q`, and `o` on Logs or Find have them); sections are sorted by name in `sections()`.
+- **Checked:** `make check`; looked at at 100×30 and 46×30.
+- **Left:** shorter, more professional names for the sections and their tables. Proposed to the owner, who wants to approve them **before** anything is changed.
+
+### 2026-12-20, step 7, arrows you can see, and settings sorted again
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner's notes on the Settings page. The lit setting has `<` and `>` on both sides, each on a blue cell, as signs alone are small in most fonts, and they can be tapped (`Line.Turns`, `design.Less`, `design.More`). Choices go round; numbers still end, with that arrow quiet. Settings were sorted by what they're about (the rule is in BEHAVIOUR.md): opsie first, with live stats; looking for new images with the updates; alerts in *when*, *what* and *where*; backups with what's set first, S3 on its own and each app's last one at the end; *Apps and Docker* went into *This server*. A 0 that means something says it (`never`, `at once`, `every copy`).
+- **Checked:** the tests of the entry below, brought up to date; `make check`; the tests with another HOME; looked at at 160×110, 100×30 and 46×30.
+- **Left:** nothing.
+
+### 2026-12-20, step 7, all settings on the page
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner didn't want the settings behind popups. Settings now has every section's tables on the page itself, under a band with its name (`Table.Section`, drawn in Blocks; Ribbon and Horizon have a note on it). `←` `→` change the lit setting where there's a set of values (`beside`, `turn` in `settings.go`; `Line.Less`, `Line.More`), in place of `-` and `+` for thresholds; `enter` opens it as before. How many backups are kept is left out of that, as files are deleted by it. Find goes to a section with its name at the top (`View.Top`). Numbers have their units, and an unset SSH port says 22, not 0. *Apps* and *Docker* are one table, and *Images* joined *Checks*. The sections' popup and its colour are gone.
+- **Checked:** `TestArrowsChangeSettings`, `TestTheSelectedSettingShowsItsArrows`, `TestSettingsAreOnThePage`, `TestFindGoesToSettingsSections`, `TestEveryDesignDrawsSettings`; `make check`; the tests with another HOME; looked at at 160×120, 160×46, 100×30 and 46×44; in the running app with a config of its own, *Smooth changes* turned off and on with the arrows, and the file followed.
+- **Left:** nothing. `TestThresholdsChangeInSteps` is now part of `TestArrowsChangeSettings`, and `TestSettingsAreInSections` became `TestSettingsAreOnThePage`, as the behaviour they held changed.
+
+### 2026-12-20, step 7, the darkest colors
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The table colors are mixed from had too few steps for what's nearly black; those are worked out as before (`Mix` in `canvas.go`).
+- **Checked:** `TestMixKeepsColors`, `make check`.
+- **Left:** nothing.
+
+### 2026-12-20, step 7, motion can be off, and half the CPU
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner asked for a setting that turns the gliding off, and for less CPU. `motion` in `config.toml`, *Smooth changes* in Settings under opsie. What comes in together is drawn once (`waiting`, `once` in `motion.go`); gliding ends when nothing more can be seen of it, with fewer frames in its slow half; canvases are used again, colors are mixed from a table, and the screen's text only says what changes from cell to cell; the sampler of processes keeps what hardly changes, and reads the kernel's threads only now and then (not for MCP, which lists them); how a disk filled up is worked out once for each reading of the history.
+- **Checked:** `make check`; the tests with another HOME; CPU and bytes on the real server, with it on and off, in BEHAVIOUR.md. With it off, a reading a second takes less than a reading every two did on Services, and about as much elsewhere.
+- **Left:** nothing.
+
+### 2026-12-20, step 7, quicker readings and things that glide
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner asked for fewer stutters between pages, much quicker readings, and graphs and numbers that change smoothly. `design.Glide` and `internal/tui/motion.go`: what's measured goes from the old reading to the new one at 30 frames a second, and nothing is drawn in between readings. Readings every second instead of two (`refresh_seconds`), all on one beat; processes, containers and services kept warm on every page; services' use from the kernel (`systemd.Uses`); containers listed over Docker's socket. Charts end with the reading now (`Chart.Columns`), those without a recorded day roll instead of being stretched again for each reading, bars go to an eighth of a column, and rows keep their places unless something really changed. Drawing no longer works out apps' colors or looks up folders for every frame. All in BEHAVIOUR.md, "How things move", and design.md, "Motion".
+- **Checked:** `make check`; the tests with another HOME; the real server at 160x46 and 46x44, with times, CPU and bytes before and after, which are in BEHAVIOUR.md; the socket's list of containers is the same as the `docker` command's. Overview, CPU and Services looked at as pictures. Not looked at: how it moves in a real terminal over a slow line, which only a person can say.
+- **Left:** a Docker whose socket isn't at `/var/run/docker.sock` wasn't tried; it goes by the `docker` command, as before.
 
 ### 2026-12-19, step 7, the newest line can be lit
 - **Who:** Claude Code, Opus 5.5

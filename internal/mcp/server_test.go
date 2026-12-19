@@ -113,13 +113,8 @@ func TestListToolsAreAllReadOnly(t *testing.T) {
 	if initRes.ServerInfo.WebsiteURL != "https://github.com/aloglu/opsie" || initRes.ServerInfo.Description == "" {
 		t.Errorf("unexpected server metadata: %+v", initRes.ServerInfo)
 	}
-	if len(initRes.ServerInfo.Icons) != 2 {
-		t.Fatalf("expected 2 server icons (dark + light), got %d", len(initRes.ServerInfo.Icons))
-	}
-	for _, ic := range initRes.ServerInfo.Icons {
-		if !strings.HasPrefix(ic.Source, "data:image/svg+xml;base64,") || ic.MIMEType != "image/svg+xml" {
-			t.Errorf("bad icon: %+v", ic)
-		}
+	if n := len(initRes.ServerInfo.Icons); n != 0 {
+		t.Errorf("opsie has no pictures, and the server sends %d", n)
 	}
 	res, err := session.ListTools(context.Background(), nil)
 	if err != nil {
@@ -471,7 +466,7 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 		t.Fatalf("X-Forwarded-Host poisoned discovery metadata: %s", body)
 	}
 
-	// 3. Consent page shows redirect host, CSRF is single-use, and 5 failed attempts lock out (429).
+	// 3. Consent page shows redirect host, a form token is for one request, and 5 failed attempts lock out (429).
 	verifier := "valid-pkce-code-verifier-for-hardening-test-123456789"
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
@@ -493,6 +488,14 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 		r.Body.Close()
 		if !strings.Contains(string(b), "https://claude.ai") {
 			t.Fatalf("consent page should display redirect host")
+		}
+		if strings.Contains(string(b), "<img") || strings.Contains(string(b), "<svg") {
+			t.Error("the sign-in page has a picture")
+		}
+		for name, want := range map[string]string{"Content-Security-Policy": "default-src 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"} {
+			if got := r.Header.Get(name); !strings.Contains(got, want) {
+				t.Errorf("%s is %q", name, got)
+			}
 		}
 		m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindSubmatch(b)
 		if m == nil {
@@ -518,14 +521,17 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 		return r
 	}
 
-	// Wrong passphrase consumes csrf1; replaying csrf1 must be rejected (400).
+	// A form token that was made up, or has been changed, is rejected (400)
+	// and doesn't count as an attempt.
 	r := postAuth(csrf1, "wrong-1")
 	r.Body.Close()
-	r = postAuth(csrf1, "wrong-replay")
-	if r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("CSRF replay status=%d, want 400", r.StatusCode)
+	for _, bad := range []string{"", "made-up", csrf1 + "x", "9" + csrf1} {
+		r = postAuth(bad, "initial-secret-value")
+		if r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("form token %q: status=%d, want 400", bad, r.StatusCode)
+		}
+		r.Body.Close()
 	}
-	r.Body.Close()
 
 	// 4 more failed attempts (total 5) -> 6th attempt gets 429 Too Many Requests.
 	for i := 0; i < 4; i++ {

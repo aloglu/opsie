@@ -137,6 +137,9 @@ type Model struct {
 	// Reexec is set when opsie updated itself and should restart.
 	Reexec bool
 
+	motion motion
+	// made is what was worked out for the frame that's being drawn: see once.
+	made map[string]any
 	// targets are what can be tapped, as last drawn.
 	targets []design.Target
 }
@@ -166,6 +169,7 @@ func New(env *app.Env) *Model {
 		started:   time.Now(),
 		collector: metrics.NewCollector(),
 	}
+	m.motion.live = true
 	m.loadSnoozes()
 	for i := range m.lists {
 		m.lists[i].follow = true
@@ -278,6 +282,32 @@ func (m *Model) refreshEvery() time.Duration {
 	return time.Duration(m.env.Config.RefreshSeconds * float64(time.Second))
 }
 
+// beat is how long until everything that's live is read next. It's the same
+// moment for all of it, so the screen changes once and not bit by bit.
+func (m *Model) beat() time.Duration {
+	every := m.refreshEvery()
+	now := time.Now()
+	wait := now.Truncate(every).Add(every).Sub(now)
+	if wait < every/4 {
+		wait += every // it has only just been read
+	}
+	return wait
+}
+
+// warmEvery is how often what isn't on the screen is read, so that a page
+// is full and current when it's opened, instead of filling in then. Both
+// what processes and what containers use is cheap to read.
+const warmEvery = 5 * time.Second
+
+// nextReading is how long until something that's on the screen, or isn't,
+// is read again.
+func (m *Model) nextReading(shown bool) time.Duration {
+	if shown {
+		return m.beat()
+	}
+	return max(warmEvery, m.refreshEvery())
+}
+
 // settled is how long the server's own use is watched before it's shown.
 const settled = 80 * time.Millisecond
 
@@ -298,7 +328,7 @@ func (m *Model) sampleNow() tea.Cmd {
 
 func (m *Model) sampleLater() tea.Cmd {
 	c := m.collector
-	return tea.Tick(m.refreshEvery(), func(time.Time) tea.Msg {
+	return tea.Tick(m.beat(), func(time.Time) tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return sampleMsg(c.Collect(ctx))
@@ -369,14 +399,31 @@ func (m *Model) checkUpdate() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.made = nil
+	waited := m.motion.waiting
+	m.motion.still = !m.env.Config.Motion
+	if m.motion.before(msg, m.refreshEvery()) {
+		if !m.motion.again {
+			// Until it's drawn nothing changes.
+			m.made = map[string]any{}
+			m.syncLists()
+		}
+		return m, m.motion.next()
+	}
 	switch msg.(type) {
 	case tea.KeyPressMsg, tea.MouseMsg:
 		m.bar.touched = true
+		if waited {
+			m.syncLists()
+		}
 	}
 	model, cmd := m.update(msg)
 	switch msg.(type) {
 	case tea.KeyPressMsg, tea.MouseMsg:
 	default:
+		if m.motion.waiting {
+			break // once for all that comes in, with the frame
+		}
 		// Whatever came in may have changed what the page lists, and so may
 		// another width, which can take more tiles: the selection stays on
 		// the same item, not the same place.
@@ -384,6 +431,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if older := m.olderLogs(); older != nil {
 		cmd = tea.Batch(cmd, older)
+	}
+	if frame := m.motion.next(); frame != nil {
+		cmd = tea.Batch(cmd, frame)
 	}
 	return model, cmd
 }
@@ -552,7 +602,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.dockerUpdated(msg)
 
 	case dockerDueMsg:
-		if int(msg) == m.dock.gen && m.wantsDocker() {
+		if int(msg) == m.dock.gen {
 			return m, m.pollContainers()
 		}
 		return m, nil
@@ -561,7 +611,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.statsUpdated(msg)
 
 	case statsDueMsg:
-		if int(msg) == m.dock.statsGen && m.wantsDocker() {
+		if int(msg) == m.dock.statsGen {
+			if !m.wantsDocker() {
+				return m, m.pollStats()
+			}
 			return m, tea.Batch(m.pollStats(), m.pollDF())
 		}
 		return m, nil
@@ -582,8 +635,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.servicesUpdated(msg)
 
 	case servicesDueMsg:
-		if int(msg) == m.svc.gen && m.wantsServices() {
+		if int(msg) == m.svc.gen {
 			return m, m.pollServices()
+		}
+		return m, nil
+
+	case usesMsg:
+		return m, m.usesUpdated(msg)
+
+	case usesDueMsg:
+		if int(msg) == m.svc.useGen && m.wantsServices() {
+			return m, m.pollUses()
 		}
 		return m, nil
 
@@ -591,7 +653,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.procsUpdated(msg)
 
 	case procsDueMsg:
-		if int(msg) == m.procs.gen && m.wantsProcs() {
+		if int(msg) == m.procs.gen {
 			return m, m.pollProcs()
 		}
 		return m, nil

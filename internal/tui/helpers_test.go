@@ -84,15 +84,11 @@ func rowOf(m *Model, tab tabID, id string) (design.Line, bool) {
 	return design.Line{}, false
 }
 
-// settingRows are the rows of every section of Settings, in order.
+// settingRows are the rows of Settings, in order.
 func settingRows(m *Model) []design.Line {
 	var out []design.Line
-	for _, g := range m.sections() {
-		for _, s := range g.sections {
-			for _, t := range s.tables {
-				out = append(out, t.Rows...)
-			}
-		}
+	for _, t := range m.tables(tabSettings) {
+		out = append(out, t.Rows...)
 	}
 	return out
 }

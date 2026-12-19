@@ -288,14 +288,8 @@ const tunnelFullEvery = 10 * time.Minute
 func opTunnel(ctx context.Context, _ map[string]string) (any, error) {
 	out := []Tunnel{}
 	if _, err := lookPath("docker"); err == nil {
-		list, err := output(ctx, "docker", "ps", "-a", "--no-trunc", "--format", "{{.Names}}|{{.Image}}|{{.ID}}")
-		if err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(list), "\n") {
-				f := strings.Split(line, "|")
-				if len(f) == 3 && strings.Contains(f[1], "cloudflared") {
-					out = append(out, containerTunnel(ctx, f[0], f[2]))
-				}
-			}
+		for _, c := range tunnelContainers(ctx) {
+			out = append(out, containerTunnel(ctx, c.name, c.id))
 		}
 	}
 	units, err := output(ctx, "systemctl", "list-units", "--all", "--plain", "--no-legend", "--type=service", "cloudflared*")
@@ -307,6 +301,39 @@ func opTunnel(ctx context.Context, _ map[string]string) (any, error) {
 		}
 	}
 	return out, nil
+}
+
+// tunnelContainers are those of cloudflared's image. Docker itself is asked
+// first, as in opDockerList: starting its command takes far longer.
+func tunnelContainers(ctx context.Context) []listed {
+	var out []listed
+	if list, err := listContainers(ctx, true); err == nil {
+		for _, c := range list {
+			if c.name != "" && strings.Contains(c.image, "cloudflared") {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	list, _ := output(ctx, "docker", "ps", "-a", "--no-trunc", "--format", "{{.Names}}|{{.Image}}|{{.ID}}")
+	for _, line := range strings.Split(strings.TrimSpace(list), "\n") {
+		f := strings.Split(line, "|")
+		if len(f) == 3 && strings.Contains(f[1], "cloudflared") {
+			out = append(out, listed{id: f[2], name: f[0], image: f[1]})
+		}
+	}
+	return out
+}
+
+// inspectOne is what `docker inspect` says about a container: a list of one.
+func inspectOne(ctx context.Context, id string) ([]byte, error) {
+	body, err := dockerGet(ctx, "/containers/"+url.PathEscape(id)+"/json")
+	if err != nil {
+		return outputBytes(ctx, "docker", "inspect", "--type", "container", id)
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(body)
+	return append(append([]byte("["), raw...), ']'), err
 }
 
 func containerTunnel(ctx context.Context, name, id string) Tunnel {
@@ -329,7 +356,7 @@ func containerTunnel(ctx context.Context, name, id string) Tunnel {
 			Networks map[string]struct{ IPAddress string }
 		}
 	}
-	if raw, err := outputBytes(ctx, "docker", "inspect", "--type", "container", id); err == nil {
+	if raw, err := inspectOne(ctx, id); err == nil {
 		_ = json.Unmarshal(raw, &info)
 	}
 	var ips []string

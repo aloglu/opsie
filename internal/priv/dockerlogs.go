@@ -116,6 +116,11 @@ func opLogLimit(ctx context.Context, _ map[string]string) (any, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	// It can have a proxy's password in it: what comes out is as private.
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(daemonJSON); err == nil {
+		mode = info.Mode().Perm()
+	}
 	out, changed, err := SetLogLimit(string(data))
 	if err != nil || !changed {
 		return nil, err
@@ -124,7 +129,7 @@ func opLogLimit(ctx context.Context, _ map[string]string) (any, error) {
 		return nil, err
 	}
 	tmp := daemonJSON + ".opsie-tmp"
-	if err := os.WriteFile(tmp, []byte(out), 0o644); err != nil {
+	if err := writeFileAtomic(tmp, []byte(out), mode); err != nil {
 		return nil, err
 	}
 	// Docker refuses to start with a bad file, so have it check this one.
@@ -135,7 +140,7 @@ func opLogLimit(ctx context.Context, _ map[string]string) (any, error) {
 		}
 	}
 	if len(data) > 0 {
-		if err := os.WriteFile(daemonJSON+".before-opsie-"+time.Now().Format("20060102-150405"), data, 0o644); err != nil {
+		if err := writeFileAtomic(daemonJSON+".before-opsie-"+time.Now().Format("20060102-150405"), data, mode); err != nil {
 			os.Remove(tmp)
 			return nil, err
 		}

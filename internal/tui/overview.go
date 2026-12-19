@@ -53,12 +53,12 @@ func (m *Model) fine() []health.Result {
 }
 
 func (m *Model) overview() *design.Overview {
-	o := &design.Overview{Title: m.nowTitle(), Soon: m.soon(), Needs: m.needs(), Behind: m.behindIt(), Events: m.today(), Also: m.also(), Moment: m.momentIn(m.span())}
+	o := &design.Overview{Title: m.nowTitle(), Soon: m.soon(), Needs: m.needs(), Behind: m.behindIt(), Events: m.today(), Also: m.also(), Moment: m.pageMoment()}
 	if !m.haveSnap {
 		return o
 	}
 	for _, r := range m.readings() {
-		c := m.chart(r, m.span())
+		c := m.chart(r, m.graphSpan())
 		if r.id == "mem" {
 			at := r.last
 			if !m.live() {
@@ -154,10 +154,8 @@ func (m *Model) usedThen() []*history.AppSample {
 			then = append(then, &m.hist.apps[n-1])
 		}
 	} else {
-		from, to := m.window(daySpan)
-		step := m.step()
 		for i := range m.hist.apps {
-			if s := &m.hist.apps[i]; !s.At.Before(from) && s.At.Before(to) && m.stepOf(s.At) == step {
+			if s := &m.hist.apps[i]; m.then(s.At) {
 				then = append(then, s)
 			}
 		}
@@ -167,7 +165,9 @@ func (m *Model) usedThen() []*history.AppSample {
 
 // behindIt is who used the most at the moment shown, of each thing that's
 // recorded for apps.
-func (m *Model) behindIt() []design.Ranking {
+func (m *Model) behindIt() []design.Ranking { return once(m, "behind", m.listBehind) }
+
+func (m *Model) listBehind() []design.Ranking {
 	if m.facts.NoDocker {
 		return nil
 	}
@@ -232,12 +232,11 @@ func todayID(at time.Time, n int) string { return fmt.Sprintf("event:%d:%d", at.
 func (m *Model) today() []design.Event {
 	var out []design.Event
 	seen := map[int64]int{}
-	step := m.step()
 	for _, e := range m.events() {
 		n := seen[e.at.Unix()]
 		seen[e.at.Unix()]++
 		out = append(out, design.Event{ID: todayID(e.at, n), When: e.at.Local().Format("15:04"), Say: e.text, Level: levelOf(e.status),
-			Here: !m.live() && m.stepOf(e.at) == step})
+			Here: m.then(e.at)})
 	}
 	slices.Reverse(out)
 	return out[:min(len(out), todayShown)]
@@ -293,7 +292,7 @@ func (m *Model) openOverview(id string) tea.Cmd {
 	case "event":
 		for _, e := range m.events() {
 			if strings.HasPrefix(id, fmt.Sprintf("event:%d:", e.at.Unix())) {
-				m.travel(m.stepOf(e.at))
+				m.travelTo(e.at)
 			}
 		}
 		return nil
@@ -402,7 +401,9 @@ type event struct {
 
 // events are what happened in the last day, oldest first: backups, what
 // was done from opsie, what the checks found, and the CPU being busy.
-func (m *Model) events() []event {
+func (m *Model) events() []event { return once(m, "events", m.listEvents) }
+
+func (m *Model) listEvents() []event {
 	since := m.now.Add(-max(m.span().d, daySpan.d))
 	in := func(at time.Time) bool { return at.After(since) && !at.After(m.now.Add(time.Minute)) }
 	var out []event
@@ -495,7 +496,8 @@ func (m *Model) events() []event {
 // started.
 func (m *Model) busiest(since time.Time) (at time.Time, d time.Duration) {
 	var start, last time.Time
-	for _, s := range m.hist.samples {
+	for i := range m.hist.samples {
+		s := &m.hist.samples[i]
 		if s.At.Before(since) {
 			continue
 		}

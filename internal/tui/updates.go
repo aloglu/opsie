@@ -59,12 +59,12 @@ func (m *Model) updatesTable() design.Table {
 			row.Level = design.Warn
 		}
 		add(row)
-		add(design.Line{ID: "apt:lists", Name: "Look for updates", Text: checked})
+		add(design.Line{ID: "apt:lists", Name: "Package lists", Text: checked})
 	}
 	if f.AptErr == "" {
-		row := design.Line{ID: "auto", Name: "Security fixes", Text: "only when you install them", Level: design.Warn}
+		row := design.Line{ID: "auto", Name: "Automatic updates", Text: "off", Level: design.Warn}
 		if a.AutoOn {
-			row.Text, row.Level = "install on their own", design.Calm
+			row.Text, row.Level = "on, security only", design.Calm
 			if !a.AutoAt.IsZero() {
 				row.Side = "ran " + human.Duration(m.now.Sub(a.AutoAt)) + " ago"
 			}
@@ -157,7 +157,7 @@ func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 				b.text("This one takes full effect after restarting the server.", t.subtle)
 			}
 			return detail{title: p.Name, headline: headline(t, st, word, ""), body: b.body, fixes: []health.Fix{{
-				Label: "Install this update", Op: "apt.upgrade", Args: map[string]string{"package": p.Name}, Done: "Updated " + p.Name,
+				Label: "Install", Op: "apt.upgrade", Args: map[string]string{"package": p.Name}, Done: "Updated " + p.Name,
 			}}}, true
 		}
 

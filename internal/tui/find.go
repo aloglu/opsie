@@ -128,14 +128,12 @@ func (m *Model) known() []found {
 		if f.Special == "logs" {
 			return // they're all there, on their own
 		}
-		label := f.Label
+		label := f.Name()
 		switch label = strings.TrimSuffix(label, " all"); label {
 		case "Backups", "Open folder":
 			label += " of"
-		case "Free up space":
-			label += " in"
 		}
-		if !strings.Contains(strings.ToLower(label), strings.ToLower(name)) {
+		if f.Full == "" && !strings.Contains(strings.ToLower(label), strings.ToLower(name)) {
 			label += " " + name
 		}
 		about := ""
@@ -160,7 +158,8 @@ func (m *Model) known() []found {
 	for _, r := range m.alerts() {
 		for i, f := range r.Fixes {
 			if i == 0 && (f.Op != "" || f.Special == "unlock") {
-				add(findDo, f.Label, r.Title+", "+r.Summary, func(m *Model) tea.Cmd { return m.startFix("result:"+r.ID, r.Title, f) })
+				name, _ := subjectOf(f)
+				add(findDo, titled(f, name), r.Title+", "+r.Summary, func(m *Model) tea.Cmd { return m.startFix("result:"+r.ID, r.Title, f) })
 				out[len(out)-1].needed = true
 			}
 		}
@@ -218,11 +217,11 @@ func (m *Model) known() []found {
 		open("Change time zone", m.facts.Time.Timezone, tabSettings, "clock")
 	}
 	if fixes := health.RestartAllFix(m.facts); len(fixes) > 0 {
-		add(findDo, fixes[0].Label, "waiting for a restart", func(m *Model) tea.Cmd { return m.startFix("stale:all", "", fixes[0]) })
+		add(findDo, fixes[0].Name(), "waiting for a restart", func(m *Model) tea.Cmd { return m.startFix("stale:all", "", fixes[0]) })
 	}
 	add(findGo, "What happened", "last 24 hours", goTo(tabNow, "also:events"))
 	logs(ownLog)
-	add(findGo, "Actions taken", "", goTo(tabSettings, "audit"))
+	add(findGo, "Actions taken", "", goTo(tabLogs, "audit"))
 
 	for _, tn := range m.facts.Tunnels {
 		for _, r := range tn.Routes {
@@ -248,12 +247,10 @@ func (m *Model) known() []found {
 		})
 	}
 	// The sections of the settings, also by the titles in them.
-	for _, g := range m.sections() {
-		for _, s := range g.sections {
-			add(findSettings, s.name, s.about, goTo(tabSettings, "sec:"+s.id))
-			for _, t := range s.tables {
-				out[len(out)-1].also += " " + strings.ToLower(t.Title)
-			}
+	for _, s := range m.sections() {
+		add(findSettings, s.name, s.about, goTo(tabSettings, "sec:"+s.id))
+		for _, t := range s.tables {
+			out[len(out)-1].also += " " + strings.ToLower(t.Title)
 		}
 	}
 	eff, _ := m.settingValues()
@@ -269,7 +266,7 @@ func (m *Model) known() []found {
 			case s.secret:
 				v = maskSecrets(eff[s.key])
 			}
-			add(findChange, s.label, v, goTo(tabSettings, "set:"+s.key))
+			add(findChange, s.name(), v, goTo(tabSettings, "set:"+s.key))
 			out[len(out)-1].also = strings.ToLower(g.title)
 		}
 	}

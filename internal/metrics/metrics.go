@@ -382,11 +382,17 @@ func (c *Collector) sessions(ctx context.Context, now time.Time) []Session {
 	if now.Sub(c.sessionsAt) < 10*time.Second {
 		return c.sessionsCache
 	}
+	list := Sessions(ctx)
+	c.sessionsCache, c.sessionsAt = list, now
+	return list
+}
+
+// Sessions are the logged-in users, asked for now.
+func Sessions(ctx context.Context) []Session {
 	list, err := logindSessions(ctx)
 	if err != nil {
 		list = utmpSessions(ctx)
 	}
-	c.sessionsCache, c.sessionsAt = list, now
 	return list
 }
 

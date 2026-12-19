@@ -39,7 +39,7 @@ var effects = map[string]Effect{
 	"logs": Opens, "shell": Opens, "folder": Opens, "open": Opens, "page": Opens, "tab": Opens, "link": Opens,
 	"explore": Opens, "clean": Opens, "backup": Opens, "backupfile": Opens, "backupkey:show": Opens, "mcp:copysecret": Opens,
 	"span": Checks, "explore!": Checks, "agents:refresh": Checks, "sites:recheck": Checks, "speedtest:run": Checks, "update:check": Checks,
-	"snooze": Checks, "unsnooze": Checks, "notify": Checks, "quit": Checks,
+	"snooze": Checks, "unsnooze": Checks, "notify": Checks,
 	"unlock": Starts, "mcp:turnon": Starts, "job:retry": Starts, "job:resume": Starts,
 	"config:set": Changes, "config:add": Changes, "config:name": Changes, "config:unset": Changes, "motd": Changes,
 	"mcp:newsecret": Changes, "backupkey:new": Changes, "backupcopy": Changes, "move": Changes,

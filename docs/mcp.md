@@ -16,7 +16,7 @@ Installing the background service requires a release build of `opsie`.
 
 ### Option A: From the dashboard (recommended)
 
-1. Open `opsie` and go to **Settings → MCP server → Remote access**.
+1. Open `opsie` and go to **Settings → MCP → Remote access**.
 2. Select **Turn on**. `opsie` automatically chooses `unix:/run/opsie-mcp/mcp.sock` if `cloudflared` runs in Docker (or `127.0.0.1:7337` otherwise), generates a 6-word OAuth passphrase, and starts `opsie-mcp.service`.
 3. **Listen address** and **Passphrase** now appear directly below **Remote access**. Open **Listen address** if you need to change where it listens, and open **Passphrase** to copy, rotate, or set a custom passphrase.
 
@@ -51,9 +51,9 @@ Installing the background service requires a release build of `opsie`.
 
 When `cloudflared` runs inside a Docker bridge container, `127.0.0.1` points to the container itself, not the host. Use a **Unix domain socket** instead (no firewall rules or hardcoded bridge IPs needed):
 
-1. If `opsie` didn't already set `unix:/run/opsie-mcp/mcp.sock` automatically when you turned on **Remote access**, set it in **Settings → MCP server → Listen address** (or set `listen = "unix:/run/opsie-mcp/mcp.sock"` under `[mcp]` in `config.toml` and restart `opsie-mcp.service`).
+1. If `opsie` didn't already set `unix:/run/opsie-mcp/mcp.sock` automatically when you turned on **Remote access**, set it in **Settings → MCP → Listen address** (or set `listen = "unix:/run/opsie-mcp/mcp.sock"` under `[mcp]` in `config.toml` and restart `opsie-mcp.service`).
 2. Mount `/run/opsie-mcp` into your `cloudflared` container:
-   - In `opsie`, open **Settings → MCP server → Remote access** and select **Mount in cloudflared** (adds `/run/opsie-mcp:/run/opsie-mcp:ro` to your compose file, keeps a backup, and restarts `cloudflared`), **or**
+   - In `opsie`, open **Settings → MCP → Remote access** and select **Connect tunnel** (adds `/run/opsie-mcp:/run/opsie-mcp:ro` to your compose file, keeps a backup, and restarts `cloudflared`), **or**
    - Add it manually to your `cloudflared` `compose.yaml` and run `docker compose up -d`:
      ```yaml
      volumes:
@@ -162,7 +162,7 @@ By default, only **14 read-only tools** are exposed:
 - **Network and security:** `network_status`, `security_status`, `updates_status`
 - **Backups, agents, and audit:** `backups_status`, `agents_usage`, `audit_log`
 
-To enable actions, toggle them in **Settings → MCP server** (which automatically restarts `opsie-mcp.service` if remote access is on) or edit `config.toml` and restart the service:
+To enable actions, toggle them in **Settings → MCP** (which automatically restarts `opsie-mcp.service` if remote access is on) or edit `config.toml` and restart the service:
 
 ```toml
 [mcp]
@@ -174,6 +174,14 @@ allow_destructive = false  # high-risk: reboot, shut down, SSH/sudo/firewall cha
 
 For stdio or foreground runs, you can also pass `--allow-mutate` or `--allow-destructive` on the command line.
 
-To revoke all connected clients immediately, rotate your passphrase in **Settings → MCP server → Passphrase** (or run `opsie mcp --init`). Passphrase changes take effect immediately without restarting `opsie-mcp.service`.
+To revoke all connected clients immediately, rotate your passphrase in **Settings → MCP → Passphrase** (or run `opsie mcp --init`). Passphrase changes take effect immediately without restarting `opsie-mcp.service`.
 
 Every action an agent runs is recorded in opsie's **Audit log** with secrets redacted.
+
+Some things are refused whatever the permissions are:
+
+- Starting, stopping or enabling what's about the whole server through `service_action`, like `reboot.target`. Restarting and shutting down have actions of their own, which need `allow_destructive`.
+- Blocking an address someone is logged in from, or a range wider than `/8` (`/16` for IPv6).
+- Stopping what keeps the server reachable, like SSH.
+
+The sign-in page takes five passphrases from one address in 15 minutes; after that it asks to wait. Behind a proxy other than Cloudflare, have it add the visitor's address to `X-Forwarded-For`.

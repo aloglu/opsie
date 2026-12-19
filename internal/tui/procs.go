@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -27,6 +28,8 @@ type procState struct {
 	all     bool
 	busy    bool
 	gen     int
+	// rank is what they're in order by: see steady.
+	rank map[int]float64
 }
 
 type (
@@ -41,15 +44,18 @@ func (m *Model) pollProcs() tea.Cmd {
 	}
 	if p.sampler == nil {
 		p.sampler = metrics.NewProcSampler()
+		p.sampler.NoKernel = true
+	}
+	if p.loaded && time.Since(p.at) < m.refreshEvery()/2 {
+		return m.procsLater() // too soon to tell what each uses
 	}
 	p.busy = true
 	sampler := p.sampler
-	again := time.Since(p.at) > 3*m.refreshEvery()
+	again := time.Since(p.at) > 3*max(warmEvery, m.refreshEvery())
 	return func() tea.Msg {
 		if again {
-			// CPU use is what was used between two readings. After a while
-			// on another page that would be the use of all that time, so
-			// take the first of two now.
+			// CPU use is what was used between two readings. At the start, or
+			// after the server slept, take the first of two now.
 			sampler.Sample()
 			time.Sleep(firstGap)
 		}
@@ -60,10 +66,35 @@ func (m *Model) pollProcs() tea.Cmd {
 func (m *Model) procsUpdated(msg procsMsg) tea.Cmd {
 	p := &m.procs
 	p.busy, p.loaded, p.list, p.at = false, true, []metrics.Proc(msg), time.Now()
+	cpu := make(map[int]float64, len(p.list))
+	for _, x := range p.list {
+		cpu[x.PID] = x.CPU
+	}
+	p.rank = steady(p.rank, cpu)
 	m.syncLists()
+	return m.procsLater()
+}
+
+// procsLater reads them again in a while.
+func (m *Model) procsLater() tea.Cmd {
+	p := &m.procs
 	p.gen++
 	gen := p.gen
-	return tea.Tick(m.refreshEvery(), func(time.Time) tea.Msg { return procsDueMsg(gen) })
+	return tea.Tick(m.nextReading(m.wantsProcs()), func(time.Time) tea.Msg { return procsDueMsg(gen) })
+}
+
+// steady is what things are put in order by: what they use, except that one
+// whose use hardly changed stays where it was. With a reading a second, rows
+// would otherwise trade places all the time for next to nothing.
+func steady[K comparable](was, is map[K]float64) map[K]float64 {
+	out := make(map[K]float64, len(is))
+	for k, v := range is {
+		if w, ok := was[k]; ok && math.Abs(v-w) <= max(.5, w/4) && (v > 0) == (w > 0) {
+			v = w
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // wantsProcs reports whether what's on the screen shows processes.
@@ -77,13 +108,19 @@ func (m *Model) shownProcs(byMem bool) (shown, rest []metrics.Proc) {
 			shown = append(shown, p)
 		}
 	}
+	use := func(p metrics.Proc) float64 {
+		if v, ok := m.procs.rank[p.PID]; ok {
+			return v
+		}
+		return p.CPU
+	}
 	sort.SliceStable(shown, func(i, j int) bool {
 		a, b := shown[i], shown[j]
 		if byMem && a.RSS != b.RSS {
 			return a.RSS > b.RSS
 		}
 		// CPU rounded to a tenth, so the order doesn't flicker over noise.
-		ca, cb := int(a.CPU*10), int(b.CPU*10)
+		ca, cb := int(use(a)*10), int(use(b)*10)
 		if ca != cb {
 			return ca > cb
 		}
@@ -160,7 +197,7 @@ func (m *Model) cpuCharts() []design.Chart {
 	if !m.live() {
 		r.note = m.averages(r, m.span())
 	}
-	out := []design.Chart{m.chart(r, m.span())}
+	out := []design.Chart{m.chart(r, m.graphSpan())}
 	if len(m.snap.PerCore) > 0 {
 		out = append(out, m.coresChart())
 	}
@@ -212,7 +249,7 @@ func (m *Model) cpuTables() []design.Table { return []design.Table{m.procsTable(
 func (m *Model) memoryCharts() []design.Chart {
 	r := m.memReading()
 	r.page = tabNow
-	out := []design.Chart{m.chart(r, m.span())}
+	out := []design.Chart{m.chart(r, m.graphSpan())}
 	p, total := m.snap.MemParts, float64(m.snap.MemParts.Total)
 	if total == 0 {
 		return out

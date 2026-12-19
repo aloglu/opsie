@@ -3,7 +3,7 @@ package tui
 import (
 	"fmt"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +73,7 @@ func (m *Model) storageCharts() []design.Chart {
 		for _, r := range m.readings() {
 			if r.id == "io" {
 				r.page, r.name = tabNow, "Activity"
-				out = append(out, m.chart(r, m.span()))
+				out = append(out, m.chart(r, m.graphSpan()))
 			}
 		}
 	}
@@ -100,29 +100,60 @@ const diskSoon = 14
 // last week, when there's enough of a week to tell and it was filling up
 // all along: one big download says nothing about the days to come.
 func (m *Model) diskDays(mount string, free, total uint64) (days float64, ok bool) {
-	var with []history.Sample
-	for _, s := range m.hist.samples {
-		if _, ok := s.Disks[mount]; ok {
-			with = append(with, s)
+	g := m.diskGrowth(mount)
+	if g.days < 3 {
+		return 0, false
+	}
+	first, second := g.first/100*float64(total), g.second/100*float64(total)
+	grew := first + second
+	// Each half of the week has to bear it out.
+	if grew < 1<<28 || min(first, second) < grew/4 {
+		return 0, false
+	}
+	return float64(free) / (grew / g.days), true
+}
+
+// growth is how many days a disk was recorded for, and how much of it, in
+// percent, was filled in the first half of them and in the second.
+type growth struct {
+	days, first, second float64
+	// of is the first of the samples it was worked out from, and n how many.
+	of *history.Sample
+	n  int
+}
+
+// diskGrowth goes through the whole week, so it's kept until there's more
+// of it.
+func (m *Model) diskGrowth(mount string) growth {
+	list := m.hist.samples
+	if len(list) == 0 {
+		return growth{}
+	}
+	if g, ok := m.hist.grew[mount]; ok && g.of == &list[0] && g.n == len(list) {
+		return g
+	}
+	g := growth{of: &list[0], n: len(list)}
+	has := func(s history.Sample) bool { _, ok := s.Disks[mount]; return ok }
+	from, to := slices.IndexFunc(list, has), len(list)-1
+	for to > from && !has(list[to]) {
+		to--
+	}
+	if from >= 0 && to > from {
+		first, last := &list[from], &list[to]
+		half := first.At.Add(last.At.Sub(first.At) / 2)
+		for i := from; i <= to; i++ {
+			if s := &list[i]; !s.At.Before(half) && has(*s) {
+				g.days = last.At.Sub(first.At).Hours() / 24
+				g.first, g.second = s.Disks[mount]-first.Disks[mount], last.Disks[mount]-s.Disks[mount]
+				break
+			}
 		}
 	}
-	if len(with) < 3 {
-		return 0, false
+	if m.hist.grew == nil {
+		m.hist.grew = map[string]growth{}
 	}
-	first, last := with[0], with[len(with)-1]
-	past := last.At.Sub(first.At).Hours() / 24
-	if past < 3 {
-		return 0, false
-	}
-	half := first.At.Add(last.At.Sub(first.At) / 2)
-	middle := with[sort.Search(len(with), func(i int) bool { return !with[i].At.Before(half) })]
-	between := func(a, b history.Sample) float64 { return (b.Disks[mount] - a.Disks[mount]) / 100 * float64(total) }
-	grew := between(first, last)
-	// Each half of the week has to bear it out.
-	if grew < 1<<28 || min(between(first, middle), between(middle, last)) < grew/4 {
-		return 0, false
-	}
-	return float64(free) / (grew / past), true
+	m.hist.grew[mount] = g
+	return g
 }
 
 // daysLeft writes a number of days as it's read in a sentence.
@@ -366,8 +397,8 @@ func (m *Model) volumeDetail(mount string, b *detailBuilder) detail {
 		more := m.historyCharts("disk:"+mount, b)
 		return detail{title: "Disk " + mount, headline: headline(t, st, word, fmt.Sprintf("%.0f%% used · %s free", d.Percent, human.Bytes(d.Free))), body: b.body,
 			fixes: append([]health.Fix{
-				{Label: "What's using the space", Special: "explore:" + mount},
-				{Label: "Free up space", Special: "clean"},
+				{Label: "Explore", Special: "explore:" + mount},
+				{Label: "Clean up", Special: "clean"},
 			}, more...)}
 	}
 	b.text("This disk isn't mounted anymore.", t.subtle)

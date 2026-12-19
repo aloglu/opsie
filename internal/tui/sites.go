@@ -21,8 +21,7 @@ func (m *Model) visitHold() time.Duration {
 // sitesThen is how each site was at the moment shown: the worst of its step's
 // visits, or the last one before it.
 func (m *Model) sitesThen() map[string]sites.Result {
-	from, _ := m.window(daySpan)
-	start := from.Add(time.Duration(m.step()) * daySpan.step)
+	start := m.moment
 	end := start.Add(daySpan.step)
 	out := map[string]sites.Result{}
 	for _, s := range m.hist.sites {
@@ -138,6 +137,6 @@ func (m *Model) siteChart(site sites.Result, b *detailBuilder) {
 		// Where it was down there's no time to draw, only that it was.
 		c.Errors = errs
 	}
-	b.body.moment = m.momentIn(daySpan)
+	b.body.moment, b.body.span = m.momentIn(daySpan), daySpan
 	b.chart(c)
 }

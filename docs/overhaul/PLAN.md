@@ -36,7 +36,7 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 | `Sheet` | A page: up to three charts or any number of tiles, its moment, a note, tables |
 | `Tile` | One of many things alike, such as an app, with what it uses now; or a `Sum` of them, which fills up the rows |
 | `Table`, `Line`, `Amount` | A table, its rows (measured, told, or adding something), and a value with how much that is |
-| `Chart` | A timeline (`Values`, `Errors`, `Ticks`), or `Parts` |
+| `Chart` | A timeline (`Values`, `Errors`, `Ticks`; draw `Columns(n)`, which has the reading `Now` as the last of a `Live` one), or `Parts` |
 | `Detail` | Everything about one thing: about, charts, facts, steps of an action, text with roles, its last log lines, buttons. `Open` when it has the keys |
 | `Button`, `Tone` | Its letter, its name, and how much care it takes: `Usual`, `Main`, `Careful`, `Drastic` |
 | `Ask` | A question, with its tone, and an `Input` or a wait if there is one |
@@ -104,7 +104,7 @@ Around ninety kinds of details build their text with styles (`t.subtle`, `t.warn
 | Logs | `logChart` (`logs_view.go`) | `logs.go`: `logPage`, `logLines`; `logs_view.go`: the list of logs; `logs_json.go` |
 | Security | `triedChart` (`security.go`) | `security.go`, with `portsTable` |
 | Agents | `agentsCharts` (`agents.go`) | `agents.go` |
-| Settings | none | `sections.go`: what's in which section; `settings.go`, `updates.go`, `backup.go`, `version.go` |
+| Settings | none | `sections.go`: what's in which section; `settings.go` (also what `←` `→` do), `updates.go`, `backup.go`, `version.go` |
 
 ## New in the backend
 

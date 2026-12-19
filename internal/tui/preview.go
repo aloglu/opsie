@@ -18,6 +18,7 @@ import (
 // hidden `opsie preview WxH` command.
 func Preview(env *app.Env, width, height int, screen string) string {
 	m := New(env)
+	m.motion.live = false
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -39,6 +40,10 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	// the config has been read again.
 	if name := os.Getenv("OPSIE_DESIGN"); name != "" {
 		m.env.Config.Design = name
+	}
+	if m.env.Config.Graphs == "live" {
+		// There are only two readings yet: the recorded day says more.
+		m.env.Config.Graphs = "24h"
 	}
 	m.width, m.height = width, height
 	m.hist = histState{}
@@ -118,7 +123,7 @@ func Preview(env *app.Env, width, height int, screen string) string {
 			if at = at.AddDate(y, int(mo)-1, d-1); at.After(m.now) {
 				at = at.AddDate(0, 0, -1)
 			}
-			m.travel(m.stepOf(at))
+			m.travelTo(at)
 		} else if arg != "" {
 			runAll(m.openItem(tab, arg))
 		}

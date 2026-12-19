@@ -119,6 +119,30 @@ func TestEveryDesignDrawsEverything(t *testing.T) {
 	}
 }
 
+// A message is right above the keys, or a phone's pages, and covers nothing
+// of them.
+func TestMessagesAreAboveTheKeys(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := sample()
+			rows := func() []string {
+				return strings.Split(ansi.Strip(design.Draw(d, w, 40, s, design.View{}).Text), "\n")
+			}
+			was := rows()
+			s.Flash = design.Note{Text: "Saved"}
+			got := rows()
+			at := slices.IndexFunc(got, func(l string) bool { return strings.TrimSpace(l) == "Saved" })
+			keys := 1
+			if design.IsPhone(w) {
+				keys = 3
+			}
+			if at != len(got)-keys-1 || !slices.Equal(got[at+1:], was[at+1:]) {
+				t.Errorf("%s at %d: the message is in row %d, over %q", d.Name(), w, at, got[len(got)-keys:])
+			}
+		}
+	}
+}
+
 // Every size fits, the selected item is in sight, and no tap is off the
 // screen; with everything there, and with nothing yet.
 func TestEveryDesignFitsEverySize(t *testing.T) {
@@ -640,5 +664,51 @@ func TestEachDesignCanBeRemoved(t *testing.T) {
 				t.Errorf("opsie doesn't build without %s: %v\n%s", name, err, out)
 			}
 		})
+	}
+}
+
+// The name of a section is over its tables, and the selected row has an
+// arrow on both sides of what ← and → change, with nothing in it moved.
+func TestEveryDesignDrawsSettings(t *testing.T) {
+	row := design.Line{ID: "a", Name: "Logins", Text: "new", Side: "default", Turns: true, Less: true, More: true}
+	amount := &design.Amount{Kind: design.Disk, Value: "85%", Part: .85}
+	for _, d := range Designs {
+		for _, w := range widths {
+			draw := func(selected string, less, more bool) []string {
+				a, b := row, design.Line{ID: "b", Name: "Disk", Main: amount, Wide: true, Turns: true, Less: less, More: more}
+				a.Less, a.More = less, more
+				s := &design.Screen{Selected: selected, Sheet: &design.Sheet{Moment: design.Moment{Live: true}, Tables: []design.Table{
+					{Section: &design.Section{Name: "Alerts", Say: "by ntfy"}, Rows: []design.Line{a}},
+					{Section: &design.Section{Name: "Checks"}, Title: "When", Rows: []design.Line{b}},
+				}}}
+				text := design.Draw(d, w, 30, s, design.View{}).Text
+				fits(t, d.Name(), text, w, 30)
+				return strings.Split(ansi.Strip(text), "\n")
+			}
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			plain := draw("", true, true)
+			last := -1
+			for _, want := range []string{"Alerts", "Logins", "Checks", "When", "Disk"} {
+				i := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, want) })
+				if i <= last {
+					t.Errorf("%s: %s is in row %d, after %d", at, want, i, last)
+				}
+				last = i
+			}
+			if text := strings.Join(plain, "\n"); strings.ContainsAny(text, "<>") {
+				t.Errorf("%s: arrows on what isn't selected", at)
+			}
+			for _, id := range []string{"a", "b"} {
+				for _, ways := range [][2]bool{{true, true}, {false, true}, {true, false}, {false, false}} {
+					lit := strings.Join(draw(id, ways[0], ways[1]), "\n")
+					if !strings.Contains(lit, "<") || !strings.Contains(lit, ">") {
+						t.Errorf("%s: %s with %v lacks an arrow", at, id, ways)
+					}
+					if strings.NewReplacer("<", " ", ">", " ").Replace(lit) != strings.Join(plain, "\n") {
+						t.Errorf("%s: the arrows on %s moved something", at, id)
+					}
+				}
+			}
+		}
 	}
 }

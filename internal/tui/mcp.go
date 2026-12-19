@@ -170,7 +170,8 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 			b.text(tun.Name+" doesn't have "+dir+" mounted.", t.warnText)
 			if tun.Project != "" && tun.Service != "" && strings.HasPrefix(dir, "/run/") && dir != "/run" {
 				fixes = append(fixes, health.Fix{
-					Label:   "Mount in cloudflared",
+					Label:   "Connect tunnel",
+					Full:    "Connect the tunnel to opsie",
 					Op:      "compose.mount",
 					Args:    map[string]string{"project": tun.Project, "service": tun.Service, "dir": dir},
 					Danger:  true,

@@ -117,6 +117,7 @@ type content struct {
 	about      []string
 	charts     []design.Chart
 	moment     design.Moment
+	span       span // what the charts are of
 	facts      []design.Fact
 	stepsTitle string
 	steps      []design.Step
@@ -239,8 +240,6 @@ func (m *Model) detailOf(key string) detail {
 		return m.projectDetail(strings.TrimPrefix(key, "proj:"), b)
 	case strings.HasPrefix(key, "sum:"):
 		return m.sumDetail(key, b)
-	case strings.HasPrefix(key, "sec:"):
-		return m.sectionDetail(strings.TrimPrefix(key, "sec:"), b)
 	case key == logsList:
 		return m.logsListDetail(b)
 	case key == "events":
@@ -272,7 +271,7 @@ func (m *Model) detailOf(key string) detail {
 	case key == "speedtest":
 		return m.speedDetail(b)
 	case key == "do:speedtest":
-		return detail{title: "Speed test", fixes: []health.Fix{{Label: "Run a speed test", Special: "speedtest:run"}}}
+		return detail{title: "Speed test", fixes: []health.Fix{{Label: "Speed test", Special: "speedtest:run"}}}
 	case strings.HasPrefix(key, "service:"):
 		return m.serviceDetail(strings.TrimPrefix(key, "service:"), b)
 	case strings.HasPrefix(key, "agent:"):
@@ -335,9 +334,11 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 				d = m.powerDetail(b)
 			}
 			if m.snoozed(r) {
-				d.fixes = append(d.fixes, health.Fix{Label: "Show it again", Special: "unsnooze:" + r.ID})
+				d.fixes = append(d.fixes, health.Fix{Label: "Unsnooze", Special: "unsnooze:" + r.ID})
 			} else if r.Status == health.Warn {
-				d.fixes = append(d.fixes, health.Fix{Label: "Tomorrow", Special: "snooze:" + r.ID})
+				b.text("Snooze puts this off for a day, unless it turns into a problem.", m.th.subtle)
+				d.body = b.body
+				d.fixes = append(d.fixes, health.Fix{Label: "Snooze", Special: "snooze:" + r.ID})
 			}
 			return d
 		}
@@ -356,9 +357,10 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 		}
 		if m.snoozed(r) {
 			b.text("You put this off until "+m.snooze.until(r.ID).Local().Format("Mon 15:04")+". It comes back sooner if it turns into a problem.", m.th.subtle)
-			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Show it again", Special: "unsnooze:" + r.ID})
+			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Unsnooze", Special: "unsnooze:" + r.ID})
 		} else if r.Status == health.Warn {
-			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Tomorrow", Special: "snooze:" + r.ID})
+			b.text("Snooze puts this off for a day, unless it turns into a problem.", m.th.subtle)
+			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Snooze", Special: "snooze:" + r.ID})
 		}
 		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: fixes}
 	}
@@ -530,7 +532,7 @@ func (m *Model) firstReply() design.Reply {
 
 func (m *Model) chooseFix(f health.Fix) tea.Cmd {
 	if f.Special == "span" {
-		m.modal.span = m.nextSpan()
+		m.modal.span = m.nextSpan(m.kindReadings(f.Args["kind"]))
 		return m.loadHistory()
 	}
 	m.modal.err, m.modal.askScroll, m.modal.answer = "", 0, m.firstReply()
@@ -879,8 +881,6 @@ func (m *Model) modalKey(key string) tea.Cmd {
 		d.scroll = min(d.scroll+5, d.most)
 	case "[", "]":
 		return m.jump(key == "]")
-	case "-", "+", "=":
-		return m.nudge(d.link, key != "-")
 	case "home":
 		d.scroll = 0
 	case "end":

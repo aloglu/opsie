@@ -46,7 +46,8 @@ type Design interface {
 	// tiles would move with them.
 	Tiles(p *Pen, y int, rows [][]Tile) int
 	TileWidth(w int, list []Tile) int
-	// Table is a table, with an empty row above it.
+	// Table is a table, with an empty row above it, and the name of the
+	// section of the page it starts.
 	Table(p *Pen, y int, t *Table) int
 	// LogLine draws a line of the log that's rows tall, all but its text.
 	// It returns the column the text goes in, and its color.
@@ -129,6 +130,8 @@ const (
 	Open Do = iota
 	// Go goes to the page ID.
 	Go
+	// Range shows the next range in the graphs.
+	Range
 	// Travel moves the page to At, 0 to 1 along the charts.
 	Travel
 	// Now goes back to now.
@@ -148,6 +151,9 @@ const (
 	// Close closes what's open. Stay does nothing: it's the rest of a popup.
 	Close
 	Stay
+	// Less and More change the item ID to the value before, or the next.
+	Less
+	More
 	// Answer answers the question: ID is "yes", "other" or "no".
 	Answer
 	// Narrow presses the log's chip ID.

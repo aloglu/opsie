@@ -331,7 +331,7 @@ func (s *Server) toolServicesStatus(ctx context.Context, _ *sdk.CallToolRequest,
 }
 
 type serviceLogsArgs struct {
-	Unit string `json:"unit" jsonschema:"systemd unit name (e.g. ssh.service or nginx)"`
+	Unit string `json:"unit" jsonschema:"systemd unit name (e.g. nginx.service)"`
 	Tail int    `json:"tail,omitempty" jsonschema:"number of recent lines to return (1-1000, default 200)"`
 }
 

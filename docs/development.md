@@ -12,7 +12,7 @@ make preview W=45 H=32 SCREEN=cpu        # any page, with an item open: services
                                          # logs:CONTAINER, logs:unit:NAME, logs:own
 ```
 
-`OPSIE_DESIGN=<name>` previews a [design](../internal/design/README.md) without choosing it, and `OPSIE_HISTORY=/var/lib/opsie` uses the installed opsie's history, in the dashboard of a development build too.
+`OPSIE_DESIGN=<name>` previews a [design](../internal/design/README.md) without choosing it, and `OPSIE_HISTORY=/var/lib/opsie` uses the installed opsie's history, in the dashboard of a development build too. A preview has only two readings, so where the graphs would be live it draws the last 24 hours.
 
 Builds from a checkout are development builds. They keep their own settings and audit log in `~/.config/opsie-dev` and `~/.local/state/opsie-dev`, say **dev** in the header, never update themselves, and never install background services (`opsie.service` or `opsie-mcp.service`): `make daemon` runs it by hand, keeping its status in `/run/opsie-dev` where the dev dashboard looks, so working on opsie never touches the copy you installed from a release.
 

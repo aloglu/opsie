@@ -186,7 +186,7 @@ func (m *Model) packAllDetail(b *detailBuilder) detail {
 		b.kv("Copies to", strings.Join(offsite.Where(cfg), ", "))
 	} else {
 		b.kv("Copies to", "only this server")
-		b.text("With nowhere to copy them, the backups stay here. Set Off-server copies to send them as they're made.", t.warnText)
+		b.text("With nowhere to copy them, the backups stay here. Set up Remote in Settings to send them as they're made.", t.warnText)
 	}
 	if cfg.EncryptTo != "" {
 		b.kv("Encrypted", "yes · "+shortKey(cfg.EncryptTo))
@@ -200,7 +200,7 @@ func (m *Model) packAllDetail(b *detailBuilder) detail {
 	if !cfg.Stop {
 		stop = "Apps keep running while they're copied; a busy database may need repair after a restore."
 	}
-	fixes := []health.Fix{{Label: "Back up " + human.Plural(len(apps), "app", "apps"), Special: "move:pack", Danger: true,
+	fixes := []health.Fix{{Label: "Back up all", Full: "Back up " + human.Plural(len(apps), "app", "apps"), Special: "move:pack", Danger: true,
 		Confirm: "Back up " + human.Plural(len(apps), "app", "apps") + " now, one after the other? " + stop}}
 	return detail{title: "Back up everything", headline: headline(t, health.Info, human.Plural(len(apps), "app", "apps"), ""), body: b.body, fixes: fixes}
 }
@@ -261,7 +261,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 			b.text("Docker isn't installed on this server. Install it first; the apps can't start without it.", t.warnText)
 		default:
 			b.text("A cloudflared tunnel is restored but not started, so visitors don't reach both servers. Start it from Services when you switch.", t.subtle)
-			restore := health.Fix{Label: "Restore " + human.Plural(len(todo), "app", "apps"), Special: "move:restore", Danger: true,
+			restore := health.Fix{Label: "Restore all", Full: "Restore " + human.Plural(len(todo), "app", "apps"), Special: "move:restore", Danger: true,
 				Confirm: "Restore " + human.Plural(len(todo), "app", "apps") + " from their newest backups and start them? Apps already here aren't touched."}
 			if needKey {
 				b.text("Some need a secret key that isn't here; restoring asks for it once.", t.subtle)
@@ -274,11 +274,11 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		fixes = append(fixes, health.Fix{Label: "Fetch from " + offsite.SourceName(cfg, src), Special: "move:fetch:" + src})
 	}
 	if len(offsite.Sources(cfg)) == 0 {
-		b.text("To fetch backups from S3 or over SSH, set Off-server copies in Settings.", t.subtle)
+		b.text("To fetch backups from S3 or over SSH, set up Remote in Settings.", t.subtle)
 	}
 	if file := m.settingsCopy(); file != "" {
 		b.kv("opsie's settings", "a copy from "+settingsWhen(file))
-		back := health.Fix{Label: "Bring back opsie's settings", Special: "move:settings", Danger: true,
+		back := health.Fix{Label: "Restore settings", Special: "move:settings", Danger: true,
 			Confirm: "Replace this server's opsie settings with the copy from " + settingsWhen(file) + "? The settings here now are kept beside them, as config.toml.before-restore."}
 		localKey, _, have := m.keyFile()
 		canOpen := false
@@ -301,7 +301,7 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 	}
 	if m.moving().key != "" {
 		b.text("The secret key you pasted isn't kept. Keep it here so restores work on their own.", t.subtle)
-		fixes = append(fixes, health.Fix{Label: "Keep the key on this server", Special: "move:keepkey"})
+		fixes = append(fixes, health.Fix{Label: "Save key", Special: "move:keepkey"})
 	}
 	m.reportLines("restoreall", b)
 	if m.moving().screen == "restoreall" && len(m.moving().report) > 0 {

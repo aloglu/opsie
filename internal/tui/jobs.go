@@ -453,11 +453,11 @@ func subjectOf(f health.Fix) (name string, keys []string) {
 
 // titled is what a job is called: its action and what it's done to.
 func titled(f health.Fix, name string) string {
-	label := f.Label
+	label := f.Name()
 	if label == "" {
 		label = "Do it"
 	}
-	if name == "" || strings.Contains(strings.ToLower(label), strings.ToLower(name)) {
+	if f.Full != "" || name == "" || strings.Contains(strings.ToLower(label), strings.ToLower(name)) {
 		return label
 	}
 	return label + " " + name
@@ -485,29 +485,29 @@ func (m *Model) jobFor(f health.Fix, keys []string) *job {
 		down.down = true
 		j.steps = []*jobStep{down, m.checkStep(project, "")}
 	case f.Op == "compose.update" || f.Op == "compose.up":
-		s := m.opStep(f.Label, "every container, keeping the volumes", f.Op, f.Args)
+		s := m.opStep(f.Name(), "every container, keeping the volumes", f.Op, f.Args)
 		s.down = f.Op == "compose.update"
 		j.steps = []*jobStep{s, m.checkStep(project, "")}
 	case f.Op == "docker.restart" || f.Op == "docker.start":
-		s := m.opStep(f.Label, "docker "+strings.TrimPrefix(f.Op, "docker.")+" "+container, f.Op, f.Args)
+		s := m.opStep(f.Name(), "docker "+strings.TrimPrefix(f.Op, "docker.")+" "+container, f.Op, f.Args)
 		s.down = f.Op == "docker.restart"
 		j.steps = []*jobStep{s, m.checkStep("", container)}
 	case f.Op == "docker.project" && (f.Args["action"] == "restart" || f.Args["action"] == "start"):
-		s := m.opStep(f.Label, "docker "+f.Args["action"]+" every container of "+project, f.Op, f.Args)
+		s := m.opStep(f.Name(), "docker "+f.Args["action"]+" every container of "+project, f.Op, f.Args)
 		s.down = f.Args["action"] == "restart"
 		j.steps = []*jobStep{s, m.checkStep(project, "")}
 	case f.Op == "docker.project" && f.Args["action"] == "stop", f.Op == "docker.stop":
-		s := m.opStep(f.Label, "", f.Op, f.Args)
+		s := m.opStep(f.Name(), "", f.Op, f.Args)
 		j.steps = []*jobStep{s, m.stoppedStep(project, container)}
 		m.meanOut(j, project, container, "Stopping it takes it out of service")
 	case (f.Op == "unit.restart" || f.Op == "unit.start" || f.Op == "unit.reload") && f.Args["unit"] != "":
-		s := m.opStep(f.Label, "systemctl "+strings.TrimPrefix(f.Op, "unit.")+" "+f.Args["unit"], f.Op, f.Args)
+		s := m.opStep(f.Name(), "systemctl "+strings.TrimPrefix(f.Op, "unit.")+" "+f.Args["unit"], f.Op, f.Args)
 		j.steps = []*jobStep{s, unitStep(f.Args["unit"])}
 		if f.Args["unit"] == priv.MCPServiceUnit {
 			j.meaning = "AI agents connected over MCP lose their connection for a moment and connect again."
 		}
 	default:
-		j.steps = []*jobStep{m.opStep(f.Label, f.Confirm, f.Op, f.Args)}
+		j.steps = []*jobStep{m.opStep(f.Name(), f.Confirm, f.Op, f.Args)}
 	}
 	if j.meaning == "" {
 		switch f.Op {
@@ -704,9 +704,9 @@ func (m *Model) updatePlan(j *job) {
 // rollbackJob goes back to the images a failed update replaced.
 func (m *Model) rollbackJob(failed *job) *job {
 	project := failed.fix.Args["project"]
-	label := "Go back"
+	label := "Roll back"
 	if failed.backTo != "" {
-		label = "Go back to " + failed.backTo
+		label = "Roll back to " + failed.backTo
 	}
 	f := health.Fix{Label: label, Op: "compose.rollback", Args: map[string]string{"project": project, "images": failed.back},
 		Done: "Went back to the images " + project + " ran before"}

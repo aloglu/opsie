@@ -134,13 +134,13 @@ func (m *Model) forgetDisk() {
 func duNote(path string) (string, *health.Fix) {
 	switch {
 	case path == "/var/lib/docker" || strings.HasPrefix(path, "/var/lib/docker/"):
-		return "Docker's images, containers and volumes. Don't delete files here; Docker's own clean-up is safe.", &health.Fix{Label: "Docker clean-up", Special: "open:prune"}
+		return "Docker's images, containers and volumes. Don't delete files here; Docker's own clean-up is safe.", &health.Fix{Label: "Clean Docker", Special: "open:prune"}
 	case path == "/var/lib/containerd" || strings.HasPrefix(path, "/var/lib/containerd/"):
-		return "Container images that containerd keeps for Docker. Docker's own clean-up frees them.", &health.Fix{Label: "Docker clean-up", Special: "open:prune"}
+		return "Container images that containerd keeps for Docker. Docker's own clean-up frees them.", &health.Fix{Label: "Clean Docker", Special: "open:prune"}
 	case strings.HasPrefix(path, "/var/log/journal"), path == "/var/log":
-		return "Logs. The system log can be trimmed safely.", &health.Fix{Label: "Free up space", Special: "clean"}
+		return "Logs. The system log can be trimmed safely.", &health.Fix{Label: "Clean up", Special: "clean"}
 	case strings.HasPrefix(path, "/var/cache/apt"):
-		return "Packages apt downloaded to install. They can be cleared safely.", &health.Fix{Label: "Free up space", Special: "clean"}
+		return "Packages apt downloaded to install. They can be cleared safely.", &health.Fix{Label: "Clean up", Special: "clean"}
 	case path == "/proc" || path == "/sys" || path == "/dev" || path == "/run":
 		return "Not files on the disk: the system shows these in memory.", nil
 	}
@@ -230,19 +230,19 @@ func (m *Model) cleanDetail(b *detailBuilder) detail {
 	b.kv("System log", journal)
 	if c.c.Journal > 600<<20 {
 		total += c.c.Journal - 500<<20
-		fixes = append(fixes, health.Fix{Label: "Trim the system log", Op: "journal.vacuum", Done: "Trimmed the system log",
+		fixes = append(fixes, health.Fix{Label: "Trim logs", Full: "Trim the system log", Op: "journal.vacuum", Done: "Trimmed the system log",
 			Danger: true, Confirm: "Delete the oldest system log entries until the log is 500 MB? Older history from journalctl is gone after this."})
 	}
 	b.kv("Downloads", human.Bytes(c.c.AptCache)+t.dim.Render(" · packages apt already installed"))
 	if c.c.AptCache > 10<<20 {
 		total += c.c.AptCache
-		fixes = append(fixes, health.Fix{Label: "Clear downloaded packages", Op: "apt.clean", Done: "Cleared downloaded packages"})
+		fixes = append(fixes, health.Fix{Label: "Clear cache", Full: "Clear downloaded packages", Op: "apt.clean", Done: "Cleared downloaded packages"})
 	}
 	if n := len(c.c.Autoremove); n > 0 {
 		b.kv("Unneeded", human.Plural(n, "package", "packages")+t.dim.Render(" · "+human.Bytes(c.c.AutoremoveSize)))
 		b.text(strings.Join(c.c.Autoremove, ", "), t.subtle)
 		total += c.c.AutoremoveSize
-		fixes = append(fixes, health.Fix{Label: "Remove " + human.Plural(n, "unneeded package", "unneeded packages"), Op: "apt.autoremove",
+		fixes = append(fixes, health.Fix{Label: "Remove unused", Full: "Remove " + human.Plural(n, "unneeded package", "unneeded packages"), Op: "apt.autoremove",
 			Args: map[string]string{"expect": strings.Join(c.c.Autoremove, " ")}, Danger: true, Done: "Removed unneeded packages",
 			Confirm: "Remove these packages, which were installed only for something that's gone now: " + strings.Join(c.c.Autoremove, ", ") + "? Old kernels are among them when there are any; the one running now is never removed."})
 	} else {
@@ -256,13 +256,13 @@ func (m *Model) cleanDetail(b *detailBuilder) detail {
 	}
 	if docker > 0 {
 		b.kv("Docker", human.Bytes(docker)+t.dim.Render(" in unused images and build cache"))
-		fixes = append(fixes, health.Fix{Label: "Docker clean-up", Special: "open:prune"})
+		fixes = append(fixes, health.Fix{Label: "Clean Docker", Special: "open:prune"})
 	}
 	if len(fixes) == 0 {
 		b.text("Nothing worth removing now.", t.subtle)
 	} else if total > 0 {
 		b.text("About "+human.Bytes(total)+" can go, not counting Docker.", t.subtle)
 	}
-	fixes = append(fixes, health.Fix{Label: "What's using space", Special: "explore:/"})
+	fixes = append(fixes, health.Fix{Label: "Explore", Special: "explore:/"})
 	return detail{title: "Free up space", body: b.body, fixes: fixes}
 }

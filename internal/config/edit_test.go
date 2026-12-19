@@ -116,3 +116,23 @@ func TestSetNestedTable(t *testing.T) {
 		t.Fatalf("%+v %v\n%s", cfg.Backup, err, data)
 	}
 }
+
+func TestSetKeepsALink(t *testing.T) {
+	dir := t.TempDir()
+	real, link := filepath.Join(dir, "dotfiles.toml"), filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(real, []byte("apps_dir = \"~/a\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set(link, "apps_dir", "~/b"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link is a file now")
+	}
+	if data, _ := os.ReadFile(real); string(data) != "apps_dir = \"~/b\"\n" {
+		t.Errorf("%q", data)
+	}
+}

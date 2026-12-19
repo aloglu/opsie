@@ -129,6 +129,14 @@ func addTree(tw *tar.Writer, t Tree) error {
 	// to the first, as they were.
 	type inode struct{ dev, ino uint64 }
 	seen := map[inode]string{}
+	// What runs in an app can change its files while they're read. Opened
+	// through the folder, none of them can turn into a link to a file of the
+	// server's in the meantime.
+	root, err := os.OpenRoot(t.Path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	return filepath.WalkDir(t.Path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == t.Path {
@@ -175,6 +183,7 @@ func addTree(tw *tar.Writer, t Tree) error {
 		if info.IsDir() {
 			hdr.Name += "/"
 		}
+		written := func() {}
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
 			hdr.Uid, hdr.Gid = int(st.Uid), int(st.Gid)
 			if info.Mode().IsRegular() && st.Nlink > 1 {
@@ -183,20 +192,27 @@ func addTree(tw *tar.Writer, t Tree) error {
 					hdr.Typeflag, hdr.Linkname, hdr.Size = tar.TypeLink, first, 0
 					return tw.WriteHeader(hdr)
 				}
-				seen[key] = name
+				written = func() { seen[key] = name }
 			}
 		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
 		if !info.Mode().IsRegular() {
-			return nil
+			return tw.WriteHeader(hdr)
 		}
-		f, err := os.Open(p)
+		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
+			return nil // removed, or something else by now
+		}
 		if err != nil {
 			return err
 		}
 		defer f.Close()
+		if now, err := f.Stat(); err != nil || !now.Mode().IsRegular() {
+			return err
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		written()
 		// A file that changes while it's read still takes exactly the size
 		// its header says.
 		n, err := io.CopyN(tw, f, hdr.Size)

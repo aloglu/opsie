@@ -102,6 +102,16 @@ func (r *containerReader) read(ctx context.Context) (list []Stats, ok bool, err 
 
 // list asks Docker for the running containers.
 func (r *containerReader) list(ctx context.Context) error {
+	if list, err := listContainers(ctx, false); err == nil {
+		r.names, r.namesAt = map[string]string{}, time.Now()
+		for _, c := range list {
+			if c.name != "" {
+				r.names[c.id] = c.name
+			}
+		}
+		r.forget()
+		return nil
+	}
 	out, err := output(ctx, "docker", "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}")
 	if err != nil {
 		return err
@@ -119,12 +129,17 @@ func (r *containerReader) list(ctx context.Context) error {
 			}
 		}
 	}
+	r.forget()
+	return nil
+}
+
+// forget drops the last readings of containers that are gone.
+func (r *containerReader) forget() {
 	for id := range r.last {
 		if _, ok := r.names[id]; !ok {
 			delete(r.last, id)
 		}
 	}
-	return nil
 }
 
 // measure reads every container once; all is false when one couldn't be.

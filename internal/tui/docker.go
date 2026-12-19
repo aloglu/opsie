@@ -20,7 +20,11 @@ import (
 // dockerEvery is how often the containers are listed while they're shown.
 // What they use is read as often as the server's own use, which costs the
 // helper next to nothing.
-const dockerEvery = 5 * time.Second
+const (
+	dockerEvery = 5 * time.Second
+	// dockerWarm is how often while they aren't.
+	dockerWarm = 15 * time.Second
+)
 
 type dockerState struct {
 	stats map[string]priv.Stats
@@ -35,12 +39,15 @@ type dockerState struct {
 	// The list, what the containers use and the room Docker takes are read
 	// apart, so none waits for a slower one.
 	busy, statsBusy, dfBusy bool
+	statsAt                 time.Time
 	gen, statsGen           int
 
 	preflight map[string]preflightState
 
 	// apps are the folders in the apps directory with a compose file.
 	apps []appFolder
+	// dirs are where folders really are: see realDir.
+	dirs map[string]string
 }
 
 type preflightState struct {
@@ -110,6 +117,9 @@ func (m *Model) pollStats() tea.Cmd {
 	if m.dock.statsBusy || m.noDocker() {
 		return nil
 	}
+	if !m.dock.statsAt.IsZero() && time.Since(m.dock.statsAt) < m.refreshEvery()/2 {
+		return m.statsLater(m.nextReading(m.wantsDocker()))
+	}
 	m.dock.statsBusy = true
 	admin := m.admin
 	return func() tea.Msg {
@@ -147,14 +157,15 @@ func (m *Model) dockerUpdated(msg dockerMsg) tea.Cmd {
 	if msg.listErr == nil {
 		m.facts.Containers, m.facts.DockerErr = msg.containers, ""
 	}
-	d.apps = msg.apps
+	d.apps, d.dirs = msg.apps, nil
 	m.evaluate()
+	every := dockerEvery
 	if !m.wantsDocker() {
-		return nil
+		every = dockerWarm
 	}
 	d.gen++
 	gen := d.gen
-	return tea.Tick(dockerEvery, func(time.Time) tea.Msg { return dockerDueMsg(gen) })
+	return tea.Tick(every, func(time.Time) tea.Msg { return dockerDueMsg(gen) })
 }
 
 func (m *Model) statsUpdated(msg statsMsg) tea.Cmd {
@@ -173,17 +184,21 @@ func (m *Model) statsUpdated(msg statsMsg) tea.Cmd {
 			}
 			d.cpu[s.Name].push(s.CPU)
 		}
-		d.trackNet(msg.list, time.Now())
+		d.statsAt = time.Now()
+		d.trackNet(msg.list, d.statsAt)
 	}
-	if !m.wantsDocker() {
-		return nil
-	}
-	every := m.refreshEvery()
+	every := m.nextReading(m.wantsDocker())
 	for _, s := range msg.list {
 		if n, ok := d.net[s.Name]; ok && !n.ready {
-			every = time.Second // speeds need a second reading
+			every = min(every, time.Second) // speeds need a second reading
 		}
 	}
+	return m.statsLater(every)
+}
+
+// statsLater reads what containers use again in a while.
+func (m *Model) statsLater(every time.Duration) tea.Cmd {
+	d := &m.dock
 	d.statsGen++
 	gen := d.statsGen
 	return tea.Tick(every, func(time.Time) tea.Msg { return statsDueMsg(gen) })
@@ -556,7 +571,7 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 			buildBlocked, buildWarn := room(pf.p, true)
 			if pullBlocked != "" {
 				b.text(pullBlocked, t.dangerText)
-				fixes = append(fixes, health.Fix{Label: "Free up space", Special: "open:prune"})
+				fixes = append(fixes, health.Fix{Label: "Clean up", Full: "Free up space", Special: "open:prune"})
 			} else {
 				if pullWarn != "" {
 					b.text(pullWarn, t.warnText)
@@ -666,7 +681,7 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 	}
 
 	b.text("Removes leftover image layers and the build cache, about "+human.Bytes(leftover+cache)+". Always safe.", plain)
-	fixes := []health.Fix{{Label: "Clean up", Op: "docker.prune", Args: map[string]string{"mode": "safe"}, Done: "Cleaned up"}}
+	fixes := []health.Fix{{Label: "Clean up", Full: "Clean up Docker", Op: "docker.prune", Args: map[string]string{"mode": "safe"}, Done: "Cleaned up"}}
 	if len(named) > 0 {
 		b.text(fmt.Sprintf("%s no container uses take about %s: old versions, and things no longer set up.", human.Plural(len(named), "image", "images"), human.Bytes(unused)), plain)
 		for _, img := range m.dock.unused {
@@ -677,7 +692,7 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 		}
 		b.text("One that's needed again is downloaded or built again.", t.subtle)
 		confirm := fmt.Sprintf("Remove these %s? ", human.Plural(len(named), "image", "images")) + strings.Join(named, ", ") + ". One that's needed later is downloaded again; one that was built on this server has to be built again."
-		fixes = append(fixes, health.Fix{Label: "Remove unused images", Op: "docker.prune", Args: map[string]string{"mode": "unused"}, Danger: true, Confirm: confirm, Done: "Cleaned up"})
+		fixes = append(fixes, health.Fix{Label: "Remove images", Full: "Remove unused images", Op: "docker.prune", Args: map[string]string{"mode": "unused"}, Danger: true, Confirm: confirm, Done: "Cleaned up"})
 	}
 	deep := "Deep clean also removes stopped containers, unused networks and every unused image."
 	deepConfirm := "Remove every unused image, the whole build cache, unused networks and every stopped container?"
@@ -686,7 +701,7 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 		deepConfirm = "Remove every unused image, the whole build cache, unused networks and these stopped containers: " + strings.Join(stopped, ", ") + "?"
 	}
 	b.text(deep+" Volumes are never touched.", plain)
-	fixes = append(fixes, health.Fix{Label: "Deep clean", Op: "docker.prune", Args: map[string]string{"mode": "all"}, Danger: true, Confirm: deepConfirm, Done: "Cleaned up"})
+	fixes = append(fixes, health.Fix{Label: "Deep clean", Full: "Deep clean Docker", Op: "docker.prune", Args: map[string]string{"mode": "all"}, Danger: true, Confirm: deepConfirm, Done: "Cleaned up"})
 	return detail{title: "Docker disk space", body: b.body, fixes: fixes}
 }
 

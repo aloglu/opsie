@@ -59,11 +59,16 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.alongTiles(step)
 			return nil
 		}
+		if m.tab == tabSettings {
+			return m.turn(m.selectedID(), step)
+		}
 		m.travel(at + 2*step)
 	case "[", "]":
 		if m.timed() {
 			m.nextEvent(key == "]")
 		}
+	case "h":
+		return m.nextRange()
 	case "esc":
 		m.travel(m.lastStep())
 	case "l":

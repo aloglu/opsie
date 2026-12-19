@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ type histState struct {
 	at      time.Time
 	loading bool
 	err     string
+	// grew is how each disk filled up: see diskGrowth.
+	grew map[string]growth
 }
 
 type histMsg struct {
@@ -148,32 +151,44 @@ func (m *Model) ioFlows() []reading {
 // diskReading is how full a disk is.
 func (m *Model) diskReading(d metrics.Disk) reading {
 	th := m.env.Config.Thresholds
-	return reading{name: "Used on " + d.Mount, kind: design.Disk, show: percent, last: d.Percent, live: series{d.Percent, d.Percent}, top: 100, warn: th.DiskWarn, crit: th.DiskCrit,
+	return reading{name: "Used on " + d.Mount, kind: design.Disk, show: percent, last: d.Percent, slow: true, live: series{d.Percent, d.Percent}, top: 100, warn: th.DiskWarn, crit: th.DiskCrit,
 		note: human.Bytes(d.Used) + " of " + human.Bytes(d.Total),
 		pick: func(h history.Sample) (float64, bool) { v, ok := h.Disks[d.Mount]; return v, ok }}
 }
 
 // detailSpan is the stretch the charts of the open details are of: the
 // page's, until you choose another.
-func (m *Model) detailSpan() span {
-	if m.modal != nil && m.modal.span.d > 0 {
+func (m *Model) detailSpan(list []reading) span {
+	if m.modal != nil && m.modal.span != (span{}) {
 		return m.modal.span
 	}
-	if s := m.span(); s.d > 0 {
-		return s
+	s := m.ranged()
+	if tabs[m.tab].span == weekSpan {
+		s = m.graphSpan()
 	}
-	return daySpan
+	if s == liveSpan && !watchable(list) {
+		if tabs[m.tab].span == weekSpan {
+			return weekSpan
+		}
+		return daySpan
+	}
+	return s
 }
 
-// nextSpan is the one the button shows: a day, an hour, a week, and round.
-func (m *Model) nextSpan() span {
-	switch m.detailSpan() {
-	case daySpan:
-		return hourSpan
-	case hourSpan:
-		return weekSpan
+// watchable reports whether readings can be shown live: they're read all
+// the time, and change.
+func watchable(list []reading) bool {
+	return !slices.ContainsFunc(list, func(r reading) bool { return r.slow || len(r.live) == 0 })
+}
+
+// nextSpan is the one the button shows: each is longer than the last, from
+// live to a week, and round.
+func (m *Model) nextSpan(list []reading) span {
+	all := []span{liveSpan, hourSpan, halfSpan, daySpan, weekSpan}
+	if !watchable(list) {
+		all = all[1:]
 	}
-	return daySpan
+	return all[(slices.Index(all, m.detailSpan(list))+1)%len(all)]
 }
 
 // historyCharts adds a reading's charts, from what the background checks
@@ -185,17 +200,19 @@ func (m *Model) historyCharts(kind string, b *detailBuilder) []health.Fix {
 	if len(list) == 0 {
 		return nil
 	}
-	s := m.detailSpan()
-	b.body.moment = m.momentIn(s)
+	s := m.detailSpan(list)
+	b.body.moment, b.body.span = m.momentIn(s), s
 	if m.haveDay() {
 		for _, r := range list {
-			r.note = m.averages(r, s)
+			if s != liveSpan {
+				r.note = m.averages(r, s)
+			}
 			b.chart(m.chart(r, s))
 		}
 		if kind == "cpu" {
 			m.cpuBusiest(b)
 		}
-		return []health.Fix{{Label: m.nextSpan().name(), Special: "span"}}
+		return []health.Fix{{Label: m.nextSpan(list).name(), Special: "span", Args: map[string]string{"kind": kind}}}
 	}
 	for _, r := range list {
 		if len(r.live) > 0 {
@@ -221,7 +238,7 @@ func (m *Model) historyCharts(kind string, b *detailBuilder) []health.Fix {
 		}
 		for _, f := range r.Fixes {
 			if f.Op == "service.install" {
-				f.Label = "Turn on background checks"
+				f.Label, f.Full = "Turn on checks", "Turn on background checks"
 				return []health.Fix{f}
 			}
 		}
@@ -372,7 +389,7 @@ func (m *Model) usedCharts(list []history.AppSample, name string, b *detailBuild
 	}
 	switch {
 	case drawn:
-		b.body.moment = m.momentIn(daySpan)
+		b.body.moment, b.body.span = m.momentIn(daySpan), daySpan
 	case len(list) > 0:
 		b.text("No charts: it hasn't run in that time.", m.th.dim)
 	default:

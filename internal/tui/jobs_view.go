@@ -262,23 +262,22 @@ func (m *Model) withJobs(key string, d detail) detail {
 	switch state {
 	case runRunning:
 		if steps > 1 && !stopAsked {
-			fixes = append(fixes, health.Fix{Label: "Stop after this step", Special: "job:stop:" + sid})
+			fixes = append(fixes, health.Fix{Label: "Stop after step", Special: "job:stop:" + sid})
 		}
 	case runQueued, runHeld:
-		fixes = append(fixes, health.Fix{Label: "Don't run it", Special: "job:drop:" + sid})
+		fixes = append(fixes, health.Fix{Label: "Cancel", Special: "job:drop:" + sid})
 	case runFailed:
 		if back != "" {
-			label := "Go back"
 			if backTo != "" {
-				label = "Go back to " + backTo
+				c.about = append(c.about, "", "Rolling back returns to "+backTo+", which ran before.")
 			}
-			fixes = append(fixes, health.Fix{Label: label, Special: "job:back:" + sid})
+			fixes = append(fixes, health.Fix{Label: "Roll back", Special: "job:back:" + sid})
 		}
-		fixes = append(fixes, health.Fix{Label: "Try again", Special: "job:retry:" + sid})
+		fixes = append(fixes, health.Fix{Label: "Retry", Special: "job:retry:" + sid})
 	}
 	if m.anyHeld() {
-		fixes = append(fixes, health.Fix{Label: "Go on with the rest", Special: "job:resume"},
-			health.Fix{Label: "Drop the rest", Special: "job:dropheld"})
+		fixes = append(fixes, health.Fix{Label: "Continue", Special: "job:resume"},
+			health.Fix{Label: "Discard rest", Special: "job:dropheld"})
 	}
 	d.fixes = append(fixes, d.fixes...)
 	own := d.body

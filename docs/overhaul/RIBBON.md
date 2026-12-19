@@ -59,7 +59,7 @@ Across the top: the row's background is `mix(ground, pink(x/w), .28)` a cell. Na
 
 A heading, then the chart right under it, on the ground: no field, no frame. The heading's note is the figure and the note: `13%, 6 cores` (only the figure when it's 44 columns or narrower).
 
-A filled area, two shades a cell; at height p in a column that reaches `top`: `mix(ground, ramp(p), .45 + .55 × p/top)`. So the colour is how high it is, and a column is stronger towards its top. Errors are a second area in *bad*.
+A filled area (columns from `Chart.Columns`), two shades a cell; at height p in a column that reaches `top`: `mix(ground, ramp(p), .45 + .55 × p/top)`. So the colour is how high it is, and a column is stronger towards its top. Errors are a second area in *bad*.
 
 Under it, one row of times in *dim*. Away from now, the moment's time is there too, as a filled label of ink with ground, bold, centred under the needle. The needle: one column mixed .65 with ink.
 
@@ -87,6 +87,8 @@ A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), 
 On Overview and on the page it's about, the same. A heading `Needs you` in hot with how many at its right. Then a row each (two on a phone): `●` in its level's colour; the name in the same, bold; what's wrong in ink at column 12; more about it in *soft* at column 42. `⏎ open` at the right end of the selected one. What's under it is in sections as [BEHAVIOUR.md](BEHAVIOUR.md) says, with `design.Sections`.
 
 ## Tables
+
+**Sections** (`Table.Section`, on Settings): not drawn yet. Whatever it looks like, a section's name has to stand over the titles of its tables, and a lit row that `Turns` has `<` and `>` around its value without moving it, quiet where it can't go further (`TestEveryDesignDrawsSettings`).
 
 A heading, whose note is the names of the two amounts, as words: `CPU, memory`; or the table's note if it has no amounts. Then, from the left of the heading:
 
@@ -127,3 +129,7 @@ Not in the reference: Services has one for each app, each in a colour of its own
 ## Don't
 
 Don't fill anything big with the gradient: the strip on a phone (4 rows) is the biggest there may be. Don't use hatching for anything but a heading's tail. Don't add a second hue to a kind's ramp "for variety". Don't put a border anywhere.
+
+## What the graphs show
+
+Live, 12 or 24 hours: [BEHAVIOUR.md](BEHAVIOUR.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.

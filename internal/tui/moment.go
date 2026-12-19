@@ -6,7 +6,10 @@ import (
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/aloglu/opsie/internal/design"
+	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/human"
 )
@@ -20,17 +23,28 @@ type span struct{ d, step time.Duration }
 
 var (
 	hourSpan = span{time.Hour, time.Minute}
+	halfSpan = span{12 * time.Hour, 5 * time.Minute}
 	daySpan  = span{24 * time.Hour, 5 * time.Minute}
 	weekSpan = span{7 * 24 * time.Hour, 30 * time.Minute}
+	// liveSpan isn't a stretch of what's recorded: it's the latest readings,
+	// as many as there's room for.
+	liveSpan = span{0, time.Second}
 )
+
+// graphRanges are what the graphs of a page can show, as the setting has it.
+var graphRanges = []string{"live", "12h", "24h"}
 
 func (s span) steps() int { return int(s.d / s.step) }
 
 // name is what a button that shows it says.
 func (s span) name() string {
 	switch s {
+	case liveSpan:
+		return "Live"
 	case hourSpan:
 		return "Last hour"
+	case halfSpan:
+		return "Last 12 hours"
 	case weekSpan:
 		return "Last 7 days"
 	}
@@ -45,9 +59,62 @@ func (s span) clock(at time.Time) string {
 	return at.Local().Format("15:04")
 }
 
-// span is the stretch the page you're on is about. Pages without one have
-// no time to move through.
-func (m *Model) span() span { return tabs[m.tab].span }
+// span is the stretch the page you're on is about, and moves through. Pages
+// without one have no time to move through.
+func (m *Model) span() span {
+	s := tabs[m.tab].span
+	if tabs[m.tab].watched && s == daySpan && m.ranged() == halfSpan {
+		return halfSpan
+	}
+	return s
+}
+
+// ranged is the stretch that's chosen for graphs. Only now can be live, and
+// a moment from before the last 12 hours is shown in the day.
+func (m *Model) ranged() span {
+	half, _ := m.window(halfSpan)
+	switch g := m.env.Config.Graphs; {
+	case g == "24h":
+		return daySpan
+	case g == "12h" && (m.moment.IsZero() || !m.moment.Before(half)):
+		return halfSpan
+	case g != "12h" && m.moment.IsZero():
+		return liveSpan
+	}
+	return daySpan
+}
+
+// graphSpan is what the page's graphs of readings show.
+func (m *Model) graphSpan() span {
+	if tabs[m.tab].watched && m.ranged() == liveSpan {
+		return liveSpan
+	}
+	return m.span()
+}
+
+// rangeable reports whether the page has graphs that can show another range.
+func (m *Model) rangeable() bool { return tabs[m.tab].watched && m.haveDay() }
+
+// nextRange shows the next range in the graphs, of every page. One that
+// would look the same here is passed over: Storage has a week or live.
+func (m *Model) nextRange() tea.Cmd {
+	if !m.rangeable() {
+		return nil
+	}
+	at := max(slices.Index(graphRanges, m.env.Config.Graphs), 0)
+	next := graphRanges[(at+1)%len(graphRanges)]
+	if tabs[m.tab].span == weekSpan {
+		next = "live"
+		if at == 0 {
+			next = "24h"
+		}
+	}
+	if next == "live" {
+		m.moment = time.Time{}
+	}
+	s, _ := settingFor("graphs")
+	return m.saveSetting(health.Fix{Special: "config:set", Args: map[string]string{"key": s.key, "value": next}, Done: s.name() + ": " + s.say(next)})
+}
 
 // timed reports whether ←→ move through time here. Services is about now:
 // there only the details have a day, and those opened from another page at
@@ -103,13 +170,26 @@ func (m *Model) travel(step int) {
 	if !m.timed() {
 		return
 	}
+	s := m.span()
+	from, _ := m.window(s)
+	m.travelTo(from.Add(time.Duration(max(step, 0)) * s.step))
+}
+
+// travelTo moves the page to a time in what it can show, which may be more
+// than its graphs do now.
+func (m *Model) travelTo(at time.Time) {
+	if !m.timed() {
+		return
+	}
 	id := m.selectedID()
 	l := &m.lists[m.tab]
-	m.moment = time.Time{}
-	if step = max(step, 0); step < m.lastStep() {
-		s := m.span()
-		from, _ := m.window(s)
-		m.moment = from.Add(time.Duration(step) * s.step)
+	s := tabs[m.tab].span
+	from, to := m.window(s)
+	if at = at.Truncate(s.step); at.Before(from) {
+		at = from
+	}
+	if m.moment = at; !at.Before(to.Add(-s.step)) {
+		m.moment = time.Time{}
 	}
 	// What was behind it changes with the time. The selection stays on the
 	// same thing, or if it's gone, on the same line.
@@ -122,22 +202,41 @@ func (m *Model) travel(step int) {
 
 // nextEvent goes to the next thing that happened, or the one before.
 func (m *Model) nextEvent(later bool) {
-	at := m.step()
-	to := 0
+	step := m.span().step
+	at := m.moment
+	if at.IsZero() {
+		at = m.now.Truncate(step)
+	}
+	to, _ := m.window(m.span())
 	if later {
-		to = m.lastStep()
+		to = m.now
 	}
 	for _, e := range m.events() {
-		s := m.stepOf(e.at)
-		if later && s > at {
-			m.travel(s)
-			return
+		t := e.at.Truncate(step)
+		if later && t.After(at) {
+			to = t
+			break
 		}
-		if !later && s < at {
-			to = s
+		if !later && t.Before(at) {
+			to = t
 		}
 	}
-	m.travel(to)
+	m.travelTo(to)
+}
+
+// then reports whether something was in the step the page shows, away from
+// now.
+func (m *Model) then(at time.Time) bool {
+	return !m.live() && !at.Before(m.moment) && at.Before(m.moment.Add(m.span().step))
+}
+
+// pageMoment is the moment of the page's graphs, with what they show.
+func (m *Model) pageMoment() design.Moment {
+	out := m.momentIn(m.span())
+	if m.rangeable() {
+		out.Range = m.graphSpan().name()
+	}
+	return out
 }
 
 // momentIn is the page's moment as charts of a span show it.
@@ -150,9 +249,8 @@ func (m *Model) momentIn(s span) design.Moment {
 		return design.Moment{Live: true, At: 1, When: s.clock(m.now)}
 	}
 	out := design.Moment{At: design.Clamp(float64(m.moment.Sub(from)) / float64(to.Sub(from))), When: s.clock(m.moment)}
-	step := m.step()
 	for _, e := range m.events() {
-		if m.stepOf(e.at) == step {
+		if m.then(e.at) {
 			out.Event = design.Note{Text: e.text, Level: levelOf(e.status)}
 		}
 	}
@@ -175,7 +273,7 @@ func (m *Model) ticks(s span) []design.Tick {
 	if !m.haveDay() || s.d == 0 {
 		return nil
 	}
-	every := map[span]time.Duration{hourSpan: 15 * time.Minute, daySpan: 3 * time.Hour, weekSpan: 24 * time.Hour}[s]
+	every := map[span]time.Duration{hourSpan: 15 * time.Minute, halfSpan: 2 * time.Hour, daySpan: 3 * time.Hour, weekSpan: 24 * time.Hour}[s]
 	from, to := m.spanAt(s)
 	var out []design.Tick
 	// The hours on the clock that the server keeps.
@@ -204,6 +302,8 @@ type reading struct {
 	// last the latest of it.
 	live series
 	last float64
+	// slow is set for what hardly changes: there's no point in watching it.
+	slow bool
 	// top is what a full chart stands for, or 0 for the most there's been.
 	top, warn, crit float64
 	// show writes a value.
@@ -227,13 +327,20 @@ func (m *Model) chart(r reading, s span) design.Chart {
 	// Without a recorded day it's the last few minutes.
 	values := slices.Clone([]float64(r.live))
 	at := r.last
+	c.Rolling = !r.slow && len(values) > 0
 	if m.haveDay() && s.d > 0 {
 		values, at = m.values(r, s)
+		_, end := m.spanAt(s)
+		c.Rolling = false
+		c.Live = end.After(m.now)
 	}
 	top := r.top
 	if top == 0 {
 		for _, v := range values {
 			top = max(top, v)
+		}
+		if c.Live {
+			top = max(top, r.last) // also away from now, so moving doesn't rescale it
 		}
 		// So a day of next to nothing doesn't look busy.
 		top = max(top, 1024)
@@ -249,9 +356,11 @@ func (m *Model) chart(r reading, s span) design.Chart {
 	case r.warn > 0 && at >= r.warn:
 		c.Level = design.Warn
 	}
-	for _, v := range values {
-		c.Values = append(c.Values, design.Clamp(v/top))
+	c.Values = make([]float64, len(values))
+	for i, v := range values {
+		c.Values[i] = design.Clamp(v / top)
 	}
+	c.Now = design.Clamp(r.last / top)
 	return c
 }
 

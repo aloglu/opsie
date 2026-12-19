@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -40,6 +41,17 @@ func PrintMotd(env *app.Env) error {
 	text := motdText(outsideTheme(), env, snap, st, err == nil, installed, time.Now(), width)
 	_, err = lipgloss.Fprint(env.Out, text)
 	return err
+}
+
+// harmless is a text without what would steer the terminal it's printed on:
+// the names of processes and of who tried to log in come from outside.
+func harmless(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r // one for a byte that's no text, too
+	}, s)
 }
 
 func motdText(t theme, env *app.Env, snap metrics.Snapshot, st daemon.Status, haveStatus, service bool, now time.Time, width int) string {
@@ -126,9 +138,9 @@ func motdText(t theme, env *app.Env, snap metrics.Snapshot, st daemon.Status, ha
 			lines = append(lines, t.dim.Render(fmt.Sprintf("… and %d more", len(issues)-motdIssues)))
 			break
 		}
-		line := t.statusIcon(is.Status) + " " + is.Title
+		line := t.statusIcon(is.Status) + " " + harmless(is.Title)
 		if is.Summary != "" {
-			line += t.subtle.Render(" · " + is.Summary)
+			line += t.subtle.Render(" · " + harmless(is.Summary))
 		}
 		lines = append(lines, line)
 	}

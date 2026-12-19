@@ -178,6 +178,55 @@ func TestVital(t *testing.T) {
 	if !Vital("ssh.service") || !Vital("user@1000.service") || Vital("cron.service") {
 		t.Fatal("vital")
 	}
+	for _, unit := range []string{"ssh.socket", "dbus.socket", "systemd-networkd.socket", "systemd-udevd-kernel.socket", "systemd-journald-dev-log.socket", "dbus-org.freedesktop.network1.service", "ifup@eth0.service"} {
+		if !Vital(unit) {
+			t.Errorf("%s can be stopped", unit)
+		}
+	}
+	for _, unit := range []string{"ssh-agent.service", "docker.socket", "ssh.timer"} {
+		if Vital(unit) {
+			t.Errorf("%s can't be stopped", unit)
+		}
+	}
+}
+
+// Restarting the server has an operation of its own, which takes more than
+// the access to start a service does.
+func TestUnitsOfTheWholeSystem(t *testing.T) {
+	for _, unit := range []string{"reboot.target", "poweroff.target", "runlevel6.target", "ctrl-alt-del.target", "rescue.target", "systemd-reboot.service", "systemd-poweroff.service", "emergency.service"} {
+		for _, verb := range []string{"start", "restart", "enable", "stop", "disable"} {
+			_, err := unitChange(verb)(canceled(), map[string]string{"unit": unit})
+			if err == nil || !strings.Contains(err.Error(), "whole server") {
+				t.Errorf("%s %s: %v", verb, unit, err)
+			}
+		}
+	}
+	if wholeSystem("nginx.service") || wholeSystem("apt-daily.timer") {
+		t.Error("a single service counts as the whole system")
+	}
+}
+
+// canceled is a context no command runs in, should a check let one by.
+func canceled() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+// One mistake in a range mustn't shut out the world, nor an agent the owner.
+func TestDenyRefusesTooMuch(t *testing.T) {
+	for _, ip := range []string{"0.0.0.0/0", "::/0", "128.0.0.0/1", "64.0.0.0/7", "2000::/3"} {
+		_, err := opUFWDeny(canceled(), map[string]string{"ip": ip, "caller_ip": "203.0.113.5"})
+		if err == nil || !strings.Contains(err.Error(), "too many") {
+			t.Errorf("%s: %v", ip, err)
+		}
+	}
+	was := loggedInFrom
+	defer func() { loggedInFrom = was }()
+	loggedInFrom = func(context.Context) []string { return []string{"", "198.51.100.7"} }
+	if _, err := opUFWDeny(canceled(), map[string]string{"ip": "198.51.100.0/24"}); err == nil || !strings.Contains(err.Error(), "logged in") {
+		t.Errorf("someone's own address can be blocked behind their back: %v", err)
+	}
 }
 
 func TestTargetRefusesOwnAncestors(t *testing.T) {

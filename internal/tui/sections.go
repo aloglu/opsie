@@ -11,134 +11,86 @@ import (
 	"github.com/aloglu/opsie/internal/human"
 )
 
-// Settings is a short list of sections, each with how things are in it. One
-// opens with its settings, and those open from there.
+// Settings is all there is to set, on one page, in sections.
 
-// section is a part of Settings. Its item is "sec:" and its id.
+// section is a part of Settings. Find goes to it as "sec:" and its id.
 type section struct {
 	id, name string
-	// about is what's in it, when there's more to it than its name says.
+	// about is what's in it, for Find.
 	about string
-	// say is how things are in it.
+	// say is how things are in it, where its rows don't say that.
 	say    string
 	tables []design.Table
-	// results are the checks about it, by their kind.
-	results []string
 }
 
-// sectionGroup is the sections under a title.
-type sectionGroup struct {
-	title    string
-	sections []section
-}
-
-func (m *Model) sections() []sectionGroup {
+// sections are in the order of their names.
+func (m *Model) sections() []section {
 	groups := m.settingTables()
 	background := m.backgroundRow()
-	checks := groups["Checks"]
+	checks := groups["Monitoring"]
 	if background.ID != "" {
 		checks.Rows = append([]design.Line{background}, checks.Rows...)
 	}
-	return []sectionGroup{
-		{"Look after it", []section{
-			{id: "updates", name: "Updates", about: "opsie, images and system packages", say: m.updatesSay(),
-				tables: []design.Table{m.updatesTable()}, results: []string{"updates", "update"}},
-			{id: "backups", name: "Backups", about: "schedule, and copies off the server", say: m.backupsSay(),
-				tables: []design.Table{m.backupsTable(), titledTable("Schedule", groups["Backup schedule"]), groups["Off-server copies"]}, results: []string{"backups"}},
-			{id: "server", name: "This server", about: "restart, shut down, the clock", say: m.powerRow().Text,
-				tables: []design.Table{m.serverTable()}, results: []string{"reboot", "clock", "power"}},
-		}},
-		{"Keep watch", []section{
-			{id: "alerts", name: "Alerts", about: "what's worth one, and where it goes", say: m.alertsSay(),
-				tables: []design.Table{m.thresholdsTable(), groups["Where alerts go"]}},
-			{id: "checks", name: "Checks", about: "how often, sites and new images", say: m.checksSay(background),
-				tables: []design.Table{checks, groups["Sites"], groups["Images"]}, results: []string{"watcher"}},
-		}},
-		{"Set up", []section{
-			{id: "apps", name: "Apps and Docker", about: "where apps are, ports open on purpose", say: formatValue(m.env.Config.Values()["apps_dir"]),
-				tables: []design.Table{groups["Apps"], groups["Docker"]}},
-			{id: "agents", name: "Agents", about: "accounts, and when spending is low", say: m.accountsSay(),
-				tables: []design.Table{groups["Agents"]}},
-			{id: "mcp", name: "MCP server", about: "what AI agents may do here", say: m.mcpServiceWord(),
-				tables: []design.Table{groups["MCP server"]}},
-			{id: "opsie", name: "opsie", about: "its design, its keys, what was done", say: m.design().Name(),
-				tables: []design.Table{m.opsieTable(groups["opsie"])}},
-		}},
+	updates := m.updatesTable()
+	updates.Rows = append(updates.Rows, groups["Updates"].Rows...)
+	last := m.lastBackups()
+	backups := groups["Backups"]
+	backups.Note, last.Note = last.Note, ""
+	out := []section{
+		{id: "customize", name: "Customize", about: "the design, how it moves, live stats",
+			tables: []design.Table{m.customTable(groups["Customize"])}},
+		{id: "updates", name: "Updates", about: "opsie, images and system packages", say: m.updatesSay(),
+			tables: []design.Table{updates}},
+		{id: "alerts", name: "Alerts", about: "when, what, and where they go", say: m.alertsSay(),
+			tables: []design.Table{m.thresholdsTable(), groups["Rules"], groups["Channels"]}},
+		{id: "monitoring", name: "Monitoring", about: "how often, and the sites",
+			tables: []design.Table{checks, groups["Sites"]}},
+		{id: "backups", name: "Backups", about: "schedule, and copies off the server", say: m.backupsSay(),
+			tables: []design.Table{backups, groups["Remote"], groups["Object storage"], last}},
+		{id: "server", name: "System", about: "apps, ports, the clock, restart, shut down",
+			tables: []design.Table{m.serverTable(groups["System"])}},
+		{id: "agents", name: "Agents", about: "accounts, and when spending is low",
+			tables: []design.Table{groups["Agents"]}},
+		{id: "mcp", name: "MCP", about: "what AI agents may do here",
+			tables: []design.Table{groups["MCP"]}},
 	}
+	slices.SortFunc(out, func(a, b section) int { return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)) })
+	return out
 }
 
-func titledTable(title string, t design.Table) design.Table {
-	t.Title = title
-	return t
-}
-
-// settingsTables are the sections as the page lists them.
+// settingsTables are the sections as the page has them: each one's name, and
+// its tables under that.
 func (m *Model) settingsTables() []design.Table {
 	var out []design.Table
-	for _, g := range m.sections() {
-		t := design.Table{Title: g.title}
-		for _, s := range g.sections {
-			t.Rows = append(t.Rows, design.Line{ID: "sec:" + s.id, Name: s.name, Text: s.say, Sub: s.about, Level: m.sectionLevel(s)})
+	for _, s := range m.sections() {
+		part := &design.Section{Name: s.name, Say: s.say}
+		for _, t := range s.tables {
+			if len(t.Rows) == 0 {
+				continue
+			}
+			if t.Title == s.name {
+				// That's over it already, but every table of several has a title.
+				if t.Title = ""; len(s.tables) > 1 {
+					t.Title = "General"
+				}
+			}
+			t.Section, part = part, nil
+			out = append(out, t)
 		}
-		out = append(out, t)
 	}
 	return out
 }
 
-// sectionLevel is the worst there is in a section.
-func (m *Model) sectionLevel(s section) design.Level {
-	worst := design.Calm
-	for _, r := range m.alerts() {
-		if kind, _, _ := strings.Cut(r.ID, ":"); slices.Contains(s.results, kind) {
-			worst = max(worst, levelOf(r.Status))
-		}
-	}
-	for _, t := range s.tables {
-		for _, r := range t.Rows {
-			worst = max(worst, r.Level)
-		}
-	}
-	return worst
-}
-
-// sectionOf is the item of the section something is in, or "".
-func (m *Model) sectionOf(id string) string {
-	for _, g := range m.sections() {
-		for _, s := range g.sections {
-			for _, t := range s.tables {
-				if slices.ContainsFunc(t.Rows, func(r design.Line) bool { return r.ID == id }) {
-					return "sec:" + s.id
-				}
+// firstOf is the first item of a section, or "".
+func (m *Model) firstOf(id string) string {
+	for _, s := range m.sections() {
+		for _, t := range s.tables {
+			if s.id == id && len(t.Rows) > 0 {
+				return t.Rows[0].ID
 			}
 		}
 	}
 	return ""
-}
-
-func (m *Model) sectionDetail(id string, b *detailBuilder) detail {
-	for _, g := range m.sections() {
-		for _, s := range g.sections {
-			if s.id != id {
-				continue
-			}
-			d := detail{title: s.name, headline: state{text: s.say}}
-			switch m.sectionLevel(s) {
-			case design.Warn:
-				d.headline.status = health.Warn
-			case design.Bad:
-				d.headline.status = health.Crit
-			}
-			for _, t := range s.tables {
-				if t.Title == s.name {
-					t.Title = "" // it's over it already
-				}
-				d.tables = append(d.tables, t)
-			}
-			return d
-		}
-	}
-	b.text("Settings doesn't have this section.", m.th.subtle)
-	return detail{title: "Settings", body: b.body}
 }
 
 // --- how things are in each ---
@@ -199,30 +151,4 @@ func (m *Model) alertsSay() string {
 		return "sent to " + strings.Join(list, " and ")
 	}
 	return "only shown here"
-}
-
-func (m *Model) checksSay(background design.Line) string {
-	say := "every " + formatValue(m.env.Config.Values()["check_seconds"]) + " seconds"
-	if background.ID == "" {
-		return say
-	}
-	if m.watcher.Installed {
-		return say + ", also while opsie is closed"
-	}
-	return say + ", only while opsie is open"
-}
-
-func (m *Model) accountsSay() string {
-	var out []string
-	a := m.env.Config.Agents
-	if a.ClaudeLimits {
-		out = append(out, "Claude")
-	}
-	if len(a.OpenRouterKey) > 0 {
-		out = append(out, "OpenRouter")
-	}
-	if len(out) == 0 {
-		return "no accounts"
-	}
-	return strings.Join(out, ", ")
 }

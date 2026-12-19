@@ -1,13 +1,15 @@
 # Configuration
 
-The **Settings** page changes everything below from inside opsie: paste an ntfy topic or a Telegram token, set quiet hours or thresholds. Each value is checked as you type, and saving changes only that line of `config.toml`, keeping your comments and the rest of the file as they were. Tokens show masked. Settings you haven't changed say **default**. They're in sections by what they're about: alerts, checks, backups, and so on. Under **Alerts**, `-` and `+` change the selected threshold without opening it. The first row of **Updates** shows which opsie is running and whether a newer one is out; open it to check now instead of waiting for the daily check, and to update. Under **opsie**, **Design** is how everything is drawn, **Keys** shows every key, and **Quit opsie** closes it.
+The **Settings** page changes everything below from inside opsie: paste an ntfy topic or a Telegram token, set quiet hours or thresholds. Each value is checked as you type, and saving changes only that line of `config.toml`, keeping your comments and the rest of the file as they were. Tokens show masked. Settings you haven't changed say **default**. They're all on the page, in sections by what they're about, in alphabetical order: agents, alerts, backups, and so on. `←` and `→` (or a tap on its arrows) change the selected one where there are values to go through, like on and off or a threshold; `enter` opens it, to choose or type there. The first row of **Updates** shows which opsie is running and whether a newer one is out; open it to check now instead of waiting for the daily check, and to update. Under **Customize**, **Design** is how everything is drawn, **Animations** has figures and charts glide to each new reading (off, they jump, which takes about half as much of the CPU and sends much less to a phone), and **Refresh interval** is how often CPU, memory and network are read.
 
 `opsie paths` shows where `config.toml` lives. Every setting is optional:
 
 ```toml
-refresh_seconds = 2     # how often live stats update
+refresh_seconds = 1     # how often live stats update
 check_seconds = 30      # how often the health checks run
 design = "blocks"       # how everything is drawn; Settings lists the designs
+motion = true           # figures and charts glide to each new reading; false: they jump
+graphs = "live"         # what the graphs show: "live", or the last "12h" or "24h"
 apps_dir = "~/apps"     # where your apps' folders are
 
 [backup]
@@ -60,7 +62,7 @@ load_crit = 3
 
 [mcp]
 listen = "127.0.0.1:7337" # loopback/private host:port or unix:/run/opsie-mcp/mcp.sock (for Cloudflare Tunnel / Tailscale Serve)
-secret = ""               # OAuth 2.1 passphrase (set via Settings -> MCP server or `opsie mcp --init`)
+secret = ""               # OAuth 2.1 passphrase (set via Settings -> MCP or `opsie mcp --init`)
 allow_mutate = false      # allow routine fix tools over MCP
 allow_destructive = false # allow high-risk / lockout-risk tools over MCP
 ```
