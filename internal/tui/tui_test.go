@@ -401,6 +401,8 @@ func TestTooSmallSaysSo(t *testing.T) {
 
 func TestWorstResultIsSelectedFirst(t *testing.T) {
 	m := testModel(t)
+	m.width, m.height = 120, 40 // on a phone nothing is lit
+	m.syncLists()
 	if got := m.selectedID(); got != "need:"+m.alerts()[0].ID {
 		t.Fatalf("selected %s first, want the worst", got)
 	}
@@ -446,6 +448,7 @@ func TestTapOpensResult(t *testing.T) {
 
 func TestDangerousFixNeedsConfirmAndCountdown(t *testing.T) {
 	m := testModel(t)
+	m.width, m.height = 120, 40 // on a phone nothing is lit
 	m.openItem(tabSettings, "power")
 	fixes := m.detailFor(m.modal.key).fixes
 	if len(fixes) == 0 {
@@ -921,7 +924,7 @@ func TestButtonArrowsFollowLayout(t *testing.T) {
 		t.Fatalf("expected a few rows of buttons: %+v", spots)
 	}
 	// → runs on along the buttons, across rows.
-	d.focus, d.link = 0, ""
+	d.focus, d.link, d.arrived = 0, "", true
 	for i := 1; i < len(spots); i++ {
 		m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
 		if d.focus != i {
@@ -1350,7 +1353,7 @@ func TestBackups(t *testing.T) {
 	secret, _, _ := backup.NewKey()
 	m.modal.input.SetValue(secret[:20] + " " + secret[20:])
 	m.submitInput()
-	if m.modal.stage != stageConfirm || m.modal.answer != design.No || m.modal.fix.Args["identity"] == "" {
+	if m.modal.stage != stageConfirm || m.modal.answer != m.firstReply() || m.modal.fix.Args["identity"] == "" {
 		t.Fatalf("after the key: stage %v answer %d", m.modal.stage, m.modal.answer)
 	}
 	if audit.RedactArgs(m.modal.fix.Args)["identity"] != "(hidden)" {
@@ -1454,6 +1457,7 @@ func TestNewImagesAreNewsNotProblems(t *testing.T) {
 
 func TestRestartAtATypedTimeConfirmsIt(t *testing.T) {
 	m := testModel(t)
+	m.width, m.height = 120, 40 // on a phone nothing is lit
 	m.openItem(tabSettings, "power")
 	var later health.Fix
 	for _, f := range m.detailFor(m.modal.key).fixes {

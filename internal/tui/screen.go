@@ -302,7 +302,7 @@ func (m *Model) pageSay(tab tabID) (say, figure string) {
 func (m *Model) drawnDetail(d *modal) *design.Detail {
 	c := m.detailFor(d.key)
 	btns := m.buttonsOf(c)
-	d.arrive(c, btns)
+	d.arrive(c, btns, m.phone())
 	out := &design.Detail{ID: d.key, Title: design.Clean(c.title), State: design.Clean(c.headline.text), Level: levelOf(c.headline.status),
 		Place: m.place(d),
 		Back:  d.prev != nil || m.from != nil,
@@ -433,7 +433,7 @@ func (m *Model) menuPages() []string {
 }
 
 func (m *Model) toggleMenu() tea.Cmd {
-	m.menu, m.menuPage = !m.menu, m.menuPages()[0]
+	m.menu, m.menuPage = !m.menu, "" // nothing is lit on a phone until you pick it
 	if !m.menu {
 		return nil
 	}
@@ -450,6 +450,9 @@ func (m *Model) menuKey(key string) (tea.Cmd, bool) {
 	case "down", "j":
 		m.menuPage = pages[min(at+1, len(pages)-1)]
 	case "enter":
+		if m.menuPage == "" {
+			return nil, true
+		}
 		return m.goPage(m.menuPage), true
 	case "esc", "m", "q":
 		m.menu = false

@@ -212,6 +212,7 @@ func TestDesignedTaps(t *testing.T) {
 		}
 		m.switchTab(tabNow)
 		press(m, "m")
+		m.Update(tea.KeyPressMsg{Code: tea.KeyDown}) // lights the first
 		m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if m.tab != tabNetwork {

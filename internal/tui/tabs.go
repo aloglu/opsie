@@ -82,16 +82,16 @@ type list struct {
 }
 
 // sync keeps the same item selected when the list changes under it, or if
-// it's gone, the same place. first is where the selection starts, and with
-// nothing there nothing is selected.
+// it's gone, the same place. first is where the selection starts; with
+// nothing there, or at -1, nothing is selected until you do.
 func (l *list) sync(ids []string, first int) {
 	if len(ids) == 0 {
 		l.sel = 0
 		return
 	}
 	switch at := slices.Index(ids, l.id); {
-	case !l.moved && first >= len(ids):
-		l.sel, l.id = len(ids), ""
+	case !l.moved && (first < 0 || first >= len(ids)):
+		l.sel, l.id = -1, ""
 		return
 	case !l.moved:
 		l.sel = first
@@ -119,8 +119,14 @@ func (l *list) pick(id string, ids []string) {
 }
 
 // firstItem is where the selection starts on a tab: at the first row of its
-// lists. Tiles come before them, but are only selected by going there.
-func (m *Model) firstItem(tab tabID) int { return len(m.tiles(tab)) }
+// lists. Tiles come before them, but are only selected by going there. On a
+// phone it's nowhere, -1: you tap what you want, and nothing is lit before.
+func (m *Model) firstItem(tab tabID) int {
+	if m.phone() {
+		return -1
+	}
+	return len(m.tiles(tab))
+}
 
 // items are the selectable things on a tab, in order.
 func (m *Model) items(tab tabID) []string {

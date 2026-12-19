@@ -93,7 +93,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 - **How many in a row** isn't a number anyone wrote down; it follows from the page (`TileRows` in `internal/design/tiles.go`). The design says how narrow a tile can be and still be read (`TileWidth`): from its longest possible readings, and from most of the names, never from what's read now, or the tiles would jump about. That gives how many fit beside each other, and a row has the most of those that go into the number of tiles. So 12 are 4 and 4 and 4, or 6 and 6, never 5 and 5 and 2, and each row takes the whole width.
 - **Sums fill up.** Many numbers don't go into equal rows (13 only goes into rows of one). So there are two more tiles to spare, which say something too: **All apps**, what they use together, and **System**, what everything else on the server uses. They come last, in that order, and only when they're needed: as few as give the fewest rows (`TileSpares`). 13 apps at 200 columns are two rows of 7 with one of them, and at 120 five rows of 3 with both. They have no colour of their own, so they don't pass for an app, and they don't decide how wide a tile has to be. *All apps* opens the apps, the busiest first, and *System* the system's services. `TestTileRows` holds all this for 1 to 40 tiles at 30 to 300 columns.
 - **Each app has a colour of its own**, worked out from its name (`design.Distinct`): it starts at the colour its letters add up to, and goes on until there's one that's well apart from those of the others. So no two are alike, and an app keeps its colour as far as it can. A design says which colours there are to choose from; none may look like a warning, a problem or what's selected. The text is whichever of two inks reads best on it.
-- **The first row of the lists is lit first**, not a tile, though the tiles are over it. The page still starts at its top, also where that row is out of sight, as on a phone. `↑` goes to the tiles (`TestServicesStartsOnItsList`).
+- **The first row of the lists is lit first**, not a tile, though the tiles are over it. The page still starts at its top, also where that row is out of sight. On a phone nothing is lit (below). `↑` goes to the tiles (`TestServicesStartsOnItsList`).
 - `←` `→` go to the next tile and `↑` `↓` to the one above or below, and from the last row on to the lists. `enter` or a tap opens the app, as a row would.
 - Without apps it's a chart, **Memory by service**, of the system's.
 
@@ -113,7 +113,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 - **JSON** is written out: the message, then its other fields as `name=value`, quieter, those that are the same on every line (`service`, `pid`…) last. Its own level counts, and not the words in it.
 - **While it follows, no line is lit** and each is one row. `enter`, `↑`, a tap or `e` lights one, which is then whole, over as many rows as it needs. `enter` again opens what it's about: the action with its steps, or whatever wrote it. `G` follows again.
 - **`/` types in the hints**, right where `/ filter` is; on a phone where the buttons are. `enter` keeps it, and the hint says what it is; `esc` clears it.
-- **`s`** opens the list of logs, as details: opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere; the head says which one is open.
+- **`s`** opens the list of logs, as details: opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere but on a phone; the head says which one is open.
 
 ### Security
 
@@ -250,7 +250,9 @@ An item of Overview goes to **its own page with it open**; `esc` comes back to O
 
 What's alike stays in the order the view gives it. *What's called for* is one thing at most: what the view itself marks (`Fix.Wanted`: an update that's out, updates to install, backing up on the page for that); or else what starts something that's off; or, when something's wrong with it, the first that does something without ending or destroying anything. So a container that's down starts with `Start`, one that's unhealthy with `Restart`, and one that's fine with `Logs`. What ends or destroys never gets the colour of what's called for. `TestArrange`, `TestButtonsGoFromHarmless`.
 
-**What's lit when it opens** is always the first button (`TestFirstButtonIsLit`). With nothing to do but close it, it's the first fact, row or link that opens, as in the list of logs, and with none of those Close. The phone's menu and Find start on their first row. While what it shows is still coming in and no key was pressed, what's first then is lit. It may be an action: that's safe, as what changes the server asks first, with Cancel lit.
+**On a phone nothing is lit until you choose it**: on no page, in no details, question or Find, nor in the menu (`TestNothingIsLitOnAPhone`). `enter` and `space` do nothing then, and the first arrow or `tab` lights what's first. Where you type, `enter` ends it all the same: it goes to the first result in Find, and on from a field. What you opened is lit when you come back to it, as you chose it. A design has nothing to do for this: no ID is selected, `Detail.Picked` is -1, and `Ask.Picked` is `NoReply`.
+
+**What's lit when it opens**, on anything wider, is always the first button (`TestFirstButtonIsLit`). With nothing to do but close it, it's the first fact, row or link that opens, as in the list of logs, and with none of those Close. Find starts on its first row. While what it shows is still coming in and no key was pressed, what's first then is lit. It may be an action: that's safe, as what changes the server asks first, with Cancel lit.
 
 **Scrolling** inside details: `↑` `↓` scroll when there's more to see, and reach the buttons at the end; `pgup` `pgdn` too, and where there's a list they move 15 rows along it. Coming back to a list, the row that was opened is lit. The buttons stay in sight.
 
@@ -261,7 +263,7 @@ Anything that changes the server asks first, the same way everywhere:
 - A popup, 60 columns, over everything else dimmed; on a phone a full page without the tabs, its buttons at the bottom.
 - First row in the colour of what it would do: `photos: raise limit to 1G?` is Careful, `photos: stop?` is Drastic, and something harmless is Main. It follows from the effect alone, not from whether it's called for: an update that was mint asks in amber.
 - What it does and what it costs: "Restarts photos, allowed 1G of memory. The server has 7G to spare."
-- `Cancel` and the action's own name. **Cancel is selected.** `enter` answers, `←` `→` choose, `esc` is Cancel. Letters don't answer. The action's button has the colour of the first row, dark while it isn't selected and solid when it is. Cancel has no tone.
+- `Cancel` and the action's own name. **Cancel is selected**, but on a phone neither is. `enter` answers, `←` `→` choose, `esc` is Cancel. Letters don't answer. The action's button has the colour of the first row, dark while it isn't selected and solid when it is. Cancel has no tone.
 - Where there's a countdown or something to type first, it's in the same place.
 
 ## Running actions

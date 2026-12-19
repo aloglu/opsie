@@ -223,7 +223,7 @@ func (m *Model) alongTiles(step int) {
 func (m *Model) rowOfTiles(down bool) int {
 	tiles := m.tiles(m.tab)
 	n, at := len(tiles), m.lists[m.tab].sel
-	if n == 0 || at > n || at == n && down {
+	if n == 0 || at < 0 || at > n || at == n && down {
 		return 1
 	}
 	cols := len(design.TileRows(m.design(), m.width, tiles)[0])

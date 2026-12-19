@@ -488,18 +488,39 @@ func toneOfDoing(f health.Fix) design.Tone {
 // opens. What it shows may still be coming in, so what's first may change.
 // Buttons come from what's called for and what's harmless to what can't be
 // undone, and what changes the server asks first, with Cancel lit.
-func (d *modal) arrive(content detail, btns []button) {
+//
+// On a phone (bare) nothing is lit, which is button -1, until you choose.
+func (d *modal) arrive(content detail, btns []button, bare bool) {
 	opens := content.opens()
-	if !d.arrived {
-		d.focus, d.link = 0, ""
-		if len(btns) == 1 && len(opens) > 0 { // only the way out
-			d.link = opens[0]
-		}
+	switch {
+	case d.arrived:
+	case bare:
+		d.focus, d.link = -1, ""
+	default:
+		d.lightFirst(opens, btns)
 	}
-	d.focus = min(max(d.focus, 0), len(btns)-1)
+	d.focus = min(max(d.focus, -1), len(btns)-1)
 	if d.link != "" && !slices.Contains(opens, d.link) {
 		d.link = ""
 	}
+}
+
+// lightFirst lights the first button, or with only the way out the first
+// thing that opens.
+func (d *modal) lightFirst(opens []string, btns []button) {
+	d.focus, d.link = 0, ""
+	if len(btns) == 1 && len(opens) > 0 {
+		d.link = opens[0]
+	}
+}
+
+// firstReply is the answer that's lit when a question opens: Cancel, and on
+// a phone none.
+func (m *Model) firstReply() design.Reply {
+	if m.phone() {
+		return design.NoReply
+	}
+	return design.No
 }
 
 func (m *Model) chooseFix(f health.Fix) tea.Cmd {
@@ -507,7 +528,7 @@ func (m *Model) chooseFix(f health.Fix) tea.Cmd {
 		m.modal.span = m.nextSpan()
 		return m.loadHistory()
 	}
-	m.modal.err, m.modal.askScroll, m.modal.answer = "", 0, design.No
+	m.modal.err, m.modal.askScroll, m.modal.answer = "", 0, m.firstReply()
 	if f.Input != nil {
 		in := textinput.New()
 		in.Placeholder = f.Input.Placeholder
@@ -516,8 +537,10 @@ func (m *Model) chooseFix(f health.Fix) tea.Cmd {
 		if f.Input.Secret {
 			in.EchoMode = textinput.EchoPassword
 		}
-		// Typing it is the first half of the answer.
-		m.modal.stage, m.modal.fix, m.modal.answer, m.modal.input = stageInput, f, design.Yes, in
+		m.modal.stage, m.modal.fix, m.modal.input = stageInput, f, in
+		if !m.phone() {
+			m.modal.answer = design.Yes // typing it is the first half of the answer
+		}
 		return m.modal.input.Focus()
 	}
 	if f.Danger {
@@ -676,7 +699,7 @@ var portInputRe = regexp.MustCompile(`^\d{1,5}(:\d{1,5})?(/(tcp|udp)| (tcp|udp))
 func (m *Model) confirmFix() tea.Cmd {
 	d := m.modal
 	if d.fix.Countdown > 0 {
-		d.stage, d.count, d.answer = stageCountdown, d.fix.Countdown, design.No
+		d.stage, d.count, d.answer = stageCountdown, d.fix.Countdown, m.firstReply()
 		d.countID++
 		return countdown(d.countID)
 	}
@@ -703,6 +726,7 @@ func (m *Model) countdownTick(id int) tea.Cmd {
 func (m *Model) answer(r design.Reply) tea.Cmd {
 	d := m.modal
 	switch {
+	case r == design.NoReply:
 	case r == design.No:
 		m.leaveStage()
 	case d.stage == stageInput:
@@ -723,11 +747,13 @@ func (m *Model) answer(r design.Reply) tea.Cmd {
 func (m *Model) askKey(msg tea.KeyPressMsg) tea.Cmd {
 	d := m.modal
 	answers := m.answers()
-	at := max(slices.Index(answers, d.answer), 0)
+	at := slices.Index(answers, d.answer) // -1 while none is lit
 	typing := d.stage == stageInput
 	switch key := msg.String(); {
 	case key == "esc", !typing && (key == "q" || key == "backspace"):
 		return m.answer(design.No)
+	case key == "enter" && typing && d.answer == design.NoReply:
+		return m.answer(design.Yes) // it ends what's typed, as it does in any field
 	case key == "enter", !typing && key == "space":
 		return m.answer(d.answer)
 	case key == "tab", !typing && (key == "right" || key == "l"):
@@ -762,7 +788,7 @@ func (m *Model) modalKey(key string) tea.Cmd {
 	d := m.modal
 	content := m.detailFor(d.key)
 	btns := m.buttonsOf(content)
-	d.arrive(content, btns)
+	d.arrive(content, btns, m.phone())
 	d.arrived = true
 	if len(key) == 1 {
 		for i, b := range btns {
@@ -775,6 +801,19 @@ func (m *Model) modalKey(key string) tea.Cmd {
 	opens := content.opens()
 	at := slices.Index(opens, d.link)
 	light := func(i int) { d.link, d.seek = opens[i], true }
+	if d.focus < 0 && d.link == "" {
+		// Nothing is lit yet: the first key that moves lights the first.
+		switch key {
+		case "tab", "shift+tab", "up", "down", "left", "right", "h", "j", "k", "l":
+			d.lightFirst(opens, btns)
+			d.seek = true
+			return nil
+		case "enter", "space":
+			return nil
+		}
+	} else {
+		d.focus = max(d.focus, 0)
+	}
 	switch key {
 	case "esc", "q", "backspace":
 		m.closeModal()

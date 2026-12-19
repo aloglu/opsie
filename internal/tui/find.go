@@ -51,13 +51,22 @@ func (m *Model) openFind() tea.Cmd {
 	in := textinput.New()
 	in.Placeholder = "an app, a service, a setting, something to do"
 	in.CharLimit = 80
-	m.find = &finder{input: in}
+	m.find = &finder{input: in, sel: m.firstFound()}
 	m.modal, m.from, m.menu = nil, nil, false
 	cmds := []tea.Cmd{m.find.input.Focus(), m.pollDocker()}
 	if !m.svc.loaded {
 		cmds = append(cmds, m.pollServices())
 	}
 	return tea.Batch(cmds...)
+}
+
+// firstFound is the result that's lit before you choose one: the first, and
+// on a phone none.
+func (m *Model) firstFound() int {
+	if m.phone() {
+		return -1
+	}
+	return 0
 }
 
 func (m *Model) findMove(by int) {
@@ -81,6 +90,9 @@ func (m *Model) findKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.find = nil
 		return nil
 	case "enter":
+		if f.sel < 0 && f.input.Value() != "" {
+			return m.findPress(0) // it ends what's typed, as it does in any field
+		}
 		return m.findPress(f.sel)
 	case "up", "shift+tab":
 		m.findMove(-1)
@@ -97,7 +109,7 @@ func (m *Model) findKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	f.input, cmd = f.input.Update(msg)
-	f.sel = 0
+	f.sel = m.firstFound()
 	return cmd
 }
 
@@ -328,7 +340,7 @@ func (m *Model) search(query string) []found {
 func (m *Model) findPage() *design.Find {
 	f := m.find
 	list := m.search(f.input.Value())
-	f.sel = min(max(f.sel, 0), max(len(list)-1, 0))
+	f.sel = min(f.sel, max(len(list)-1, 0))
 	out := &design.Find{Input: design.Input{Value: f.input.Value(), Hint: f.input.Placeholder, At: f.input.Position()}, Selected: strconv.Itoa(f.sel), Empty: "Nothing by that name."}
 	last := -1
 	for i, it := range list {

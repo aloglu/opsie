@@ -120,7 +120,8 @@ func litButton(m *Model) button { return openButtons(m)[m.modal.focus] }
 
 func openButtons(m *Model) []button { return m.buttonsOf(m.detailFor(m.modal.key)) }
 
-// asks reports whether a question is open with Cancel lit.
+// asks reports whether a question is open with Cancel lit, or on a phone
+// nothing.
 func asks(m *Model) bool {
-	return m.modal != nil && m.modal.stage == stageConfirm && m.modal.answer == design.No
+	return m.modal != nil && m.modal.stage == stageConfirm && m.modal.answer == m.firstReply()
 }

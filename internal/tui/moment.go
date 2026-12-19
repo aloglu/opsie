@@ -113,7 +113,7 @@ func (m *Model) travel(step int) {
 	}
 	// What was behind it changes with the time. The selection stays on the
 	// same thing, or if it's gone, on the same line.
-	if ids := m.items(m.tab); len(ids) > 0 && !slices.Contains(ids, id) {
+	if ids := m.items(m.tab); id != "" && len(ids) > 0 && !slices.Contains(ids, id) {
 		l.sel = min(l.sel, len(ids)-1)
 		l.id = ids[l.sel]
 	}

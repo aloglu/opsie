@@ -14,7 +14,7 @@ Exceptions are extremely rare. Each one is listed below with its reason. If it i
 
 - **A page is a list of items.** Selecting an item and pressing `enter`, or tapping it, opens its details. A page has no buttons of its own: actions live in details (`TestPagesHaveNoButtons`).
 - **Nothing loops.** `↑` `↓` go through everything on the page in one order, the same in every design and at every size, and stop at the first and the last (`TestArrowsNeverLoop`).
-- **Every page starts at its top** when you come to it, with the first row of its lists lit. Tiles are only lit by going to them (`TestServicesStartsOnItsList`). Coming back from details goes back to the item you opened (`TestPagesStartAtTheTop`).
+- **Every page starts at its top** when you come to it, with the first row of its lists lit, though on a phone nothing. Tiles are only lit by going to them (`TestServicesStartsOnItsList`). Coming back from details goes back to the item you opened (`TestPagesStartAtTheTop`).
 - **The selection stays on its item** when what's listed changes under it (`TestSelectionFollowsItsItem`).
 - **Charts are at the top, and nothing is over them** (`TestChartsAreAtTheTop`). Services has its apps there, a tile each, and no list of them besides (`TestServicesTiles`). Every row has the same number of tiles, at any width and with any number of apps; where that can't be, *All apps* and *System* join them (`TestTileRows`).
 - **Nothing in a phone's bar moves** when something is lit or opened (`TestPhoneBarStaysPut`).
@@ -34,8 +34,9 @@ Exceptions are extremely rare. Each one is listed below with its reason. If it i
 - **They hold the same things in the same order**: the title and how it is, what it means, charts, facts, the rest, and the buttons at the bottom, which stay in sight while the rest scrolls.
 - **A fact that opens something lights up** with the arrows like a row does, and `enter` opens it; `esc` comes back (`TestFactsThatOpen`).
 - **Letters choose actions inside details**, never from the list, where they mean something else (`TestLettersOnThePageDontReachItems`). No two actions share one, and none takes a letter that moves around (`TestLettersAreTheirOwn`).
-- **What changes the server asks first**, with Cancel lit, and letters can't answer (`TestActionsAskFirst`). So `enter` twice by accident changes nothing (`TestDangerNeverStartsFocused`).
-- **The first button is lit**, always; with nothing to do, the first row that opens, or else Close (`TestFirstButtonIsLit`).
+- **What changes the server asks first**, with Cancel lit (on a phone nothing), and letters can't answer (`TestActionsAskFirst`). So `enter` twice by accident changes nothing (`TestDangerNeverStartsFocused`).
+- **On a phone nothing is lit until you choose it**: not on a page, in details, in a question, in the menu or in Find. You tap there, and a lit row or button reads as chosen. `enter` does nothing then, and the first arrow or `tab` lights the first (`TestNothingIsLitOnAPhone`). While you type, `enter` ends it as in any field.
+- **The first button is lit** on anything wider; with nothing to do, the first row that opens, or else Close (`TestFirstButtonIsLit`).
 - **What a button does decides where it is and what colour it has**, in one table for all of opsie (`internal/health/effect.go`), never button by button. What's called for now comes first; then from what only opens something to what can't be undone. What's called for, what interrupts, and what ends or destroys something each have a colour, and the question that follows has it too (`TestEveryFixHasAnEffect`, `TestArrange`, `TestButtonsGoFromHarmless`, `TestPalettesRead`).
 - **The keys are details** like anything else: `?` opens them over what's open, and going back goes back there (`TestKeysAreDetails`).
 - **Descriptions are short, and rare.** One says what the name and value don't, in a sentence or two; most things need none. The list of settings has names and values only (`TestDescriptionsAreShort`).

@@ -143,7 +143,7 @@ func TestLettersOnThePageDontReachItems(t *testing.T) {
 }
 
 // What changes the server asks first, however it's chosen, with Cancel
-// lit; letters and digits don't answer, and Cancel goes back to the
+// lit (nothing on a phone); letters and digits don't answer, and Cancel goes back to the
 // details.
 func TestActionsAskFirst(t *testing.T) {
 	for _, width := range []int{45, 90, 140} {
@@ -171,6 +171,9 @@ func TestActionsAskFirst(t *testing.T) {
 				press(m, b.key+"y17")
 				if !asks(m) {
 					t.Fatalf("%q: a letter answered the question", f.Label)
+				}
+				if m.phone() {
+					m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight}) // lights Cancel
 				}
 				m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 				if m.modal == nil || m.modal.stage != stageView {
@@ -547,6 +550,9 @@ func TestOverviewListsWhatNeedsYou(t *testing.T) {
 			t.Fatalf("the list has %d rows for %d things", len(links), len(alerts))
 		}
 		m.render()
+		if m.phone() {
+			m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown}) // nothing is lit there
+		}
 		m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if m.modal == nil || m.modal.key != "result:"+alerts[0].ID {
 			t.Fatalf("⏎ on the first row opened %v", m.modal)
@@ -821,7 +827,7 @@ func TestServicesStartsOnItsList(t *testing.T) {
 		}
 	}
 	first("at 120 columns")
-	for _, size := range [][2]int{{200, 50}, {80, 24}, {46, 44}} {
+	for _, size := range [][2]int{{200, 50}, {80, 24}} {
 		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		first(fmt.Sprintf("at %d columns", size[0]))
 	}
@@ -915,8 +921,10 @@ func TestArrowsNeverLoop(t *testing.T) {
 			if tiles := m.tiles(tb.id); len(tiles) > 0 {
 				total -= len(tiles) - len(design.TileRows(m.design(), width, tiles)) // ↓ goes by rows there: TestTilesAreAGrid
 			}
-			if m.firstItem(tb.id) > 0 {
-				m.handleKey(tea.KeyPressMsg{Code: tea.KeyHome}) // it starts past them: TestServicesStartsOnItsList
+			if m.firstItem(tb.id) != 0 {
+				// It starts past tiles, and on a phone nowhere:
+				// TestServicesStartsOnItsList, TestNothingIsLitOnAPhone.
+				m.handleKey(tea.KeyPressMsg{Code: tea.KeyHome})
 			}
 			var path []string
 			seen := map[string]bool{m.selectedID(): true}
@@ -1511,7 +1519,7 @@ func everything(t *testing.T) []string {
 // nothing to do is it the first row that opens, or Close. Enter on it
 // starts nothing that changes the server: that asks first, with Cancel lit.
 func TestFirstButtonIsLit(t *testing.T) {
-	for _, size := range [][2]int{{46, 40}, {80, 24}, {120, 40}} {
+	for _, size := range [][2]int{{80, 24}, {120, 40}} {
 		for _, key := range everything(t) {
 			m := testModel(t)
 			newTabs(m)
@@ -1550,21 +1558,141 @@ func TestFirstButtonIsLit(t *testing.T) {
 	// What comes in while nothing was pressed yet is lit as well.
 	d, btns := &modal{}, []button{{key: "a"}, {key: design.CloseKey}}
 	links := detail{links: []link{{key: "one"}, {key: "two"}}}
-	if d.arrive(links, btns[1:]); d.link != "one" {
+	if d.arrive(links, btns[1:], false); d.link != "one" {
 		t.Errorf("%q is lit", d.link)
 	}
-	if d.arrive(links, btns); d.focus != 0 || d.link != "" {
+	if d.arrive(links, btns, false); d.focus != 0 || d.link != "" {
 		t.Errorf("button %d, %q", d.focus, d.link)
 	}
+}
 
-	// A phone's menu starts at its first page, wherever you are.
-	m := testModel(t)
-	newTabs(m)
-	m.width, m.height = 46, 40
-	m.switchTab(tabSettings)
+// On a phone nothing is lit until you choose it: not on a page, in details,
+// in a question, in the menu or in Find. enter does nothing then, and the
+// first key that moves lights the first.
+func TestNothingIsLitOnAPhone(t *testing.T) {
+	phone := func() *Model {
+		m := testModel(t)
+		newTabs(m)
+		services(m)
+		m.width, m.height = 46, 40
+		return m
+	}
+	press := func(m *Model, code rune) {
+		m.handleKey(tea.KeyPressMsg{Code: code})
+		m.render()
+	}
+	for _, tb := range tabs {
+		if tb.id == tabLogs {
+			continue // follows the newest with none lit, at every size
+		}
+		m := phone()
+		m.switchTab(tb.id)
+		m.Update(clockMsg(m.now)) // nor when something comes in
+		m.render()
+		if id := m.selectedID(); id != "" || m.screen().Selected != "" {
+			t.Errorf("%s: %q is lit", tb.name, id)
+		}
+		if press(m, tea.KeyEnter); m.modal != nil {
+			t.Errorf("%s: enter opened %s", tb.name, m.modal.key)
+		}
+		if press(m, tea.KeyDown); m.selectedID() != m.items(tb.id)[0] {
+			t.Errorf("%s: ↓ lit %q, not the first", tb.name, m.selectedID())
+		}
+	}
+
+	asked := 0
+	for _, key := range everything(t) {
+		m := phone()
+		m.modal = &modal{key: key}
+		m.render()
+		if d := m.drawnDetail(m.modal); d.Lit != "" || d.Picked >= 0 {
+			t.Errorf("%s: %q and button %d are lit", key, d.Lit, d.Picked)
+		}
+		press(m, tea.KeyEnter)
+		if m.modal == nil || m.modal.key != key || m.modal.stage != stageView || len(m.jobs) > 0 {
+			t.Errorf("%s: enter did something", key)
+			continue
+		}
+		c := m.detailFor(key)
+		want := ""
+		if opens := c.opens(); len(c.fixes) == 0 && len(opens) > 0 {
+			want = opens[0]
+		}
+		if press(m, tea.KeyDown); m.modal.link != want || m.modal.focus != 0 {
+			t.Errorf("%s: ↓ lit %q and button %d, not the first", key, m.modal.link, m.modal.focus)
+		}
+		for _, f := range c.fixes {
+			m := phone()
+			m.modal = &modal{key: key}
+			m.chooseFix(f)
+			if m.modal == nil || m.modal.stage != stageConfirm {
+				continue
+			}
+			asked++
+			m.render()
+			if got := m.ask().Picked; got != design.NoReply {
+				t.Errorf("%s, %s: answer %d is lit", key, f.Label, got)
+			}
+			if press(m, tea.KeyEnter); len(m.jobs) > 0 || m.modal.stage != stageConfirm {
+				t.Errorf("%s, %s: enter answered", key, f.Label)
+			}
+			if press(m, tea.KeyRight); m.modal.answer != design.No {
+				t.Errorf("%s, %s: → lit answer %d, not Cancel", key, f.Label, m.modal.answer)
+			}
+		}
+	}
+	if asked == 0 {
+		t.Error("no question was asked")
+	}
+
+	// A row that was opened is lit when you come back: you chose it. What's
+	// beside it is still in reach.
+	m := phone()
+	for _, key := range everything(t) {
+		opens := m.detailFor(key).opens()
+		if len(opens) == 0 {
+			continue
+		}
+		for _, code := range []rune{tea.KeyUp, tea.KeyDown, tea.KeyTab} {
+			m.modal = &modal{key: key, focus: -1, link: opens[len(opens)-1], arrived: true}
+			m.render()
+			press(m, code)
+		}
+	}
+
+	m = phone()
 	m.toggleMenu()
-	if want := m.menuPages()[0]; m.menuPage != want {
-		t.Errorf("the menu opened on %s, not %s", m.menuPage, want)
+	if m.menuPage != "" {
+		t.Errorf("the menu opened on %s", m.menuPage)
+	}
+	if press(m, tea.KeyEnter); !m.menu {
+		t.Error("enter left the menu")
+	}
+	if press(m, tea.KeyDown); m.menuPage != m.menuPages()[0] {
+		t.Errorf("↓ in the menu lit %q", m.menuPage)
+	}
+
+	m = phone()
+	m.openFind()
+	if got := m.findPage().Selected; got != "-1" {
+		t.Errorf("result %s is lit", got)
+	}
+	if press(m, tea.KeyEnter); m.find == nil {
+		t.Error("enter opened something nobody asked for")
+	}
+	if press(m, tea.KeyDown); m.find.sel != 0 {
+		t.Errorf("↓ in Find lit %d", m.find.sel)
+	}
+	// What's typed ends with enter, as in any field.
+	m.openFind()
+	for _, r := range "storage" {
+		m.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if m.find.sel != -1 {
+		t.Errorf("typing lit %d", m.find.sel)
+	}
+	if press(m, tea.KeyEnter); m.find != nil {
+		t.Error("enter after typing didn't go to the first")
 	}
 }
 

@@ -189,7 +189,7 @@ func (p *Pen) Picked(id string) bool { return id == p.selected }
 // Item marks a rectangle as an item, and says whether it's selected.
 func (p *Pen) Item(id string, x, y, w, h int) bool {
 	p.targets = append(p.targets, Target{X: x, Y: y, W: w, H: h, Do: Open, ID: id})
-	if id != p.selected {
+	if id == "" || id != p.selected {
 		return false
 	}
 	p.picked = [2]int{y, y + h}

@@ -377,6 +377,8 @@ const (
 	No Reply = iota
 	Other
 	Yes
+	// NoReply is none of them: on a phone nothing is lit until it's chosen.
+	NoReply
 )
 
 // Input is a line to type in. At is where the cursor is, in characters.

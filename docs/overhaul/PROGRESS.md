@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=a32afc88bb74e63c entries=15 -->
+<!-- handoff: code=c895fb0a0b7f85e2 entries=16 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, nothing lit on a phone until it's chosen
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the owner's rule for phones: no selection before you make one, anywhere. Pages (`firstItem` is -1), details (`arrive`, button -1), questions (`firstReply`, the new `design.NoReply`), the menu (`toggleMenu`) and Find (`firstFound`). `enter` does nothing then, and the first arrow or `tab` lights the first; BEHAVIOUR.md, "Details", has it all. Wider screens are as they were.
+- **Checked:** `make check`; new test `TestNothingIsLitOnAPhone`. Tests that say what's lit first now do so at a desktop's width (they had none set, which counts as a phone), and those that use a phone press `↓` first. Looked at with real data at 46×44: Overview, Services, CPU, an app's details.
+- **Left:** nothing half-way.
 
 ### 2026-12-19, Services starts on its list
 - **Who:** Claude Code, Opus 5.5
