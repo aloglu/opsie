@@ -302,6 +302,8 @@ func (m *Model) detailOf(key string) detail {
 		return m.backupKeyDetail(b)
 	case strings.HasPrefix(key, "cron:"):
 		return m.cronDetail(strings.TrimPrefix(key, "cron:"), b)
+	case strings.HasPrefix(key, "killed:"):
+		return m.killedDetail(strings.TrimPrefix(key, "killed:"), b)
 	case strings.HasPrefix(key, "pid:"):
 		return m.procDetail(strings.TrimPrefix(key, "pid:"), b)
 	}

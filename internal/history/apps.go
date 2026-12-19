@@ -1,10 +1,7 @@
 package history
 
 import (
-	"bytes"
-	"encoding/json"
 	"math"
-	"os"
 	"path/filepath"
 	"time"
 )
@@ -50,16 +47,19 @@ type Use struct {
 // AppRecorder turns readings of what each container has used into what each
 // app did in the minute between them.
 type AppRecorder struct {
-	dir, file string
-	last      time.Time
-	prev      map[string]Use
-	lines     int
+	file lineFile[AppSample]
+	last time.Time
+	prev map[string]Use
 }
 
 // Apps records what the apps use, in dir, and Services what the system's
 // services do.
-func Apps(dir string) *AppRecorder     { return &AppRecorder{dir: dir, file: appsFile} }
-func Services(dir string) *AppRecorder { return &AppRecorder{dir: dir, file: servicesFile} }
+func Apps(dir string) *AppRecorder     { return usesIn(filepath.Join(dir, appsFile)) }
+func Services(dir string) *AppRecorder { return usesIn(filepath.Join(dir, servicesFile)) }
+
+func usesIn(path string) *AppRecorder {
+	return &AppRecorder{file: lineFile[AppSample]{path: path, keep: AppsKeep, trimAt: appsTrimAt, at: func(s *AppSample) time.Time { return s.At }}}
+}
 
 // Due reports whether a minute has passed since the last reading kept, so
 // nothing has to be read for Add to leave it.
@@ -110,46 +110,7 @@ func (r *AppRecorder) Add(now time.Time, used map[string]Use) error {
 			rates[app] = math.Round(v)
 		}
 	}
-	return r.write(s)
-}
-
-func (r *AppRecorder) write(s AppSample) error {
-	path := filepath.Join(r.dir, r.file)
-	if r.lines == 0 {
-		r.lines = countLines(path)
-	}
-	line, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(line, '\n'))
-	f.Close()
-	if err != nil {
-		return err
-	}
-	r.lines++
-	if r.lines <= appsTrimAt {
-		return nil
-	}
-	samples, err := readApps(path, s.At.Add(-AppsKeep))
-	if err != nil {
-		return err
-	}
-	var b bytes.Buffer
-	for _, s := range samples {
-		line, _ := json.Marshal(s)
-		b.Write(append(line, '\n'))
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b.Bytes(), 0o644); err != nil {
-		return err
-	}
-	r.lines = len(samples)
-	return os.Rename(tmp, path)
+	return r.file.add(s)
 }
 
 // ReadApps returns each app's minutes in dir from since on, oldest first.

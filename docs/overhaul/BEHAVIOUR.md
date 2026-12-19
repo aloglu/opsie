@@ -55,7 +55,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 2. **The title**, right under them ("One problem and two warnings.", "All is well."). When the main disk is full within two weeks at this pace, that's a line of its own under it, as a warning ("/ is full on Wednesday at this pace."), and the title of a server with nothing else is "Nothing needs you yet.". Away from now, the time and what happened then are in their place, in as many rows, so nothing moves.
 3. **What needs you**, worst first: the name, what's wrong, more about it. Five at most, then one item for the rest. Nothing at all when all is well.
 4. **Who was behind it** at that moment: three lists beside each other, *CPU by app*, *Memory by app* and *Network by app* (in and out together), six apps each, the most first. Now it's the last minute recorded; another moment is the most each reached in its five minutes. A row opens the app. Without a record it says why: the background checks are off, or they're from an opsie that only kept the CPU (*Not recorded yet.*). `TestBehindItHasAll`.
-5. **Last 24 hours**: what happened, newest first.
+5. **Last 24 hours**: what happened, newest first. Something killed for running out of memory is there as a warning; what's killed again within the hour is one line ("worker was killed for running out of memory, 2 times").
 6. **Worth knowing**: what isn't a warning, and which checks are fine.
 
 ### CPU
@@ -67,14 +67,16 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 - Charts: Memory (`of 11.5G`) and **Where it is**: apps, system, cache, free, swap.
 - *Processes*, biggest first: memory, CPU, what it's part of.
+- *Killed for running out*: the containers, services and programs of which Linux killed a process because there was no memory left, the last one first: how often and what was full (`3 times, 512M limit`, `its own limit`, `the server ran out`), and when last. Note: `in the last week`. It's there only when there were any, and not without admin access, as the kernel's log needs that. A row opens what it means, the container or service as a link, and each kill with the process and what it held, the last twenty (`TestKilledForRunningOut`).
 - *Folders kept in memory*: `/tmp` and the like, when there's something in them.
-- *(stage 6)* *Killed for running out*: who, when, and whether it hit its own limit or the server ran out. Only when there were any in the last week.
 
 ### Network
 
 - Charts: In and Out, with the total of today.
 - *Who uses it*: the containers that move the most: in, out. Once Docker has said it twice.
-- *Sites*: how fast each answers, and the app it leads to. Note: `3 of 4 answer`.
+  Away from now it's *Who used it*: the apps that did, each in its busiest minute of the five, as that's what's recorded.
+- *Sites*: how fast each answers, and the app it leads to. Note: `3 of 4 answer`. Away from now it's what the visits found then (`3 of 4 answered`): the worst of the five minutes, or the last one before, for as long as a visit counts (until the next is due and ten minutes more); else `not visited`. What else could be wrong with it, such as its app being stopped, is only known of now and isn't said then (`TestNetworkThen`).
+- A site's details have **its last day**, *Answers in*: the average and the highest, or how often it was down. Slow is in the warning's colour, and where it was down the chart is full height in the problem's, from the visit that found it so to the next (`Chart.Errors`). The figure is `down` while it is (`TestSiteChart`).
 - *The way in*: the tunnel with its connections, the addresses, the speed test.
 
 ### Storage

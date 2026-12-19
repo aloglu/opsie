@@ -97,7 +97,7 @@ func Run(ctx context.Context, opt Options) error {
 	collector := metrics.NewCollector()
 	collector.Collect(ctx) // the first reading gives rates something to compare
 	rec := &history.Recorder{Dir: opt.StateDir}
-	apps, services := history.Apps(opt.StateDir), history.Services(opt.StateDir)
+	apps, services, visits := history.Apps(opt.StateDir), history.Services(opt.StateDir), history.Sites(opt.StateDir)
 	logf("opsie %s watching, state in %s", opt.Version, opt.StateDir)
 	nb := &nightly{opt: opt, call: priv.Local{}.Call, logf: logf}
 	var wg sync.WaitGroup
@@ -134,6 +134,9 @@ func Run(ctx context.Context, opt Options) error {
 			if err := services.Add(now, serviceUse(metrics.ReadServices())); err != nil {
 				logf("couldn't record what each service uses: %v", err)
 			}
+		}
+		if err := visits.Add(f.Sites); err != nil {
+			logf("couldn't record how the sites answered: %v", err)
 		}
 
 		prev := state.Clone()

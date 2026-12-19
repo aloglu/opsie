@@ -144,14 +144,10 @@ const (
 	todayShown  = 8
 )
 
-// behindIt is who used the most at the moment shown, of each thing that's
-// recorded for apps.
-func (m *Model) behindIt() []design.Ranking {
-	if m.facts.NoDocker {
-		return nil
-	}
-	// Now is the last minute kept: the step it's in may have nothing yet.
-	// Another moment is all of its step.
+// usedThen are the minutes of what apps used at the moment shown. Now is the
+// last one kept: the step it's in may have nothing yet. Another moment is all
+// of its step.
+func (m *Model) usedThen() []*history.AppSample {
 	var then []*history.AppSample
 	if n := len(m.hist.apps); m.live() {
 		if n > 0 && m.now.Sub(m.hist.apps[n-1].At) < 2*daySpan.step {
@@ -166,6 +162,16 @@ func (m *Model) behindIt() []design.Ranking {
 			}
 		}
 	}
+	return then
+}
+
+// behindIt is who used the most at the moment shown, of each thing that's
+// recorded for apps.
+func (m *Model) behindIt() []design.Ranking {
+	if m.facts.NoDocker {
+		return nil
+	}
+	then := m.usedThen()
 	var out []design.Ranking
 	for _, ms := range measures {
 		r := design.Ranking{Kind: ms.kind, Title: ms.name + " by app", Empty: "Nothing was recorded then."}
@@ -193,6 +199,15 @@ func (m *Model) behindIt() []design.Ranking {
 		out = append(out, r)
 	}
 	return out
+}
+
+// appID is what the item of an app is called, if it's still here.
+func (m *Model) appID(name string) (string, bool) {
+	if slices.ContainsFunc(m.projects(), func(p project) bool { return p.name == name }) {
+		return "proj:" + name, true
+	}
+	_, ok := m.container(name)
+	return "ctr:" + name, ok
 }
 
 // byMost are the names in a list of amounts, the biggest first.
@@ -282,11 +297,8 @@ func (m *Model) openOverview(id string) tea.Cmd {
 		}
 		return nil
 	case "app", "appmem", "appnet":
-		if slices.ContainsFunc(m.projects(), func(p project) bool { return p.name == name }) {
-			return m.visit(tabServices, "proj:"+name)
-		}
-		if _, ok := m.container(name); ok {
-			return m.visit(tabServices, "ctr:"+name)
+		if id, ok := m.appID(name); ok {
+			return m.visit(tabServices, id)
 		}
 		return m.setFlash(name+" isn't here any more", flashInfo, 4*time.Second)
 	}
@@ -437,6 +449,11 @@ func (m *Model) events() []event {
 			e.text, e.status = h.Title+": fine again", health.OK
 		}
 		out = append(out, e)
+	}
+	for _, e := range m.killEvents() {
+		if in(e.at) {
+			out = append(out, e)
+		}
 	}
 	if at, d := m.busiest(since); d >= 5*time.Minute {
 		out = append(out, event{at: at, text: "The CPU was busy for " + human.Duration(d), status: health.Warn})

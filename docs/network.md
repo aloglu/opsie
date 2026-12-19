@@ -3,7 +3,7 @@
 The **Network** page charts what came in and went out over the last day, each with its rate and the day's total. Under it:
 
 - **Who uses it**: the containers that move the most, in and out.
-- **Sites**: every public address, the tunnel's and the ones you added in Settings, with how fast it answered and the app it leads to.
+- **Sites**: every public address, the tunnel's and the ones you added in Settings, with how fast it answered and the app it leads to. Open one for how fast it answered over the last day, and when it was down.
 - **The way in**: the tunnel, with its connections and how long it's been up; the server's **addresses**, public and of each interface, and Tailscale's when it's there; and the **speed test**.
 
 The speed test measures the server's connection against the nearest Cloudflare data center: the round trip, then download and upload on four connections each, for eight seconds or until it has moved 500 MB down and 250 MB up, whichever comes first. It only runs when you ask, shows its progress as it goes, and remembers the last twenty results.

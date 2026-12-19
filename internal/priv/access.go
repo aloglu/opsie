@@ -49,6 +49,7 @@ var opAccess = map[string]Access{
 	"apt.status":        AccessRead,
 	"restart.needed":    AccessRead,
 	"unit.logs":         AccessRead,
+	"memory.kills":      AccessRead,
 
 	// Routine mutations
 	"unit.restart":         AccessMutate,

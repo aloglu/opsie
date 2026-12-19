@@ -14,6 +14,8 @@ Beside the day's chart, **Where it is** adds up to all of it: what the **process
 
 **Processes** are the same as on CPU, biggest first.
 
+**Killed for running out** is there when Linux ended a process in the last week because there was no memory left: whose it was, how often, and whether it reached a limit of its own (a container's, say) or the whole server ran out. Open one for each time it happened. If it was its own limit, raise it in its compose file; if the server ran out, what was killed isn't always what filled it, so move Overview's chart to that time to see what used the memory. It comes from the kernel's log, so it needs admin access.
+
 ## Services
 
 The **Services** page has everything that runs here, what's in trouble first:

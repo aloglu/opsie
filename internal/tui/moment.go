@@ -208,6 +208,9 @@ type reading struct {
 	top, warn, crit float64
 	// show writes a value.
 	show func(float64) string
+	// hold is how many steps without a reading it keeps the last one for,
+	// or 0 for two: a minute or two that's missing isn't a fall to nothing.
+	hold int
 	// note is said under the figure, or if it's "", what the top is.
 	note string
 	page tabID
@@ -262,12 +265,12 @@ func (m *Model) values(r reading, s span) (values []float64, at float64) {
 	from, to := m.spanAt(s)
 	n := s.steps()
 	values = make([]float64, n)
-	last, gap := 0.0, 2
+	hold := max(r.hold, 2)
+	last, gap := 0.0, hold
 	for i, b := range history.Buckets(samples, from, to, n, r.pick) {
-		// A minute or two that's missing isn't a fall to nothing.
 		if b.N > 0 {
 			last, gap = b.Max, 0
-		} else if gap++; gap > 2 {
+		} else if gap++; gap > hold {
 			last = 0
 		}
 		values[i] = last

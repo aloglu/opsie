@@ -241,10 +241,13 @@ func (m *Model) memoryCharts() []design.Chart {
 	return append(out, c)
 }
 
-// memoryTables are the processes, and the folders that are kept in memory:
-// they count, and no process holds them.
+// memoryTables are the processes, what was killed for running out, and the
+// folders that are kept in memory: they count, and no process holds them.
 func (m *Model) memoryTables() []design.Table {
 	out := []design.Table{m.procsTable(true)}
+	if t := m.killsTable(); len(t.Rows) > 0 {
+		out = append(out, t)
+	}
 	var biggest uint64
 	for _, f := range m.snap.MemParts.InMemory {
 		biggest = max(biggest, f.Used)

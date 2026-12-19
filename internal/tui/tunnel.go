@@ -218,6 +218,7 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 	}
 	if site, ok := m.site("https://" + r.Host + r.Path); ok {
 		m.siteFacts(site, b)
+		m.siteChart(site, b)
 		if !site.Up() {
 			st, word = health.Crit, "down"
 		}
@@ -404,6 +405,7 @@ func (m *Model) siteDetail(url string, b *detailBuilder) detail {
 	}
 	b.kv("Address", s.URL)
 	m.siteFacts(s, b)
+	m.siteChart(s, b)
 	st, word := health.OK, "up"
 	if !s.Up() {
 		st, word = health.Crit, "down"

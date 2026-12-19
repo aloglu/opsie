@@ -66,6 +66,11 @@ type Facts struct {
 	Listen    []priv.Listener
 	ListenErr string
 
+	// Kills are the processes that were killed for running out of memory,
+	// in the last week.
+	Kills    []priv.Kill
+	KillsErr string
+
 	Failures    priv.Failures
 	FailuresErr string
 
@@ -286,6 +291,9 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 			}
 			return ""
 		}
+		if want(DomainSystem) {
+			do(func() { f.KillsErr = g.cachedCall(ctx, admin, "memory.kills", &f.Kills) })
+		}
 		if want(DomainSecurity) {
 			do(func() { f.SSHDErr = call("sshd.config", &f.SSHD) })
 			do(func() { f.FirewallErr = call("firewall.status", &f.Firewall) })
@@ -322,6 +330,9 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 			for _, e := range []*string{&f.SSHDErr, &f.FirewallErr, &f.KeysErr, &f.RulesErr, &f.ListenErr, &f.SudoErr, &f.Fail2banErr, &f.FailuresErr} {
 				*e = errNoAdmin
 			}
+		}
+		if want(DomainSystem) {
+			f.KillsErr = errNoAdmin
 		}
 		if want(DomainDocker) {
 			f.DockerErr = errNoAdmin

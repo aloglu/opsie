@@ -169,7 +169,7 @@ func (m *Model) carried(pick func(history.Sample) (float64, bool)) (uint64, bool
 // the server is reached.
 func (m *Model) networkTables() []design.Table {
 	var out []design.Table
-	if t := m.usersTable(); len(t.Rows) > 0 {
+	if t := m.usersTable(); len(t.Rows) > 0 || t.Empty != "" {
 		out = append(out, t)
 	}
 	if t := m.sitesTable(); len(t.Rows) > 0 {
@@ -181,9 +181,13 @@ func (m *Model) networkTables() []design.Table {
 // usersShown is how many of the containers that use the network are listed.
 const usersShown = 6
 
-// usersTable is the containers that use the network the most.
+// usersTable is the containers that use the network the most. Away from now
+// it's the apps that did, which is what's recorded.
 func (m *Model) usersTable() design.Table {
 	t := design.Table{Title: "Who uses it", Note: m.asItIsNow("busiest first"), Cols: []string{"In", "Out"}}
+	if !m.live() && measures[netMeasure].recorded(m.hist.apps) {
+		return m.usersThen()
+	}
 	type user struct {
 		name string
 		n    netRate
@@ -202,7 +206,7 @@ func (m *Model) usersTable() design.Table {
 		}
 		return list[i].name < list[j].name
 	})
-	part := scaled(10<<10, most)
+	part := scaled(netFloor, most)
 	rate := func(v float64) *design.Amount {
 		return &design.Amount{Kind: design.Network, Value: human.Rate(v), Part: part(v)}
 	}
@@ -216,14 +220,53 @@ func (m *Model) usersTable() design.Table {
 	return t
 }
 
+// usersThen are the apps that used the network the most at the moment shown,
+// each in its busiest minute of it.
+func (m *Model) usersThen() design.Table {
+	t := design.Table{Title: "Who used it", Note: "busiest first", Cols: []string{"In", "Out"}, Empty: "Nothing was recorded then."}
+	ms := measures[netMeasure]
+	sum, in, out := map[string]float64{}, map[string]float64{}, map[string]float64{}
+	var most float64
+	for _, s := range m.usedThen() {
+		for app := range ms.of(s) {
+			if v, _ := ms.pick(s, app); v >= sum[app] {
+				sum[app], in[app], out[app] = v, s.Rx[app], s.Tx[app]
+			}
+			most = max(most, s.Rx[app], s.Tx[app])
+		}
+	}
+	part := scaled(netFloor, most)
+	rate := func(v float64) *design.Amount {
+		return &design.Amount{Kind: design.Network, Value: human.Rate(v), Part: part(v)}
+	}
+	for _, app := range byMost(sum) {
+		if id, ok := m.appID(app); ok && len(t.Rows) < usersShown {
+			t.Rows = append(t.Rows, design.Line{ID: id, Name: app, Main: rate(in[app]), Also: rate(out[app])})
+		}
+	}
+	return t
+}
+
 // sitesTable is every public address, the tunnel's and the ones added in
 // Settings, with the app it leads to and how fast it answered.
 func (m *Model) sitesTable() design.Table {
 	t := design.Table{Title: "Sites", Cols: []string{"Answers in"}}
 	// An answer is measured against what Settings calls slow.
 	slow := m.env.Config.Sites.Slow()
+	// Away from now it's what visits found then, if they're recorded.
+	then := map[string]sites.Result(nil)
+	if !m.live() && len(m.hist.sites) > 0 {
+		then = m.sitesThen()
+	}
+	visit := func(url string) (sites.Result, bool) {
+		if then == nil {
+			return m.site(url)
+		}
+		r, ok := then[url]
+		return r, ok
+	}
 	answer := func(row *design.Line, r sites.Result) {
-		row.Main, row.Wide = &design.Amount{Kind: design.Network, Value: ms(r.Took), Part: design.Clamp(float64(r.Took) / float64(time.Second))}, true
+		row.Main, row.Wide = &design.Amount{Kind: design.Network, Value: answerTime(float64(r.Took) / float64(time.Millisecond)), Part: design.Clamp(float64(r.Took) / float64(time.Second))}, true
 		if r.Took >= slow {
 			row.Level, row.Tag = design.Warn, design.Note{Text: "slow", Level: design.Warn}
 		}
@@ -235,7 +278,13 @@ func (m *Model) sitesTable() design.Table {
 		}
 		row.Level, row.Wide, row.Main = max(row.Level, level), true, &design.Amount{Kind: design.Network, Value: word, Off: true}
 	}
-	n := 0
+	n, unknown := 0, 0
+	unvisited := func(row *design.Line) {
+		if then != nil {
+			unknown++
+			row.Wide, row.Main = true, &design.Amount{Kind: design.Network, Value: "not visited", Off: true}
+		}
+	}
 	for _, tn := range m.facts.Tunnels {
 		if !tn.Remote {
 			t.Rows = append(t.Rows, design.Line{ID: "tunnel:" + tn.Name, Name: tn.Name, Text: "its hostnames are in a file opsie doesn't read"})
@@ -250,12 +299,18 @@ func (m *Model) sitesTable() design.Table {
 			} else {
 				row.Side = m.serviceName(r.Service)
 			}
-			if site, ok := m.site("https://" + r.Host + r.Path); ok {
+			if site, ok := visit("https://" + r.Host + r.Path); ok {
 				if site.Up() {
 					answer(&row, site)
 				} else {
 					fail(&row, design.Bad, "no answer")
 				}
+			} else {
+				unvisited(&row)
+			}
+			if then != nil {
+				t.Rows = append(t.Rows, row)
+				continue // the rest is how it is now
 			}
 			// A route counts once however many ways it's down.
 			if o, ok := m.originError(tn, r.Host); ok && health.OriginDown(o, m.facts.Sites) {
@@ -270,12 +325,27 @@ func (m *Model) sitesTable() design.Table {
 	for _, r := range m.extraSites() {
 		n++
 		row := design.Line{ID: "site:" + r.URL, Name: r.Host}
-		if r.Up() {
-			answer(&row, r)
+		if was, ok := visit(r.URL); !ok {
+			unvisited(&row)
+		} else if was.Up() {
+			answer(&row, was)
 		} else {
 			fail(&row, design.Bad, "no answer")
 		}
 		t.Rows = append(t.Rows, row)
+	}
+	if then != nil {
+		switch n -= unknown; {
+		case n == 0:
+			t.Note = "not recorded then"
+		case down == 0 && n == 1:
+			t.Note = "it answered"
+		case down == 0:
+			t.Note = fmt.Sprintf("all %d answered", n)
+		default:
+			t.Note = fmt.Sprintf("%d of %d answered", n-down, n)
+		}
+		return t
 	}
 	switch {
 	case n == 0:

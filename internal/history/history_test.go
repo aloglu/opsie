@@ -1,6 +1,7 @@
 package history
 
 import (
+	"github.com/aloglu/opsie/internal/sites"
 	"os"
 	"path/filepath"
 	"testing"
@@ -189,5 +190,51 @@ func TestAppsMemoryAndNetwork(t *testing.T) {
 	}
 	if got, _ := ReadServices(dir, time.Time{}); len(got) != 1 || got[0].CPU["ssh"] != 1 || got[0].Mem["ssh"] != 5 {
 		t.Errorf("services: %+v", got)
+	}
+}
+
+// Each visit is kept once, however often the checks go on with what it found.
+func TestSites(t *testing.T) {
+	dir := t.TempDir()
+	r := Sites(dir)
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	a := sites.Result{URL: "https://a.example.com", At: start, Status: 200, Took: 123456 * time.Microsecond}
+	b := sites.Result{URL: "https://b.example.com", At: start.Add(time.Second), Status: 502}
+	for _, round := range [][]sites.Result{{a, b}, {a, b}, nil} {
+		if err := r.Add(round); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.At = b.At.Add(time.Minute)
+	r.Add([]sites.Result{a, b})
+	all, err := ReadSites(dir, time.Time{})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("%d rounds, %v", len(all), err)
+	}
+	if s := all[0]; s.Took[a.URL] != 123.5 || s.Down[b.URL] == "" || !s.At.Equal(start.Add(time.Second)) {
+		t.Errorf("the first round is %+v", s)
+	}
+	if s := all[1]; len(s.Took) != 0 || len(s.Down) != 1 {
+		t.Errorf("only b was visited again: %+v", s)
+	}
+}
+
+// What's old goes, and a file that stays big isn't trimmed for every line.
+func TestLineFileTrims(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.jsonl")
+	f := lineFile[SiteSample]{path: path, keep: 10 * time.Minute, trimAt: 15, at: func(s *SiteSample) time.Time { return s.At }}
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	most := 0
+	for i := range 100 {
+		if err := f.add(SiteSample{At: start.Add(time.Duration(i) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		if n := countLines(path); n != f.lines {
+			t.Fatalf("%d lines, not %d", n, f.lines)
+		}
+		most = max(most, f.lines)
+	}
+	if most > 22 || f.lines < 10 {
+		t.Errorf("it grew to %d lines and has %d", most, f.lines)
 	}
 }

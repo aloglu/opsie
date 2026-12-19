@@ -24,14 +24,17 @@ type histState struct {
 	// apps is what each app used over the last day, and services each of
 	// the system's services.
 	apps, services []history.AppSample
-	at             time.Time
-	loading        bool
-	err            string
+	// sites are the day's visits to them.
+	sites   []history.SiteSample
+	at      time.Time
+	loading bool
+	err     string
 }
 
 type histMsg struct {
 	samples        []history.Sample
 	apps, services []history.AppSample
+	sites          []history.SiteSample
 	err            error
 }
 
@@ -56,12 +59,13 @@ func (m *Model) loadHistory() tea.Cmd {
 		s, err := history.Read(dir, time.Now().Add(-7*24*time.Hour))
 		apps, _ := history.ReadApps(dir, time.Now().Add(-24*time.Hour))
 		services, _ := history.ReadServices(dir, time.Now().Add(-24*time.Hour))
-		return histMsg{samples: s, apps: apps, services: services, err: err}
+		visits, _ := history.ReadSites(dir, time.Now().Add(-24*time.Hour))
+		return histMsg{samples: s, apps: apps, services: services, sites: visits, err: err}
 	}
 }
 
 func (m *Model) histUpdated(msg histMsg) {
-	m.hist = histState{samples: msg.samples, apps: msg.apps, services: msg.services, at: time.Now()}
+	m.hist = histState{samples: msg.samples, apps: msg.apps, services: msg.services, sites: msg.sites, at: time.Now()}
 	// No file yet is no history yet, not a failure.
 	if msg.err != nil && !errors.Is(msg.err, fs.ErrNotExist) {
 		m.hist.err = msg.err.Error()
@@ -319,6 +323,8 @@ type measure struct {
 // measures are all of them, in the order they're shown. Docker counts CPU
 // so that 100% is one core, as the rest of Services does. The network is
 // what came in and went out together, as in Overview's chart.
+const netMeasure = 2 // its place in measures
+
 var measures = []measure{
 	{kind: design.CPU, name: "CPU", item: "app", floor: cpuFloor, show: cpuPct,
 		of:   func(s *history.AppSample) map[string]float64 { return s.CPU },

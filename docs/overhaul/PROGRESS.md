@@ -1,19 +1,21 @@
 # Progress
 
-<!-- handoff: code=c0c8081484034083 entries=20 -->
+<!-- handoff: code=7fef36f93a72d288 entries=22 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
 - **Working on:** nothing half-way. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** 6.2, the sites' answer times, kept.
+- **Next step:** 6.4, one log of everything.
 - **Half done:** nothing. What's marked *(stage 6)* in [BEHAVIOUR.md](BEHAVIOUR.md) isn't there yet, and nothing in the app pretends it is.
 - **Broken:** nothing known.
 
 ### Questions for the owner
 
-None open. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
+**Waiting for the owner** (2026-12-19, on 1.3.0): something about what needs you, under Overview's charts, isn't to their liking. It was gone before they could look; they'll describe it when it's back. Don't guess at it.
+
+None else open. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19. Stage 7 asks for the last yes to Blocks.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -47,8 +49,8 @@ Asked for when it comes up: what hurts about how running actions are shown (issu
   - [x] 5.5 Docs
 - [ ] 6. The backend
   - [x] 6.1 Memory and network of each app, recorded; CPU and memory of the system's services
-  - [ ] 6.2 Sites' answer times, kept
-  - [ ] 6.3 Kills for running out of memory
+  - [x] 6.2 Sites' answer times, kept
+  - [x] 6.3 Kills for running out of memory
   - [ ] 6.4 One log of everything
 - [ ] 7. Blocks, finished; **the owner says yes**
 - [ ] 8. Ribbon; **the owner says yes**
@@ -68,6 +70,18 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, step 6.3, what was killed for running out of memory
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The helper reads the kernel's log of the last week for kills (`memory.kills`, `internal/priv/kills.go`; `facts.Kills`). Memory has *Killed for running out* when there were any, with details of each, and Overview's last day tells them (`internal/tui/kills.go`). Docs: BEHAVIOUR.md, PLAN.md, services-and-processes.md.
+- **Checked:** `make check`, and the tests with another HOME. The page and details at 160×45 and 46 columns, with made-up kills. The helper on a real server, which had none: an empty list, not an error. **Not checked on a real kill**: the server's journal had none, and one wasn't provoked there. `TestParseKills` has the lines as Linux 6 writes them, from its source as the agent knows it. If a real one ever reads wrong, put its lines (`journalctl _TRANSPORT=kernel -g "oom-kill|Killed process|memory: usage"`) in that test first.
+- **Left:** not committed, like 6.2. Kernels before 5.0 don't say where the process was, so it goes by its own name there.
+
+### 2026-12-19, step 6.2, how sites answered is recorded
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the background checks keep what each visit to a site found, once each, for a day (`history.Sites`, `sites.jsonl`). A site's details chart it (`siteChart` in `internal/tui/sites.go`), and away from now Network's tables are of that time: *Sites* from the visits (`sitesThen`), and *Who used it* from what 6.1 records (`usersThen`). What adds to and trims such files is one type now (`lineFile`). Answers of a second or more are said in seconds.
+- **Checked:** `make check`, and the tests with another `HOME`; new tests `TestSites`, `TestLineFileTrims`, `TestSiteChart`, `TestNetworkThen`. `opsie daemon` ran on the owner's server for 80 seconds with a folder of its own and an empty config: two rounds of 11 sites, each visit once. Looked at with a made-up day: Network and a site's details at 160×45, the details at 46×44, and Network at 17:20 in the running app at 159×59.
+- **Left:** nothing half-way. The owner updated to 1.3.0 and says it works well; see also Questions.
 
 ### 2026-12-19, a test that only passed in /home/debian
 - **Who:** Claude Code, Opus 5.5
