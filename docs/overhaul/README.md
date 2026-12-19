@@ -28,7 +28,7 @@ These aren't advice. `make check` and CI fail without 3.
 6. **Say what you checked, and what you didn't.** "Looks right" means you looked at a rendered frame at 120×40, 80×24 and 46×44. Never report a test as passing that you didn't run, or that you made pass by weakening it.
 7. **Ask the owner rather than guess** when something about the look or the pages is open and not covered here. Write the question under **Questions for the owner** in PROGRESS.md as well.
 8. **Change only what the step needs.** Don't drop or restyle something nobody mentioned; if a step does drop something, list it in the log.
-9. **Don't commit or push unless the owner says so.** The work is on the branch `designs`.
+9. **Don't commit or push unless the owner says so.** The work is on the branch `designs`, which stays. It's merged to `main`, and released, only when the owner likes how far it's come and says so; they then see it for real with `opsie update`. Between releases it's looked at as a development build.
 
 Safety, learned the hard way:
 

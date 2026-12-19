@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=c65a95c2096de265 entries=18 -->
+<!-- handoff: code=963a54fce71b7872 entries=19 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-19, merged to main for 1.3.0
+- **Who:** Claude Code, Opus 5.5
+- **Did:** the owner asked for what's here to be merged to `main` and released as 1.3.0, so they can use it. Work goes on on `designs`; rule 9 in README.md says how that goes from here.
+- **Checked:** `make check`, `go test -race ./...`, a build for arm64, and that nothing of the owner's server is in what's published.
+- **Left:** nothing half-way. From 1.3.0 on, the checks on the owner's server record what 6.1 added, once it's updated.
 
 ### 2026-12-19, step 6.1, the background checks run with it
 - **Who:** Claude Code, Opus 5.5
