@@ -1,19 +1,17 @@
 # Progress
 
-<!-- handoff: code=de31b99622dedbd0 entries=64 -->
+<!-- handoff: code=de31b99622dedbd0 entries=65 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
-- **Working on:** Performance overhaul Waves 1–4 complete and committed (signed) on branch `performance` (safe middle-ground checkpoint `25d9788` + audited Wave 4 direct `internal/term` runtime, Horizon backdrop cache, instant first paint): `26 ms` launch with `mmap` sidecars (7.8× faster than `main`), `0.27%` blurred CPU (6.9× less), `1.33–1.53%` 60 fps CPU, `51–56 MB` RSS (4.5–5.2× less), `17.6 MB` binary, 36 modules vs 63 on `main`. Horizon (9) awaits owner review on `main`.
-- **Next step:** Owner decides when to merge `performance` into `main` / push, and signs off on Horizon (step 9) before step 10 (Tidy up) and a signed release.
-- **Half done:** Nothing half-done on `performance`.
+- **Working on:** Releasing `v1.4.0` from `main` (Ribbon, Horizon, dragging through time, and the full 4-wave performance overhaul merged and pushed; Horizon approved).
+- **Next step:** Step 10 (Tidy up) when the owner wants to clean up `docs/overhaul/`.
+- **Half done:** nothing.
 - **Broken:** nothing known.
 
 ### Questions for the owner
-
-**Is Horizon done, and is the new Services page in Ribbon and Horizon right?**
 
 **Is the approval page's green wanted in the app?** Not yet, the owner said on 2026-12-20. Don't add it unasked.
 
@@ -54,7 +52,7 @@ Asked for when it comes up: what hurts about how running actions are shown (issu
   - [x] 6.4 One log of everything
 - [x] 7. Blocks, finished; **the owner says yes**
 - [x] 8. Ribbon; **the owner says yes**
-- [ ] 9. Horizon; **the owner says yes**
+- [x] 9. Horizon; **the owner says yes**
 - [ ] 10. Tidy up
 
 ## Log
@@ -70,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, step 9 approved and v1.4.0 release
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Merged `performance` into `main` (`6668bf7`), pushed `main`, ticked step 9 (Horizon), removed merged local `performance` and `designs` branches, and prepared the signed `v1.4.0` release via `scripts/release.sh publish`.
+- **Checked:** `make handoff`, `make check`, `scripts/verify.sh`, and GitHub CI on `main`.
+- **Left:** Step 10 (Tidy up) when the owner says so.
 
 ### 2026-12-20, performance wave 4 audit & signed commit (branch `performance`)
 - **Who:** Antigravity, Gemini Neon (High)
