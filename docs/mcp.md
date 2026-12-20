@@ -74,7 +74,7 @@ Your remote endpoint is `https://<your-node>.<tailnet>.ts.net/mcp`.
 
 ## 3. Connect your AI agent
 
-Replace `https://mcp.example.com/mcp` with your remote URL. When your browser opens the approval page, enter your **OAuth passphrase** once and approve.
+Replace `https://mcp.example.com/mcp` with your remote URL. When your browser opens the approval page, check who's asking, where approving takes you back to, and what agents may do on the server. Then enter your **OAuth passphrase** once and approve. **Cancel** tells the app no.
 
 For **Local** and **Over SSH** stdio modes, `opsie mcp` uses `sudo -n opsie helper` for privileged checks (Docker, firewall, SSH, updates, backups). Configure passwordless sudo for your account if you want full access in stdio mode; otherwise `admin_available` is `false`.
 

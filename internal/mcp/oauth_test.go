@@ -2,15 +2,24 @@ package mcp
 
 import (
 	"fmt"
+	"html"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aloglu/opsie/internal/ops"
 )
 
 func testOAuth() *oauthServer {
-	return newOAuthServer(func() string { return "some-long-secret-value" }, "read-only")
+	return newOAuthServer(func() string { return "some-long-secret-value" }, ops.Policy{})
 }
 
 // The token in the form holds for the request it was made for, and not
@@ -90,6 +99,87 @@ func TestClientIP(t *testing.T) {
 		}
 		if got := clientIP(r); got != c.want {
 			t.Errorf("%+v: %s", c, got)
+		}
+	}
+}
+
+// The page that asks says who's asking, where approving leads and what an
+// agent can do, and Cancel tells the app. What can't be asked is said in a
+// page too. PAGES=<folder> writes them there, to look at.
+func TestApprovalPage(t *testing.T) {
+	ask := func(p ops.Policy, name string, with func(url.Values)) *httptest.ResponseRecorder {
+		o := testOAuth()
+		o.policy = p
+		o.clients["app"] = oauthClient{ClientID: "app", ClientName: name, RedirectURIs: []string{"https://app.example.com/back?a=1"}}
+		q := url.Values{"response_type": {"code"}, "client_id": {"app"}, "redirect_uri": {"https://app.example.com/back?a=1"},
+			"code_challenge": {"abc"}, "code_challenge_method": {"S256"}, "state": {"x&y"}}
+		post := false
+		if with != nil {
+			with(q)
+			post = q.Has("secret")
+		}
+		r := httptest.NewRequest("GET", "/oauth/authorize?"+q.Encode(), nil)
+		if post {
+			if q.Get("csrf") == "" {
+				q.Set("csrf", o.issueCSRF("app", q.Get("redirect_uri"), "abc", "x&y"))
+			}
+			r = httptest.NewRequest("POST", "/oauth/authorize", strings.NewReader(q.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		w := httptest.NewRecorder()
+		o.handleAuthorize(w, r)
+		return w
+	}
+	for _, c := range []struct {
+		file   string
+		policy ops.Policy
+		name   string
+		with   func(url.Values)
+		status int
+		has    []string
+		hasnt  []string
+	}{
+		{"reading", ops.Policy{}, "Claude", nil, 200, []string{"Connect Claude to", "https://app.example.com<", ">Can</strong>Read", ">Can't</strong>Restart", ">Can't</strong>Delete"}, []string{`class="fix"`, `class="destroy"`, "autofocus"}},
+		{"fixes", ops.Policy{AllowMutate: true}, "", nil, 200, []string{"Connect an app to", ">Can</strong>Restart", `class="fix"`, ">Can't</strong>Delete"}, []string{`class="destroy"`}},
+		{"everything", ops.Policy{AllowMutate: true, AllowDestructive: true}, "Claude", nil, 200, []string{">Can</strong>Restart", ">Can</strong>Delete", `class="fix"`, `class="destroy"`}, []string{"Can't"}},
+		{"markup", ops.Policy{}, "<b>x</b>" + strings.Repeat("long", 40), nil, 200, []string{"&lt;b&gt;x"}, []string{"<b>x"}},
+		{"wrong", ops.Policy{}, "Claude", func(q url.Values) { q.Set("secret", "nope") }, 200, []string{"not the passphrase", "autofocus"}, []string{"nope"}},
+		{"expired", ops.Policy{}, "Claude", func(q url.Values) { q.Set("secret", "nope"); q.Set("csrf", "old") }, 400, []string{"This page has expired"}, []string{"<form"}},
+		{"badlink", ops.Policy{}, "Claude", func(q url.Values) { q.Set("redirect_uri", "https://other.example.com") }, 400, []string{"This link doesn&#39;t work"}, []string{"<form", "other.example.com"}},
+	} {
+		w := ask(c.policy, c.name, c.with)
+		body := w.Body.String()
+		if w.Code != c.status || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "default-src 'none'") {
+			t.Errorf("%s: %d %v", c.file, w.Code, w.Header())
+		}
+		if !strings.HasSuffix(body, "</html>") {
+			t.Errorf("%s is cut short: %s", c.file, body)
+		}
+		for _, s := range c.has {
+			if !strings.Contains(body, s) {
+				t.Errorf("%s doesn't say %q", c.file, s)
+			}
+		}
+		for _, s := range append(c.hasnt, "<script", "<img", "ZgotmplZ") {
+			if strings.Contains(body, s) {
+				t.Errorf("%s says %q", c.file, s)
+			}
+		}
+		if dir := os.Getenv("PAGES"); dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, c.file+".html"), w.Body.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.status != http.StatusOK {
+			continue
+		}
+		m := regexp.MustCompile(`<a href="([^"]+)">Cancel</a>`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("%s has no Cancel", c.file)
+		}
+		to, err := url.Parse(html.UnescapeString(m[1]))
+		if err != nil || to.Host != "app.example.com" || to.Query().Get("error") != "access_denied" || to.Query().Get("state") != "x&y" || to.Query().Get("a") != "1" || to.Query().Has("code") {
+			t.Errorf("%s: Cancel goes to %s", c.file, m[1])
 		}
 	}
 }

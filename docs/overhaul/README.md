@@ -97,6 +97,7 @@ The owner says "theme" for what the code calls a *design*.
 | *owner* | The graphs are live, or of 12 or 24 hours; live is the default | 2026-12-20 |
 | *owner* | Letting AI agents change the server is never done with an arrow, and asks first, saying what it means | "Users should be making intentional and informed decisions for settings like that", 2026-12-20 |
 | *owner* | Everything that goes to GitHub is signed: commits, tags, and releases, with a key GitHub never has | "No exceptions", 2026-12-20. See [Releasing](../development.md#releasing) |
+| *owner* | The page where agents ask for access is designed too. It looks like Blocks in every design, and shows what an agent may do | Asked for 2026-12-20. See [BEHAVIOUR.md](BEHAVIOUR.md#the-approval-page) |
 | *owner* | The MCP server has no pictures: no icons, none on its sign-in page | "I don't want any images", 2026-12-20 |
 | *owner* | Settings' sections are in alphabetical order; opsie's own is *Customize*; the keys, quitting and actions taken aren't settings | The same day |
 | *owner* | Names in Settings are short nouns in the usual terms, never half sentences: see [BEHAVIOUR.md](BEHAVIOUR.md#settings) | "Shorter the better without sacrificing on descriptive nature". The names were approved as a list, 2026-12-20. Don't rename them without asking |

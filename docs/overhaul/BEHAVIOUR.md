@@ -329,6 +329,18 @@ Anything that changes the server asks first, the same way everywhere:
 - `Cancel` and the action's own name. **Cancel is selected**, but on a phone neither is. `enter` answers, `←` `→` choose, `esc` is Cancel. Letters don't answer. The action's button has the colour of the first row, dark while it isn't selected and solid when it is. Cancel has no tone.
 - Where there's a countdown or something to type first, it's in the same place.
 
+## The approval page
+
+The one part of opsie that's in a browser: where an AI agent that connects from elsewhere sends its user (`internal/mcp/page.go`, `TestApprovalPage`). It's shared, not a design's: it has Blocks' colours whichever design is chosen, so that people know the page they type their passphrase in. One column, at most 660 pixels, in the system's monospaced font, on *ground*, with flat blocks and no round corners:
+
+- `opsie` on cream; the title, *Connect Claude to this server?*; the address it sends back to, in white, to cancel if it's unknown, as an app can call itself anything.
+- *What this app can do on your server*: three tiles, each headed just *Can* or *Can't*, and under it the plain list: *Restart apps, install updates, run backups, block addresses*. Nothing that sums it up, no full stop. Blue, amber and coral for what it can, *panel* for what it can't. Never "on" and "off": that reads as if approving turned them on. Under them one whole sentence: *To change what apps can do, open opsie on your server and go to Settings → MCP.* The owner's rules for the words (2026-12-20): clear, concise, direct, and written for someone who has never seen opsie, so no "this" or "it" that only its makers can place.
+- The passphrase, what was wrong with it on rust, and **Cancel** and **Approve**, which is green, `#57c46a` with `#0b2611` (the owner's wish; the app may get that green too, if they like it). Cancel tells the app no. The field isn't selected, so that a phone doesn't scroll past the rest, but after a wrong passphrase it is.
+- A phone has the same colours, words and order; only the tiles are under each other and the buttons share the width.
+- What can't be asked (expired, a bad link, no passphrase set) is a page with a title and what to do, never bare JSON.
+
+No pictures, no script, and nothing loaded from anywhere; the page's security policy forbids it. `PAGES=<folder> go test ./internal/mcp -run ApprovalPage` writes the pages there to look at.
+
 ## Running actions
 
 Every action is a job with steps and a check at the end ([design.md](../design.md), "Every action is a job"). How that's shown:

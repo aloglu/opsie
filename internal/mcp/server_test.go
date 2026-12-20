@@ -545,7 +545,7 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 	r.Body.Close()
 
 	// 4. Live secret rotation immediately invalidates old tokens without server restart.
-	o := newOAuthServer(s.secretProvider("initial-secret-value"), "read-only")
+	o := newOAuthServer(s.secretProvider("initial-secret-value"), ops.Policy{})
 	tok, err := o.signToken(tokenClaims{Kind: "at", CID: "c1", Exp: time.Now().Add(time.Hour).Unix()})
 	if err != nil {
 		t.Fatal(err)

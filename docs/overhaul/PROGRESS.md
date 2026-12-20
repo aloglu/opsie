@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=4cb01d19614d732d entries=42 -->
+<!-- handoff: code=617e4db9c06e6f05 entries=47 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -13,7 +13,7 @@ The line above is written by `make handoff`; don't edit it. Rules: [README.md](R
 
 ### Questions for the owner
 
-**Is Blocks done?** (stage 7). Not yet, the owner said on 2026-12-19, and "almost there" on 2026-12-20. They asked for quicker readings and smoother changes first; those are built, and "very good" (2026-12-20). The Settings page was redone as the owner's "last change"; it "looks good" but for its arrows and where settings were, which are redone and wait for a look. Names in Settings and on buttons are shorter, as approved, and wait for a look. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
+**Is Blocks done?** (stage 7). Not yet, the owner said on 2026-12-19, and "almost there" on 2026-12-20; the one thing still missing was the approval page, which is built, and the owner said yes to it. Whether Blocks itself is done, and whether the page's green goes into the app, is still to be asked. They asked for quicker readings and smoother changes first; those are built, and "very good" (2026-12-20). The Settings page was redone as the owner's "last change"; it "looks good" but for its arrows and where settings were, which are redone and wait for a look. Names in Settings and on buttons are shorter, as approved, and wait for a look. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -69,11 +69,41 @@ Newest first. Copy this for a new entry, and fill in every line:
 
 (Without the space in front.)
 
+### 2026-12-20, step 7, the approval page, for a new user
+- **Who:** Claude Code, Opus 5.5
+- **Did:** "Change this in opsie" meant nothing to someone new, the owner said. The page now says what is changed, and where to find the passphrase, in whole sentences.
+- **Checked:** `TestApprovalPage`; looked at, at 1100 and 390 pixels.
+- **Left:** whether its green goes into the app. The owner said yes to the page.
+
+### 2026-12-20, step 7, the approval page, shorter
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner found the wording obtuse: the tiles are plain lists now, and the text under them is one line.
+- **Checked:** `TestApprovalPage`; looked at, at 1100 and 390 pixels.
+- **Left:** the owner's yes to the page, and whether its green goes into the app.
+
+### 2026-12-20, step 7, Can and Can't
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner's wording for the approval page's tiles: *Can* or *Can't*, and the verb in the line below. The text under them says in plain words what happens and where to change it. Permissions stay the same for every app: the owner doesn't want them per app.
+- **Checked:** `TestApprovalPage`; looked at, at 1100 and 390 pixels.
+- **Left:** the owner's yes to the page, and whether its green goes into the app.
+
+### 2026-12-20, step 7, the approval page in clearer words
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner's notes: "On" read as if approving turned things on, so the tiles say what the app can and can't do, and the page says that approving doesn't change it. Approve is green, and a phone's tiles are the same as a computer's.
+- **Checked:** `TestApprovalPage`; looked at allowed everything and reading only, at 1100 and 390 pixels.
+- **Left:** the owner looks again, and says whether the green goes into the app too, before the release. Nothing in the app has it yet.
+
+### 2026-12-20, step 7, the approval page
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The page a browser opens when an agent connects looks like Blocks and says where approving leads and what an agent may do, with a Cancel; errors there are pages, not JSON (`internal/mcp/page.go`, spec in BEHAVIOUR.md, "The approval page"). The owner had the step before this committed, and had GitHub refuse unsigned commits on `main` (the ruleset "Signed commits only").
+- **Checked:** `TestApprovalPage`, the whole sign-in in `server_test.go`, and looked at in Chromium at 1100, 390 and 360 pixels. Not with a real agent.
+- **Left:** the owner looks at the page. It was the one thing named as missing from Blocks.
+
 ### 2026-12-20, step 7, agents' permissions ask first, and signed releases
 - **Who:** Claude Code, Opus 5.5
 - **Did:** Both as the owner decided. *Routine fixes* and *Destructive actions* have no arrows in Settings, and turning one on asks, with what it means (`asks` in `settings.go`). Releases are built and signed here by `scripts/release.sh`, with the key that signs the commits; `opsie update` (`signature.go`) and `install.sh` refuse anything else, and an older version passed off as a new one. GitHub's workflow only checks them. GoReleaser is gone, as GitHub doesn't build them any more. The rule that everything on GitHub is signed is in AGENTS.md.
 - **Checked:** `TestLettingAgentsActAsksFirst`, the tests of `internal/update`, one of them with a real `ssh-keygen`; a build made twice, the same to the byte; that build signed with the real key and installed with `install.sh` from a folder, and refused when it was changed, unsigned, or another version. `scripts/release.sh publish` and the workflow weren't run: the first release will be the first time.
-- **Left:** tags up to v1.3.0 aren't signed, nor are those releases, and `install.sh` refuses them: on `main` it must come out with v1.4.0, which the script sees to. GitHub itself doesn't refuse unsigned commits yet; that's a setting of the repository, for the owner.
+- **Left:** tags up to v1.3.0 aren't signed, nor are those releases, and `install.sh` refuses them: on `main` it must come out with v1.4.0, which the script sees to.
 
 ### 2026-12-20, step 7, an audit, and no pictures in MCP
 - **Who:** Claude Code, Opus 5.5

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"math/big"
 	"net"
 	"net/http"
@@ -20,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aloglu/opsie/internal/ops"
 )
 
 const (
@@ -46,8 +47,8 @@ const (
 // are HMAC-SHA256 signed with keys derived from that secret, so tokens survive
 // service restarts and rotating or clearing the secret immediately revokes all tokens.
 type oauthServer struct {
-	secretFn  func() string
-	modeLabel string
+	secretFn func() string
+	policy   ops.Policy
 
 	mu          sync.Mutex
 	clients     map[string]oauthClient
@@ -80,15 +81,15 @@ type tokenClaims struct {
 	Exp  int64  `json:"exp"`
 }
 
-func newOAuthServer(secretFn func() string, modeLabel string) *oauthServer {
+func newOAuthServer(secretFn func() string, policy ops.Policy) *oauthServer {
 	return &oauthServer{
-		secretFn:  secretFn,
-		modeLabel: modeLabel,
-		clients:   map[string]oauthClient{},
-		codes:     map[string]authCode{},
-		attempts:  hits{},
-		regHits:   hits{},
-		formKey:   []byte(randomID(32)),
+		secretFn: secretFn,
+		policy:   policy,
+		clients:  map[string]oauthClient{},
+		codes:    map[string]authCode{},
+		attempts: hits{},
+		regHits:  hits{},
+		formKey:  []byte(randomID(32)),
 	}
 }
 
@@ -485,16 +486,16 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		state := q.Get("state")
 
 		if responseType != "code" {
-			oauthError(w, http.StatusBadRequest, "unsupported_response_type", "only response_type=code is supported")
+			o.renderBadLink(w, "only response_type=code is supported")
 			return
 		}
 		if challenge == "" || method != "S256" {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "PKCE S256 code_challenge is required")
+			o.renderBadLink(w, "PKCE S256 code_challenge is required")
 			return
 		}
 		client, ok := o.lookupClient(clientID, redirectURI)
 		if !ok {
-			oauthError(w, http.StatusBadRequest, "invalid_client", "invalid client_id or redirect_uri")
+			o.renderBadLink(w, "invalid client_id or redirect_uri")
 			return
 		}
 		o.renderConsent(w, client, redirectURI, challenge, state, "")
@@ -502,7 +503,7 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		r.Body = http.MaxBytesReader(w, r.Body, maxFormBodySize)
 		if err := r.ParseForm(); err != nil {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid form")
+			o.renderBadLink(w, "invalid form")
 			return
 		}
 		clientID := r.FormValue("client_id")
@@ -514,27 +515,27 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 		client, ok := o.lookupClient(clientID, redirectURI)
 		if !ok || challenge == "" {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid authorization request")
+			o.renderBadLink(w, "invalid authorization request")
 			return
 		}
 		if !o.validCSRF(csrf, clientID, redirectURI, challenge, state) {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "invalid or expired form token")
+			o.renderNotice(w, http.StatusBadRequest, "This page has expired", "Nothing was approved. Go back to the app and connect again.")
 			return
 		}
 		sec := o.currentSecret()
 		if sec == "" {
-			oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "MCP OAuth passphrase is not set")
+			o.renderNotice(w, http.StatusServiceUnavailable, "There's no passphrase yet", "Set one in opsie, under Settings, MCP. Then go back to the app and connect again.")
 			return
 		}
 		ip := clientIP(r)
 		now := time.Now()
 		if !o.allowAttempt(ip, now) {
 			w.Header().Set("Retry-After", "900")
-			o.renderConsentStatus(w, http.StatusTooManyRequests, client, redirectURI, challenge, state, "Too many failed attempts. Try again in 15 minutes.")
+			o.renderConsentStatus(w, http.StatusTooManyRequests, client, redirectURI, challenge, state, "Too many wrong tries. Try again in 15 minutes.")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(passphrase), []byte(sec)) != 1 {
-			o.renderConsent(w, client, redirectURI, challenge, state, "Incorrect passphrase.")
+			o.renderConsent(w, client, redirectURI, challenge, state, "That's not the passphrase.")
 			return
 		}
 		o.clearAttempts(ip)
@@ -556,7 +557,7 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 		redir, err := url.Parse(redirectURI)
 		if err != nil {
-			oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "bad redirect_uri")
+			o.renderBadLink(w, "bad redirect_uri")
 			return
 		}
 		rq := redir.Query()
@@ -669,87 +670,5 @@ func oauthError(w http.ResponseWriter, status int, code, desc string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"error":             code,
 		"error_description": desc,
-	})
-}
-
-var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize opsie MCP</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, -apple-system, sans-serif; background: #0d1017; color: #e2e8f0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
-  .card { background: #161b26; border: 1px solid #283044; border-radius: 16px; padding: 28px; width: 100%; max-width: 380px; }
-  .head { margin-bottom: 18px; }
-  h1 { font-size: 18px; font-weight: 600; }
-  .sub { font-size: 13px; color: #94a3b8; margin-top: 2px; }
-  .info { background: #0f131d; border: 1px solid #232a3b; border-radius: 10px; padding: 12px 14px; font-size: 13px; color: #cbd5e1; margin-bottom: 18px; line-height: 1.5; }
-  .info b { color: #f8fafc; }
-  label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
-  input[type=password] { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0d1017; color: #f8fafc; font-size: 14px; font-family: ui-monospace, monospace; }
-  input[type=password]:focus { outline: none; border-color: #818cf8; }
-  .err { color: #f87171; font-size: 13px; margin-top: 8px; }
-  button { width: 100%; margin-top: 16px; padding: 11px; border: 0; border-radius: 8px; background: #6366f1; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
-  button:hover { background: #4f46e5; }
-</style>
-</head>
-<body>
-<form class="card" method="POST" action="/oauth/authorize">
-  <div class="head">
-    <h1>Authorize opsie MCP</h1>
-    <div class="sub">Access mode: {{.Mode}}</div>
-  </div>
-  <div class="info">
-    <b>{{.ClientName}}</b> is requesting access to your server via opsie MCP.<br>
-    <span style="color:#94a3b8;font-size:12px;">Redirecting to: <code style="color:#e2e8f0;">{{.RedirectHost}}</code></span>
-  </div>
-  <input type="hidden" name="client_id" value="{{.ClientID}}">
-  <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
-  <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
-  <input type="hidden" name="state" value="{{.State}}">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label for="secret">MCP Passphrase (from opsie Settings → MCP)</label>
-  <input id="secret" name="secret" type="password" autocomplete="current-password" autofocus required>
-  {{if .Err}}<div class="err">{{.Err}}</div>{{end}}
-  <button type="submit">Approve &amp; Connect</button>
-</form>
-</body>
-</html>`))
-
-func (o *oauthServer) renderConsent(w http.ResponseWriter, c oauthClient, redirectURI, challenge, state, errMsg string) {
-	o.renderConsentStatus(w, http.StatusOK, c, redirectURI, challenge, state, errMsg)
-}
-
-func (o *oauthServer) renderConsentStatus(w http.ResponseWriter, status int, c oauthClient, redirectURI, challenge, state, errMsg string) {
-	name := c.ClientName
-	if name == "" {
-		name = "An MCP client"
-	}
-	redirHost := redirectURI
-	if u, err := url.Parse(redirectURI); err == nil && u.Host != "" {
-		redirHost = u.Scheme + "://" + u.Host
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	// No form-action: browsers hold the redirect back to the client to it.
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-	if status != http.StatusOK {
-		w.WriteHeader(status)
-	}
-	_ = consentTmpl.Execute(w, map[string]any{
-		"Mode":          o.modeLabel,
-		"ClientName":    name,
-		"ClientID":      c.ClientID,
-		"RedirectURI":   redirectURI,
-		"RedirectHost":  redirHost,
-		"CodeChallenge": challenge,
-		"State":         state,
-		"CSRF":          o.issueCSRF(c.ClientID, redirectURI, challenge, state),
-		"Err":           errMsg,
 	})
 }

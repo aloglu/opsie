@@ -225,7 +225,7 @@ func (s *Server) HTTPHandler(secret string) http.Handler {
 		Stateless: true,
 	})
 
-	oauth := newOAuthServer(s.secretProvider(secret), s.policyModeLabel())
+	oauth := newOAuthServer(s.secretProvider(secret), s.policy)
 	authed := oauth.protect(mcpHandler)
 
 	mux := http.NewServeMux()
