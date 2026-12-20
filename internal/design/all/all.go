@@ -5,11 +5,13 @@ package all
 import (
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/design/blocks"
+	"github.com/aloglu/opsie/internal/design/ribbon"
 )
 
 // Designs are the looks to choose from, in the order Settings lists them.
 var Designs = []design.Design{
 	blocks.Design{},
+	ribbon.Design{},
 }
 
 // Named finds a design by its name.

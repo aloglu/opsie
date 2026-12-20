@@ -2,9 +2,9 @@
 
 **Everything starts with a ribbon**: a label filled with a gradient, whose colour runs on to the right as hatching that fades into a deep plum night. Colour always runs along a line, never in a flat field. It's the most colourful of the three, and stays calm because nearly all of the colour is in thin things: one row of heading, small pips, coloured figures.
 
-Pictures: `images/ribbon-*.png`. Reference: `reference/ribbon.js` (`R`). Code, when it's begun: `internal/design/ribbon/`.
+Pictures: `images/ribbon-*.png`. Reference: `reference/ribbon.js` (`R`). Code: `internal/design/ribbon/`: `ribbon.go` (colours, headings, pages, charts, the log), `lists.go` (Overview's lists, tiles, tables). Built on 2026-12-20; where it isn't like the reference is under [Different from the reference](#different-from-the-reference).
 
-**Not to be started before the owner says Blocks is done.** Read [BEHAVIOUR.md](BEHAVIOUR.md) first. `mix(a, b, t)` is `design.Mix`. A **ramp** is a list of colours with equal steps between them, mixed in linear light: `ramp(0)` is the first, `ramp(1)` the last.
+Read [BEHAVIOUR.md](BEHAVIOUR.md) first. `mix(a, b, t)` is `design.Mix`. A **ramp** is a list of colours with equal steps between them, mixed in linear light: `ramp(0)` is the first, `ramp(1)` the last.
 
 ## Colours
 
@@ -28,18 +28,22 @@ Pictures: `images/ribbon-*.png`. Reference: `reference/ribbon.js` (`R`). Code, w
 | **pink**, the design's own | `#ff5fa2` `#c76bff` `#6f8cff` |
 | hot, for problems | `#ff6b5e` `#ff5fa2` `#c76bff` |
 | amber, for warnings | `#ffb05c` `#ff8a5c` `#ff5fa2` |
-| CPU | `#5b6cff` `#a86bff` `#ff5fa2` `#ffb05c` |
-| Memory | `#6f5cff` `#a77bff` `#e0b0ff` |
+| CPU | `#6d7cff` `#a86bff` `#ff5fa2` `#ffb05c` |
+| Memory | `#8574ff` `#a77bff` `#e0b0ff` |
 | Network | `#12b892` `#46e0bd` `#b6ffe6` |
 | Disk | `#ff5f8f` `#ff8a5c` `#ffd27a` |
 | Tokens | `#6fa8ff` `#5fe0d0` `#d8ff8a` |
-| Seen | `#7d6a99` `#b49bd6` `#ffe1f4` |
+| Seen | `#9580b3` `#b49bd6` `#ffe1f4` |
+| Claude | `#dd7551` `#f39d76` `#ffd4ba` |
+| OpenAI | `#9b9ba2` `#cdcdd3` `#ffffff` |
+| Google | `#4f8af6` `#82b2ff` `#c6deff` |
+| OpenRouter | `#8082fa` `#a6a8ff` `#d8d9ff` |
 
-The agents' companies (Claude, OpenAI, Google, OpenRouter) need a ramp each too, round their own colours: see [BEHAVIOUR.md](BEHAVIOUR.md#agents). Work them out when this design is built.
+Every ramp carries text in ground along all of it, with a contrast of 4.5, and figures in its upper part read on the ground and in a popup (`TestColorsRead`). CPU, Memory and Seen start a little lighter than in the reference for that.
 
 Roles in text: Ink ink, Soft soft, Faint dim, Link `#6f8cff` mixed .3 with ink, Good good, Warn warn, Bad pale.
 
-Content keeps 2 columns of space at each side (1 on a phone). Nothing but the nav and details runs to the edge.
+Content keeps 2 columns of space at each side, on a phone too, as what the frame draws does. Nothing but the nav and details runs to the edge.
 
 ## The heading
 
@@ -48,8 +52,9 @@ One row, `w` wide, with a ramp `f`:
 1. The title, with a space each side, on `f(i/w)` a cell: so it's the ramp's *start*, not the whole ramp. Text in ground, bold.
 2. One empty column, then `╱` in every cell up to the note, each `mix(ground, f(i/w), .75 − .5 × j/n)` where j counts the hatches: it fades as it goes.
 3. The note at the right end, in *idle*, one column after the last hatch.
+4. **Words in the hatching** name the columns under them: *CPU*, *Memory*, *Part of*, in *idle*, with a free column on both sides, each where its column's figures end. What doesn't fit is left out (`head`).
 
-Ramps: pink for tables with amounts, *Last 24 hours* and the log in details; Network's for tables that are only told; the kind's own for a chart and for a ranking; hot for *Needs you*.
+Ramps: pink for tables with amounts, *Last 24 hours* and the log in details; Network's for tables that are only told; the kind's own for a chart and for a ranking; hot for *Needs you* (amber when they're only warnings). A chart whose reading is a warning or a problem has amber or hot too.
 
 ## The pages
 
@@ -57,11 +62,11 @@ Across the top: the row's background is `mix(ground, pink(x/w), .28)` a cell. Na
 
 ## Charts
 
-A heading, then the chart right under it, on the ground: no field, no frame. The heading's note is the figure and the note: `13%, 6 cores` (only the figure when it's 44 columns or narrower).
+A heading, then the chart right under it, on the ground: no field, no frame. At the right end of the heading are the figure, in ink and bold, and the note: **13%**, 6 cores (only the figure when it's 44 columns or narrower). Right after the label is the key of its page in *idle*, on a phone `›`, and a tap on the heading goes there.
 
-A filled area (columns from `Chart.Columns`), two shades a cell; at height p in a column that reaches `top`: `mix(ground, ramp(p), .45 + .55 × p/top)`. So the colour is how high it is, and a column is stronger towards its top. Errors are a second area in *bad*.
+A filled area (columns from `Chart.Columns`), two shades a cell; at height p in a column that reaches `top`: `mix(ground, ramp(p), .45 + .55 × p/top)`. So the colour is how high it is, and a column is stronger towards its top. Errors are a second area in *bad*. A column that reaches the reading's warning or problem is in that colour.
 
-Under it, one row of times in *dim*. Away from now, the moment's time is there too, as a filled label of ink with ground, bold, centred under the needle. The needle: one column mixed .65 with ink.
+Under it, one row of times in *dim*. Away from now, the moment's time is there too, as a filled label of ink with ground, bold, centred under the needle; times that would touch it are left out. A chart without times (live) has that row for itself, so nothing under it moves when the range changes (`TestChartsKeepTheirHeight`). The needle: one column mixed .65 with ink.
 
 | Page | Where |
 |---|---|
@@ -84,37 +89,39 @@ A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), 
 
 ## What needs you
 
-On Overview and on the page it's about, the same. A heading `Needs you` in hot with how many at its right. Then a row each (two on a phone): `●` in its level's colour; the name in the same, bold; what's wrong in ink at column 12; more about it in *soft* at column 42. `⏎ open` at the right end of the selected one. What's under it is in sections as [BEHAVIOUR.md](BEHAVIOUR.md) says, with `design.Sections`.
+On Overview and on the page it's about, the same. A heading `Needs you` in hot, or amber if they're only warnings, with how many at its right. Then a row each: `●` in its level's colour; the name in the same, bold; what's wrong in ink; more about it in *soft*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one. On a phone two rows: the name, and under it the rest with ` · ` between.
 
 ## Tables
 
-**Sections** (`Table.Section`, on Settings): not drawn yet. Whatever it looks like, a section's name has to stand over the titles of its tables, and a lit row that `Turns` has `<` and `>` around its value without moving it, quiet where it can't go further (`TestEveryDesignDrawsSettings`).
+**Sections** (`Table.Section`, on Settings): a row like the pages' names, `mix(ground, pink(x/w), .28)` over the whole width, with the section's name in ink, bold, and how things are in it in *idle* where the values start. An empty row, then its tables' headings. A lit row that `Turns` has `<` and `>` around its value, in ink and bold, or *soft* where it can't go further.
 
-A heading, whose note is the names of the two amounts, as words: `CPU, memory`; or the table's note if it has no amounts. Then, from the left of the heading:
+A heading, pink if any row has an amount and Network's if they only tell, with the names of the columns in its hatching. Then, in columns that are the same for all tables of a page (`TestTablesLineUp`):
 
 | | Columns |
 |---|---|
-| `●` at column 1: good, or bad, warn, mint (something new) by level, dim for what has none; `+` in soft on rows that add | 1 |
-| name at column 3, ink, bold | the longest, 14 to 15 (phone 11 to 15) |
-| the main value, right-aligned | 8 |
-| its pips | 60% of what's left |
-| the second value, right-aligned | 7 |
-| its pips, if there are 20 or more columns for both | 40% of what's left |
-| tag or side | 15 |
+| `●` one column in from the heading (a phone: none). Green for what's measured and well; bad, warn or mint (something new); *dim* for what only tells something, a setting, and what's counted: nothing says those are well. `+` in soft on rows that add | 1 |
+| name, in ink, bold, under the text of the heading's label | up to 26 (24 under 100 columns), and 6 more at a time for long names, up to a quarter of the width |
+| the main value, right-aligned, in `f(.3 + .7 × part)`, bold; *soft* for nothing | the widest, at least 6 |
+| its pips; none for nothing | what's left, shared evenly by the two |
+| the second value, and its pips | the same |
+| tag or side | 14 to 24 |
+| from 100 columns, more about it (`Sub`), in *soft* | the rest; the amounts then have 55% of the width |
 
-A tag is a filled label: ground, bold, on bad or on mint. Side text is *idle*. On a *Wide* row the value is 15 wide and its pips take the rest. A value that's a failure ("no answer") is bad, bold, at the left, with no pips. The sub text is ink, under the name.
+A tag is a filled label: ground, bold, on bad or on mint. Side text is *idle*. On a *Wide* row the pips take the room of both. A value that's a failure ("no answer") is bad, bold, with no pips. Under 100 columns the sub text is under the selected row, in ink. Only a phone has no sides.
+
+**Limits** (`Line.Limits`): a column for each: the value, pips, and when it starts over in *soft*; amber or hot by its level. Where they don't fit, each limit has a row under the name.
 
 ## Overview's lower half
 
-Three rankings, 2 columns apart, each with a heading in its kind's ramp (`CPU at 18:45`). Rows: name (9 columns), value right-aligned to column 18, pips. *Last 24 hours* under a pink heading, in two columns on a wide screen; the event of the moment is on *button*.
+Sections beside each other, as many as fit at 38 columns each, 3 apart (`design.Sections`): the rankings, each with a heading in its kind's ramp (`CPU at 18:45`), then *Last 24 hours* under a pink heading, then *Worth knowing* under Network's, in what's left of the last row. Ranking rows: name, value, pips. The event of the moment is on *button*. Selected: the glow over the section's width.
 
 ## A log line
 
-On the ground, quiet. Time in *dim*, source in *soft*, text in ink. A warning or a problem has its **source as a filled label** (ground, bold, on warn or bad), and a problem's text is `#ffc1b8`. Nothing else is coloured, so a screen of lines stays readable. Selected: the glow. Text starts at column 21 (phone 15).
+On the ground, quiet. Time in *dim*, source in *soft*, text in ink. A warning or a problem has its **source as a filled label** (ground, bold, on warn or bad), and a problem's text is `#ffc1b8`. Nothing else is coloured, so a screen of lines stays readable. Selected: the glow. The time starts at column 2, the source at 12 (phone 8), the text at 23 (29 from 120 columns, phone 16).
 
 ## Details
 
-On *side* (popup: *panel*; phone: ground). The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
+A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
 
 Buttons are on *button*; the lit one is ink with ground. The owner wants buttons and questions coloured by what they do ([BEHAVIOUR.md](BEHAVIOUR.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) mint with ground. The question's first row is in its tone, flat.
 
@@ -124,7 +131,13 @@ Plain rows, as the owner wants them in every design: no charts, no ramps. Its na
 
 ## Tiles
 
-Not in the reference: Services has one for each app, each in a colour of its own (see [BEHAVIOUR.md](BEHAVIOUR.md#services) and Blocks'). Work out how they look when this design is built, and how narrow one can be (`TileWidth`); the rows they go in come from that, and all have as many tiles. The two sums (`Tile.Sum`) need a quiet surface that's nobody's colour.
+One for each app on Services, 4 rows and an empty one under it: a small ribbon with the app's name in a colour of its own, hatching up to how it is at the right end, and under that its CPU in big figures in the same colour, with memory and the network beside it in ink.
+
+- The colours are 100 or so round the whole circle in three tones, light enough to be text on the ground and to be written on, and none near *warn* or *bad* (`own`). Each ramp goes to a lighter one of the same colour.
+- A warning or a problem has amber or hot, and its figure that colour. The two sums (`Tile.Sum`) are *soft*, nobody's colour.
+- Half a row is free between the name and the figure, which would run together otherwise (`BigUnder`, `TestFiguresStandApart`).
+- They're 3 columns apart (1 on a phone), and the first and last line up with everything else. What's tapped is the whole of its share of the row.
+- The selected one has the glow over all of it, with everything in ink and no hatching.
 
 ## Don't
 
@@ -133,3 +146,13 @@ Don't fill anything big with the gradient: the strip on a phone (4 rows) is the 
 ## What the graphs show
 
 Live, 12 or 24 hours: [BEHAVIOUR.md](BEHAVIOUR.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.
+
+## Different from the reference
+
+The reference is older than some of the owner's decisions, and Blocks taught some more:
+
+- The pages' names never show trouble, the phone's menu is plain rows, details are a popup, and what needs you is under the charts.
+- The names of a table's columns are over the columns, not together at the right end: with two figures and their pips it's easier to see which is which.
+- A chart's figure stands out of its note, as it's what's looked for.
+- Dots are only green where something is measured and well. In the reference nearly all are, also beside "not set".
+- The phone has 2 columns at each side, not 1.

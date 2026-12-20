@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -64,6 +65,12 @@ func Main(args []string, version, channel string) int {
 		return 0
 	}
 
+	// Asking how a command works never runs it.
+	if slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "--help" }) {
+		fmt.Print(usage)
+		return 0
+	}
+
 	v := app.ResolveVersion(version)
 	dev := app.IsDev(v, channel)
 	env := &app.Env{
@@ -85,7 +92,12 @@ func Main(args []string, version, channel string) int {
 	case "":
 		err = runDashboard(env)
 	case "update":
-		err = tui.RunUpdate(env, len(rest) > 0 && rest[0] == "--from-app")
+		fromApp := slices.Equal(rest, []string{"--from-app"})
+		if len(rest) > 0 && !fromApp {
+			err = fmt.Errorf("update doesn't take %q", strings.Join(rest, " "))
+			break
+		}
+		err = tui.RunUpdate(env, fromApp)
 	case "installed":
 		err = tui.PrintInstalled(env)
 	case "version", "--version", "-v":
@@ -96,7 +108,7 @@ func Main(args []string, version, channel string) int {
 		fmt.Fprintln(env.Out)
 	case "paths":
 		fmt.Fprintf(env.Out, "config    %s\nstate     %s\naudit log %s\nservice   %s\n", env.Paths.ConfigFile(), env.Paths.State, env.Paths.AuditLog(), env.Paths.Service)
-	case "help", "-h", "--help":
+	case "help":
 		fmt.Fprint(env.Out, usage)
 	case "preview":
 		err = preview(env, rest)

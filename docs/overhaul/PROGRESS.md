@@ -1,14 +1,14 @@
 # Progress
 
-<!-- handoff: code=3c2926955f238249 entries=48 -->
+<!-- handoff: code=e97281c1ee347109 entries=51 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
-- **Working on:** nothing. Blocks (7) is done and released in 1.3.1. It draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** Ribbon (8). Should the owner run into something in Blocks, that goes first.
-- **Half done:** nothing.
+- **Working on:** Horizon (9), not started. Ribbon (8) is done and approved. Blocks (7) is done, the default, and released in 1.3.1.
+- **Next step:** Horizon (9), from [HORIZON.md](HORIZON.md). Should the owner run into something in Blocks or Ribbon, that goes first.
+- **Half done:** nothing. What's after 1.3.1 (Ribbon, `--help`) is committed on `designs`, not on `main` and not released.
 - **Broken:** nothing known.
 
 ### Questions for the owner
@@ -51,7 +51,7 @@ Asked for when it comes up: what hurts about how running actions are shown (issu
   - [x] 6.3 Kills for running out of memory
   - [x] 6.4 One log of everything
 - [x] 7. Blocks, finished; **the owner says yes**
-- [ ] 8. Ribbon; **the owner says yes**
+- [x] 8. Ribbon; **the owner says yes**
 - [ ] 9. Horizon; **the owner says yes**
 - [ ] 10. Tidy up
 
@@ -68,6 +68,24 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, step 8, Ribbon is approved
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner: "You nailed ribbon design". Ticked 8; only this file changed. They also had an opsie over SSH that took no keys, with the mouse wheel writing letters over it and the shell complaining at Enter. That fits a dropped SSH connection: opsie can't turn off mouse reporting in a terminal it no longer reaches, so the wheel's codes go to the shell there. `reset` mends it. Nothing in opsie changed for it.
+- **Checked:** `make check`. The SSH explanation is from what they described, not reproduced.
+- **Left:** Horizon is next.
+
+### 2026-12-20, step 8, Ribbon's tiles
+- **Who:** Claude Code, Opus 5.5
+- **Did:** A tile's figure stands half a row under its name, which it ran together with (`Canvas.BigUnder`, shared). "CPU" beside it is on all tiles or on none: a tile a column narrower than the others went without.
+- **Checked:** all tests, with `TestFiguresStandApart` and `TestTilesSayTheSame` new; looked at with real data at 120×40 and 46×44; what it uses while it runs (in the entry below).
+- **Left:** the owner's look.
+
+### 2026-12-20, step 8, Ribbon is drawn
+- **Who:** Claude Code, Opus 5.5
+- **Did:** All of Ribbon, in `internal/design/ribbon/`: every page, details, questions, the log, Find and the phone. RIBBON.md now says what's built, with what the reference left open (sections, tiles, the companies' colours, limits) and what's different from it and why. Shared: the two lines in `all.go`, and `Canvas.BigUnder`, a big figure with its free half row above it. Before that, and not part of it: `--help` or `-h` after any command shows the help and does nothing else, as `opsie update --help` updated; and `update` refuses words it doesn't know (`TestHelpRunsNothing`).
+- **Checked:** the shared tests, Ribbon's own (`TestColorsRead`, `TestPipsLineUp`, `TestTablesLineUp`, `TestChartsKeepTheirHeight`, `TestTileWidth`, `TestFiguresStandApart`) and the app's. A frame at 200×60 takes 0.2 to 2 ms, Blocks' 0.2 to 1.5. Looked at with real data: all pages at 120×40, some at 200×60, 100×30, 60×40 and 46×44; with the made-up server also 80×24, 104×28 and 30×20. Run live at 160×50 in a terminal without a screen: 3.9% of one core on Overview and 4.5% on CPU, Blocks 3.3% and 3.9%. Not looked at in a real terminal, nor its motion.
+- **Left:** the owner's look.
 
 ### 2026-12-20, Blocks is done, and 1.3.1
 - **Who:** Claude Code, Opus 5.5

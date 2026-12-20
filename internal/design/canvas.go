@@ -343,8 +343,15 @@ func BigWidth(s string) int {
 	return w
 }
 
-// Big writes a figure three rows tall and returns where it ended.
-func (c *Canvas) Big(x, y int, s string, color RGB) int {
+// Big writes a figure three rows tall and returns where it ended. It's two
+// and a half rows really: the free half is under it.
+func (c *Canvas) Big(x, y int, s string, color RGB) int { return c.big(x, y, s, color, 0) }
+
+// BigUnder is Big with the free half above it, for right under something
+// filled, which it would run together with.
+func (c *Canvas) BigUnder(x, y int, s string, color RGB) int { return c.big(x, y, s, color, 1) }
+
+func (c *Canvas) big(x, y int, s string, color RGB, down int) int {
 	for _, r := range s {
 		dots, ok := digits[r]
 		if !ok {
@@ -352,9 +359,9 @@ func (c *Canvas) Big(x, y int, s string, color RGB) int {
 		}
 		n := len(dots) / 5
 		for i := range n {
+			lit := func(j int) bool { j -= down; return j >= 0 && j < 5 && dots[j*n+i] == '#' }
 			for row := range 3 {
-				up := dots[row*2*n+i] == '#'
-				down := row < 2 && dots[(row*2+1)*n+i] == '#'
+				up, down := lit(row*2), lit(row*2+1)
 				if !up && !down {
 					continue
 				}
