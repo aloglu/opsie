@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode"
 
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 
@@ -39,7 +39,7 @@ func PrintMotd(env *app.Env) error {
 	}
 	installed := !env.Dev && priv.ServiceInstalled()
 	text := motdText(outsideTheme(), env, snap, st, err == nil, installed, time.Now(), width)
-	_, err = lipgloss.Fprint(env.Out, text)
+	_, err = tea.Fprint(env.Out, text)
 	return err
 }
 
@@ -111,7 +111,7 @@ func motdText(t theme, env *app.Env, snap metrics.Snapshot, st daemon.Status, ha
 	for len(parts) > 1 {
 		total := 0
 		for i, p := range parts {
-			total += lipgloss.Width(p.text)
+			total += tea.Width(p.text)
 			if i > 0 {
 				total += 3
 			}

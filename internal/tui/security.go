@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/daemon"
 	"github.com/aloglu/opsie/internal/design"
@@ -382,7 +382,7 @@ func (m *Model) portsTable() design.Table {
 func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 	t := m.th
 	f := m.facts
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	kind, arg, _ := strings.Cut(key, ":")
 	switch kind {
 	case "ssh":

@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
@@ -510,7 +509,7 @@ func (m *Model) addressesDetail(b *detailBuilder) detail {
 
 func (m *Model) speedDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	b.text("Measures the connection to the nearest Cloudflare data center: latency, download and upload.", plain)
 	b.text("Uses up to 750 MB of traffic.", t.subtle)
 	head := state{status: health.Info, text: "not run yet"}

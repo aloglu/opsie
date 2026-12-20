@@ -231,19 +231,19 @@ The owner: "graphs moving much more smoother. As well as the numbers switching s
 - **What comes in waits for the next frame** (`waiting`), 12 ms if none is on its way, so that readings that come in together are drawn once. Keys and taps are drawn at once. What the lists, the hints and the page all ask for is worked out once a frame (`once`).
 - **Keep frames cheap**: no reading of files, no looking things up and no slow sums while drawing. A color that goes by an amount goes in steps (`inSteps` in Blocks), or whole rows are sent again for every frame.
 
-Measured on the owner's server at 160×50, 2026-12-20, comparing `main` (`b6e0a1e`, 30 fps) against `performance` (60 fps, real 4.8 MB history fixture and real `/home/debian`):
+Measured on the owner's server at 160×50, 2026-12-20, comparing `main` (`b6e0a1e`, 30 fps + Bubble Tea v2), checkpoint `25d9788` (60 fps + Bubble Tea v2), and Wave 4 (60 fps + direct `internal/term` runtime + Horizon backdrop cache + instant first paint) with the real 4.8 MB history fixture and `/home/debian`:
 
-| At 160×50, 2026-12-20 | `main` (30 fps) | `performance` (60 fps) |
-|---|---|---|
-| Launch → first frame (Horizon, 24h) | 202.9 ms | 92.6 ms |
-| Overview (Blocks, 24h) | 1.73% CPU, 265 MB RSS | 2.00% CPU (2× FPS), 55 MB RSS |
-| Overview (Horizon, 24h) | 1.93% CPU, 227 MB RSS | 2.13% CPU (2× FPS), 57 MB RSS |
-| Services (Blocks) | 2.07% CPU, 245 MB RSS | 2.40% CPU (2× FPS), 59 MB RSS |
-| Overview blurred (Horizon, focus-out) | 1.87% CPU, 0.8 KB/s | 1.07% CPU, 0.0 KB/s |
+| At 160×50, 2026-12-20 | `main` (30 fps) | Checkpoint `25d9788` (60 fps) | Wave 4 (60 fps, `internal/term`) |
+|---|---|---|---|
+| Launch → first frame (JSONL / `mmap` sidecars) | 202.9 ms | 110.9 ms / 98.5 ms | **45.6 ms / 26.0 ms** |
+| Overview (Blocks, 24h) | 1.73% CPU, 265 MB RSS | 2.07% CPU, 55 MB RSS | **1.33% CPU, 51 MB RSS** |
+| Overview (Horizon, 24h) | 1.93% CPU, 227 MB RSS | 2.40% CPU, 55 MB RSS | **1.53% CPU, 52 MB RSS** |
+| Services (Blocks) | 2.07% CPU, 245 MB RSS | 2.40% CPU, 55 MB RSS | **1.53% CPU, 56 MB RSS** |
+| Overview blurred (Horizon, focus-out) | 1.87% CPU, 0.8 KB/s | 1.13% CPU, 0.0 KB/s | **0.27% CPU, 0.0 KB/s** |
 
 Previously (`main`), `systemctl` and `loginctl` subprocess forks added ~1.2% child CPU on Services; direct D-Bus eliminates those forks.
 
-More than half of it was Bubble Tea's renderer, which takes the screen as text, reads all of it again and compares it, for every frame. So **opsie draws on the terminal itself** (`design.Painter`): it compares the canvas of this frame with the last one (12-byte pointer-free cells with SIMD row skipping) and writes only the cells that changed. Bubble Tea still has the keys, the mouse and the terminal's state, and writes through the painter, which paints the whole screen again after anything that isn't its own. A preview and the tests get the same canvas as text.
+**opsie drives the terminal directly** (`internal/term` + `design.Painter`), without Bubble Tea v2, `bubbles`, or `lipgloss`: `internal/term` manages raw `termios`, `SIGWINCH`/`SIGINT`/`SIGTERM`, `SYS_PPOLL` pausable stdin reading (VT/CSI/Kitty/SGR+X10 mouse/bracketed paste/focus/DEC 2026), OSC 52 clipboard, and `ExecProcess` subprocess handoff with zero background renderer tickers. `design.Painter` compares the 12-byte pointer-free canvas against the last frame (with SIMD row skipping) and writes only changed cells; `EnterAlt` flushes the mode burst and frame 1 in a single write syscall. A preview and the tests get the same canvas as text.
 
 What processes do is read with as few calls as there can be (`ProcSampler`): what hardly changes about one is kept for ten rounds, and so is all about the kernel's own threads.
 

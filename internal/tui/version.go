@@ -4,8 +4,7 @@ import (
 	"context"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
@@ -37,7 +36,7 @@ func (m *Model) versionWord() (word string, newer bool) {
 
 func (m *Model) versionDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	latest, at, newer := m.latestKnown()
 	d := detail{title: "opsie " + m.env.Version}
 	check := health.Fix{Label: "Check now", Special: "update:check"}

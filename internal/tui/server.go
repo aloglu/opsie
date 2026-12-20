@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
@@ -21,7 +21,7 @@ import (
 // cancels one that's set. It's the same wherever it opens.
 func (m *Model) powerDetail(b *detailBuilder) detail {
 	t, f := m.th, m.facts
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	if at := f.Scheduled.At; !at.IsZero() {
 		what, word := "restarts", "restart set"
 		if f.Scheduled.Mode == "poweroff" {
@@ -67,11 +67,11 @@ func (m *Model) clockDetail(b *detailBuilder) detail {
 		b.text("timedatectl isn't available, so the clock can't be read or changed here.", t.subtle)
 	case !tm.NTP:
 		st, word = health.Warn, "sync off"
-		b.text("Network time sync is off, so the clock will drift.", lipgloss.NewStyle())
+		b.text("Network time sync is off, so the clock will drift.", tea.NewStyle())
 		fixes = append(fixes, health.Fix{Label: "Sync time", Full: "Turn on time sync", Op: "time.ntp-on", Done: "Time sync is on"})
 	case !tm.Synced:
 		st, word = health.Warn, "not synced"
-		b.text("Time sync hasn't reached a time server yet. If this lasts, check outgoing NTP (UDP 123) isn't blocked.", lipgloss.NewStyle())
+		b.text("Time sync hasn't reached a time server yet. If this lasts, check outgoing NTP (UDP 123) isn't blocked.", tea.NewStyle())
 	}
 	if tm.Known {
 		b.text("Cron jobs, the nightly backups and set restarts follow the time zone.", t.subtle)
@@ -101,7 +101,7 @@ func (m *Model) restartAllDetail(b *detailBuilder) detail {
 			reboot = append(reboot, name)
 		}
 	}
-	b.text("These still run code an update replaced. Restarting them, one after another, loads the new versions.", lipgloss.NewStyle())
+	b.text("These still run code an update replaced. Restarting them, one after another, loads the new versions.", tea.NewStyle())
 	b.text(strings.Join(now, ", "), t.subtle)
 	if len(alone) > 0 {
 		b.text(strings.Join(alone, ", ")+" "+map[bool]string{true: "is", false: "are"}[len(alone) == 1]+" left out: restarting it stops every container for a moment, so it's done on its own.", t.subtle)

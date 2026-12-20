@@ -128,6 +128,44 @@ func (p *Painter) again() {
 	}
 }
 
+// EnterAlt switches to the alternate screen and paints any pending or shown
+// canvas immediately in the same write syscall (zero flicker).
+func (p *Painter) EnterAlt(seq []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.on = true
+	p.waits.Lock()
+	if p.next != nil {
+		if p.shown != nil {
+			p.shown.done()
+		}
+		p.shown = p.next
+		p.next = nil
+	}
+	p.waits.Unlock()
+	if p.shown != nil {
+		_, _ = p.out.Write(p.changes(bytes.Clone(seq), nil, p.shown))
+		return
+	}
+	_, _ = p.out.Write(seq)
+}
+
+// LeaveAlt disables painting and writes the exit escape sequence cleanly.
+func (p *Painter) LeaveAlt(seq []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.on = false
+	_, _ = p.out.Write(seq)
+}
+
+// WriteRaw writes a terminal control sequence (such as window title or OSC 52
+// clipboard) without interleaving with painted frames.
+func (p *Painter) WriteRaw(b []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, _ = p.out.Write(b)
+}
+
 var programScreen, shellScreen = []byte("\x1b[?1049h"), []byte("\x1b[?1049l")
 
 // Write passes on what Bubble Tea writes.

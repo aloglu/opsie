@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/design"
@@ -669,7 +668,7 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 		b.text(a.LimitsNote, t.subtle)
 	}
 	if id == "claude" && !m.env.Config.Agents.ClaudeLimits {
-		b.text("Turned on, opsie reads Claude Code's login in ~/.claude to ask Anthropic, every five minutes while this page is open. The login is only read.", lipgloss.NewStyle())
+		b.text("Turned on, opsie reads Claude Code's login in ~/.claude to ask Anthropic, every five minutes while this page is open. The login is only read.", tea.NewStyle())
 		fixes = append(fixes, health.Fix{Label: "Show limits", Special: "link:set:agents.claude_limits"})
 	}
 

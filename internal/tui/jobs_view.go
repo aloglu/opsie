@@ -5,8 +5,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
@@ -417,7 +416,7 @@ func (m *Model) runDetail(id string, b *detailBuilder) detail {
 		if r.Result != "" {
 			result = ", and it worked: " + r.Result
 		}
-		b.text(m.outcome(r.Done+result, r.Partly), lipgloss.NewStyle())
+		b.text(m.outcome(r.Done+result, r.Partly), tea.NewStyle())
 	}
 	if r.Meant != "" {
 		b.text(r.Meant, t.subtle)

@@ -669,6 +669,18 @@ func (c *Canvas) Big(x, y int, s string, color RGB) int {
 	return x
 }
 
+// Blit copies src onto c at (x, y) using row-level memmove, growing a tall
+// canvas when needed. Used for cached static backdrops.
+func (c *Canvas) Blit(x, y int, src *Canvas) {
+	if src == nil || src.W < 1 || src.H < 1 {
+		return
+	}
+	if c.tall && y+src.H > c.H {
+		c.grow(y + src.H)
+	}
+	c.paste(src, 0, x, y, src.H)
+}
+
 // paste copies h rows of another canvas, from its row from, to x, y.
 func (c *Canvas) paste(src *Canvas, from, x, y, h int) {
 	n := min(src.W, c.W-x)

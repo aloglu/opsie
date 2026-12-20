@@ -62,6 +62,69 @@ type airKey struct {
 
 var airs sync.Map
 
+var sqrtLUT = func() (out [257]float64) {
+	for i := range out {
+		out[i] = math.Sqrt(float64(i) / 256)
+	}
+	return out
+}()
+
+func fastSqrt(v float64) float64 {
+	return sqrtLUT[int(design.Clamp(v)*256+.5)]
+}
+
+type backdropKey struct {
+	w, up, down int
+	first       bool
+	haze        float64
+	hourMin     int
+	longMin     int
+}
+
+var (
+	backdropMu sync.RWMutex
+	backdrops  = map[backdropKey]*design.Canvas{}
+)
+
+func backdropOf(w, up, down int, first bool, haze float64, c *design.Chart, day []int) *design.Canvas {
+	long := c.Hours
+	if long > float64(w)*3 {
+		long = 0
+	}
+	key := backdropKey{
+		w: w, up: up, down: down, first: first, haze: haze,
+		hourMin: int(math.Round(c.Hour * 60)),
+		longMin: int(math.Round(long * 60)),
+	}
+	backdropMu.RLock()
+	cached := backdrops[key]
+	backdropMu.RUnlock()
+	if cached != nil {
+		return cached
+	}
+	bg := design.NewCanvas(w, up+down, ground)
+	fill := func(y, rows int, a *air) {
+		bg.FillHalves(0, y, w, rows, func(col, row int) (design.RGB, design.RGB) {
+			colAir := a[day[col]]
+			return colAir[row*2], colAir[row*2+1]
+		})
+	}
+	fill(0, up, airOf(airKey{false, up, haze}))
+	if down > 0 {
+		fill(up, down, airOf(airKey{true, down, haze}))
+	}
+	if first {
+		starsCanvas(bg, 0, 0, w, up/2, day)
+	}
+	backdropMu.Lock()
+	if len(backdrops) >= 32 {
+		backdrops = make(map[backdropKey]*design.Canvas, 16)
+	}
+	backdrops[key] = bg
+	backdropMu.Unlock()
+	return bg
+}
+
 func airOf(key airKey) *air {
 	if a, ok := airs.Load(key); ok {
 		return a.(*air)
@@ -161,19 +224,7 @@ func land(p *design.Pen, x, y, w, h int, list []design.Chart, m design.Moment, h
 	down := h - up
 	var dayBuf [512]int
 	day := hoursInto(dayBuf[:0], &list[0], w)
-	fill := func(y, rows int, a *air) {
-		p.FillHalves(x, y, w, rows, func(col, row int) (design.RGB, design.RGB) {
-			colAir := a[day[col]]
-			return colAir[row*2], colAir[row*2+1]
-		})
-	}
-	fill(y, up, airOf(airKey{false, up, haze}))
-	if down > 0 {
-		fill(y+up, down, airOf(airKey{true, down, haze}))
-	}
-	if first {
-		stars(p, x, y, w, up/2, day)
-	}
+	p.Blit(x, y, backdropOf(w, up, down, first, haze, &list[0], day))
 
 	// Some sky is always left.
 	room := max(up-1, 1)
@@ -200,8 +251,8 @@ func land(p *design.Pen, x, y, w, h int, list []design.Chart, m design.Moment, h
 	}
 }
 
-// stars are in the upper part of a night's sky, always in the same places.
-func stars(p *design.Pen, x, y, w, rows int, day []int) {
+// starsCanvas draws stars onto a canvas's night sky, always in the same places.
+func starsCanvas(c *design.Canvas, x, y, w, rows int, day []int) {
 	if rows < 2 {
 		return
 	}
@@ -212,7 +263,7 @@ func stars(p *design.Pen, x, y, w, rows int, day []int) {
 			continue
 		}
 		row := 1 + int(n/100)%(rows-1)
-		p.Text(x+i, y+row, "·", design.Mix(high[day[i]], ink, .25+.45*float64(n/7%100)/100), false)
+		c.Text(x+i, y+row, "·", design.Mix(high[day[i]], ink, .25+.45*float64(n/7%100)/100), false)
 	}
 }
 
@@ -233,7 +284,7 @@ func hill(p *design.Pen, x, y, w, h int, c *design.Chart, behind bool) {
 		case behind:
 			return design.Mix(design.Mix(mist, color, .45), ground, .12+.3*design.Clamp(1-part))
 		}
-		return design.Mix(ground, color, .5+.5*math.Sqrt(design.Clamp(part)))
+		return design.Mix(ground, color, .5+.5*fastSqrt(part))
 	})
 	if c.Errors != nil {
 		p.Area(x, y, w, h, design.ColumnsInto(colBuf[:0], c.Errors, w), func(_, _ float64, _ design.RGB, _ int) design.RGB { return bad })
@@ -250,7 +301,7 @@ func hang(p *design.Pen, x, y, w, h int, c *design.Chart, day []int, under *air,
 	}
 	f := ramps[c.Kind]
 	var shadeBuf [32]design.RGB
-	shades := shadeBuf[:0]
+	var shades []design.RGB
 	if h > len(shadeBuf) {
 		shades = make([]design.RGB, h)
 	} else {

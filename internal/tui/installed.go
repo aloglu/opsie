@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/update"
@@ -44,7 +44,7 @@ func PrintInstalled(env *app.Env) error {
 	row("All commands", "opsie help")
 	row("Update later", "opsie update")
 	b.WriteString("\n")
-	_, err = lipgloss.Fprint(env.Out, b.String())
+	_, err = tea.Fprint(env.Out, b.String())
 	return err
 }
 
@@ -82,7 +82,7 @@ func NewVoice(env *app.Env) Voice {
 }
 
 // Say prints text, dropping colors when the output isn't a terminal.
-func (v Voice) Say(text string) { _, _ = lipgloss.Fprint(v.out, text) }
+func (v Voice) Say(text string) { _, _ = tea.Fprint(v.out, text) }
 
 // Wordmark prints the logo the installer and updater open with.
 func (v Voice) Wordmark() {

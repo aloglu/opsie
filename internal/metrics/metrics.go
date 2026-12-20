@@ -219,6 +219,39 @@ func (c *Collector) readFD(fd int) ([]byte, bool) {
 	}
 }
 
+// CollectInstant takes an immediate snapshot of instantaneous readings (host,
+// memory, swap, disks, load, procs, sessions) without advancing the rate
+// baselines (CPU/IO/Net) primed by NewCollector. Used on TUI launch so frame 1
+// renders immediately without waiting for the 50 ms rate settle window.
+func (c *Collector) CollectInstant(ctx context.Context) Snapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := time.Now()
+	s := Snapshot{At: now, Cores: runtime.NumCPU()}
+	if len(c.prevCPU) > 0 {
+		s.Cores = len(c.prevCPU)
+	}
+	s.Load = c.loadAvg()
+	s.Procs = c.countProcs()
+	if data, ok := c.readFD(c.fds.mem); ok {
+		if m := parseMemInfoAll(data); m.ok {
+			s.Mem, s.Swap, s.MemParts = m.mem, m.swap, m.parts
+		}
+	}
+	s.Disks, s.MemParts.InMemory = c.disksAndTmpfs(now)
+	if len(c.prevIO) > 0 {
+		s.IO.Devices = make([]string, 0, len(c.prevIO))
+		for name := range c.prevIO {
+			s.IO.Devices = append(s.IO.Devices, name)
+		}
+		sort.Strings(s.IO.Devices)
+	}
+	s.Host = c.hostInfo(ctx, now)
+	s.Sessions = c.sessions(ctx, now)
+	return s
+}
+
 // Collect takes a snapshot. Readings that fail are left at zero rather than
 // failing the whole sample.
 func (c *Collector) Collect(ctx context.Context) Snapshot {

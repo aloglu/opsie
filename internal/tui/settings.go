@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/design"
@@ -523,7 +522,7 @@ func (m *Model) turn(id string, step int) tea.Cmd {
 
 func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	switch key {
 	case "test":
 		b.text("Sends a test message to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+".", plain)

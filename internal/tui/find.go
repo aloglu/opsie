@@ -6,8 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/bubbles/v2/textinput"
-	tea "charm.land/bubbletea/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
@@ -18,7 +17,7 @@ import (
 // something, going somewhere or changing a setting by its name.
 
 type finder struct {
-	input  textinput.Model
+	input  tea.TextInput
 	sel    int
 	scroll int
 }
@@ -48,7 +47,7 @@ const (
 var findGroups = []string{"Do", "Pages", "Go to", "Logs", "Settings", "Change"}
 
 func (m *Model) openFind() tea.Cmd {
-	in := textinput.New()
+	in := tea.NewTextInput()
 	in.Placeholder = "an app, a service, a setting, something to do"
 	in.CharLimit = 80
 	m.find = &finder{input: in, sel: m.firstFound()}

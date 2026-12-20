@@ -11,8 +11,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
@@ -344,7 +343,7 @@ func (m *Model) unitDetail(name string, b *detailBuilder) detail {
 		summary = "for " + human.Duration(m.now.Sub(u.Since))
 	}
 	if u.Description != "" && u.Description != u.Name {
-		b.text(u.Description, lipgloss.NewStyle())
+		b.text(u.Description, tea.NewStyle())
 	}
 	if u.Failed() {
 		b.text("It stopped with an error ("+orDash(u.Result)+"). The log usually says why.", t.dangerText)

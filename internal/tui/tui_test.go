@@ -10,8 +10,7 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/agents"
@@ -201,7 +200,7 @@ func checkFrame(t *testing.T, name string, frame string, w, h int) {
 		t.Errorf("%s at %dx%d: %d lines, want %d", name, w, h, len(lines), h)
 	}
 	for i, line := range lines {
-		if got := lipgloss.Width(line); got != w {
+		if got := tea.Width(line); got != w {
 			t.Errorf("%s at %dx%d: line %d is %d wide: %q", name, w, h, i, got, line)
 			return
 		}
@@ -486,7 +485,7 @@ func find(t *testing.T, frame, text string) (x, y int) {
 	t.Helper()
 	for y, line := range strings.Split(ansi.Strip(frame), "\n") {
 		if before, _, ok := strings.Cut(line, text); ok {
-			return lipgloss.Width(before), y
+			return tea.Width(before), y
 		}
 	}
 	t.Fatalf("%q isn't drawn:\n%s", text, ansi.Strip(frame))
@@ -1116,7 +1115,7 @@ func TestMotdFitsAndNamesIssues(t *testing.T) {
 		text := ansi.Strip(motdText(m.th, env, m.snap, st, true, true, now, w))
 		lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 		for _, l := range lines {
-			if lipgloss.Width(l) > w {
+			if tea.Width(l) > w {
 				t.Errorf("at %d: %q is too wide", w, l)
 			}
 		}

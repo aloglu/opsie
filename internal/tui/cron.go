@@ -7,8 +7,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/cron"
 	"github.com/aloglu/opsie/internal/design"
@@ -113,7 +112,7 @@ func (m *Model) cronRows() []scheduled {
 func (m *Model) cronDetail(id string, b *detailBuilder) detail {
 	t := m.th
 	tab := m.cron.tab
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	off := ""
 	switch {
 	case !tab.Installed:

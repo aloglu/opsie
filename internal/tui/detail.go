@@ -10,9 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/textinput"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/backup"
 	"github.com/aloglu/opsie/internal/config"
@@ -60,7 +58,7 @@ type modal struct {
 	scroll, most       int
 	askScroll, askMost int
 	// input is the field for a fix that asks for a value.
-	input textinput.Model
+	input tea.TextInput
 	// direct modals went straight to their one action, so backing out of
 	// it closes them.
 	direct bool
@@ -145,7 +143,7 @@ type detailBuilder struct {
 	para bool
 }
 
-func (b *detailBuilder) text(s string, style lipgloss.Style) {
+func (b *detailBuilder) text(s string, style tea.Style) {
 	list := &b.body.about
 	if len(b.body.facts)+len(b.body.more) > 0 {
 		list = &b.body.more
@@ -343,7 +341,7 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 			return d
 		}
 		for _, p := range r.Detail {
-			b.text(p, lipgloss.NewStyle())
+			b.text(p, tea.NewStyle())
 		}
 		if r.ID == "watcher" {
 			m.historyLines(b)
@@ -537,12 +535,12 @@ func (m *Model) chooseFix(f health.Fix) tea.Cmd {
 	}
 	m.modal.err, m.modal.askScroll, m.modal.answer = "", 0, m.firstReply()
 	if f.Input != nil {
-		in := textinput.New()
+		in := tea.NewTextInput()
 		in.Placeholder = f.Input.Placeholder
 		in.CharLimit = 16 << 10
 		in.SetValue(f.Input.Value)
 		if f.Input.Secret {
-			in.EchoMode = textinput.EchoPassword
+			in.EchoMode = tea.EchoPassword
 		}
 		m.modal.stage, m.modal.fix, m.modal.input = stageInput, f, in
 		if !m.phone() {

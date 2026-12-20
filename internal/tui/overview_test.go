@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/config"

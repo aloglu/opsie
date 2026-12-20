@@ -11,8 +11,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/backup"
 	"github.com/aloglu/opsie/internal/config"
@@ -208,7 +207,7 @@ func shortKey(k string) string {
 
 func (m *Model) encryptionDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	to := m.env.Config.Backup.EncryptTo
 	_, pub, haveFile := m.keyFile()
 	if to == "" {
@@ -291,7 +290,7 @@ func (m *Model) backupWhen(at time.Time) string {
 
 func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	title := "Backups of " + project
 	var containers []priv.Container
 	running := 0

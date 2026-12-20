@@ -7,8 +7,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
@@ -212,7 +211,7 @@ func (m *Model) upFix(path string) []health.Fix {
 
 func (m *Model) cleanDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	c := m.clean
 	if c.err != "" {
 		b.text(c.err, t.dangerText)

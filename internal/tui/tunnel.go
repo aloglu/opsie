@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/health"
@@ -340,7 +339,7 @@ func (m *Model) appDetail(dir string, b *detailBuilder) detail {
 			b.text("This app is running now.", t.subtle)
 			return detail{title: a.name, headline: headline(t, health.OK, "running", ""), body: b.body, fixes: []health.Fix{folderFix(a.dir)}}
 		}
-		b.text("Not running. Starting it runs docker compose up in its folder.", lipgloss.NewStyle())
+		b.text("Not running. Starting it runs docker compose up in its folder.", tea.NewStyle())
 		return detail{title: a.name, headline: headline(t, health.Info, "not started", ""), body: b.body, fixes: []health.Fix{
 			{Label: "Start", Op: "compose.up", Args: map[string]string{"dir": a.dir}, Done: "Started " + a.name},
 			folderFix(a.dir),

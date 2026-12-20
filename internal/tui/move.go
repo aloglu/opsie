@@ -14,9 +14,8 @@ import (
 	"sync"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/BurntSushi/toml"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/backup"
@@ -164,7 +163,7 @@ func (m *Model) reportLines(screen string, b *detailBuilder) {
 // packAllDetail is the screen for the server that's being left.
 func (m *Model) packAllDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	cfg := m.env.Config.Backup
 	var apps []string
 	for _, p := range m.projects() {
@@ -208,7 +207,7 @@ func (m *Model) packAllDetail(b *detailBuilder) detail {
 // restoreAllDetail is the screen for the server that's new.
 func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	cfg := m.env.Config.Backup
 	b.text("Brings every app back from its newest backup. Apps already here are left alone.", plain)
 	if m.bk.err != "" {

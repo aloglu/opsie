@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/agents"
@@ -200,11 +200,12 @@ func New(env *app.Env) *Model {
 
 // Messages.
 type (
-	clockMsg     time.Time
-	sampleMsg    metrics.Snapshot
-	sampleDueMsg int
-	factsDueMsg  time.Time
-	factsMsg     facts.Facts
+	clockMsg         time.Time
+	initialSampleMsg metrics.Snapshot
+	sampleMsg        metrics.Snapshot
+	sampleDueMsg     int
+	factsDueMsg      time.Time
+	factsMsg         facts.Facts
 	// onlineMsg is what the slower second step of the checks found: the
 	// images the containers run, newer ones out there, and the sites.
 	onlineMsg facts.Facts
@@ -239,14 +240,16 @@ type (
 
 func (m *Model) Init() tea.Cmd {
 	// Start the admin helper immediately in the background so sudo/helper
-	// startup overlaps with the initial settle window and history load.
+	// startup overlaps with the initial history load.
 	adminCh := make(chan tea.Msg, 1)
 	go func() { adminCh <- startAdmin()() }()
-	// The first frame waits a moment for what's read in no time, so it's
-	// whole instead of filling in bit by bit.
-	first := m.early(250*time.Millisecond, m.loadHistory(), m.sampleNow())
+	// Frame 1 waits only for instant readings (history sidecars + non-blocking
+	// host/memory/disk snapshot) so the screen appears in ~15-25 ms; the
+	// settled 50 ms CPU/net/IO rate glides in right after.
+	first := m.early(200*time.Millisecond, m.loadHistory(), m.sampleInstant())
 	return tea.Batch(
 		first,
+		m.sampleNow(),
 		func() tea.Msg { return <-adminCh },
 		clockTick(),
 		m.checkUpdate(),
@@ -336,6 +339,15 @@ const settled = 50 * time.Millisecond
 
 // firstGap is between the first two readings of something that needs two.
 const firstGap = 300 * time.Millisecond
+
+func (m *Model) sampleInstant() tea.Cmd {
+	c := m.collector
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return initialSampleMsg(c.CollectInstant(ctx))
+	}
+}
 
 func (m *Model) sampleNow() tea.Cmd {
 	c, started := m.collector, m.started
@@ -503,6 +515,26 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case clockMsg:
 		m.now = time.Time(msg)
 		return m, tea.Batch(clockTick(), m.bar.hideLater())
+
+	case initialSampleMsg:
+		if !m.haveSnap {
+			s := metrics.Snapshot(msg)
+			// Seed initial display rates from the newest recorded sample if
+			// recent so frame 1 shows realistic figures before the 50 ms live
+			// sample arrives.
+			if n := len(m.hist.samples); n > 0 {
+				if last := m.hist.samples[n-1]; time.Since(last.At) < 5*time.Minute {
+					s.CPU = last.CPU
+					s.Net.RxRate, s.Net.TxRate, s.Net.Ready = last.Rx, last.Tx, true
+					if len(last.IO) == 2 {
+						s.IO.ReadRate, s.IO.WriteRate, s.IO.Ready = last.IO[0], last.IO[1], true
+					}
+				}
+			}
+			m.snap, m.haveSnap = s, true
+			m.evaluate()
+		}
+		return m, nil
 
 	case sampleMsg:
 		s := metrics.Snapshot(msg)

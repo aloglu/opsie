@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 )
 
 // What opsie prints outside the dashboard, when it's installed, updated or
@@ -9,8 +9,8 @@ import (
 // the terminal's own colors, so it reads wherever the rest of it does.
 
 func outsideTheme() theme {
-	plain := lipgloss.NewStyle()
-	of := func(c string) lipgloss.Style { return plain.Foreground(lipgloss.Color(c)) }
+	plain := tea.NewStyle()
+	of := func(c string) tea.Style { return plain.Foreground(tea.Color(c)) }
 	return theme{
 		bold: plain.Bold(true), subtle: plain, dim: of("8"),
 		navText: of("4"), key: plain.Bold(true),

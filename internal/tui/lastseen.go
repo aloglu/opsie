@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/facts"

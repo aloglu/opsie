@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
@@ -112,7 +112,7 @@ func rebootWhy(pkgs []string) string {
 func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 	t := m.th
 	f := m.facts
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	kind, arg, _ := strings.Cut(key, ":")
 	switch kind {
 	case "apt":

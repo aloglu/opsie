@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/design"
@@ -16,18 +16,18 @@ import (
 // opsie prints outside it is in the terminal's own colors, see outside.go.
 type theme struct {
 	// bold stands out, and subtle and dim are ever quieter.
-	bold, subtle, dim lipgloss.Style
+	bold, subtle, dim tea.Style
 	// navText is what opens something, and key a key to press.
-	navText, key lipgloss.Style
-	okText       lipgloss.Style
-	infoText     lipgloss.Style
-	warnText     lipgloss.Style
-	dangerText   lipgloss.Style
+	navText, key tea.Style
+	okText       tea.Style
+	infoText     tea.Style
+	warnText     tea.Style
+	dangerText   tea.Style
 }
 
 func newTheme() theme {
-	role := func(r design.Role) lipgloss.Style {
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(strconv.Itoa(r.Number())))
+	role := func(r design.Role) tea.Style {
+		return tea.NewStyle().Foreground(tea.Color(strconv.Itoa(r.Number())))
 	}
 	return theme{
 		bold: role(design.Key), subtle: role(design.Quiet), dim: role(design.Faint),
@@ -37,7 +37,7 @@ func newTheme() theme {
 }
 
 // statusText is the style of how bad something is.
-func (t theme) statusText(s health.Status) lipgloss.Style {
+func (t theme) statusText(s health.Status) tea.Style {
 	switch s {
 	case health.Crit:
 		return t.dangerText
@@ -70,14 +70,14 @@ func (t theme) statusIcon(s health.Status) string {
 
 // levelText is the style of a reading's number: the text's own until it
 // passes the warning, then a warning's, then a problem's.
-func (t theme) levelText(v, warn, crit float64) lipgloss.Style {
+func (t theme) levelText(v, warn, crit float64) tea.Style {
 	switch {
 	case crit > 0 && v >= crit:
 		return t.dangerText
 	case warn > 0 && v >= warn:
 		return t.warnText
 	}
-	return lipgloss.NewStyle()
+	return tea.NewStyle()
 }
 
 // levelOf is a status as a design draws it.
@@ -96,10 +96,10 @@ func fit(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) > w {
+	if tea.Width(s) > w {
 		s = ansi.Truncate(s, w, "…")
 	}
-	if pad := w - lipgloss.Width(s); pad > 0 {
+	if pad := w - tea.Width(s); pad > 0 {
 		s += strings.Repeat(" ", pad)
 	}
 	return s

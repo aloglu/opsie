@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/textinput"
-	tea "charm.land/bubbletea/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/design"
@@ -60,7 +59,7 @@ type logState struct {
 
 	// typing is set while what's looked for is being typed.
 	typing bool
-	input  textinput.Model
+	input  tea.TextInput
 	errors bool
 	// sel is the selected line of those shown, and on what's in it; held
 	// stops following the newest. top is the line at the top of the screen.
@@ -1011,7 +1010,7 @@ func (v *logState) field() *design.Input {
 func (m *Model) startTyping() tea.Cmd {
 	v := &m.logs
 	text := v.input.Value()
-	v.input = textinput.New()
+	v.input = tea.NewTextInput()
 	v.input.CharLimit = 80
 	v.input.SetValue(text)
 	v.typing = true

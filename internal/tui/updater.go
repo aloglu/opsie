@@ -9,9 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/spinner"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/design"
@@ -50,7 +48,7 @@ type (
 type updater struct {
 	env     *app.Env
 	th      theme
-	spin    spinner.Model
+	spin    tea.Spinner
 	phase   updatePhase
 	pending []update.Release
 	target  string
@@ -78,7 +76,7 @@ func RunUpdate(env *app.Env, fromApp bool) error {
 	}
 	u := &updater{
 		env: env, th: outsideTheme(), target: target, fromApp: fromApp, width: 80,
-		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)),
+		spin: tea.NewSpinner(),
 	}
 	final, err := tea.NewProgram(u).Run()
 	if err != nil {
@@ -154,7 +152,7 @@ func (u *updater) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return u, tea.Quit
 		}
-	case spinner.TickMsg:
+	case tea.SpinnerTickMsg:
 		var cmd tea.Cmd
 		u.spin, cmd = u.spin.Update(msg)
 		return u, cmd
@@ -257,7 +255,7 @@ func (u *updater) View() tea.View {
 		b.WriteString("\n  " + t.key.Render("Press any key") + t.subtle.Render(" to go back to opsie.") + "\n")
 	}
 	b.WriteString("\n")
-	return tea.NewView(lipgloss.NewStyle().MaxWidth(max(u.width, 30)).Render(b.String()))
+	return tea.NewView(tea.NewStyle().MaxWidth(max(u.width, 30)).Render(b.String()))
 }
 
 // tildePath shortens a path under the home directory to ~/….

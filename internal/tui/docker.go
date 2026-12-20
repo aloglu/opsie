@@ -8,8 +8,7 @@ import (
 	"sync"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
@@ -640,7 +639,7 @@ func reclaimable(u priv.DiskUsage) string {
 
 func (m *Model) pruneDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := lipgloss.NewStyle()
+	plain := tea.NewStyle()
 	if len(m.dock.df) == 0 {
 		b.text("Measuring disk use…", t.dim)
 	}

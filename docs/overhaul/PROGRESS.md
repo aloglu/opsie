@@ -1,14 +1,14 @@
 # Progress
 
-<!-- handoff: code=bfeba86425f95380 entries=62 -->
+<!-- handoff: code=de31b99622dedbd0 entries=64 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
-- **Working on:** Performance overhaul on branch `performance`. Safe middle-ground checkpoint ready for signed commit (waves 1–3 + full audit fixes + lazy `readAgents` + zero-alloc Horizon columns/hours): launch 203 ms → 93 ms, live RSS 227–265 MB → 55–59 MB, blurred CPU 1.87% → 1.07% (0.0 KB/s), 60 fps motion at ~2.0–2.4% CPU, zero `gopsutil`, direct D-Bus, lossless v2 `mmap` sidecars, Bubble Tea v2 still intact for terminal I/O. Horizon (9) awaits owner review on `main`.
-- **Next step:** After the signed middle-ground checkpoint commit on `performance`, proceed to Wave 4 (all-in performance: replace Bubble Tea v2 + `bubbles` with a direct `termios` + VT input/resize/focus loop driving `design.Painter` directly, with this signed commit as the safe rollback point).
-- **Half done:** Nothing half-done in the middle-ground checkpoint; Wave 4 has not started yet.
+- **Working on:** Performance overhaul Waves 1–4 complete and committed (signed) on branch `performance` (safe middle-ground checkpoint `25d9788` + audited Wave 4 direct `internal/term` runtime, Horizon backdrop cache, instant first paint): `26 ms` launch with `mmap` sidecars (7.8× faster than `main`), `0.27%` blurred CPU (6.9× less), `1.33–1.53%` 60 fps CPU, `51–56 MB` RSS (4.5–5.2× less), `17.6 MB` binary, 36 modules vs 63 on `main`. Horizon (9) awaits owner review on `main`.
+- **Next step:** Owner decides when to merge `performance` into `main` / push, and signs off on Horizon (step 9) before step 10 (Tidy up) and a signed release.
+- **Half done:** Nothing half-done on `performance`.
 - **Broken:** nothing known.
 
 ### Questions for the owner
@@ -70,6 +70,26 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, performance wave 4 audit & signed commit (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Audited all Wave 4 changes and fixed every finding before committing Wave 4 on `performance`:
+  - `internal/term/parse.go`: Ignored Kitty key-release events (`event_type=3` so releases never double-fire), honored Kitty shifted codepoints (`CSI 97:65;2u` → `A`, `CSI 47:63;2u` → `?`), capped bracketed paste buffers at 1 MiB, and clamped negative SGR/X10 mouse coordinates to 0.
+  - `internal/term/program.go` & `tty_linux.go`: Added `windowSize()` fallback to `inFD` for `SIGWINCH`/subprocess resume, added `SIGCONT` terminal recovery, added `defer timer.Stop()` in `Tick`, handled nested `BatchMsg`/`sequenceMsg` in `Sequence`, and delegated color detection to `colorprofile.Detect(out, os.Environ())`.
+  - `internal/metrics/metrics.go`: Populated `s.IO.Devices` from primed `c.prevIO` inside `CollectInstant` so all 4 Overview charts appear on frame 1 with zero pop-in.
+  - Added regression tests in `internal/term/term_test.go`.
+- **Checked:** Owner live-tested `./bin/opsie` ("looks very solid, no glaring issues"); verified `make handoff`, `make build`, `GOOS=linux GOARCH=arm64 go build ./...`, `make check`, `go test -race ./...`, `staticcheck ./...` (zero new findings), and alternate-`HOME` `go test ./...`.
+- **Left:** Committed (SSH-signed) on `performance`, not pushed. Ready for merge into `main` whenever the owner says so.
+
+### 2026-12-20, performance wave 4: direct terminal runtime, Horizon backdrop cache, instant first paint (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Built on top of signed middle-ground checkpoint `25d9788`:
+  - **Replaced Bubble Tea v2, `bubbles/v2`, and `lipgloss/v2` (`internal/term/`, `internal/design/painter.go`, `internal/tui/*.go`, `go.mod`):** Implemented a zero-ticker Linux terminal runtime (`internal/term`) with direct `termios` raw mode, `TIOCGWINSZ`/`SIGWINCH`, pausable `SYS_PPOLL` stdin reader (VT/CSI/SS3/Kitty/modifyOtherKeys, SGR 1006 & X10 mouse, bracketed paste, focus in/out, DEC 2026 mode reports, 25 ms ESC disambiguation), single-write `Painter.EnterAlt`/`LeaveAlt`/`WriteRaw`, OSC 52 clipboard, `ExecProcess` subprocess suspend/resume, inline mode for `opsie update`, zero-timer UTF-8 `TextInput`, `Spinner`, and minimal ANSI `Style`. Dropped 16 more modules (`go.mod` down from 63 on `main` → 36) and shrank `bin/opsie` from 19.4 MB → 17.6 MB.
+  - **Horizon backdrop cache & `sqrtLUT` (`internal/design/canvas.go`, `internal/design/horizon/land.go`):** Added `Canvas.Blit` and a bounded 32-entry cache for Horizon's static sky/water/stars canvas + 256-entry `sqrtLUT` for hill shading (`BenchmarkCompose200x60/horizon` dropped from 215 µs / 13.9 KB → 158.5 µs / 4.56 KB).
+  - **Instant first paint (`internal/metrics/metrics.go`, `internal/tui/model.go`):** Added `Collector.CollectInstant` (reads host, RAM, swap, disks, load, procs, sessions without sleeping or touching rate baselines) and `initialSampleMsg` seeded from the latest recent history sample so frame 1 renders immediately while the settled 50 ms live CPU/net/IO rate glides in asynchronously.
+  - **Docs:** Updated `docs/overhaul/BEHAVIOUR.md` and `docs/overhaul/PROGRESS.md`.
+- **Checked:** `make handoff`, `make build`, `make check`, `go test -race ./...`, `staticcheck ./...` (zero new findings), alternate-`HOME` `go test ./...`, live 8-second PTY streaming/keystroke verification, and full 160×50 PTY benchmarks comparing `25d9788` vs Wave 4 with real 4.8 MB history: launch **110.9 → 45.6 ms** (JSONL) and **98.5 → 26.0 ms** (`mmap` sidecars — **7.8× faster than `main`**), Overview Blocks **2.07% → 1.33%** CPU at 60 fps (50.8 MB RSS), Overview Horizon **2.40% → 1.53%** CPU at 60 fps (51.8 MB RSS), Services **2.40% → 1.53%** CPU at 60 fps (55.8 MB RSS), blurred Horizon **1.13% → 0.27%** CPU (0.0 KB/s — **6.9× less than `main`**). Not checked: real interactive terminal session over SSH (mouse drag, bracketed paste, container shell / `sudo -v` handoff, `opsie update` inline progress, exotic terminals).
+- **Left:** Uncommitted on `performance` above signed checkpoint `25d9788`. Ready for owner live testing.
 
 ### 2026-12-20, middle-ground pass & live measurements before checkpoint commit (branch `performance`)
 - **Who:** Antigravity, Gemini Neon (High)

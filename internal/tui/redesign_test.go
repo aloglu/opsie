@@ -9,8 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	tea "github.com/aloglu/opsie/internal/term"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/agents"
@@ -370,7 +369,7 @@ func TestWrapKeepsStyle(t *testing.T) {
 	dim, _, _ := strings.Cut(newTheme().dim.Render("x"), "x")
 	lines := design.Wrap(newTheme().dim.Render("some words that go over")+" and plain", 12)
 	for i, line := range lines[:2] {
-		if !strings.HasPrefix(line, dim) || lipgloss.Width(line) > 12 {
+		if !strings.HasPrefix(line, dim) || tea.Width(line) > 12 {
 			t.Errorf("line %d: %q", i, line)
 		}
 	}
