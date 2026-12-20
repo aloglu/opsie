@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=de31b99622dedbd0 entries=65 -->
+<!-- handoff: code=398354e19914f4cf entries=66 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, fix timersDBus parity on masked/inactive timers
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Fixed `timersDBus` in `internal/systemd/dbus.go` to include all timers returned by `ListUnitsByPatterns([], ["*.timer"])` (matching `systemctl list-timers --all` on Ubuntu CI runners that have a masked timer, fixing `TestDBusMatchesSystemctl`).
+- **Checked:** `make handoff`, `make check`, `go test -race ./internal/systemd`, and GitHub CI on `main`.
+- **Left:** Publish `v1.4.0` once CI on `main` is green.
 
 ### 2026-12-20, step 9 approved and v1.4.0 release
 - **Who:** Antigravity, Gemini Neon (High)

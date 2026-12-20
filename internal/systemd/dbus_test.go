@@ -76,7 +76,7 @@ func TestDBusMatchesSystemctl(t *testing.T) {
 	if err == nil {
 		cliTimers, err := ParseTimers(out)
 		if err == nil && len(timers) != len(cliTimers) {
-			t.Errorf("D-Bus timers=%d vs CLI timers=%d", len(timers), len(cliTimers))
+			t.Errorf("D-Bus timers=%d (%v) vs CLI timers=%d (%v)", len(timers), timers, len(cliTimers), cliTimers)
 		}
 	}
 }

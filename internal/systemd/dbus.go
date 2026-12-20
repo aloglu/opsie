@@ -271,26 +271,22 @@ func servicesDBus(ctx context.Context) ([]Unit, error) {
 	return units, nil
 }
 
-// timersDBus lists all active/loaded timers over D-Bus with zero subprocess forks.
+// timersDBus lists all timers over D-Bus with zero subprocess forks, matching
+// `systemctl list-timers --all` (which includes inactive/masked timers in
+// ListUnitsByPatterns).
 func timersDBus(ctx context.Context) ([]Timer, error) {
 	rows, err := listUnitsByPatternsDBus(ctx, nil, []string{"*.timer"})
 	if err != nil {
 		return nil, err
 	}
-	var active []dbusListedUnit
-	for _, r := range rows {
-		if r.load == "loaded" {
-			active = append(active, r)
-		}
-	}
-	if len(active) == 0 {
+	if len(rows) == 0 {
 		return []Timer{}, nil
 	}
 	var arg dbus.Encoder
 	arg.String("org.freedesktop.systemd1.Timer")
 	body := arg.Bytes()
-	specs := make([]dbus.CallSpec, len(active))
-	for i, r := range active {
+	specs := make([]dbus.CallSpec, len(rows))
+	for i, r := range rows {
 		specs[i] = dbus.CallSpec{
 			Dest:      "org.freedesktop.systemd1",
 			Path:      r.path,
@@ -306,38 +302,36 @@ func timersDBus(ctx context.Context) ([]Timer, error) {
 	}
 	now := time.Now()
 	monoUS := monotonicMicros()
-	timers := make([]Timer, 0, len(active))
-	for i, r := range active {
-		if replies[i].Err != nil {
-			continue
-		}
-		tp, err := dbus.NewDecoder(replies[i].Body, replies[i].Order).PropMap(wantTimerProps)
-		if err != nil {
-			continue
-		}
-		tm := Timer{Name: r.name, Activates: strProp(tp, "Unit")}
-		if last := u64Prop(tp, "LastTriggerUSec"); last > 0 && last < 1<<62 {
-			tm.Last = time.UnixMicro(int64(last))
-		}
-		var nextRT, nextMono time.Time
-		if rt := u64Prop(tp, "NextElapseUSecRealtime"); rt > 0 && rt < 1<<62 {
-			nextRT = time.UnixMicro(int64(rt))
-		}
-		if mono := u64Prop(tp, "NextElapseUSecMonotonic"); mono > 0 && mono < 1<<62 && monoUS > 0 {
-			diff := int64(mono) - int64(monoUS)
-			nextMono = now.Add(time.Duration(diff) * time.Microsecond)
-		}
-		switch {
-		case !nextRT.IsZero() && !nextMono.IsZero():
-			if nextRT.Before(nextMono) {
-				tm.Next = nextRT
-			} else {
-				tm.Next = nextMono
+	timers := make([]Timer, 0, len(rows))
+	for i, r := range rows {
+		tm := Timer{Name: r.name}
+		if replies[i].Err == nil {
+			if tp, err := dbus.NewDecoder(replies[i].Body, replies[i].Order).PropMap(wantTimerProps); err == nil {
+				tm.Activates = strProp(tp, "Unit")
+				if last := u64Prop(tp, "LastTriggerUSec"); last > 0 && last < 1<<62 {
+					tm.Last = time.UnixMicro(int64(last))
+				}
+				var nextRT, nextMono time.Time
+				if rt := u64Prop(tp, "NextElapseUSecRealtime"); rt > 0 && rt < 1<<62 {
+					nextRT = time.UnixMicro(int64(rt))
+				}
+				if mono := u64Prop(tp, "NextElapseUSecMonotonic"); mono > 0 && mono < 1<<62 && monoUS > 0 {
+					diff := int64(mono) - int64(monoUS)
+					nextMono = now.Add(time.Duration(diff) * time.Microsecond)
+				}
+				switch {
+				case !nextRT.IsZero() && !nextMono.IsZero():
+					if nextRT.Before(nextMono) {
+						tm.Next = nextRT
+					} else {
+						tm.Next = nextMono
+					}
+				case !nextRT.IsZero():
+					tm.Next = nextRT
+				case !nextMono.IsZero():
+					tm.Next = nextMono
+				}
 			}
-		case !nextRT.IsZero():
-			tm.Next = nextRT
-		case !nextMono.IsZero():
-			tm.Next = nextMono
 		}
 		timers = append(timers, tm)
 	}
