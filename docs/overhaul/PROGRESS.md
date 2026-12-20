@@ -1,19 +1,19 @@
 # Progress
 
-<!-- handoff: code=617e4db9c06e6f05 entries=47 -->
+<!-- handoff: code=3c2926955f238249 entries=48 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
-- **Working on:** 7. Every page was gone through and what was off is fixed; it waits for the owner's yes. Blocks draws all of opsie and is the default; the old look is gone, with its themes and settings.
-- **Next step:** what the owner says of Blocks: fix that, or with a yes tick 7 and start Ribbon (8). Not before.
+- **Working on:** nothing. Blocks (7) is done and released in 1.3.1. It draws all of opsie and is the default; the old look is gone, with its themes and settings.
+- **Next step:** Ribbon (8). Should the owner run into something in Blocks, that goes first.
 - **Half done:** nothing.
 - **Broken:** nothing known.
 
 ### Questions for the owner
 
-**Is Blocks done?** (stage 7). Not yet, the owner said on 2026-12-19, and "almost there" on 2026-12-20; the one thing still missing was the approval page, which is built, and the owner said yes to it. Whether Blocks itself is done, and whether the page's green goes into the app, is still to be asked. They asked for quicker readings and smoother changes first; those are built, and "very good" (2026-12-20). The Settings page was redone as the owner's "last change"; it "looks good" but for its arrows and where settings were, which are redone and wait for a look. Names in Settings and on buttons are shorter, as approved, and wait for a look. The owner chose how amounts are drawn in lists (*Line*, 2026-12-19), and it's built. The owner said yes to Logs ("much better") and to the backend on 2026-12-19.
+**Is the approval page's green wanted in the app?** Not yet, the owner said on 2026-12-20. Don't add it unasked.
 
 Asked for when it comes up: what hurts about how running actions are shown (issue 2).
 
@@ -50,7 +50,7 @@ Asked for when it comes up: what hurts about how running actions are shown (issu
   - [x] 6.2 Sites' answer times, kept
   - [x] 6.3 Kills for running out of memory
   - [x] 6.4 One log of everything
-- [ ] 7. Blocks, finished; **the owner says yes**
+- [x] 7. Blocks, finished; **the owner says yes**
 - [ ] 8. Ribbon; **the owner says yes**
 - [ ] 9. Horizon; **the owner says yes**
 - [ ] 10. Tidy up
@@ -68,6 +68,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, Blocks is done, and 1.3.1
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner: "Blocks is done for now. If I run into an issue, we can fix it later", and no green in the app yet. They asked for all this to be released as a small version, so it's 1.3.1 and not 1.4.0, also in `install.sh` and installing.md. Merged to `main` and released with `scripts/release.sh`.
+- **Checked:** all tests, also with the race detector.
+- **Left:** Ribbon is next. It's the first release made by the script, so whether GitHub's check of it passes is seen only afterwards.
 
 ### 2026-12-20, step 7, the approval page, for a new user
 - **Who:** Claude Code, Opus 5.5

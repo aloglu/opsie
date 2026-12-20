@@ -70,7 +70,7 @@ say "  ${bold}Installing opsie${reset} ${dim}for linux/$arch…${reset}"
 download "$url/checksums.txt" "$tmp/checksums.txt" ||
 	fail "couldn't download the release from $url. Check your connection and try again."
 download "$url/checksums.txt.sig" "$tmp/checksums.txt.sig" ||
-	fail "this release isn't signed, so it wasn't installed. Releases are from v1.4.0 on."
+	fail "this release isn't signed, so it wasn't installed. Releases are from v1.3.1 on."
 echo "$SIGNERS" | sed 's/^/opsie /' >"$tmp/signers"
 ssh-keygen -Y verify -f "$tmp/signers" -I opsie -n opsie-release -s "$tmp/checksums.txt.sig" <"$tmp/checksums.txt" >/dev/null 2>&1 ||
 	fail "the release isn't signed by opsie's author, so it wasn't installed."

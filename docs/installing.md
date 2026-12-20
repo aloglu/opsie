@@ -32,7 +32,7 @@ It shows what changed in every release since yours, installs the newest one if o
 
 ### Signatures
 
-Releases from v1.4.0 on are signed with a key that isn't on GitHub, so whoever gets into the GitHub account can't have your server install something else. Both `install.sh` and `opsie update` refuse what isn't signed, with no way round it. To check one yourself, with the key in [install.sh](../install.sh):
+Releases from v1.3.1 on are signed with a key that isn't on GitHub, so whoever gets into the GitHub account can't have your server install something else. Both `install.sh` and `opsie update` refuse what isn't signed, with no way round it. To check one yourself, with the key in [install.sh](../install.sh):
 
 ```bash
 echo "opsie ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAko7Cu6rqEkb3uLmM3/g5CqPzYmNcJPhoB3qsuzetQn" > signers
