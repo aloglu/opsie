@@ -1,36 +1,84 @@
 # Background checks and alerts
 
-opsie can keep checking when the dashboard is closed. Open **Background checks** (on Overview, or in **Settings → Monitoring**) and choose **Turn on**. It installs a small system service, `opsie.service`, that runs the same checks every 30 seconds, keeps a history (shown in that item), and sends an alert when something goes wrong and again when it's fixed.
+opsie can monitor your server while the dashboard is closed by running an optional systemd service (`opsie.service`).
 
-Alerts are careful not to cry wolf:
+## Turning on background checks
 
-- a problem has to show up on two checks in a row, so a moment's spike doesn't page you, and the same goes for "it's fixed"
-- when it first starts, you get one message listing what's wrong already, not one per problem
-- something that gets worse (a warning that becomes a problem) alerts again; something still broken after `repeat_hours` gets a reminder
-- during `quiet_hours`, only problems get through; warnings wait until the morning
+Open **Background checks** (on **Overview** or in **Settings → Monitoring**) and select **Turn on**.
 
-Tell it where to send them in **Settings → Alerts**, or in `config.toml` by hand (the service reads the same file and picks up changes on its own), then use **Send test**:
+This installs `opsie.service`, which:
+
+- Runs health checks every 30 seconds (`check_seconds`).
+- Records system, app, service, and site history for charts and time travel.
+- Sends alerts when problems occur and when they recover.
+- Runs scheduled app backups (if configured).
+
+The service runs as `root` from a root-owned copy of the binary at `/usr/local/libexec/opsie/opsie`, keeping its status and history in `/var/lib/opsie`. `opsie update` refreshes this binary automatically.
+
+## Alert behavior
+
+To avoid noisy notifications:
+
+- An issue must fail on **two consecutive checks** before alerting, and pass on two consecutive checks before sending a recovery notice.
+- On service startup, existing issues are grouped into one summary message.
+- Escalations (a warning becoming a problem) alert immediately. Ongoing issues remind you every `repeat_hours` (default: 12 hours; `0` disables reminders).
+- During `quiet_hours`, only **problems** are sent; warnings wait until quiet hours end.
+
+## Notification channels
+
+Configure alerts in **Settings → Alerts** or under `[notify]` in `config.toml` (the service reloads changes automatically), then use **Send test**:
 
 ```toml
 [notify]
-ntfy_url = "https://ntfy.sh/pick-a-long-secret-name"   # the ntfy app, or your own server
-ntfy_token = ""                  # for a protected ntfy server
-telegram_token = ""              # a bot token from @BotFather
-telegram_chat = ""               # the chat it posts in
-webhook_url = ""                 # gets {"title","text","lines","level"} as JSON
-level = "warn"                   # "crit" sends problems only
-logins = "new"                   # SSH logins from new addresses; "all" or "off"
-weekly = ""                      # a summary, like "sun 18:00"
-quiet_hours = "23:00-08:00"
-repeat_hours = 12                # 0 never reminds
+ntfy_url = "https://ntfy.sh/pick-a-long-secret-name" # ntfy.sh or self-hosted ntfy URL
+ntfy_token = ""                                      # optional auth token for protected ntfy
+telegram_token = ""                                  # bot token from @BotFather
+telegram_chat = ""                                   # target chat ID
+webhook_url = ""                                     # receives JSON POST: {"title","text","lines","level"}
+level = "warn"                                       # "warn" or "crit" (problems only)
+logins = "new"                                       # SSH login alerts: "new", "all", or "off"
+weekly = ""                                          # weekly summary schedule, e.g. "sun 18:00"
+quiet_hours = "23:00-08:00"                          # suppress warnings during these hours
+repeat_hours = 12                                    # reminder interval; 0 disables reminders
 ```
 
-With `logins = "new"` (the default) you also get an alert when someone logs in over SSH from an address that hasn't logged in before, with the account and key; `"all"` alerts on every login. The addresses it already knows are learned quietly the first time it runs, and forgotten after 90 days unused. Set `weekly = "sun 18:00"` for a **weekly summary**: the uptime, what came up during the week, what still needs attention, CPU and memory on average and at their highest, free disk space, and last night's backups. **Send summary** in Settings shows you one now.
+### SSH login alerts and weekly summaries
 
-They also record CPU, memory, swap, load, network and disk use once a minute for eight days (about 1.5 MB), which the dashboard draws as charts you can move through, and what each app uses (CPU, memory and network) and each of the system's services (CPU and memory) once a minute for a day, two or three MB each on a server with a dozen of them, for the charts in their details and for who was behind a spike. Binary sidecars (`metrics.bin`, `apps.bin`, `services.bin`) are kept beside the JSONL files so the dashboard can map them into memory without parsing JSON, falling back to JSONL if a sidecar is absent or older. That's read from their control groups, which takes a few milliseconds, rather than from `docker stats` or `systemctl`. What visits to your sites found is kept for a day too (some 250 KB for ten sites), for the chart in their details. A container that shares the server's network has none of its own to record, and on servers with version 1 of control groups only the apps' CPU is.
+- **`logins = "new"` (default):** Alerts when someone logs in over SSH from a previously unseen IP address, showing the account and SSH key. Existing addresses are learned quietly on first run and forgotten after 90 days of inactivity.
+- **`weekly = "sun 18:00"`:** Sends a weekly report covering uptime, incidents, open issues, average and peak CPU/memory, free disk space, and backup status. Use **Send summary** in Settings to preview one immediately.
 
-The service runs as root from its own copy of opsie in `/usr/local/libexec/opsie`, which only root can change, so it never runs a file your account could swap. `opsie update` brings it up to date along with opsie, or the item offers to when the versions differ. Its history and status are in `/var/lib/opsie`.
+## Recorded history
 
-## Login summary
+When `opsie.service` runs, it records compact metrics every minute in `/var/lib/opsie`:
 
-`opsie motd` prints a few lines about the server: how it is, its uptime, memory and disk, and up to three things that need attention. It reads what the background checks found, so it takes a few milliseconds. To see it every time you log in, choose **Show at login** in Background checks, or run `opsie motd --install` (`--remove` takes it out). It adds a marked block to `~/.profile` (or `~/.bash_profile`, `~/.zprofile`, or fish's `conf.d`, whichever your shell reads at login) and doesn't touch anything else there.
+| Data | Retention | Typical size | Purpose |
+|---|---|---|---|
+| System CPU, RAM, swap, load, network, disk | 8 days | ~1.5 MB | Overview, CPU, Memory, Network, and Storage charts |
+| Per-app CPU, memory, and network | 24 hours | ~2–3 MB | App detail charts and time-travel rankings |
+| Per-service CPU and memory | 24 hours | ~2–3 MB | Systemd service detail charts |
+| Site HTTP response times | 24 hours | ~250 KB (10 sites) | Site latency and downtime charts |
+
+To keep dashboard startup fast, opsie maintains binary sidecar files (`metrics.bin`, `apps.bin`, `services.bin`) beside the `.jsonl` logs. The dashboard memory-maps (`mmap`) these sidecars directly without parsing JSON, falling back transparently to `.jsonl` if a sidecar is missing or older.
+
+Per-app and per-service metrics are read directly from Linux control groups (cgroups) in milliseconds rather than calling `docker stats` or `systemctl`. Note:
+
+- Containers using `network_mode: host` have no isolated container network counters.
+- Servers running cgroups v1 record per-app CPU only.
+
+## Login summary (`opsie motd`)
+
+`opsie motd` prints a short server status summary (overall health, uptime, memory, disk, and up to three active issues) in a few milliseconds by reading the latest background check state.
+
+Enable it automatically at SSH login via **Background checks → Show at login**, or run:
+
+```bash
+opsie motd --install
+```
+
+To remove it later:
+
+```bash
+opsie motd --remove
+```
+
+This adds a clearly marked block to your login shell profile (`~/.profile`, `~/.bash_profile`, `~/.zprofile`, or fish `conf.d`) without modifying the rest of the file.

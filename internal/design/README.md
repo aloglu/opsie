@@ -1,58 +1,66 @@
 # Designs
 
-opsie can be drawn in more than one way. Each way is a **design**, and each design is **one folder** here. The setting is `design` in `config.toml`, or **Settings → Design**.
+opsie supports multiple visual **designs**. Each design lives in one folder under `internal/design/<name>/`. Users select a design in **Settings → Customize → Design** or with `design` in `config.toml`.
 
-A design is more than colours: it's code that decides what goes where and what it looks like.
+A design controls both colors and layout for charts, tables, headers, and apps.
 
-## What belongs to what
+## Included designs
 
-| Where | What | When a design is removed |
+| Design | Folder | Specification | Notes |
+|---|---|---|---|
+| `blocks` | `internal/design/blocks/` | [blocks/SPEC.md](blocks/SPEC.md) | Default. Solid color blocks and app tiles on Services. |
+| `ribbon` | `internal/design/ribbon/` | [ribbon/SPEC.md](ribbon/SPEC.md) | Gradient ribbons, hatched tracks, and a ribbon list on Services. |
+| `horizon` | `internal/design/horizon/` | [horizon/SPEC.md](horizon/SPEC.md) | Sky-and-hill landscape charts and layered app hills on Services. |
+
+## File boundaries
+
+| Path | Ownership | When removing a design |
 |---|---|---|
-| `internal/design/<name>/` | One design, all of it | Delete the folder |
-| `internal/design/all/all.go` | The list of designs | Delete the two lines that say `<name>` |
-| `internal/design/*.go` | Shared: the canvas, the content, the frame | **Keep** |
-| `internal/design/all/*_test.go` | Shared: what every design has to do, and a made-up server to draw | **Keep** |
-| `internal/tui/` | opsie itself: what it says, and what keys and taps do | **Keep** |
+| `internal/design/<name>/` | All code and spec for one design | Delete the folder |
+| `internal/design/all/all.go` | Registry of active designs | Delete the two lines for `<name>` |
+| `internal/design/*.go` | Shared canvas, content types, painter, glide, and frame | Keep |
+| `internal/design/all/*_test.go` | Shared contract tests and dummy server data | Keep |
+| `internal/tui/` | Application state, data fetching, keys, and content | Keep |
 
 ## Remove a design
 
 1. Delete `internal/design/<name>/`.
-2. In `internal/design/all/all.go`, delete its import and its line in `Designs`.
+2. In `internal/design/all/all.go`, remove its import and its entry in `Designs`.
 3. Run `make check`.
 
-That's all of it. Nothing else may name a design, so there's nothing else to look for. A `config.toml` that still names it gets the first design in the list. Don't remove anything shared because it looks unused afterwards: another design may be about to use it. If it should go too, that's a change of its own.
+No other Go file may reference a design by name. If a user's `config.toml` still names a removed design, opsie falls back to the first registered design. Do not delete shared helpers in `internal/design/*.go` just because one design was removed.
 
 ## Add a design
 
-1. Make `internal/design/<name>/` with a type that has the methods of `design.Design` (`design.go`). The compiler says which are missing.
-2. Add its import and its line to `internal/design/all/all.go`.
+1. Create `internal/design/<name>/` with a type that implements `design.Design` (defined in `internal/design/design.go`).
+2. Add its import and entry to `internal/design/all/all.go`.
 3. Run `make check`.
 
-## The rules
+## Rules enforced by tests
 
-They're checked by the tests in `internal/design/all`.
+The tests in `internal/design/all/` check every registered design:
 
-- **A design only draws.** What's said, its order, and what keys and taps do is the same in all of them. If a design needs something to be said that isn't, it goes in `content.go`, for every design.
-- **It shows everything it's given**, every item once and in order, at every size (`TestEveryDesignDrawsEverything`).
-- **It keeps to itself.** It imports `internal/design` and nothing else of opsie's, never another design. Two designs that need the same drawing get it from `canvas.go`, or each have their own (`TestDesignsKeepToThemselves`).
-- **Nobody names it** outside its folder and `all.go`, in code or in tests (`TestDesignsKeepToThemselves`).
-- **opsie builds without it** (`TestEachDesignCanBeRemoved` builds it without each one in turn).
-- **It doesn't animate.** What's measured glides by itself, in the content it's given (`glide.go`). It's drawn up to 60 times a second, so drawing has to be cheap.
+- **Draw only.** Content, item order, keys, and tap actions are shared across all designs. If a design needs extra data, add it to `internal/design/content.go` for all designs.
+- **Render all content.** Every design must draw every item once, in order, at every tested screen size (`TestEveryDesignDrawsEverything`).
+- **Stay isolated.** A design may import `internal/design` and standard/external packages, never another design or another `opsie` package (`TestDesignsKeepToThemselves`).
+- **No external references.** No Go file outside `internal/design/<name>/` and `internal/design/all/all.go` may mention a design's name (`TestDesignsKeepToThemselves`).
+- **Removable cleanly.** opsie must compile and pass `go vet` with any single design removed (`TestEachDesignCanBeRemoved`).
+- **No internal animation state.** `internal/design/glide.go` interpolates values before drawing. Because frames render at up to 60 fps, `Draw` must stay fast and allocate minimally.
 
-## See one
+## Previewing designs
+
+Preview with live data:
 
 ```bash
 OPSIE_DESIGN=<name> OPSIE_HISTORY=/var/lib/opsie ./bin/opsie preview 130x44
-OPSIE_DESIGN=<name> OPSIE_HISTORY=/var/lib/opsie ./bin/opsie preview 45x40 overview:21:25   # at that time
-OPSIE_DESIGN=<name> ./bin/opsie preview 45x40 menu                                      # a phone's menu
+OPSIE_DESIGN=<name> OPSIE_HISTORY=/var/lib/opsie ./bin/opsie preview 45x40 overview:21:25
+OPSIE_DESIGN=<name> ./bin/opsie preview 45x40 menu
 ```
 
-Every part, with made-up content, in every design and at six sizes, as files to `cat`:
+Generate all dummy screens for every design at six sizes:
 
 ```bash
 FRAMES=/tmp/frames go test ./internal/design/all -run TestFrames
 ```
 
-## How far it's built
-
-Blocks, Ribbon and Horizon each draw all of opsie, and Blocks is the default. The plan, each design's spec and the progress log are in [docs/overhaul](../../docs/overhaul/README.md); read its PROGRESS.md before you build on this.
+See [docs/design.md](../../docs/design.md) for behavioral rules and [docs/behaviour.md](../../docs/behaviour.md) for the full shared interface specification.

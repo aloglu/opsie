@@ -1,19 +1,46 @@
 # Network
 
-The **Network** page charts what came in and went out, live or over the last 12 or 24 hours (`h`), each with its rate and the day's total. Under it:
+The **Network** page monitors server bandwidth, container traffic, public websites, Cloudflare Tunnels, IP addresses, and internet speed.
 
-- **Who uses it**: the containers that move the most, in and out.
-- **Sites**: every public address, the tunnel's and the ones you added in Settings, with how fast it answered and the app it leads to. Open one for how fast it answered over the last day, and when it was down.
-- **The way in**: the tunnel, with its connections and how long it's been up; the server's **addresses**, public and of each interface, and Tailscale's when it's there; and the **speed test**.
+## Traffic and connections
 
-The speed test measures the server's connection against the nearest Cloudflare data center: the round trip, then download and upload on four connections each, for eight seconds or until it has moved 500 MB down and 250 MB up, whichever comes first. It only runs when you ask, shows its progress as it goes, and remembers the last twenty results.
+At the top, Network charts incoming and outgoing throughput (`live`, `12h`, or `24h` with `h`), showing current rates and 24-hour totals.
 
-The ports that are open are on [Security](security-and-updates.md), with the firewall's rules.
+Below the charts:
 
-## Cloudflare Tunnel
+- **Who uses it:** Docker containers transferring the most data (receive and transmit rates).
+- **Sites:** Every monitored public hostname (Cloudflare Tunnel hostnames plus extra URLs added in Settings), with current response time and target app. Open a site to view its 24-hour response-time chart and downtime events.
+- **The way in:** Cloudflare Tunnel status, public and per-interface IP addresses (plus Tailscale IP if installed), and the **Speed test**.
 
-If `cloudflared` runs here, as a container or a systemd service, the page shows it (and each app shows the hostnames that lead to it): whether it's connected and to which Cloudflare locations, and every public hostname with the app it leads to. opsie reads these from cloudflared's own log and status page, so it needs no Cloudflare account access. Open a hostname to see whether requests to it are failing and why ("nothing is listening on the app's port"), and jump to its app. The checklist warns when the tunnel stops, loses its connection, or can't reach an app behind it, so background checks alert you when a site goes down.
+Open ports and firewall rules live on the [Security](security-and-updates.md) page.
 
-opsie also **visits each hostname** every `visit_minutes` (two by default, under **Settings → Monitoring → Sites → Check interval**), from the internet through Cloudflare, the way a visitor would. A site that answers with a server error, a Cloudflare error page, nothing at all, or a bad certificate is a problem; one that takes longer than `slow_seconds` is a warning. A single bad visit is usually a blip, like a container restarting, so opsie visits a failing site again every minute and only counts it once the trouble has lasted `alert_after_minutes` (two by default, under **Settings → Monitoring → Sites → Alert delay**); until then the checklist shows it as "checking again" and no alert goes out. Each failing site gets its own line in the checklist, so a second site going down alerts again. A login page (401) counts as up. Add sites that aren't behind the tunnel under **Settings → Monitoring → Sites → Extra sites**.
+## Speed test
 
-Hostnames show up for tunnels managed from the Cloudflare dashboard (the ones started with a token). A tunnel configured with a local `config.yml` still gets its status, but opsie doesn't read the file.
+The built-in speed test measures your server's connection to the nearest Cloudflare data center:
+
+1. Measures round-trip latency.
+2. Runs download and upload tests across four parallel connections for up to 8 seconds (or up to 500 MB down / 250 MB up).
+3. Runs only when you trigger it, shows live progress, and keeps the last 20 results.
+
+## Cloudflare Tunnel and site monitoring
+
+If `cloudflared` runs on the server (as a Docker container or systemd service), opsie automatically reads its status page and logs without needing Cloudflare API credentials.
+
+- Shows tunnel connection status, connected Cloudflare edge locations, and every published hostname mapped to its local app.
+- Open a hostname to see if requests are failing (for example, nothing listening on the app port) and jump straight to the app.
+- Flags tunnel downtime, lost connections, or unreachable local apps in the health checklist and alerts.
+
+> [!NOTE]
+> Hostname discovery works for remotely managed tunnels (started with a tunnel token). Locally configured tunnels (`config.yml`) still report tunnel health, but opsie does not parse `config.yml`.
+
+### External HTTP checks
+
+opsie visits each public hostname over the internet every `visit_minutes` (default: 2 minutes) to test what real visitors see:
+
+- **Problem:** Server error (`5xx`), Cloudflare error page, connection failure, or invalid TLS certificate.
+- **Warning:** Response slower than `slow_seconds` (default: 5 seconds).
+- **Up:** Normal responses and login prompts (`401`).
+
+To avoid alerts from brief container restarts, opsie re-checks a failing site every minute and alerts only after the issue lasts `alert_after_minutes` (default: 2 minutes; `0` alerts on the first failure). Each failing site appears as its own checklist item.
+
+Add sites not behind a tunnel in **Settings → Monitoring → Sites → Extra sites** (or `[sites] extra` in `config.toml`).

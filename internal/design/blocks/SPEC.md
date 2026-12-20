@@ -4,7 +4,7 @@
 
 Pictures: `images/blocks-*.png`. Reference: `reference/blocks.js` (`A`). Code: `internal/design/blocks/`.
 
-Read [BEHAVIOUR.md](BEHAVIOUR.md) first; this is only what things look like. `mix(a, b, t)` is `design.Mix`: from a to b by t, in linear light. Columns and rows count from 0.
+Read [docs/behaviour.md](../../../docs/behaviour.md) first; this is only what things look like. `mix(a, b, t)` is `design.Mix`: from a to b by t, in linear light. Columns and rows count from 0.
 
 ## Colours
 
@@ -78,7 +78,7 @@ Times are white, on the chart's last row, over the picture. The needle of the mo
 
 7 rows each (a phone 6, short 5), with nothing between them, over the whole width. The left part, 17 columns or 60% if that's less, and 40% of a wide one, is the colour mixed with black (.3, or .14 under dark text), and the rest is the colour itself. On the left the name, bold, and under an empty row (none on a phone) the CPU in big digits, with `%` after it and `CPU` in its last row. On the right how it is, and beside the digits a row each: memory, `↓`, `↑`, bold. A long name goes on over the right part, with how it is after it. What the memory is is said on all tiles or on none. Where how it is doesn't fit, it says less: `up 19h` for `up 19h 47m`, `1 of 2` for `1 of 2 up`.
 
-**The least a tile can be** (`TileWidth`) is room for `100%` in big digits (a phone: `10%`) beside `↓ 1023K/s`, 26 columns, or more if most names (8 in 10) need it to stand beside how it is, up to half as much again. How many go in a row follows from that: see [BEHAVIOUR.md](BEHAVIOUR.md#services).
+**The least a tile can be** (`TileWidth`) is room for `100%` in big digits (a phone: `10%`) beside `↓ 1023K/s`, 26 columns, or more if most names (8 in 10) need it to stand beside how it is, up to half as much again. How many go in a row follows from that: see [docs/behaviour.md](../../../docs/behaviour.md#services).
 
 **A sum** (`All apps`, `System`) is the same tile on *raised*, white text, so it stands back behind the apps.
 

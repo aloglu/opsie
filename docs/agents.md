@@ -1,11 +1,37 @@
 # AI agents
 
-The **Agents** page shows how much the AI coding agents on the server have been used: [Claude Code](https://claude.com/claude-code), Codex and Antigravity, when their folders are in your home. Its charts are the last seven days of each, a bar a day; where one of the three isn't there, what your OpenRouter keys spent takes its place. Each agent, and OpenRouter, is in its company's colour: Claude Code in clay, Codex in white and grey, Antigravity in Google's blue. **Limits** has a row for each agent, with its five hours and its week beside each other: how much is used, as a figure and a line, and when it starts over. They're amber from 70% and red from 90%. **This week** has each agent's tokens and the model it used last. **Money** has a row for each key of a service paid by use. Opening an agent splits the tokens into sent, written and cached, and by model.
+The **Agents** page tracks token usage, rate limits, and API spending for AI coding agents installed on the server.
 
-It's all read from the session logs the agents keep (`~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/antigravity-cli`, `~/.gemini/antigravity`, and T3 Code's Antigravity provider folder); nothing is sent anywhere for token counts. opsie remembers how far it read, so it only reads what was added since; that's kept in `agents.cache` in its state folder: which files, and their counts, times, models, versions and limits, none of what was said. Codex writes its plan limits there too, as of when it was last used. Antigravity's limits are read by running `agy usage --json` at most every five minutes while the page is open, so opsie never reads Antigravity's OAuth token itself. Claude Code doesn't write its limits to disk or expose them through a CLI command, so its limits are off until you turn on **Claude plan limits** in Settings: then opsie reads the login Claude Code keeps in `~/.claude` and asks `api.anthropic.com` with it, at most every five minutes while the page is open. The login is only read, never changed or sent anywhere else. Anthropic doesn't document this address, so it may stop answering one day; the rest of the page doesn't depend on it.
+## Supported tools
 
-**OpenRouter** shows what a key has spent once opsie has the key: today, this week and this month, and how much of the key's limit or of your credits is gone. Add a key from **Money** on the page or in Settings; it's kept in `config.toml`, asked about at most every five minutes, and sent only to OpenRouter.
+- **Claude Code** (`~/.claude/projects`) — shown in clay.
+- **Codex** (`~/.codex/sessions`) — shown in white/grey.
+- **Antigravity** (`~/.gemini/antigravity-cli`, `~/.gemini/antigravity`, and T3 Code's Antigravity provider directory) — shown in blue.
+- **OpenRouter** (optional API keys) — shown in indigo.
 
-**Money** has what each key spent this month and what's left on it, with what the month adds up to across them all; today, this week and the account's credit are in its details. OpenRouter can have several keys, a row each. Add another from **Money**. Open a key's row to give it a name of your own, which shows in place of the label OpenRouter gives it, or to remove it.
+## Page layout
 
-opsie also watches what's left. **Overview** warns when less than 10% of a key's limit or of the account's credits is left, when a key is refused, and when there's nothing left to spend. With the [background checks](background-checks.md) on, the same goes out as an alert; they ask the services every fifteen minutes. **Spending alerts** in Settings turns this off, and the number can be changed there; with it off, the services are only asked while the Agents page is open.
+- **7-day charts:** Daily usage bars for Claude Code, Codex, and Antigravity. If one of those three is not present, OpenRouter spending takes its slot.
+- **Limits:** Side-by-side 5-hour and weekly quota usage for each agent, with reset times. Bars turn amber at 70% and red at 90%.
+- **This week:** Weekly token totals and the most recently used model per agent. Open an agent to break tokens down by input, output, cached, and model.
+- **Money:** Monthly spending and remaining balance for each configured OpenRouter key, plus the combined monthly total. Open a key for today's and this week's spend, account credits, renaming, or removal.
+
+## How data is read
+
+- **Local only for tokens:** opsie reads session log files directly from your home directory and never sends token counts or prompts anywhere.
+- **Lazy and incremental:** Agent logs are scanned only when you open the **Agents** page (or the phone menu), keeping normal dashboard startup fast and memory usage low. opsie caches file offsets, totals, timestamps, models, and limits in `~/.local/state/opsie/agents.cache` so only newly appended lines are read on subsequent visits. No conversation text is stored in the cache.
+- **Codex limits:** Read locally from Codex session logs as of its last run.
+- **Antigravity limits:** Read by running `agy usage --json` at most once every 5 minutes while Agents is open. opsie does not read Antigravity OAuth tokens directly.
+- **Claude plan limits (opt-in):** Off by default. Enable **Claude plan limits** in **Settings → Agents** (`[agents] claude_limits = true`) to let opsie read Claude Code's login in `~/.claude` and query `api.anthropic.com` at most once every 5 minutes while Agents is open. The login file is read-only and never modified or sent elsewhere. This uses an undocumented Anthropic endpoint; if it stops responding, all other agent stats continue working.
+
+## OpenRouter keys and spending alerts
+
+Add one or more OpenRouter API keys from **Agents → Money** or **Settings → Agents** (stored in `config.toml`). Keys are sent only to OpenRouter, at most once every 5 minutes while Agents is open.
+
+opsie warns on **Overview**—and sends alerts if [background checks](background-checks.md) are enabled (checked every 15 minutes)—when:
+
+- Less than `10%` of a key's limit or account credit remains (configurable via `low_percent`).
+- A key has no remaining credit.
+- OpenRouter rejects a key.
+
+Disable background spending checks in **Settings → Agents → Spending alerts** (`[agents] check = false`). When disabled, opsie queries OpenRouter only while the Agents page is open.

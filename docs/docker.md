@@ -1,23 +1,85 @@
-# Apps
+# Apps (Docker)
 
-The **Services** page opens with each Compose project, and each container that isn't in one: how it is, its CPU, its memory and what it receives (`↓`) and sends (`↑`), refreshed as often as the server's own numbers (every second, unless you change it). What's down comes first, and then what has a new version. Each has a colour of its own, worked out from its name, so you soon know them by it; amber or red needs you. The arrows go from one to the next, and `enter` or a tap opens it. In the Blocks design they're tiles, and every row has the same number of tiles; when your number of apps doesn't allow that, **All apps** (what they use together) and **System** (what the rest of the server uses) join them. Each app's details chart its CPU over the last day, recorded by the [background checks](background-checks.md), in the same units: 100% is one core. Open a container to see its image, ports, restart count and resource use, including how fast it's sending and receiving over the network (the busiest are on Network too) and how big its log is, and to:
+The top of the **Services** page displays all running Docker Compose projects and standalone containers.
 
-- read its **logs**, live, on the Logs page, on their own or with everything else that's written on the server, with errors and warnings picked out; its last lines are in its details
-- open a **shell** inside it
-- restart, stop, start or remove it
+Each app shows its status, CPU usage (100% equals one core), memory usage, and network traffic (`↓` received, `↑` sent), refreshed every second by default. Stopped or unhealthy apps appear first, followed by apps with available updates. Every app gets a distinct color based on its name; amber and red indicate warnings or problems.
 
-Open a project to restart, start or stop all of it, or to **Update** it: download newer images and recreate its containers using the compose file it was started from. **Rebuild** does the same for images built on the server. Before offering either, opsie checks there's room: if the disk is too full for new images it says so and points you at freeing space instead, and if space or memory is tight it warns you in the confirmation.
+How apps are laid out depends on your active [design](using.md#designs):
 
-The confirmation lists what will happen, in order: opsie **backs the app up** (it's stopped while it's copied), downloads or builds the images, starts it again, and **checks** that every container that was running comes back up and reports healthy if it has a health check. If a step fails it stops there and says why, so a backup that didn't work means nothing was updated. It also shows the commands for doing the same by hand, and **Without a backup** skips the first step.
+- **Blocks:** Equal-width tile rows. When the app count does not divide evenly, summary tiles (**All apps** and **System**) complete the grid.
+- **Ribbon:** A list of gradient ribbon rows.
+- **Horizon:** Stacked 24-hour CPU hill lines under a shared sky.
 
-**Docker**, on the [Storage](storage.md) page, shows what its images, volumes and build cache take up, and how much of that no container uses. Opening one lists those unused images with what each would free, and says what every button does before you press it: **Clean up** removes leftover image layers and the build cache, which nothing can use again; **Remove images** removes the images no container uses, usually older versions left behind by updates and most of the space (they're named in the confirmation; one that's needed later is downloaded again, or built again if it was built on the server); **Deep clean** also removes stopped containers (by name, in the confirmation) and unused networks, and the images that leaves unused. Volumes are never touched.
+All designs show the same data and support the same actions.
 
-Every few hours opsie asks the registries your images come from (Docker Hub, GitHub and others) whether their tags point at a **newer image**, and marks the app with **update** when one is out (also in **Settings → Updates**). It only compares digests, never downloads, and skips images built here; turn it off in **Settings → Updates → Image checks**.
+## Containers and projects
 
-Each project also shows the public addresses that lead to it (see below) and has **Open folder**, which opens your own shell in the project's folder, as you rather than root, for editing its files. Folders in `~/apps` (or `apps_dir`) that have a compose file but nothing running are listed under **Not started**; open one to **Start** it, which runs `docker compose up -d` there.
+Press `enter` (or tap) on any app or container to view its 24-hour CPU history (recorded by [background checks](background-checks.md)), image, ports, restart count, network throughput, log size, and public hostnames.
 
-The page's name changes color when a container needs attention, so you see it from anywhere.
+### Container actions
 
-**Ports open to the internet.** Docker writes its own firewall rules, so a port in a compose file like `"5432:5432"` is reachable from anywhere even when ufw says it's blocked. The checklist names each container that does this (a database port is a problem, anything else a warning). **Make private** rewrites that one line of the compose file to `127.0.0.1:5432:5432`, keeping a copy of the old file next to it, and recreates the container; it puts the old file back if that fails. For something that should be public, like a game server, choose **Allow** and it isn't flagged again.
+- **Logs:** Stream live container logs on the **Logs** page (alone or merged with all server logs). Recent lines also appear in the detail view.
+- **Shell:** Open an interactive shell inside the container.
+- **Lifecycle:** Restart, stop, start, or remove the container.
 
-**Container logs.** Docker keeps everything a container prints, and by default never trims it. **Limit logs** sets Docker's default to 10 MB × 3 files per container in `/etc/docker/daemon.json` (checked with `dockerd --validate` before it's saved). Docker can't change a container that already exists, so the checklist then takes you through the rest: **Restart Docker** so it reads the setting, then **Recreate** each app, which makes its containers again from the same images and keeps its volumes. A log that's already big can be emptied straight away, while the container keeps running.
+### Compose project actions
+
+- **Lifecycle:** Restart, start, or stop all containers in the project.
+- **Open folder:** Open your own user shell (not `root`) in the project directory to edit files.
+- **Update / Rebuild:** Download newer images (or rebuild local images) and recreate containers from the project's Compose file.
+
+Folders inside `~/apps` (configured by `apps_dir`) that contain a Compose file with no running containers appear under **Not started**. Open one and select **Start** to run `docker compose up -d`.
+
+## Safe updates
+
+Before offering **Update** or **Rebuild**, opsie checks free disk space and memory. If disk space is too low for new images, opsie blocks the update and guides you to free space first.
+
+The confirmation lists every step in order:
+
+1. **Back up the app** (stops the app while copying so databases are consistent; choose **Without a backup** to skip this step).
+2. **Pull or build** the new images.
+3. **Recreate and start** the containers.
+4. **Verify health** for every container that was running.
+
+If any step fails, opsie stops immediately and explains why. A failed backup aborts the update before touching the running containers. The confirmation also shows the equivalent manual commands.
+
+## Image update checks
+
+Every 6 hours, opsie checks image registries (Docker Hub, GitHub Container Registry, and others) to see if your running image tags point to newer digests.
+
+- opsie compares digests only; it never downloads images automatically.
+- Locally built images are skipped.
+- Apps with newer images are marked **update** on Services and listed in **Settings → Updates**.
+- Disable this check in **Settings → Updates → Image checks** (`[images] check = false`).
+
+## Disk cleanup
+
+On the [Storage](storage.md) page, **Docker** shows disk usage for images, containers, volumes, and build cache, along with reclaimable space.
+
+Open a row to see unused images and choose a cleanup action:
+
+- **Clean up:** Removes dangling layers and build cache.
+- **Remove images:** Removes all images not used by any container (older versions left after updates). Each image is listed in the confirmation.
+- **Deep clean:** Also removes stopped containers (listed by name) and unused networks, plus any images that become unused.
+
+> [!NOTE]
+> opsie never deletes Docker volumes during cleanup.
+
+## Public ports bypassing the firewall
+
+Docker manages its own `iptables`/`nftables` rules. Publishing a port like `"5432:5432"` exposes it directly to the internet even when `ufw` is active.
+
+opsie flags exposed container ports in the health checklist (database ports as **problems**, other ports as **warnings**):
+
+- **Make private:** Rewrites that port line in the Compose file to `127.0.0.1:5432:5432` (keeping a backup copy of the old file), recreates the container, and restores the original file if recreation fails.
+- **Allow:** Marks an intentionally public port (such as a game server) as allowed so it is no longer flagged. Saved under `[docker] public_ports` in `config.toml`.
+
+## Container log size limits
+
+By default, Docker never rotates container logs, which can fill your disk.
+
+When opsie detects unlimited or oversized container logs:
+
+- **Limit logs:** Configures Docker's default log limit to `10 MB × 3` files per container in `/etc/docker/daemon.json` (validated with `dockerd --validate` before saving).
+- Because Docker applies logging defaults only to newly created containers, opsie then guides you through **Restart Docker** and **Recreate** for existing apps (preserving all volumes).
+- For an already large log file, you can truncate it immediately without stopping the container.

@@ -26,7 +26,7 @@ const (
 	Tokens
 	Seen
 	// The companies behind the agents and the services paid by use, each in
-	// its own color as far as a design can: see docs/overhaul/BEHAVIOUR.md.
+	// its own color as far as a design can: see docs/behaviour.md.
 	Claude
 	OpenAI
 	Google

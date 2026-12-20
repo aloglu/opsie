@@ -1,41 +1,63 @@
 # opsie
 
-A dashboard for your server that lives in the terminal. opsie keeps an eye on CPU, memory, disks, network, containers, services and security settings, checks them every 30 seconds for anything that's gone wrong, and lets you fix what it finds without remembering the commands.
+opsie is a terminal dashboard for Linux servers. It monitors CPU, memory, disks, network, Docker containers, systemd services, backups, and security settings. It checks the server for problems every 30 seconds and lets you fix issues without typing shell commands.
 
-It's built to work just as well from a phone over SSH as from a wide desktop terminal: the layout changes with the screen, nothing needs Ctrl or Alt, and you can tap anything.
+opsie adapts to your screen size. You can use it in a wide desktop terminal or from a phone over SSH. No `Ctrl` or `Alt` shortcuts are required, and you can tap or click every item.
 
 ## Quick start
 
-opsie runs on Linux (amd64 and arm64).
+opsie runs on Linux (`amd64` and `arm64`).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aloglu/opsie/main/install.sh | sh
 ```
 
-Then run `opsie`. The [script](install.sh) downloads the latest release, checks that the author signed it, and puts it in `~/.local/bin`; it doesn't need sudo or Go. To update later, run `opsie update`; to remove it, `opsie uninstall`.
+Start the dashboard:
 
-More ways to install, and how to remove it, are in **[docs](docs/installing.md)**.
+```bash
+opsie
+```
 
-## What it does
+The [install script](install.sh) downloads the latest release, verifies the author's signature, and installs the binary to `~/.local/bin`. It does not require `sudo` or Go. To update later, run `opsie update`. To remove opsie, run `opsie uninstall`.
 
-- **What needs you, first:** a failed service, an unhealthy container, a full disk, a pending restart, a site that stopped answering, each with what it means and a button to fix it.
-- **What happened:** charts of the last day you can move through, to see what a spike was and which app was behind it.
-- **Find:** press `/` and type a few letters to go to any app, service or setting, or to do something to it.
-- **Apps:** Docker projects and containers with logs, a shell, restarts, clean-up of unused images, and updates that back the app up first and check that it came back.
-- **Backups:** Docker apps backed up by hand or every night, encrypted, verified, restored in one step, and copied off the server over SSH or to S3-compatible storage. Moving to a new server is one screen on each side: back up everything, then restore everything.
-- **Services and processes:** restart a failed service, read any log, stop or slow down a runaway process.
-- **Storage:** every disk, what's using the space folder by folder, and what's safe to free.
-- **Network:** traffic, every site with how fast it answers, your Cloudflare Tunnel, open ports, and a speed test.
-- **Security and updates:** who can log in, who's trying to, the firewall, and pending updates.
-- **AI agents:** how much Claude Code, Codex and Antigravity have been used on the server, and what OpenRouter keys have spent.
-- **MCP server:** optional read-only-by-default AI agent access over OAuth 2.1 (Cloudflare Tunnel or Tailscale Serve) or local/SSH stdio.
-- **Background checks:** an optional service that watches while you're away and alerts through ntfy, Telegram or a webhook.
-- **Phone and desktop:** the layout follows the screen, nothing needs Ctrl or Alt, and everything can be tapped. It's drawn in the full color of a modern terminal.
+See [Installing, updating, and removing](docs/installing.md) for other install options and signature verification.
+
+## Designs
+
+opsie includes three visual designs. Every design shows the same data and uses the same keys. Switch designs at any time in **Settings → Customize → Design** or in `config.toml`.
+
+### Blocks (default)
+![opsie Blocks design overview](docs/images/blocks-overview.png)
+
+### Ribbon
+![opsie Ribbon design overview](docs/images/ribbon-overview.png)
+
+### Horizon
+![opsie Horizon design overview](docs/images/horizon-overview.png)
+
+## Features
+
+- **Problem-first overview:** Failed services, unhealthy containers, full disks, pending restarts, and down sites appear at the top with plain explanations and fix actions.
+- **Time travel:** Move or drag along charts to inspect CPU, memory, network, disk, and per-app spikes over the last 24 hours.
+- **Fast search:** Press `/` on any page to find any app, service, action, log, or setting.
+- **Docker apps:** View live stats and logs, open a container shell, clean unused images, and run updates that back up the app first and verify health after restart.
+- **Backups and migration:** Back up Docker apps manually or on a schedule, encrypt with `age`, verify archives, copy to SSH or S3-compatible storage, and restore a single app or a full server.
+- **Services and processes:** Manage systemd units, timers, and cron jobs, inspect logs, and stop or lower the priority of runaway processes.
+- **Storage and network:** Explore folder sizes, free safe disk space, track public sites and Cloudflare Tunnels, inspect open ports, and run a speed test.
+- **Security and updates:** Review failed logins, active SSH sessions, SSH keys, firewall rules, and install system or container updates.
+- **AI agents and MCP:** Track local Claude Code, Codex, Antigravity, and OpenRouter usage, or expose read-only-by-default server access to AI agents over MCP.
+- **Background checks and alerts:** Run an optional systemd service (`opsie.service`) that records history and sends alerts to ntfy, Telegram, or a webhook.
 
 ## Documentation
 
-- [Guides](docs/README.md): installing, using each page, alerts, MCP server, configuration.
-- [Development](docs/development.md).
+| Area | Guide |
+|---|---|
+| Getting started | [Installing](docs/installing.md) · [Using opsie](docs/using.md) · [Admin access](docs/admin-access.md) |
+| Dashboard pages | [Overview](docs/overview.md) · [CPU, memory, and services](docs/services-and-processes.md) · [Apps (Docker)](docs/docker.md) · [Storage](docs/storage.md) · [Network](docs/network.md) · [Security and updates](docs/security-and-updates.md) · [AI agents](docs/agents.md) |
+| Operations | [Backups](docs/backups.md) · [Background checks and alerts](docs/background-checks.md) · [MCP server](docs/mcp.md) · [Configuration](docs/configuration.md) |
+| Contributing | [Development](docs/development.md) · [Design rules](docs/design.md) · [Interface specification](docs/behaviour.md) · [Designs](internal/design/README.md) |
+
+See [docs/README.md](docs/README.md) for the full documentation index.
 
 ## License
 

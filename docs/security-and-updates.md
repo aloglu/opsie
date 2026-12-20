@@ -2,17 +2,35 @@
 
 ## Security
 
-The **Security** page has who's trying to get in, who can, and what stops the rest. Its chart is the last day's failed logins, and the line under it says whether anyone got in with something other than a key listed here.
+The **Security** page shows who is trying to log in, who currently has access, and what protects the server.
 
-- **Who's trying**: the busiest addresses, with how often, when last and as whom. Open one to block it.
-- **Who got in**: who's logged in now and from where, then the last SSH logins and the key each used. End any session but your own.
-- **Keys**: every key that can log in, with when it was last used and the one you're using marked. Add a key by pasting it; opsie checks it's a public key and shows its fingerprint before saving. Remove keys, except the one you're logged in with.
-- **Protection**: turn SSH password login off (only once you have a key, so you can't lock yourself out), allow root only with a key or not at all, switch passwordless sudo on or off, turn the firewall on (SSH is allowed first), and fail2ban, which opsie can install and point at the SSH log.
-- **Open ports**: every port something listens on, and whether it's open, blocked by the firewall, or only reachable from the server itself. Ports Docker publishes are called out, because Docker bypasses ufw. **Open port** allows one in the firewall.
-- **Firewall rules**: ufw's. Block an address or a range (up to a `/8`, and not one you're connected from), delete a rule. The rule that lets SSH in can't be deleted.
+The top chart shows failed SSH login attempts over the last 24 hours. The summary line states whether anyone logged in without using an authorized SSH key.
 
-SSH changes go into one file, `/etc/ssh/sshd_config.d/0-opsie.conf`, which sorts before the others so its values win. opsie checks the result with `sshd -t` before reloading, confirms with `sshd -T` that sshd uses the new values, and puts the old file back if anything fails. sudo changes are checked with `visudo` the same way.
+### Sections
+
+- **Who's trying:** IP addresses with the most failed login attempts, showing count, last attempt, and target usernames. Open an address to block it in the firewall.
+- **Who got in:** Currently active sessions with source IP addresses, followed by recent SSH logins and the key each used. You can terminate any active session except your own.
+- **Keys:** Authorized SSH public keys, showing last-used time and marking the key for your current session. Paste a public key to add it (opsie validates the key and displays its fingerprint before saving). You can remove any key except the one you are logged in with.
+- **Protection:** Toggle key hardening settings directly:
+  - Disable SSH password authentication (available only after at least one SSH key is installed, preventing lockout).
+  - Restrict root SSH login to key-only or disabled.
+  - Enable or disable passwordless `sudo`.
+  - Enable the `ufw` firewall (automatically allows SSH first).
+  - Install and configure `fail2ban` for SSH.
+- **Open ports:** Every listening port on the server, showing whether it is exposed, blocked by the firewall, or bound to localhost only. Docker-published ports are marked clearly because Docker bypasses `ufw`. Select **Open port** to add a firewall allow rule.
+- **Firewall rules:** Active `ufw` rules. Block an IP address or CIDR range (up to `/8` for IPv4 or `/16` for IPv6; opsie refuses to block your own IP), or delete rules (the SSH allow rule cannot be deleted).
+
+### Safe configuration edits
+
+- SSH changes are written to `/etc/ssh/sshd_config.d/0-opsie.conf`. Before reloading `sshd`, opsie validates the configuration with `sshd -t`, verifies active settings with `sshd -T`, and rolls back automatically on any error.
+- `sudo` changes are validated with `visudo` before saving.
 
 ## Updates
 
-**Settings → Updates** has opsie's own version, the apps with a newer image, and the system's packages, security updates first. Check for updates, install one or all of them (config files you've changed are kept, nothing is removed), and turn on automatic security updates. When an update needs the server to restart, that's there too (now, or at a time you pick), and so are services still running a library an update replaced: restart one on its own, or all of them one after another with **Restart all**. That leaves out Docker, which is restarted on its own because it stops every container for a moment; what connections to the server go through, like cloudflared, Tailscale, WireGuard and the network itself, also restarted on its own because it could drop yours; and the few that only update with a restart of the server.
+Open **Settings → Updates** to manage all updates in one place:
+
+- **opsie:** Shows the running version and checks for new signed releases. Open to check now or update.
+- **Apps:** Lists Docker containers whose image tags have newer digests available.
+- **System packages:** Lists pending `apt` updates with security updates first. You can check for updates, install one or all packages (keeping modified config files and removing nothing), and enable unattended security upgrades.
+- **Pending restart:** Shown when an update (such as a kernel upgrade) requires a server reboot. Restart immediately or schedule a time.
+- **Outdated libraries:** Lists running services still holding libraries replaced by an update. Restart services individually or select **Restart all**. opsie skips services that could interrupt your connection or all apps (`docker`, `cloudflared`, `tailscale`, `wireguard`, networking) so you can restart them intentionally, as well as core services that require a full reboot.

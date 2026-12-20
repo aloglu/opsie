@@ -1,37 +1,59 @@
-# CPU, memory and services
+# CPU, memory, and services
 
 ## CPU
 
-The chart is how busy the processors are, live or over the last 12 or 24 hours (`h`), with the load. Beside it is each **core**; with more than eight, the busiest. **Processes** has the twenty busiest, with the memory each holds and the service or container it's part of, and **N more** opens the rest.
+The **CPU** page shows processor utilization (live, `12h`, or `24h` with `h`) and system load.
 
-Open a process for its command line and start time, to ask it to stop or force it to, or to lower its priority so it yields to everything else. If it belongs to a service or container, there's a link straight to that, since stopping the service is usually the better move.
+- **Cores:** Displays each CPU core's current usage. On servers with more than 8 cores, it shows the busiest cores.
+- **Processes:** Lists the 20 busiest processes by CPU, with memory usage and the systemd service or Docker container each belongs to. Open **N more** to view the rest.
 
-opsie checks the process is still the same one before signalling it (a reused PID won't be hit), and won't touch PID 1, kernel threads, its own session, or the main process of a service the server needs.
+Open any process to view its command line and start time, or to:
+
+- Ask it to stop (`SIGTERM`) or force-stop it (`SIGKILL`).
+- Lower its scheduling priority (`renice`) so other workloads run first.
+- Jump directly to its parent systemd service or Docker container.
+
+### Process safety
+
+Before sending a signal, opsie verifies that the process start time matches (preventing signals to a reused PID). opsie refuses to signal PID 1, kernel threads, its own session, or the main process of critical system services.
 
 ## Memory
 
-Beside the day's chart, **Where it is** adds up to all of it: what the **processes** hold of their own, **files in memory**, the **kernel**'s own, the **cache**, and what's **free**, with swap if there is any. Files in memory are tmpfs folders like `/tmp` and `/dev/shm`: no process holds them, so the list of processes won't show them, and they stay until they're deleted or the server restarts. **Folders kept in memory** names each with what's in it. The cache is files read from disk and kept in case they're needed again; it's given back the moment something needs the room, so it doesn't count as in use.
+The **Memory** page shows RAM usage over time alongside a **Where it is** breakdown:
 
-**Processes** are the same as on CPU, biggest first.
+- **Processes:** Memory held directly by running processes.
+- **Files in memory:** Files stored in RAM-backed `tmpfs` mounts (such as `/tmp` and `/dev/shm`). These stay in RAM until deleted or rebooted and do not appear under any process. **Folders kept in memory** lists each mount and its size.
+- **Kernel:** Memory used by the Linux kernel itself.
+- **Cache:** Disk files cached in RAM for speed. Linux reclaims cache automatically when applications need memory, so cache does not count as used memory.
+- **Free** and **Swap:** Unused RAM and active swap space.
 
-**Killed for running out** is there when Linux ended a process in the last week because there was no memory left: whose it was, how often, and whether it reached a limit of its own (a container's, say) or the whole server ran out. Open one for each time it happened. If it was its own limit, raise it in its compose file; if the server ran out, what was killed isn't always what filled it, so move Overview's chart to that time to see what used the memory. It comes from the kernel's log, so it needs admin access.
+**Processes** lists the top memory consumers, largest first.
+
+### Out-of-memory kills
+
+When the Linux kernel terminates a process because memory ran out during the past 7 days, **Killed for running out** appears on the Memory page (requires admin access to read the kernel log).
+
+Each entry shows which process was killed, how many times, and whether it hit:
+
+- **Its own limit** (for example, a Docker container memory limit) — increase the limit in its Compose file.
+- **Server-wide exhaustion** — move Overview's chart to the kill timestamp to see which workload filled memory.
 
 ## Services
 
-The **Services** page has everything that runs here, what's in trouble first:
+The **Services** page lists everything running on the server, with failing items first:
 
-- Your **apps**, the Docker projects and containers, a tile each: see [Apps](docker.md).
-- **System services**, systemd's view: failed ones first, then what's running, the busiest first, with its CPU (100% is one core), its memory and how long it's been up. Open one for its last day of CPU and memory, and to restart, reload, start or stop it, choose whether it starts at boot, clear a failure, or read its **log** from the journal. `l` goes straight to the log of what's selected.
-- **Enabled, not running**: services that start at boot but aren't up now.
-- **Scheduled jobs**: timers and cron together, by when they run next. Timers can be run right away. Cron's are the jobs in `/etc/crontab`, `/etc/cron.d`, users' own crontabs and the `cron.daily`-style folders, each with its schedule in words, who it runs as and the file it's in, in its details; they're for looking only. If cron isn't installed or isn't running, it says so, since then none of them run: Debian leaves these files around even when systemd timers do the work.
+- **Apps:** Docker Compose projects and standalone containers. See [Apps (Docker)](docker.md).
+- **System services:** Systemd services ordered by failed state first, then busiest running services (CPU where 100% equals one core, memory, and uptime). Open a service to view its 24-hour CPU and memory chart, restart, reload, start, stop, enable or disable at boot, clear a failure, or view its journal log (`l` jumps straight to logs).
+- **Enabled, not running:** Services configured to start at boot that are currently stopped.
+- **Scheduled jobs:** Systemd timers and cron jobs sorted by next run time. You can trigger systemd timers immediately. Cron entries read `/etc/crontab`, `/etc/cron.d`, user crontabs, and `cron.daily`-style directories and are view-only. If the `cron` daemon is not installed or stopped, opsie warns you because those cron files will not run.
 
-opsie won't stop or disable the services that keep the server reachable (SSH, networking, DNS, dbus, logind, the journal), nor the sockets they listen with; it only restarts them. Restarting Docker asks first, because it briefly stops every container.
+### Protected services
 
-## The server itself
+opsie refuses to stop or disable services and sockets required to keep the server reachable (SSH, networking, DNS, D-Bus, `systemd-logind`, and `systemd-journald`); it allows restarting them only. Restarting Docker requires confirmation because it temporarily stops all containers.
 
-In **Settings → System**:
+## Server power and clock
 
-- **Restart or shut down** says how long the server has been up, its system, kernel, cores and memory. Restart it now, at 04:00 or at a time you choose, or shut it down now or at a time. Restarting or shutting down now counts down for ten seconds after you say yes, and either can be cancelled until a set time comes. Shutting down stops every app, and on most servers you rent only the provider's control panel can turn it back on, so opsie says that before it asks.
-- **Clock**: change the time zone (type a city like `Istanbul` or the full name like `Europe/Istanbul`; opsie shows the time there as you type) and turn on time sync when it's off. Cron jobs, the nightly backups and set restarts follow the zone.
+Open **Settings → System** (or press `/` and search) for host-level controls:
 
-Both are also in Find (`/`). Who's logged in is on [Security](security-and-updates.md).
+- **Restart or shut down:** Displays uptime, OS, kernel, CPU cores, and RAM. Restart or shut down immediately (with a 10-second cancellable countdown) or schedule a time such as `04:00`. Scheduled power actions can be cancelled at any time before they run. Shutting down warns you that most cloud VPS instances require the provider's web console to boot again.
+- **Clock:** Search and set the server's time zone (for example, `Istanbul` or `Europe/Istanbul`) while previewing the local time, and enable network time sync (NTP). Cron jobs, nightly backups, and scheduled restarts follow the server time zone.

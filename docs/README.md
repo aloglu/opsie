@@ -1,29 +1,33 @@
-# opsie guides
+# opsie documentation
 
-opsie is a dashboard for your server that lives in the terminal. These pages go through it page by page.
+Each guide covers one area of opsie.
 
 ## Start here
 
-- [Installing, updating and removing](installing.md)
-- [Using opsie](using.md): the keys, Find, the log viewer, and using it from a phone.
-- [How opsie gets root](admin-access.md): what runs as you, what goes through sudo, and the audit log.
+- [Installing, updating, and removing](installing.md) — Install the binary, verify signatures, update, or uninstall.
+- [Using opsie](using.md) — Keys, touch controls, charts, time travel, Find, Logs, phone layout, and designs.
+- [Admin access](admin-access.md) — How opsie runs privileged checks and actions, and how the audit log works.
 
-## What each page does
+## Dashboard pages
 
-- [Overview](overview.md): what needs you, the last 24 hours, and every check.
-- [CPU, Memory and Services](services-and-processes.md): processes, where the memory goes, services, timers and cron.
-- [Apps](docker.md), on Services: Docker projects, containers, logs, updates, clean-up.
-- [Storage](storage.md): disks, what's using the space, and what's safe to free.
-- [Network](network.md): traffic, your sites and the path through your Cloudflare Tunnel, and the speed test.
-- [Security](security-and-updates.md): who can get in and who's trying, the firewall, and updates.
-- [Logs](using.md): every container's and service's log, and what was done from opsie.
-- [Agents](agents.md): Claude Code, Codex, Antigravity and OpenRouter usage.
+- [Overview](overview.md) — Problem summary, 24-hour charts, events, and all health checks.
+- [CPU, memory, and services](services-and-processes.md) — Processes, memory breakdown, out-of-memory kills, systemd units, scheduled jobs, and server power controls.
+- [Apps (Docker)](docker.md) — Docker Compose projects, containers, shells, logs, safe updates, public ports, and cleanup.
+- [Storage](storage.md) — 7-day disk trends, folder usage explorer, safe space cleanup, and Docker disk usage.
+- [Network](network.md) — Traffic charts, container bandwidth, website monitoring, Cloudflare Tunnel status, and speed tests.
+- [Security and updates](security-and-updates.md) — Failed logins, SSH sessions and keys, firewall rules, open ports, and system updates.
+- [AI agents](agents.md) — Usage, plan limits, and spending alerts for Claude Code, Codex, Antigravity, and OpenRouter.
 
-## Settings and alerts
+## Background services and settings
 
-- [Backups](backups.md): backing up Docker apps, encryption, restoring, copies off the server.
-- [Background checks and alerts](background-checks.md): the background service, notifications, the weekly summary and the login summary.
-- [MCP server (AI agents)](mcp.md): read-only by default MCP access over Cloudflare Tunnel, Tailscale Serve, or stdio.
-- [Configuration](configuration.md): `config.toml`, every setting.
+- [Backups](backups.md) — Manual and nightly backups, verification, `age` encryption, SSH and S3 remote copies, and server migration.
+- [Background checks and alerts](background-checks.md) — The `opsie.service` daemon, notifications, history recording, and the `opsie motd` login summary.
+- [MCP server](mcp.md) — Connect AI agents to opsie over OAuth 2.1 HTTP or stdio.
+- [Configuration](configuration.md) — The Settings page and the full `config.toml` reference.
 
-For developers: [Development](development.md) and [Design rules](design.md), and [the overhaul](overhaul/README.md) that's under way.
+## Developer guides
+
+- [Development](development.md) — Build, test, preview, benchmark, architecture overview, and signed releases.
+- [Design rules](design.md) — Behavioral rules enforced by tests across all designs.
+- [Interface specification](behaviour.md) — Detailed layout, key, and motion behavior shared by all designs.
+- [Visual designs](../internal/design/README.md) — How designs are isolated and how to add or remove one.

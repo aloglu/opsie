@@ -28,8 +28,5 @@ jobs:
       - name: Test
         run: go test -race ./...
 
-      - name: Check that the overhaul's log is up to date
-        run: ./docs/overhaul/handoff.sh check
-
       - name: Check the scripts
         run: for f in install.sh scripts/*.sh; do sh -n "$f"; done

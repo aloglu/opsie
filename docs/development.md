@@ -1,39 +1,137 @@
 # Development
 
+This guide explains how to build, test, preview, benchmark, and release opsie.
+
+## Common commands
+
 ```bash
-make run        # build and open the dashboard
-make test       # run the tests
-make check      # everything CI runs
-make daemon     # run the background checks in the foreground (Ctrl+C stops)
-make preview W=45 H=32          # print one frame at a size, with live data
-make preview W=45 H=32 SCREEN=cpu        # any page, with an item open: services:ctr:NAME,
-                                         # settings:set:keys; overview:21:25 is at that time;
-                                         # also menu, help, find:TEXT, explore:/,
-                                         # logs:CONTAINER, logs:unit:NAME, logs:own
+make run                       # Build and launch the dashboard
+make build                     # Build ./bin/opsie
+make test                      # Run all tests
+make check                     # Run go vet, go test, and gofmt check (same as CI)
+make daemon                    # Run background checks in the foreground (Ctrl+C stops)
+make preview W=45 H=32         # Print one rendered frame at 45x32 using live data
+make clean                     # Remove bin/ and dist/
 ```
 
-`OPSIE_DESIGN=<name>` previews a [design](../internal/design/README.md) without choosing it, and `OPSIE_HISTORY=DIR` reads the recorded history from there. Without it, a development build without a history of its own shows the installed opsie's. A preview has only two readings, so where the graphs would be live it draws the last 24 hours.
+### Previewing pages and designs
 
-Builds from a checkout are development builds. They keep their own settings and audit log in `~/.config/opsie-dev` and `~/.local/state/opsie-dev`, say **dev** in the header, never update themselves, and never install background services (`opsie.service` or `opsie-mcp.service`): `make daemon` runs it by hand, keeping its status in `/run/opsie-dev` where the dev dashboard looks, so working on opsie never touches the copy you installed from a release.
+Use `make preview` with `SCREEN` to inspect any page or popup:
 
-The tests render every screen at sizes from 30×10 up to 200×60 and fail if any line is wider or taller than the terminal, so the phone layout can't quietly break.
+```bash
+make preview W=120 H=40 SCREEN=overview
+make preview W=120 H=40 SCREEN=cpu
+make preview W=120 H=40 SCREEN=services:ctr:NAME
+make preview W=120 H=40 SCREEN=settings:set:keys
+make preview W=120 H=40 SCREEN=overview:21:25
+make preview W=45 H=32 SCREEN=menu
+make preview W=120 H=40 SCREEN=find:ssh
+make preview W=120 H=40 SCREEN=explore:/
+make preview W=120 H=40 SCREEN=logs:CONTAINER
+make preview W=120 H=40 SCREEN=logs:unit:NAME
+make preview W=120 H=40 SCREEN=logs:own
+```
 
-## The overhaul
+Environment variables for previews:
 
-While the interface is being rebuilt, [docs/overhaul](overhaul/README.md) has the plan, the specs and the progress log. `make check` ends with a check that the log describes the code as it is: bring [PROGRESS.md](overhaul/PROGRESS.md) up to date and run `make handoff`.
+- `OPSIE_DESIGN=<name>` — Render with a specific design (`blocks`, `ribbon`, or `horizon`) without changing `config.toml`.
+- `OPSIE_HISTORY=<dir>` — Read recorded history from `<dir>`. If unset, a dev build without its own history reads the installed opsie's history in `/var/lib/opsie`.
+
+Because a preview collects only two samples, live charts display the last 24 hours instead.
+
+## Development build isolation
+
+Builds from `make` set `channel=dev` so they do not affect a release installation:
+
+- Settings live in `~/.config/opsie-dev`.
+- State and audit logs live in `~/.local/state/opsie-dev`.
+- The header shows **dev**.
+- Self-update and systemd service installation (`opsie.service` and `opsie-mcp.service`) are disabled.
+- `make daemon` writes status to `/run/opsie-dev`, where the dev dashboard reads it.
+
+## Architecture
+
+opsie has a small dependency footprint and talks to Linux interfaces directly.
+
+| Package | Responsibility |
+|---|---|
+| `cmd/opsie` | CLI entry point (`opsie`, `daemon`, `helper`, `mcp`, `motd`, `update`, `uninstall`, `preview`, `paths`). |
+| `internal/term` | Zero-ticker Linux terminal runtime: raw `termios`, `SIGWINCH`/`SIGCONT`, pausable `ppoll` input parser (VT/CSI/Kitty/SGR+X10 mouse/bracketed paste/focus/DEC 2026), OSC 52 clipboard, subprocess suspend/resume, inline mode. |
+| `internal/design` | Shared UI engine: 12-byte cell canvas, diffing ANSI `Painter`, content types (`Screen`, `Overview`, `Sheet`, `Detail`, `Ask`, `Log`, `Find`), `Glide` motion interpolation, and layout framing. |
+| `internal/design/<name>` | Isolated visual designs (`blocks`, `ribbon`, `horizon`). See [internal/design/README.md](../internal/design/README.md). |
+| `internal/tui` | Dashboard state, keyboard and mouse handling, data polling, time travel, and page content builders. |
+| `internal/metrics` | Direct Linux `/proc`, `/sys`, `/var/run/utmp`, `statfs`, and cgroup v1/v2 collectors (no `gopsutil`). |
+| `internal/dbus` | Pure-Go D-Bus wire client over `/run/dbus/system_bus_socket` with pipelined batch calls. |
+| `internal/systemd` | Systemd units, timers, and failed-unit queries over D-Bus (with CLI fallback) plus cgroup resource usage. |
+| `internal/history` | Append-only JSONL history logs paired with `mmap`-backed binary sidecars (`metrics.bin`, `apps.bin`, `services.bin`) for fast startup and reads. |
+| `internal/priv` | Privileged helper protocol (`sudo -n opsie helper`), Docker socket client with `/events` inspect cache, log merging, and privileged server actions. |
+| `internal/health` | Health checks, thresholds, action effects, and finding generation. |
+| `internal/daemon` | Background check loop, alert deduplication, notifications, scheduled backups, and history recording. |
+| `internal/mcp` | Optional MCP server (stdio and OAuth 2.1 HTTP) and approval web page. |
+| `internal/agents` | Incremental log readers for Claude Code, Codex, Antigravity, and OpenRouter spending checks. |
+
+## Tests and benchmarks
+
+The test suite verifies every page and design at widths from `30×10` up to `200×60`. It fails if any line exceeds the terminal width or height, or if a design omits an item or breaks isolation.
+
+Run the race detector (also run in CI):
+
+```bash
+go test -race ./...
+```
+
+Run benchmarks for rendering, metrics, history, and TUI composition:
+
+```bash
+go test -run '^$' -bench . -benchmem ./internal/design ./internal/design/all ./internal/metrics ./internal/history ./internal/tui
+```
+
+Generate dummy frames for every design and screen size into a directory:
+
+```bash
+FRAMES=/tmp/frames go test ./internal/design/all -run TestFrames
+```
+
+> [!WARNING]
+> Never call `Preview()` or `priv.Start` inside a Go test. They execute the current binary with `sudo`, which starts the test binary recursively as root.
 
 ## Releasing
 
-**Everything that goes to GitHub is signed, without exception**: every commit, every tag, every release. Set git up for it once (`gpg.format ssh`, `user.signingkey`, `commit.gpgsign true`), and don't make a release or a tag on GitHub's website: it can't sign with your key.
-
-On `main`, with everything committed:
+Every commit, tag, and release pushed to GitHub must be signed with SSH. Configure git once:
 
 ```bash
-scripts/release.sh publish v1.4.0 notes.md
+git config user.signingkey <path-to-key>
+git config gpg.format ssh
+git config commit.gpgsign true
 ```
 
-The notes are a bullet list; `opsie update` shows those bullets to everyone updating. The script checks that each new commit is signed, runs `make check`, builds the Linux binaries, signs their checksums with git's signing key (or `OPSIE_SIGNING_KEY`), makes a signed tag, publishes the release with all its files, and then pushes `main`. It asks nothing in between, so run it when you mean it. GitHub builds nothing: its workflow only checks the signature, builds the tag again and compares.
+Do not create tags or releases in the GitHub web interface, because GitHub cannot sign with your private key.
 
-- `scripts/release.sh build v1.4.0` only builds, into `dist/`. The same source gives the same files anywhere.
-- Who may sign is in `internal/update/signature.go` and in `install.sh`. The version is signed too, so an old release can't be passed off as a new one.
-- **The key:** an opsie only installs what's signed with a key it already knows. If it's lost, nobody can update but by installing again, so keep a copy somewhere safe, off the server. To go over to another, add it in both places, release that signed with the old key, and sign with the new one from then on. If it's stolen, do that at once, without the old one in the list.
+On `main`, with all changes committed and signed:
+
+```bash
+scripts/release.sh publish v1.5.0 notes.md
+```
+
+`notes.md` is a bullet list shown by `opsie update`. The script performs these steps without prompting:
+
+1. Verifies that all new commits are signed.
+2. Runs `make check`.
+3. Builds reproducible Linux `amd64` and `arm64` binaries into `dist/`.
+4. Signs `checksums.txt` (which includes the release version) using git's signing key or `OPSIE_SIGNING_KEY`.
+5. Creates a signed git tag, publishes the GitHub release with all artifacts, and pushes `main`.
+
+GitHub Actions does not build release binaries. Its release workflow verifies the signature, rebuilds the tag from source, and checks that the output matches byte-for-byte.
+
+### Build only
+
+```bash
+scripts/release.sh build v1.5.0
+```
+
+### Signing key management
+
+Trusted public keys are listed in `internal/update/signature.go` and `install.sh`. Because `opsie update` refuses binaries signed by unknown keys, keep a backup of the private signing key off the server.
+
+- **Key rotation:** Add the new public key in both files, publish a release signed with the old key, then sign future releases with the new key.
+- **Compromised key:** Remove the compromised public key, add the new key in both files, and publish a signed release immediately.

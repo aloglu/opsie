@@ -6,7 +6,7 @@ The picture is at the top of a page and only there. Under it opsie is calm, plai
 
 Pictures: `images/horizon-*.png`. Reference: `reference/horizon.js` (`H`), and the same picture in Go in `reference/horizon-original.go.txt` and `horizon-paint.go.txt`. Code: `internal/design/horizon/`: `horizon.go` (colours, what it's made of, the pages' names, the log), `land.go` (the picture and its reading), `lists.go` (Overview's lists, apps, tables). Built on 2026-12-20; where it isn't like the reference is under [Different from the reference](#different-from-the-reference).
 
-Read [BEHAVIOUR.md](BEHAVIOUR.md) first. `mix` and *ramp* are as in [RIBBON.md](RIBBON.md).
+Read [docs/behaviour.md](../../../docs/behaviour.md) first. `mix` and *ramp* are as in [ribbon/SPEC.md](../ribbon/SPEC.md).
 
 ## Colours
 
@@ -128,7 +128,7 @@ Time in soft, source in soft, text in ink, from column 22 (28 from 120 columns, 
 
 A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
 
-Buttons on *button*; the lit one is cream with ground. The owner wants buttons and questions coloured by what they do ([BEHAVIOUR.md](BEHAVIOUR.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) `#6fc3dc` with ground. The question's first row is in its tone, flat.
+Buttons on *button*; the lit one is cream with ground. The owner wants buttons and questions coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) `#6fc3dc` with ground. The question's first row is in its tone, flat.
 
 ## The phone's menu
 
@@ -150,7 +150,7 @@ Don't let the picture past the top of the page or into a list. Don't make it tal
 
 ## What the graphs show
 
-Live, 12 or 24 hours: [BEHAVIOUR.md](BEHAVIOUR.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times.
+Live, 12 or 24 hours: [docs/behaviour.md](../../../docs/behaviour.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times.
 
 ## Different from the reference
 

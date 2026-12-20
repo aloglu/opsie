@@ -1,11 +1,28 @@
 # Storage
 
-The **Storage** page charts the last seven days: how full the main disk is, and what the disks read and write, which is live until you press `h`. The line under the charts says when the disk will be full if it goes on like this, once it has been filling up steadily for a few days, and how much is safe to free.
+The **Storage** page monitors disk capacity, disk read/write activity, large directories, and safe space cleanup.
 
-- **What takes it** measures the main disk when you open the page (at the lowest priority, and kept for ten minutes) and lists its biggest folders. Open one for the folders inside it; when one folder holds nearly all of another, as your home folder does of `/home`, what's in that one is measured too.
-- **Safe to free** lists what can go without losing anything of yours, with how much each frees: trimming the system log to 500 MB, clearing packages apt already installed, removing packages nothing needs anymore (named in the confirmation, and never the running kernel), and Docker's unused images. Open one to free it after asking.
-- **Docker** has the room its images, containers, volumes and build cache take, and how much of it nothing uses. Open one to [clean up](docker.md).
-- **Other disks** have a row each, with how full they are.
-- **Drive** has the space on the main disk, with its filesystem, device and how many of its file slots (inodes) are taken, and what's being read and written now, each with its charts.
+## Charts and forecast
 
-Open a disk and choose **Explore** for its biggest folders, each with its size and its share of the folder it's in. It measures only when you ask, at the lowest priority, and stays on that disk. Docker's own folders point you at Docker's clean-up instead of being deleted.
+At the top of Storage:
+
+- **Disk fullness:** Always shows the last 7 days for the main filesystem.
+- **Disk activity:** Shows live read/write throughput by default; press `h` to switch to the last 7 days.
+
+If the main disk fills steadily over several days, the summary line predicts when it will reach 100% and states how much space is safe to free.
+
+## Sections
+
+- **What takes it:** Measures top-level directories on the main disk when you open Storage (runs at lowest I/O priority and caches results for 10 minutes). Open any folder to drill down. When one subfolder holds almost all of its parent's size (such as `/home/<user>` inside `/home`), opsie measures inside it automatically.
+- **Safe to free:** Lists items you can remove without losing user data, with estimated reclaimed space:
+  - Trim the systemd journal to 500 MB.
+  - Clear downloaded `apt` package caches.
+  - Remove unused packages (`apt autoremove`, listing each package before confirmation and never touching the running kernel).
+  - Remove unused Docker images.
+- **Docker:** Shows space used by Docker images, containers, volumes, and build cache, plus reclaimable space. Open a row to run cleanup (see [Apps (Docker)](docker.md#disk-cleanup)).
+- **Other disks:** Lists all other mounted real filesystems with current usage.
+- **Drive:** Shows capacity, filesystem type, device path, inode usage, and current read/write rates for the main disk.
+
+## Exploring any disk
+
+Open any filesystem row and select **Explore** to measure its largest directories on demand. Exploration stays strictly on that filesystem (never crossing mount boundaries) and runs at lowest priority. Selecting Docker internal directories directs you to Docker's cleanup actions instead of manual deletion.

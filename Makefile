@@ -7,7 +7,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION) -X main.channel=dev
 W ?= 45
 H ?= 32
 
-.PHONY: run build test check handoff handoff-check preview daemon clean
+.PHONY: run build test check preview daemon clean
 
 run: build
 	./bin/opsie
@@ -24,15 +24,6 @@ check:
 	go vet ./...
 	go test ./...  # CI also runs -race
 	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:"; gofmt -l .; exit 1)
-	@./docs/overhaul/handoff.sh check
-
-# handoff stamps docs/overhaul/PROGRESS.md as describing the code as it is.
-# Run it last, every time you stop; docs/overhaul/README.md says what it wants.
-handoff:
-	@./docs/overhaul/handoff.sh stamp
-
-handoff-check:
-	@./docs/overhaul/handoff.sh check
 
 # preview prints one frame at W×H: make preview W=45 H=32 [SCREEN=cpu|services:ctr:NAME|menu|find:TEXT|logs:NAME|...]
 preview: build

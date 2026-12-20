@@ -1,58 +1,143 @@
 # Using opsie
 
-opsie has ten pages: **Overview**, **CPU**, **Memory**, **Network**, **Storage**, **Services**, **Logs**, **Security**, **Agents** and **Settings**. **Overview** says when something needs you, and it also comes first on the page it's about.
+opsie organizes your server into ten pages: **Overview**, **CPU**, **Memory**, **Network**, **Storage**, **Services**, **Logs**, **Security**, **Agents**, and **Settings**.
 
-| Key | Does |
+Issues that need your attention appear first on **Overview** and at the top of their matching page.
+
+## Keyboard and mouse controls
+
+| Key | Action |
 |---|---|
-| `1`–`9`, `0` | go to a page; `0` is Settings |
-| `tab` / `shift+tab` | the next page / the one before |
-| `/` | find anything |
-| `↑` `↓` / `k` `j` | move through the page |
-| `PgUp` `PgDn` | fifteen rows; `space` goes down too |
-| `g` `G` / `home` `end` | first / last item |
-| `enter` | open the selected item |
-| `←` `→` | move through time, where the page has a day or a week; on Settings, change the selected setting |
-| `h` | what the graphs show: live, 12 hours or 24 hours |
-| `[` `]` | the event before / the next one; with details open, those of the item before / after |
-| `esc` | back: from details, then to now |
-| `l` | the log of what's selected |
-| `r` or `F5` | check everything again now, then say what changed |
-| `?` | every key |
-| `q` | quit |
+| `1`–`9`, `0` | Open a page (`0` is Settings) |
+| `tab` / `shift+tab` | Go to the next or previous page |
+| `/` | Open Find to search anywhere |
+| `↑` `↓` or `k` `j` | Move selection up or down |
+| `PgUp` `PgDn` | Scroll 15 rows (`space` also scrolls down) |
+| `g` `G` or `home` `end` | Jump to the first or last item |
+| `enter` | Open details for the selected item |
+| `←` `→` | Move through time on chart pages; change the selected value on Settings |
+| `h` | Switch chart range: `live`, `12h`, or `24h` |
+| `[` `]` | Jump to the previous or next event; with details open, switch to the previous or next item |
+| `esc` | Close details, clear a filter, or return to the current time |
+| `l` | Open logs for the selected container or service |
+| `r` or `F5` | Refresh all checks immediately and report changes |
+| `?` | Show all keyboard shortcuts |
+| `q` | Quit opsie |
 
-The line at the bottom shows the keys that work where you are. Everything can be tapped too: a tap opens a row (on Logs the first selects the line, which shows it whole), a tap on a chart goes to that time, buttons and hints press, and the wheel scrolls.
+The bottom bar displays the active keys for your current view. Mouse and touch work everywhere:
 
-**Live, 12 hours or 24 hours.** The graphs of Overview, CPU, Memory and Network are live: a column is a reading, and they move over with each new one. `h` goes on to the last 12 hours, then the last 24, and back to live. The line under the graphs says at its right which it is, and a tap on that does the same. It counts for every page, opsie remembers it, and it's in Settings as **Graph range**. Live graphs start empty when you open opsie. On Storage, how full the disk is always has its seven days, and `h` has its activity live or over the same week. Security's chart is always of the last 24 hours.
+- Click or tap a row to open it (on **Logs**, the first tap selects and expands the line; the second opens its details).
+- Click or drag along any chart to inspect a past time.
+- Click buttons, range labels, and bottom hints.
+- Use the scroll wheel to scroll lists and details.
 
-**Through time.** `←` `→`, a tap on a chart or dragging along it goes to a moment in them (from live graphs, into the last 24 hours): the figures are of that time, and on Overview so are the apps that used the most CPU, memory and network. `[` and `]` go straight to when something happened. `esc` is back to now. What isn't recorded stays as it is now, and says so. It needs the [background checks](background-checks.md), which keep the history.
+## Charts and time travel
 
-**Find.** Press `/` on any page and type part of a name: `restart blog`, `ssh`, `quiet hours`. It finds things to do, pages, places to go, logs, sections of the settings and the settings themselves, each under its own heading. Each opens what it names. `↑` `↓` choose, `enter` goes. Anything that changes the server still asks first.
+### Graph ranges (`live`, `12h`, `24h`)
 
-**Details** look the same wherever they open: the title and how the thing is, what it means, its charts, its facts, the last lines of its log, and its buttons at the bottom. They're a popup over the page, and on a phone a page of their own. A name in blue opens something else: `↑` `↓` reach it, `enter` opens it, and `esc` comes back.
+On **Overview**, **CPU**, **Memory**, and **Network**, charts show live readings by default. Each column is a new sample, and columns roll left as data arrives.
 
-Each button shows its letter before its name, and an action has the same letter wherever it appears. The letters work once the item is open, not from the list. `←` `→` or `tab` choose a button, `enter` presses it, `PgUp` `PgDn` scroll what's above, and `esc` goes back to the item you opened. When an action asks you to type something, `tab` moves between the field and **Cancel**. In the details of something with a history, `h` goes from live to the last hour, 12 hours, 24 hours and seven days.
+Press `h` (or tap the range label under the charts) to switch between `live`, `12h`, and `24h`. The selection applies to all pages and saves to **Settings → Customize → Graph range**. Live charts start empty when you launch opsie.
 
-Details open with the first button selected. Buttons go from harmless to drastic, after the one that's called for now, if there is one: that's green. Amber ones interrupt something, such as a restart, and red ones stop or delete something. The question that follows has the same colours. Anything that changes the server asks first with **Cancel** selected, and there the letters are ignored, so a stray key or a double Enter can't go ahead by accident.
+Exceptions:
 
-**Logs** is everything that was written on the server in one list, the newest line at the top, and follows it: the system's journal, every container, and what was done from opsie, with who wrote each line before it. `s` lists them, to open only one, and `esc` goes back to everything. It starts with the newest 2,000 lines and reads further back as you go down, to 20,000. The chart is when its lines were written, errors in red: `←` `→` or a tap goes to a time. Moving down stops following and lights a line, which is shown whole however long it is; `g` goes back to the newest. Lines written as JSON are put as text, the message first.
+- **Storage** always displays 7 days for disk fullness. `h` toggles disk read/write speed between live and 7 days.
+- **Security** always displays the last 24 hours of failed logins.
 
-| Key | On Logs |
+### Moving through time
+
+If [background checks](background-checks.md) are enabled, opsie records history for time travel:
+
+- Press `←` or `→`, click a chart, or drag horizontally across a chart to inspect any point in the past 24 hours (or 7 days on Storage). Dragging on a live chart switches temporarily to 24-hour history.
+- Press `[` or `]` to jump directly to recorded spikes, restarts, or alerts.
+- Figures, charts, and per-app rankings update to show that moment. Tables without historical data stay current and say so.
+- Press `esc` (or change pages) to return to the present.
+
+## Find (`/`)
+
+Press `/` on any page and type part of a name or action, such as `restart blog`, `ssh`, or `quiet hours`. Find searches actions, pages, items, settings sections, and individual settings. Select a result with `↑`/`↓` and press `enter`. Any action that modifies the server still asks for confirmation.
+
+## Details and actions
+
+Pressing `enter` on any item opens its details—as a popup on desktop terminals and as a full screen on phones.
+
+Details always follow the same order:
+
+1. Title and current status
+2. Plain-language explanation
+3. History charts (press `h` inside details to cycle through live, 1h, 12h, 24h, and 7d)
+4. Key facts (highlighted links can be opened with `enter`)
+5. Recent log lines (where applicable)
+6. Action buttons pinned to the bottom
+
+### Button colors and safety
+
+Buttons appear in order of impact:
+
+- **Recommended action** (when one applies): highlighted in the design's accent color (mint in Blocks and Ribbon, sky-blue in Horizon).
+- **Normal actions** (view logs, open shell, inspect): neutral button color.
+- **Interrupting actions** (restart, reload): amber.
+- **Destructive actions** (stop, remove, delete, reboot): red.
+
+Each button shows a single-letter shortcut that works only while the detail view is open. Use `←`/`→` or `tab` to select a button and `enter` to run it.
+
+Every action that changes the server opens a confirmation prompt with **Cancel** selected by default and shortcut letters disabled, preventing accidental changes.
+
+### Running jobs
+
+When you run an action (such as updating or restarting an app), opsie shows each step live with elapsed time and command output. After the change completes, opsie verifies that the service or container is healthy and reports total downtime.
+
+- Press `esc` to leave the job running in the background. The top bar shows progress and completion status.
+- Starting a second action queues it automatically.
+- If a step fails, opsie stops, shows the error and recent container logs, pauses queued jobs, and offers **Retry** or **Roll back** (for failed updates).
+- Past job records are saved in `~/.local/state/opsie/runs.jsonl` and can be viewed in **Logs → opsie's own** or **Overview → Everything that happened**.
+
+## Logs
+
+The **Logs** page merges the systemd journal, all Docker container logs, and opsie's own action history into one live stream, newest lines at the top.
+
+- Starts with the newest 2,000 lines and loads older lines as you scroll (up to 20,000).
+- Formats structured JSON log lines into readable text with the message first.
+- Moving down pauses live following and expands the selected line to full length. Press `g` to return to the top and resume following.
+- Use `←`/`→` or click the chart to jump to a time window.
+
+| Key | Action on Logs |
 |---|---|
-| `f` | only lines with what you type, or from who you type; `esc` clears it |
-| `v` | only errors |
-| `e` `E` | the next error / the one before (`]` `[` too) |
-| `s` | all the logs, to open another |
-| `o` | what was done from opsie |
-| `enter` | open what the line is about |
+| `f` | Filter by text or source name (`esc` clears the filter) |
+| `v` | Toggle errors-only view |
+| `e` / `E` | Jump to the next or previous error (`]` and `[` also work) |
+| `s` | Choose a single log source (`esc` returns to all logs) |
+| `o` | Show opsie's own action log and audit log |
+| `enter` | Open details for the service or container that wrote the line |
 
-**Opening.** opsie shows what it found the last time at once, on every page, with "Last seen … ago, checking again…", and swaps in fresh results as they come: what's on the server in about half a second, then the images and the sites. A site or registry asked recently isn't asked again until its time is up, the same as when opsie is left running. What it found is kept in `last-seen.json`, and what it added up from your AI agents' logs in `agents.cache`, in its state folder (`~/.local/state/opsie`), readable only by you.
+## Startup, performance, and focus
 
-**Actions show their steps.** When you restart, update or stop something, its details stay open on it: each step is listed as it runs, with the last line it printed, and after the change opsie checks that it works, that the container runs, the tunnel is connected and the sites behind it answer. It ends by saying what it found and how long things were out. You can press `esc` and get on with something else: the top row says what's running, and when it's done it says so there until you've looked. Another action you ask for waits its turn. If a step fails, opsie stops there, says why with the last lines the container wrote, and waits for you before running anything else that was waiting; after a failed update it offers to go back to the version that was running. Every action is kept, with its steps and what it printed: on Logs, under **opsie's own**, and in **Everything that happened** on Overview. They're stored in `runs.jsonl` in opsie's state folder.
+- **Instant startup:** On launch, opsie immediately displays the last-seen state from `~/.local/state/opsie/last-seen.json` (marked with its age) and loads recorded history from binary sidecar files, then swaps in fresh server readings within a fraction of a second.
+- **Lazy agent scanning:** AI agent session logs are read only when you open the **Agents** page (or the phone menu), keeping startup fast and memory usage low.
+- **Unfocused terminals:** When your terminal window loses focus, opsie pauses animations and slows live polling to every 10 seconds until focus returns.
 
-## On a phone
+## Phone layout
 
-Any SSH client that passes touches through as mouse events works: Termius, Blink, JuiceSSH and others. Under 76 columns everything stacks into one scrolling column. Overview, CPU, Services and Logs are along the bottom, within reach of your thumb, and **Other** (or `m`) has the rest, each with its reading. Details and questions fill the screen, with buttons big enough for a thumb at the bottom, **Close** among them. `?` has the keys and `q` quits, there too. Turn the phone sideways and the pages move to the top.
+Any SSH app that sends touch events as terminal mouse clicks works (such as Termius, Blink, or JuiceSSH).
 
-## How it looks
+Below 76 columns, opsie switches to phone layout:
 
-opsie needs a terminal with true color, which nearly all have today. **Settings → Customize → Design** picks how everything is drawn; `blocks` is the one there is so far. What's on a page and what the keys do is the same in every design.
+- Content stacks into a single scrollable column.
+- **Overview**, **CPU**, **Services**, and **Logs** appear in a bottom bar.
+- **Other** (or `m`) opens the remaining pages with a summary reading for each.
+- Details and confirmations fill the full screen with large bottom buttons.
+- Nothing is preselected until you tap or press an arrow key.
+
+Rotate the phone horizontally to switch back to the top navigation bar.
+
+## Designs
+
+opsie requires a true-color terminal (supported by nearly all modern terminal emulators).
+
+Open **Settings → Customize → Design** to choose from three designs:
+
+- **`blocks`** (default) — Solid color panels and a responsive tile grid for Docker apps on Services.
+- **`ribbon`** — Gradient ribbons, hatched tracks, and a ribbon list for apps on Services.
+- **`horizon`** — Sky-and-hill landscape charts and layered app hills on Services.
+
+All three designs show the same information and use the same keys.

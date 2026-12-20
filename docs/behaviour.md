@@ -2,7 +2,7 @@
 
 What's on each page, where it goes, and what keys and taps do. It's the same in every design. Where the app's made-up figures appear below (photos, 512M…) they're the reference's.
 
-It's all built, in `internal/tui` and the frame in `internal/design`. The rules behind it, each with its test, are in [docs/design.md](../design.md).
+It's all built, in `internal/tui` and the frame in `internal/design`. The rules behind it, each with its test, are in [design.md](design.md).
 
 ## Sizes
 
@@ -222,7 +222,7 @@ Measured on the owner's server, 2026-12-19, from the key to a page that's full: 
 
 ## How things move
 
-The owner: "graphs moving much more smoother. As well as the numbers switching smoother." The rules are in [design.md](../design.md#motion). How it works:
+The owner: "graphs moving much more smoother. As well as the numbers switching smoother." The rules are in [design.md](design.md#motion). How it works:
 
 - `design.Glide` (`internal/design/glide.go`) changes the *content* before a design draws it, so every design has it without doing a thing. `Aim` takes new content and finds what's measured in it, by page and ID; `Move` puts it where it is by now. It starts fast and slows down as it gets there.
 - What glides: a chart's figure, columns, last column and bars; the amounts in tables and rankings; apps' figures, facts and pips; the needle of the moment. A number in a text keeps its form on the way (`1010K/s`, `5.0%`). Names, states and levels are those of now.
@@ -352,7 +352,7 @@ No pictures, no script, and nothing loaded from anywhere; the page's security po
 
 ## Running actions
 
-Every action is a job with steps and a check at the end ([design.md](../design.md), "Every action is a job"). How that's shown:
+Every action is a job with steps and a check at the end ([design.md](design.md), "Every action is a job"). How that's shown:
 
 - While it runs, the details it was asked from show its steps in the place of the facts, and leave out what it means and the charts: what it does, how long it has taken, the last line it printed.
 - The pages' row says what runs (right end; on a phone, the row above the tabs), and what came of it until it's been seen.

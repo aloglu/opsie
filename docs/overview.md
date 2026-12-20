@@ -1,39 +1,75 @@
 # Overview
 
-opsie opens on **Overview**. The charts are at the top. The line under them says how things are, like "One problem and two warnings." When the main disk is filling up fast enough to be full within two weeks, the line under it says when.
+**Overview** is the first page you see when you open opsie. It summarizes server health, shows 24-hour or live charts, and lists problems that need action.
 
-**What needs you** is under it, worst first: each failed service, unhealthy container or pending restart on a row of its own, red for a problem and amber for a warning, with what's wrong. Five are there, and the last row opens the rest. Open one for what it means and what you can do about it, like **Restart** for a failed service or **Install all**; anything that changes the server asks first. It opens right there; **Open Memory**, or whichever page it belongs to, goes to that page. When you've dealt with one, it's gone at the next check. 
+## Charts and summary line
 
-**Snooze** (`z`, in a warning's details) puts it off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
+The top of Overview displays four charts: **CPU**, **Memory**, **Network**, and **Drive**.
 
-**The charts** are of CPU, memory, network and drive, each with its reading. They're live; `h` shows the last 12 or 24 hours. A tap on a name, or the number beside it, goes to its page. `←` `→`, or dragging along a chart, move through the day, and `[` `]` go to when something happened: the readings, **CPU by app** and what's marked under **Last 24 hours** are then of that time, so you can see what a spike was. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Past its warning line a column is amber, and past the problem line red.
+- Charts show live readings by default. Press `h` (or tap the range label) to switch between `live`, `12h`, and `24h`.
+- Columns turn amber above the warning threshold and red above the problem threshold.
+- Click a chart's title or press its number key (`2`–`5`) to open its full page.
+- Press `←`/`→`, click, or drag along any chart to move through time. Press `[` or `]` to jump between recorded events.
+- When you view a past time, the figures, **CPU / Memory / Network by app**, and **Last 24 hours** update to match that moment.
 
-**CPU by app** has the apps that used the most at that time. **Last 24 hours** lists the last day's restarts, warnings, backups and the busiest stretch; opening one goes to when it was.
+The summary line under the charts reports current health (for example, `One problem and two warnings.`). If the main disk is filling up fast enough to run out of space within 14 days, a second line predicts when it will be full.
 
-**Worth knowing** is news that needs nothing from you, like a newer image or who can log in. **Everything that happened** has all that **Last 24 hours** had no room for, and **Everything that's fine** names the checks that found nothing, with what each one saw.
+Without [background checks](background-checks.md) enabled, opsie has no saved history and charts show only readings collected since you opened the dashboard.
 
-## The checks
+## What needs you
 
-| Check | Looks at |
+Below the summary line, **What needs you** lists active issues, worst first:
+
+- **Red** indicates a problem (failed service, unhealthy container, critical disk/memory usage, down site).
+- **Amber** indicates a warning (pending security updates, expiring storage, elevated load).
+
+Overview shows the top five items. If more exist, a sixth row opens the full list.
+
+Press `enter` on any item to see what it means and run a fix directly (such as **Restart** or **Install all**). Every detail view also has a button to jump to the item's full page. Resolved items disappear on the next check.
+
+### Snoozing warnings
+
+To hide a warning for 24 hours, open it and select **Snooze** (or press `z`).
+
+- Snoozed warnings move to **Worth knowing**, where you can un-snooze them at any time.
+- Problems cannot be snoozed. If a snoozed warning worsens into a problem, it returns immediately.
+- Snoozing affects only the dashboard display; background alerts continue normally.
+
+## Activity and status sections
+
+Below **What needs you**, Overview displays:
+
+- **CPU, Memory, and Network by app:** The Docker apps using the most resources now (or at the selected past moment).
+- **Last 24 hours:** Recent restarts, warnings, out-of-memory kills, backups, and busy periods. Open any event to jump to its time on the charts.
+- **Worth knowing:** Informational items that need no immediate action (such as newer Docker images or SSH key counts).
+- **Everything that happened:** Complete list of recent events and opsie job runs.
+- **Everything that's fine:** All health checks that passed, with their current readings.
+
+## Health checks
+
+opsie runs the following checks every 30 seconds (configurable via `check_seconds`):
+
+| Check | What it verifies |
 |---|---|
-| CPU load, memory, swap | load per core and available memory against your thresholds |
-| Disks | space and inodes on every real filesystem |
-| Services | systemd units in the failed state |
-| Containers | unhealthy containers, restart loops, containers that exited with an error |
-| Restart | whether an installed update (usually a kernel) is waiting for a reboot, and which packages |
-| SSH login | whether passwords or root password logins are allowed |
-| SSH keys | how many keys can log in, per user |
-| Firewall | whether ufw or nftables is active, and how many rules it has |
-| Clock | whether network time sync is on and synchronized |
-| Passwordless sudo | whether your account gets root without a password |
-| Updates | security updates waiting, stale package lists, whether automatic updates are on, services still running replaced libraries |
-| Failed logins | SSH login attempts in the last day, and whether anything slows guessing down |
-| Docker ports | each container with ports open to the internet, which ufw can't filter (databases count as problems) |
-| Container logs | logs with no size limit, and logs that have grown large |
-| Nightly backups | whether last night's backups were made, checked and copied off the server |
-| Tunnel | whether cloudflared runs and is connected, and whether the apps behind its hostnames answer |
-| Sites | whether each public hostname, and any extra site, answers visitors quickly and with a valid certificate |
-| Background checks | whether the background service is on and checking, and whether alerts get through |
-| New images | containers whose image tag now points at a newer image (news, never an alert) |
+| CPU load, memory, swap | Load per CPU core, available memory, and swap usage against configured thresholds |
+| Disks | Used space and inode usage on all real filesystems |
+| Services | Systemd units in the `failed` state |
+| Containers | Unhealthy Docker containers, restart loops, and containers that exited with errors |
+| Restart required | Whether an installed package update (such as a kernel) requires a reboot |
+| SSH login | Whether SSH password authentication or root password login is enabled |
+| SSH keys | Number of authorized SSH keys per user |
+| Firewall | Whether `ufw` or `nftables` is active and how many rules exist |
+| Clock | Whether network time synchronization (NTP) is enabled and synchronized |
+| Passwordless sudo | Whether your user account has passwordless `sudo` access |
+| Updates | Pending security updates, stale package lists, automatic update status, and services still using outdated libraries |
+| Failed logins | SSH login attempts in the last 24 hours and whether `fail2ban` is active |
+| Docker ports | Container ports published to the internet bypassing `ufw` (databases are flagged as problems) |
+| Container logs | Docker containers with unlimited log sizes or very large log files |
+| Nightly backups | Whether scheduled backups ran, passed verification, and uploaded to remote storage |
+| Tunnel | Whether `cloudflared` is running, connected, and able to reach local apps |
+| Sites | Whether each tunnel hostname and extra site responds quickly with a valid TLS certificate |
+| Background checks | Whether `opsie.service` is active and able to send alerts |
+| New images | Whether any running container image tag has a newer digest on its registry (informational only) |
+| AI agent spending | Whether any OpenRouter key is low on credits, exhausted, or rejected |
 
-Open any line to see what it means and what you can do about it: restart a failed service or clear its failure, restart or start a container, turn on time sync, or restart or shut down the server, now or at a time like 04:00 (each asks first, and one that's set can be cancelled until it happens).
+Open any check row to inspect details or take action (including restarting a service, fixing a setting, or scheduling a server reboot).

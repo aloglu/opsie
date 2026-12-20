@@ -1,40 +1,88 @@
 # Backups
 
-Open a project and choose **Backups** to save the app into one file: its compose folder and its Docker volumes, which together hold everything it keeps. **Back up** stops the app while it's copied, so databases are saved whole, and starts it again; **Live backup** skips the downtime. Folders mounted from outside the app's folder aren't included, and the screen names them. Backups go to `~/opsie-backups` (a folder in your home, or under `/mnt`, `/media`, `/srv` or `/var/backups`), belong to you so you can copy them off the server, and the last five of each app are kept. Both are under **Settings → Backups**, which also has every app's last backup.
+opsie backs up Docker Compose apps into single archives containing each app's Compose directory and its Docker volumes.
 
-**Scheduled backups.** Nothing is backed up on its own until you ask for it: **Back up** makes one whenever you like, and that's all there is by default. Turn on **Schedule** for an app (or list it under `nightly`) and the background service backs it up at `at` (03:30), checks the new file opens, and copies it off the server if you set that up. **Interval** (`every_days`) spaces them out: 1 is every night, 7 once a week. The checklist warns when one was missed or failed, so you hear about it.
+> [!NOTE]
+> Directories bind-mounted from outside an app's own folder are not included in backups. opsie lists any excluded mounts on the app's Backups screen.
 
-**How much space it takes.** An app's Backups screen says what its data takes now, before any backup is made, and what its kept backups add up to; a backup is compressed, so it's usually smaller than the data. **Back up all** shows the total of all backups on the server. Where copies go off the server, the screen also says what each copy is, what that comes to in a week on the schedule, and whether anything clears the old ones.
+## Manual and scheduled backups
 
-**Verify** reads a backup end to end without restoring it: the file matches the checksum written next to it when it was made, and with the key at hand, that it decrypts and unpacks whole.
+Open any Docker app and select **Backups**:
 
-**Copies off the server.** A backup that lives only on the server is gone with the server. Set one under **Settings → Backups → Remote** and every backup, nightly or by hand, is also copied:
+- **Back up:** Stops the app while copying so databases are saved cleanly, then starts it again.
+- **Live backup:** Copies files without stopping the app (asks for confirmation because active databases may need recovery after restore).
+- **Verify:** Checks an archive end-to-end against its checksum and confirms it decrypts and unpacks completely without modifying the running app.
 
-- over **SSH**, to `user@host:folder` (with `ssh_port`), using your own SSH key and known_hosts, so the other machine has to be one you've connected to before. The folder is an absolute path, or one inside that user's home (`backups/harbor` or `~/backups/harbor`); or
-- to **S3-compatible storage**: Cloudflare R2, Backblaze B2, AWS S3, Wasabi, or your own. For R2, the endpoint is `https://ACCOUNT_ID.r2.cloudflarestorage.com` and the region `auto`. Each upload is signed and goes over https.
+Backups are saved to `~/opsie-backups` (configurable to any path under your home directory, `/mnt`, `/media`, `/srv`, or `/var/backups`), owned by your user, keeping the newest 5 backups per app by default.
 
-A backup that isn't encrypted is copied as it is, and the Backups screen says so.
+### Scheduled backups
 
-By default opsie never deletes anything off the server, so the copies there keep adding up: a full copy of every scheduled app, every time. If you pay for that space or are on a free plan, set **Remote retention** (`keep_remote`) to how many copies of each app to keep. After a new copy arrives, opsie deletes the older ones there, over SSH or from the bucket. It only ever deletes files it put there itself, and never the newest ones you asked it to keep.
+No apps are backed up automatically until you schedule them.
 
-Give each server a folder of its own, over SSH or as the bucket's `prefix`. Two servers that share one, and both have an app with the same name, would clear each other's copies of it.
+Turn on **Schedule** for an app (or add its name to `[backup] nightly` in `config.toml`). The [background service](background-checks.md) then runs at `at` (default: `03:30`) every `every_days` (default: `1` for nightly, `7` for weekly), verifies each archive, and uploads copies to configured remote storage. Missed or failed backups appear in the health checklist and trigger alerts.
 
-The S3 key only has to write to the bucket, which is safest: a stolen key then can't read or delete your backups. Remote retention also needs it to list and delete, and fetching backups onto a new server needs it to list and read.
+### Disk space estimates
 
-**Restore** puts a backup back: the app stops, its folder and volumes are swapped for the backup's, and it starts again. Nothing is deleted: what was there is set aside next to it, and the Backups screen offers to delete it once you're happy. The backup is unpacked in full before anything is touched, so a damaged file or a wrong key changes nothing.
+An app's Backups screen shows its current data size and the total size of its stored backups (archives are compressed). **Back up all** shows total local backup storage, estimated weekly remote upload size, and whether remote retention is active.
 
-**Moving to another server, or getting one back.** Two screens under Settings → Backups do every app in one go.
+## Remote copies (SSH and S3)
 
-On the server you're leaving, **Back up all** backs up each app in turn, copies each off the server if that's set up, and lists any folder an app mounts from outside its own, which isn't in its backup. With encryption on, a copy of opsie's own settings goes along, encrypted like the rest; they hold tokens and keys, so they never travel unencrypted.
+Configure remote storage under **Settings → Backups → Remote** to copy every manual and scheduled backup off the server automatically:
 
-On the new server, install Docker and opsie, then open **Settings → Backups → Restore** (Services offers it too while nothing runs there):
+- **SSH (`user@host:folder`):** Uses your SSH key and `~/.ssh/known_hosts` (connect to the host once manually first so its host key is trusted). The folder can be absolute or relative to the remote user's home. Set `ssh_port` if not `22`.
+- **S3-compatible object storage:** Supports AWS S3, Cloudflare R2 (endpoint `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, region `auto`), Backblaze B2, Wasabi, MinIO, and others. Uploads are signed over HTTPS.
 
-1. Get the backups into the backup folder. **Fetch** brings the newest backup of each app from S3 or over SSH, once you've said where they are under Remote or Object storage. Over SSH opsie uses your own key or forwarded agent and only connects to a machine already in your `known_hosts`. Or copy the files there yourself.
-2. **Restore** puts every app that isn't on the server yet back from its newest backup and starts it, one at a time; one that fails doesn't stop the rest. If the backups are encrypted and the key isn't on the server, it asks you to paste the secret key once, and afterwards offers to keep it there.
-3. **Restore settings**, if a copy came along. The settings that were on the new server are kept beside them as `config.toml.before-restore`.
+> [!IMPORTANT]
+> Give every server its own remote folder or bucket `prefix`. If two servers share a path and run an app with the same name, retention cleanup on one server can delete the other server's backups.
 
-An app's folder goes back where it was. If that place can't exist on the new server, as when its user has another name, it goes into the new server's `apps_dir` instead; the screen shows where each will land before you confirm. A **Cloudflare Tunnel** is restored but not started: while it still runs on the old server, starting it on the new one would send visitors to both. Stop it on the old server, then start it from Services.
+### Remote retention and key permissions
 
-A restore doesn't bring over folders mounted from outside an app's own, Docker itself, the firewall, SSH settings or system services. An image an app builds is built again from its folder, and one tagged `latest` may be newer than what the old server ran.
+By default (`keep_remote = 0`), opsie never deletes remote backups. Set **Remote retention** (`keep_remote`) to keep only the newest *N* copies per app; older opsie-created backups are deleted after a new upload succeeds.
 
-**Encryption** (Settings → Backups) uses [age](https://age-encryption.org). Make a key and opsie keeps the secret key in `~/.config/opsie/backup-key.txt`, so restores here just work; save a copy somewhere else, like a password manager, because a backup you copied off the server is useless without it. You can then remove it from the server, and restores ask you to paste it. Or use the public key of an age key you already have. Making a new key keeps the old one in the file, so older backups still open.
+Minimum S3 key permissions:
+
+- **Upload only:** Write permission.
+- **Upload + remote retention:** Write, list, and delete permissions.
+- **Fetch onto a new server:** List and read permissions.
+
+## Encryption (`age`)
+
+Enable encryption in **Settings → Backups** using [age](https://age-encryption.org):
+
+- Generate a new key pair in opsie, or paste an existing `age1...` public key.
+- opsie saves generated secret keys to `~/.config/opsie/backup-key.txt` so local restores work automatically.
+- **Back up this secret key off the server** (for example, in a password manager). Encrypted remote backups cannot be recovered without it.
+- You may remove the secret key from the server after saving it elsewhere; restores will prompt you to paste it when needed.
+- Generating a new key keeps older secret keys in `backup-key.txt` so previous backups remain readable.
+
+Unencrypted backups are uploaded as-is; the Backups screen warns when encryption is off.
+
+## Restoring one app
+
+Open an app's Backups screen and select **Restore**:
+
+1. opsie unpacks and verifies the entire archive before changing anything. A damaged archive or wrong key leaves the app untouched.
+2. opsie stops the app, moves the existing folder and volumes aside as a safety copy, swaps in the restored data, and starts the app.
+3. Once you confirm everything works, delete the safety copy from the Backups screen.
+
+## Migrating to a new server
+
+### On the old server
+
+Open **Settings → Backups → Back up all**. opsie backs up every app in turn, uploads each to remote storage if configured, and lists any external bind mounts that are not included.
+
+If encryption is enabled, opsie also includes an encrypted copy of `config.toml`. Unencrypted settings are never uploaded because they contain tokens and keys.
+
+### On the new server
+
+Install Docker and opsie, then open **Settings → Backups → Restore** (also offered on **Services** when no apps are running):
+
+1. **Fetch:** Configure your SSH or S3 remote and pull the newest backup of each app (or copy backup files into `~/opsie-backups` manually).
+2. **Restore:** Restores and starts each missing app one by one. A single failure does not stop the remaining apps. If backups are encrypted and no key is present, opsie prompts you for the secret key once.
+3. **Restore settings:** Restores `config.toml` if included, saving the previous file as `config.toml.before-restore`.
+
+### Migration notes
+
+- Apps restore to their original path. If that path cannot exist on the new server (for example, a different username), opsie places the app under `apps_dir` and shows the destination before confirmation.
+- A **Cloudflare Tunnel** app is restored stopped so it does not conflict with the old server. Stop the tunnel on the old server, then start it on the new one.
+- Server migration restores Docker apps and `config.toml` only. External bind mounts, Docker daemon config, firewall rules, SSH config, and systemd services are not transferred. Images built locally are rebuilt from source, and images tagged `latest` may pull newer versions.

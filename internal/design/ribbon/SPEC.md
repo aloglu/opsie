@@ -4,7 +4,7 @@
 
 Pictures: `images/ribbon-*.png`. Reference: `reference/ribbon.js` (`R`). Code: `internal/design/ribbon/`: `ribbon.go` (colours, headings, pages, charts, the log), `lists.go` (Overview's lists, apps, tables). Built on 2026-12-20; where it isn't like the reference is under [Different from the reference](#different-from-the-reference).
 
-Read [BEHAVIOUR.md](BEHAVIOUR.md) first. `mix(a, b, t)` is `design.Mix`. A **ramp** is a list of colours with equal steps between them, mixed in linear light: `ramp(0)` is the first, `ramp(1)` the last.
+Read [docs/behaviour.md](../../../docs/behaviour.md) first. `mix(a, b, t)` is `design.Mix`. A **ramp** is a list of colours with equal steps between them, mixed in linear light: `ramp(0)` is the first, `ramp(1)` the last.
 
 ## Colours
 
@@ -123,7 +123,7 @@ On the ground, quiet. Time in *dim*, source in *soft*, text in ink. A warning or
 
 A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
 
-Buttons are on *button*; the lit one is ink with ground. The owner wants buttons and questions coloured by what they do ([BEHAVIOUR.md](BEHAVIOUR.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) mint with ground. The question's first row is in its tone, flat.
+Buttons are on *button*; the lit one is ink with ground. The owner wants buttons and questions coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) mint with ground. The question's first row is in its tone, flat.
 
 ## The phone's menu
 
@@ -146,7 +146,7 @@ Don't fill anything big with the gradient: the strip on a phone (4 rows) is the 
 
 ## What the graphs show
 
-Live, 12 or 24 hours: [BEHAVIOUR.md](BEHAVIOUR.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.
+Live, 12 or 24 hours: [docs/behaviour.md](../../../docs/behaviour.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.
 
 ## Different from the reference
 

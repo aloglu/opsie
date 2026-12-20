@@ -1,9 +1,37 @@
-# How opsie gets root
+# Admin access and audit log
 
-opsie runs as you. Checks and actions that need root go through a small helper it starts once with `sudo -n opsie helper`, which answers a fixed list of requests (read the SSH config, list containers, restart a unit, and so on) and refuses anything else. It exits when opsie does.
+opsie runs as your regular user account, not as `root`.
 
-If your sudo asks for a password, opsie opens with those checks marked as locked; open **Admin access** and choose **Unlock** to type your password once.
+## How privileged operations work
 
-Every action is written to an audit log before it runs and again with its result (secrets like a pasted backup key are left out). `o` on **Logs** lists them, newest first, with whether each worked, and so does **Actions taken** in Find; `opsie paths` shows where the file is.
+Checks and actions that require root privileges (reading SSH config, inspecting Docker containers, managing firewall rules, restarting systemd units, or running backups) run through a dedicated helper process started once with:
 
-When you install the optional background services (`opsie.service` for background checks or `opsie-mcp.service` for the MCP server), opsie copies its release binary to `/usr/local/libexec/opsie/opsie` (owned by root) so systemd can run those services as root. Local or SSH `opsie mcp` runs as you and uses `sudo -n opsie helper` for privileged checks and actions.
+```bash
+sudo -n opsie helper
+```
+
+The helper accepts only a fixed set of built-in requests and rejects arbitrary commands. It exits automatically when you close opsie.
+
+### If your sudo requires a password
+
+If passwordless `sudo` is not configured, opsie starts normally and marks privileged items as locked. To unlock them for the current session:
+
+1. Open **Admin access** (on Overview or in Settings).
+2. Select **Unlock**.
+3. Enter your `sudo` password once.
+
+## Audit log
+
+opsie records every action to an audit log before it starts and again with its result when it finishes. Secrets (such as backup keys, tokens, and passphrases) are omitted.
+
+View the audit log in any of these ways:
+
+- Press `o` on the **Logs** page.
+- Press `/` (Find) and search for **Actions taken**.
+- Run `opsie paths` to find the file location on disk.
+
+## Background services
+
+When you install the optional background services (`opsie.service` for [background checks](background-checks.md) or `opsie-mcp.service` for the [MCP server](mcp.md)), opsie copies its verified release binary to `/usr/local/libexec/opsie/opsie` owned by `root`. This prevents an unprivileged account from replacing a binary that systemd runs as `root`.
+
+Local or SSH stdio `opsie mcp` sessions run as your user account and use `sudo -n opsie helper` for privileged checks and actions.
