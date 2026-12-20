@@ -1,6 +1,6 @@
 # Progress
 
-<!-- handoff: code=d1b61019f64ca559 entries=54 -->
+<!-- handoff: code=d1b61019f64ca559 entries=55 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
@@ -8,7 +8,7 @@ The line above is written by `make handoff`; don't edit it. Rules: [README.md](R
 
 - **Working on:** Horizon (9): the owner has seen it ("Looks nice!"), and their notes are done: Services in its own language, dragging, less CPU. They haven't seen that yet. Ribbon (8) is done and approved. Blocks (7) is done, the default, and released in 1.3.1.
 - **Next step:** what the owner says about Horizon. With their yes, tidying up (10). Should they run into something in Blocks or Ribbon, that goes first.
-- **Half done:** nothing. What's after 1.3.1 isn't on `main` and not released: Ribbon and `--help` are committed on `designs`, Horizon and the painter aren't committed.
+- **Half done:** nothing. What's after 1.3.1 is on `main` and not released: Ribbon, `--help`, Horizon and the painter.
 - **Broken:** nothing known.
 
 ### Questions for the owner
@@ -70,6 +70,12 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, step 9, merged to main
+- **Who:** Claude Code, Opus 5.5
+- **Did:** `designs` merged into `main` and pushed, as the owner asked, without a release: a push only runs CI, and a release takes `scripts/release.sh`. Only this file changed.
+- **Checked:** `make check`; what the workflows start on.
+- **Left:** the owner tries Horizon in their terminal. A release when they say so.
 
 ### 2026-12-20, step 9, peaks stand apart
 - **Who:** Claude Code, Opus 5.5
