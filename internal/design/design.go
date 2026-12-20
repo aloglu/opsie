@@ -44,7 +44,9 @@ type Design interface {
 	// be on a page w wide: room for the longest readings and for nearly
 	// all of the names. It can't depend on the readings themselves, or the
 	// tiles would move with them.
-	Tiles(p *Pen, y int, rows [][]Tile) int
+	//
+	// A design whose tiles are as wide as the page has a list of them.
+	Tiles(p *Pen, y int, title string, rows [][]Tile) int
 	TileWidth(w int, list []Tile) int
 	// Table is a table, with an empty row above it, and the name of the
 	// section of the page it starts.
@@ -208,7 +210,9 @@ func (p *Pen) Tap(x, y, w, h int, do Do, id string) {
 	p.targets = append(p.targets, Target{X: x, Y: y, W: w, H: h, Do: do, ID: id})
 }
 
-// Timeline marks a chart's rectangle: a tap on a column goes to its time.
+// Timeline marks a chart's rectangle: a tap on a column goes to its time, and
+// dragging along it moves through time. A live chart has one too: there it's
+// along the stretch the page moves through.
 func (p *Pen) Timeline(x, y, w, h int) {
 	for i := range w {
 		p.targets = append(p.targets, Target{X: x + i, Y: y, W: 1, H: h, Do: Travel, At: float64(i) / float64(max(w-1, 1))})

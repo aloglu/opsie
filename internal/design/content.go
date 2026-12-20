@@ -138,6 +138,10 @@ type Chart struct {
 	Errors []float64
 	// Ticks are the times under it.
 	Ticks []Tick
+	// Hour is the time of day at its start, 0 to 24, and Hours how many it's
+	// long: none if it's live, and all of it is now. For a design that shows
+	// what time of day it was.
+	Hour, Hours float64
 	// Page is the page about it, and Key that page's key; "" for none.
 	Page, Key string
 	// Parts are drawn in place of Values, if there are any: what something
@@ -181,6 +185,15 @@ type Moment struct {
 	Range string
 	// Fixed is set when there's no recorded day to move through.
 	Fixed bool
+	// Marks are where along the charts something happened, for a design that
+	// shows it there too.
+	Marks []Mark
+}
+
+// Mark is something that happened, 0 to 1 along the charts.
+type Mark struct {
+	At    float64
+	Level Level
 }
 
 // Tick is a time under the charts and where it is along them, 0 to 1.
@@ -224,8 +237,10 @@ type Row struct {
 type Sheet struct {
 	Charts []Chart
 	// Tiles are items side by side, in rows that are all full: see TileRows.
-	Tiles  []Tile
-	Moment Moment
+	// TilesTitle names them, for a design that has them under each other.
+	Tiles      []Tile
+	TilesTitle string
+	Moment     Moment
 	// Note is the one thing to know about the page, or "".
 	Note Note
 	// Needs is what needs you that the page is about.
@@ -247,6 +262,13 @@ type Tile struct {
 	// Sum is set when it sums up others. It has no color of its own.
 	Sum bool
 	Say string
+	// Day is what it's about over the last 24 hours, 0 to 1 of the most it
+	// was, for a design that draws it; or nil. Less than 0 wasn't recorded.
+	Day []float64
+	// Hour is the time of day at its start, 0 to 24.
+	Hour float64
+	// Part is the figure as a part of the most any has, as in a table.
+	Part float64
 }
 
 // Table is a title and the rows under it.
@@ -301,7 +323,9 @@ type Line struct {
 	// its place. Less and More are the ways it can go now: a number ends, and
 	// that arrow is quiet.
 	Turns, Less, More bool
-	// Day is its own day, 0 to 1, for a design that draws it in the row.
+	// Day is its main amount over the last 24 hours, 0 to 1 of the most any in
+	// its table was, for a design that draws it in the row; or nil. Less than
+	// 0 wasn't recorded.
 	Day []float64
 	// Add is set on a row that adds something.
 	Add bool
@@ -367,8 +391,12 @@ type Detail struct {
 	Picked int
 }
 
-// Fact is a name and what it is. With an ID it's a link, and opens.
-type Fact struct{ Name, Value, ID string }
+// Fact is a name and what it is. With an ID it's a link, and opens. On a
+// tile, Part is how much it is of the most any has.
+type Fact struct {
+	Name, Value, ID string
+	Part            float64
+}
 
 // Step is one step of an action. Say may have roles.
 type Step struct {

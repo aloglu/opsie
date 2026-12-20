@@ -128,6 +128,7 @@ func (m *Model) tiles(tab tabID) []design.Tile {
 
 func (m *Model) listTiles() []design.Tile {
 	var out []design.Tile
+	days := m.cpuDays("apps", m.hist.apps)
 	for _, a := range m.appRows() {
 		t := design.Tile{ID: a.row.ID, Name: a.row.Name, Level: a.row.Level, State: a.row.Side}
 		if s := a.row.Tag.Text; s != "" {
@@ -137,12 +138,24 @@ func (m *Model) listTiles() []design.Tile {
 		switch {
 		case u.have:
 			useTile(&t, u)
+			t.Day, t.Hour = days.own(t.Name, 2*cpuFloor), hourOf(m.now)
 		case countUp(a.list) == 0:
 			t.Say = "not running"
 		default:
 			t.Say = "running"
 		}
 		out = append(out, t)
+	}
+	var cpus, mems []float64
+	for _, a := range m.appRows() {
+		u := m.useOf(a.list)
+		cpus, mems = append(cpus, u.cpu), append(mems, float64(u.mem))
+	}
+	cpu, mem := scaled(cpuFloor, cpus...), scaled(memFloor, mems...)
+	for i := range out {
+		if out[i].Figure != "" {
+			out[i].Part, out[i].Facts[0].Part = cpu(cpus[i]), mem(mems[i])
+		}
 	}
 	// Every row has as many as the next, so there may have to be more.
 	sums := m.sumTiles(len(out))
@@ -153,7 +166,7 @@ func (m *Model) listTiles() []design.Tile {
 func useTile(t *design.Tile, u appUse) {
 	t.Figure, t.Unit = figure(cpuPct(u.cpu))
 	t.Of = "CPU"
-	t.Facts = []design.Fact{{Name: "memory", Value: human.Bytes(u.mem)}}
+	t.Facts = []design.Fact{{Name: "Memory", Value: human.Bytes(u.mem)}}
 	if u.haveNet {
 		t.Facts = append(t.Facts, design.Fact{Value: "↓ " + human.Rate(u.rx)}, design.Fact{Value: "↑ " + human.Rate(u.tx)})
 	}
@@ -222,6 +235,16 @@ func (m *Model) alongTiles(step int) {
 	}
 }
 
+// tileCols is how many tiles are beside each other: 1 where a design has them
+// as a list, which then is like any other.
+func (m *Model) tileCols() int {
+	rows := design.TileRows(m.design(), m.width, m.tiles(m.tab))
+	if len(rows) == 0 {
+		return 0
+	}
+	return len(rows[0])
+}
+
 // rowOfTiles is how many items ↑ or ↓ goes: among tiles it's to the one
 // above or below, and everywhere else to the next.
 func (m *Model) rowOfTiles(down bool) int {
@@ -230,7 +253,7 @@ func (m *Model) rowOfTiles(down bool) int {
 	if n == 0 || at < 0 || at > n || at == n && down {
 		return 1
 	}
-	cols := len(design.TileRows(m.design(), m.width, tiles)[0])
+	cols := m.tileCols()
 	switch {
 	case down:
 		return min(cols, n-at) // past the last row it's the list under them

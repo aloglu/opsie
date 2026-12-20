@@ -296,8 +296,10 @@ func (w *walk) screen(s *Screen) {
 			t := &o.Tiles[i]
 			key := page + "/" + t.ID
 			w.figure(key, &t.Figure, &t.Unit)
+			w.num(key+"/part", &t.Part)
 			for j := range t.Facts {
 				w.text(key+"/"+strconv.Itoa(j), &t.Facts[j].Value)
+				w.num(key+"/"+strconv.Itoa(j)+"/part", &t.Facts[j].Part)
 			}
 		}
 		w.tables(page, o.Tables)

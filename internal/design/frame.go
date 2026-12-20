@@ -36,6 +36,8 @@ type View struct {
 
 // Drawing is a screen that's been drawn.
 type Drawing struct {
+	// Screen is it as a canvas, from Compose, and Text as text, from Draw.
+	Screen  *Canvas
 	Text    string
 	Targets []Target
 	// Scroll is where the page ended up, within what there is of it.
@@ -73,8 +75,17 @@ func (f *frame) scroll(w int, ground RGB) *Pen {
 	return f.pen(&Canvas{W: w, ground: ground, tall: true, cells: newCells()})
 }
 
-// Draw draws a screen in a design.
+// Draw draws a screen in a design, as text.
 func Draw(d Design, w, h int, s *Screen, v View) Drawing {
+	out := Compose(d, w, h, s, v)
+	out.Text = out.Screen.String()
+	out.Screen.done()
+	out.Screen = nil
+	return out
+}
+
+// Compose draws a screen in a design, for a Painter.
+func Compose(d Design, w, h int, s *Screen, v View) Drawing {
 	f := &frame{d: d, pal: d.Palette(), s: s, v: v, w: w, h: h, out: Drawing{Scroll: v.Scroll}}
 	f.Pen = f.pen(NewCanvas(w, h, f.pal.Ground))
 	top, end := 1, h-1
@@ -114,8 +125,8 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 	}
 	// Right above the keys, or a phone's pages, which stay in sight.
 	f.flash(end-1, s.Flash)
-	f.out.Text, f.out.Targets = f.String(), f.targets
-	for _, c := range f.canvases {
+	f.out.Screen, f.out.Targets = f.Canvas, f.targets
+	for _, c := range f.canvases[1:] {
 		c.done()
 	}
 	return f.out
@@ -162,7 +173,7 @@ func (f *frame) page(top, end int) {
 		}
 		rest = func(p *Pen, y int) int {
 			if len(s.Tiles) > 0 {
-				y = f.d.Tiles(p, y+air, TileRows(f.d, f.w, s.Tiles))
+				y = f.d.Tiles(p, y+air, s.TilesTitle, TileRows(f.d, f.w, s.Tiles))
 			}
 			if len(s.Needs) > 0 {
 				y = f.d.Needs(p, y+air, s.Needs)

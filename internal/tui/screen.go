@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/design/all"
 	"github.com/aloglu/opsie/internal/health"
@@ -37,10 +39,22 @@ const (
 
 func (m *Model) View() tea.View {
 	if x := &m.motion; x.draws() {
-		x.text = m.render()
+		c := m.compose()
+		if x.drawn = true; m.painter != nil {
+			m.painter.Show(c)
+		} else {
+			x.text = c.String()
+			c.Done()
+		}
 	}
 	m.made = nil // a design may have what's in it move
-	v := tea.NewView(m.motion.text)
+	text := m.motion.text
+	if m.painter != nil {
+		// Nothing for Bubble Tea to draw. Without anything at all it would
+		// clear the screen again and again.
+		text = " "
+	}
+	v := tea.NewView(text)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "opsie"
@@ -52,14 +66,33 @@ func (m *Model) View() tea.View {
 
 func (m *Model) phone() bool { return design.IsPhone(m.width) }
 
+// Run shows the dashboard until it's closed.
+func Run(env *app.Env) (*Model, error) {
+	m := New(env)
+	m.painter = design.NewPainter(os.Stdout)
+	// Bubble Tea only has to look now and then whether there's something to
+	// tell the terminal, such as another title.
+	_, err := tea.NewProgram(m, tea.WithOutput(m.painter), tea.WithFPS(20)).Run()
+	return m, err
+}
+
+// render is the screen as text.
 func (m *Model) render() string {
+	c := m.compose()
+	defer c.Done()
+	return c.String()
+}
+
+func (m *Model) compose() *design.Canvas {
 	m.targets = m.targets[:0]
-	if m.width <= 0 || m.height <= 0 {
-		return ""
-	}
 	if m.width < minWidth || m.height < minHeight {
-		text := strings.Join(design.Wrap("Make the window a little bigger for opsie.", m.width), "\n")
-		return strings.Repeat("\n", max((m.height-strings.Count(text, "\n")-1)/2, 0)) + text
+		pal := m.design().Palette()
+		c := design.NewCanvas(max(m.width, 0), max(m.height, 0), pal.Ground)
+		lines := design.Wrap("Make the window a little bigger for opsie.", max(m.width, 1))
+		for i, l := range lines {
+			c.Text(0, max((m.height-len(lines))/2, 0)+i, l, pal.Ink, false)
+		}
+		return c
 	}
 	s := m.motion.content(time.Now(), m.screen)
 	l := &m.lists[m.tab]
@@ -76,10 +109,11 @@ func (m *Model) render() string {
 		v.Inside, v.Seek, v.Ask = m.modal.scroll, m.modal.seek, m.modal.askScroll
 	}
 	v.Bar = m.bar.shown()
-	out := design.Draw(m.design(), m.width, m.height, s, v)
+	out := design.Compose(m.design(), m.width, m.height, s, v)
 	if m.bar.drawn(m.barPlace(), out) && !v.Bar {
 		v.Scroll, v.Follow, v.Inside, v.Seek, v.Ask, v.Bar = out.Scroll, false, out.Inside, false, out.Ask, true
-		out = design.Draw(m.design(), m.width, m.height, s, v)
+		out.Screen.Done()
+		out = design.Compose(m.design(), m.width, m.height, s, v)
 	}
 	l.scroll, l.follow = out.Scroll, false
 	switch {
@@ -95,7 +129,7 @@ func (m *Model) render() string {
 		}
 	}
 	m.targets = out.Targets
-	return out.Text
+	return out.Screen
 }
 
 // tapped does what a tap on a target does.
@@ -215,7 +249,7 @@ func (m *Model) screen() *design.Screen {
 	case tabLogs:
 		s.Log = m.logPage()
 	default:
-		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), Moment: m.pageMoment(), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
+		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), TilesTitle: "Apps", Moment: m.pageMoment(), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
 	}
 	if d := m.modal; d != nil {
 		if d.direct && d.stage != stageView {
@@ -550,7 +584,7 @@ func (m *Model) hints() []hint {
 		return append(m.logsHints(), find, keys)
 	}
 	arrows := "↑↓"
-	if len(m.tiles(m.tab)) > 0 {
+	if m.tileCols() > 1 {
 		arrows = "↑↓←→"
 	}
 	out := []hint{

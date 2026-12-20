@@ -55,4 +55,4 @@ FRAMES=/tmp/frames go test ./internal/design/all -run TestFrames
 
 ## How far it's built
 
-Blocks and Ribbon draw all of opsie, and Blocks is the default. Horizon comes next. The plan, each design's spec and the progress log are in [docs/overhaul](../../docs/overhaul/README.md); read its PROGRESS.md before you build on this.
+Blocks, Ribbon and Horizon each draw all of opsie, and Blocks is the default. The plan, each design's spec and the progress log are in [docs/overhaul](../../docs/overhaul/README.md); read its PROGRESS.md before you build on this.

@@ -128,7 +128,10 @@ func (m *Model) firstItem(tab tabID) int {
 	if m.phone() {
 		return -1
 	}
-	return len(m.tiles(tab))
+	if n := len(m.tiles(tab)); n > 0 && len(design.TileRows(m.design(), m.width, m.tiles(tab))) < n {
+		return n
+	}
+	return 0 // a list of them is a list
 }
 
 // items are the selectable things on a tab, in order.

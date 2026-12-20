@@ -5,6 +5,7 @@ package all
 import (
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/design/blocks"
+	"github.com/aloglu/opsie/internal/design/horizon"
 	"github.com/aloglu/opsie/internal/design/ribbon"
 )
 
@@ -12,6 +13,7 @@ import (
 var Designs = []design.Design{
 	blocks.Design{},
 	ribbon.Design{},
+	horizon.Design{},
 }
 
 // Named finds a design by its name.

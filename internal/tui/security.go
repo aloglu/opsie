@@ -23,6 +23,7 @@ func (m *Model) triedChart() design.Chart {
 	s := daySpan
 	c := design.Chart{Kind: design.Seen, Name: "Failed logins", Figure: fmt.Sprint(f.Total), Note: "in 24 hours", Ticks: m.ticks(s)}
 	from, _ := m.window(s)
+	c.Hour, c.Hours = hourOf(from), s.d.Hours()
 	counts := make([]int, s.steps())
 	top := 0
 	for at, n := range f.Times {

@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
@@ -32,6 +33,8 @@ type histState struct {
 	err     string
 	// grew is how each disk filled up: see diskGrowth.
 	grew map[string]growth
+	// days are the last 24 hours of what's in lists: see days.go.
+	days map[string]day
 }
 
 type histMsg struct {
@@ -42,12 +45,20 @@ type histMsg struct {
 }
 
 // historyDir is where the background checks record. A development build has
-// none of its own running, so OPSIE_HISTORY points it at another copy's.
+// none of its own running, unless you started them, so it reads what the
+// installed copy recorded, or the one OPSIE_HISTORY points at.
 func (m *Model) historyDir() string {
-	if dir := os.Getenv("OPSIE_HISTORY"); m.env.Dev && dir != "" {
+	own := m.env.Paths.Service
+	if !m.env.Dev || own == "" {
+		return own
+	}
+	if dir := os.Getenv("OPSIE_HISTORY"); dir != "" {
 		return dir
 	}
-	return m.env.Paths.Service
+	if s, _ := history.Read(own, time.Now().Add(-24*time.Hour)); len(s) > 0 {
+		return own
+	}
+	return app.NewPaths(false).Service
 }
 
 // loadHistory reads what the background checks recorded, at most once a

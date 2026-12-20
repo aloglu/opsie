@@ -474,7 +474,7 @@ func tile(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, hours 
 			}
 		}
 	}
-	if !m.Fixed && !c.Rolling {
+	if !m.Fixed {
 		p.Timeline(x+n, y, w-n, h)
 	}
 
@@ -594,7 +594,7 @@ func shades(field design.RGB) (label, ink, quiet design.RGB) {
 
 // Tiles are a block each, like a reading's, with the figure on a darker
 // part.
-func (Design) Tiles(p *design.Pen, y int, rows [][]design.Tile) int {
+func (Design) Tiles(p *design.Pen, y int, _ string, rows [][]design.Tile) int {
 	var names []string
 	for _, row := range rows {
 		for _, t := range row {

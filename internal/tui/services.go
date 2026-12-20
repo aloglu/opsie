@@ -22,7 +22,7 @@ import (
 )
 
 // servicesEvery is how often the Services page refreshes its services while it's open.
-const servicesEvery = 5 * time.Second
+const servicesEvery = 10 * time.Second
 
 // systemd only says how much CPU time a service has used in all, so what
 // it uses now takes two readings: the second follows soon after the first,
@@ -30,8 +30,9 @@ const servicesEvery = 5 * time.Second
 const (
 	servicesAgain = time.Second
 	servicesStale = time.Minute
-	// servicesWarm is how often while they aren't on the screen.
-	servicesWarm = 20 * time.Second
+	// servicesWarm is how often while they aren't on the screen. It's under
+	// servicesStale, so what they use is known when they are again.
+	servicesWarm = 45 * time.Second
 )
 
 type svcState struct {
@@ -236,6 +237,7 @@ func (m *Model) unitsTables() []design.Table {
 	// memory, which hardly moves, so that rows don't change places for
 	// nothing.
 	units := slices.Clone(s.units)
+	days := m.cpuDays("services", m.hist.services)
 	slices.SortStableFunc(units, func(a, b systemd.Unit) int {
 		shown := func(u systemd.Unit) int { return int(math.Round(s.rank[u.Name] * 10)) }
 		return cmp.Or(cmp.Compare(shown(b), shown(a)), cmp.Compare(b.Memory, a.Memory))
@@ -259,6 +261,7 @@ func (m *Model) unitsTables() []design.Table {
 				if v, ok := s.cpu[u.Name]; ok {
 					row.Main = cpuAmount(v, cpu)
 				}
+				row.Day = days.in(u.Short(), max(days.most, cpuFloor))
 			} else {
 				row.Text = "running"
 			}

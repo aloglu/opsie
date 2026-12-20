@@ -2,7 +2,7 @@
 
 **Everything starts with a ribbon**: a label filled with a gradient, whose colour runs on to the right as hatching that fades into a deep plum night. Colour always runs along a line, never in a flat field. It's the most colourful of the three, and stays calm because nearly all of the colour is in thin things: one row of heading, small pips, coloured figures.
 
-Pictures: `images/ribbon-*.png`. Reference: `reference/ribbon.js` (`R`). Code: `internal/design/ribbon/`: `ribbon.go` (colours, headings, pages, charts, the log), `lists.go` (Overview's lists, tiles, tables). Built on 2026-12-20; where it isn't like the reference is under [Different from the reference](#different-from-the-reference).
+Pictures: `images/ribbon-*.png`. Reference: `reference/ribbon.js` (`R`). Code: `internal/design/ribbon/`: `ribbon.go` (colours, headings, pages, charts, the log), `lists.go` (Overview's lists, apps, tables). Built on 2026-12-20; where it isn't like the reference is under [Different from the reference](#different-from-the-reference).
 
 Read [BEHAVIOUR.md](BEHAVIOUR.md) first. `mix(a, b, t)` is `design.Mix`. A **ramp** is a list of colours with equal steps between them, mixed in linear light: `ramp(0)` is the first, `ramp(1)` the last.
 
@@ -129,15 +129,16 @@ Buttons are on *button*; the lit one is ink with ground. The owner wants buttons
 
 Plain rows, as the owner wants them in every design: no charts, no ramps. Its name with the figure at the right, and what there is to say under it. Server's name at the top in pink. The selected one has the glow behind all of its rows.
 
-## Tiles
+## Apps on Services
 
-One for each app on Services, 4 rows and an empty one under it: a small ribbon with the app's name in a colour of its own, hatching up to how it is at the right end, and under that its CPU in big figures in the same colour, with memory and the network beside it in ink.
+A list, not tiles: those are Blocks' own (the owner, 2026-12-20). Under a heading "Apps", with `CPU` and `Memory` in its hatching over their columns, **each app is a ribbon**: a band in a colour of its own, solid behind its name and then running out into the ground. After it its CPU and its memory, each a figure and pips in the same colour, and then `↓`, `↑` and how it is.
 
+- Rows touch, so the bands are one picture. One row each from 100 columns. Under that two: the band with how it is at the end, and the figures under it. Under 60 columns only the CPU has pips, and under 40 nothing has and `↑` goes.
+- The bands are as wide as the longest name and 8 more, 18 to 30 columns. All figures end under each other, whatever they read (`TestAppsLineUp`).
 - The colours are 100 or so round the whole circle in three tones, light enough to be text on the ground and to be written on, and none near *warn* or *bad* (`own`). Each ramp goes to a lighter one of the same colour.
-- A warning or a problem has amber or hot, and its figure that colour. The two sums (`Tile.Sum`) are *soft*, nobody's colour.
-- Half a row is free between the name and the figure, which would run together otherwise (`BigUnder`, `TestFiguresStandApart`).
-- They're 3 columns apart (1 on a phone), and the first and last line up with everything else. What's tapped is the whole of its share of the row.
-- The selected one has the glow over all of it, with everything in ink and no hatching.
+- A warning or a problem has its band in amber or hot, and how it is in that colour.
+- Pips are parts of the most any app uses, or of a little if none uses much (`Tile.Part`). A figure with none is *soft*.
+- The selected one has the glow over all of it, with its text in ink.
 
 ## Don't
 

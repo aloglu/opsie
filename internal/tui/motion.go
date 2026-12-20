@@ -36,12 +36,16 @@ type motion struct {
 	// something in it was still on its way.
 	screen     *design.Screen
 	text       string
+	drawn      bool
 	unfinished bool
 	// due is set while a frame is on its way, and waiting while something
 	// came in that isn't on the screen yet. again is set when the content is
 	// what it was, and took is how long what changed takes to get there.
 	due, waiting, again bool
 	took                time.Duration
+	// dragged is set when a chart is being dragged along: what's shown is
+	// where the pointer is, not on its way there.
+	dragged bool
 }
 
 type frameMsg struct{}
@@ -53,7 +57,13 @@ func (x *motion) before(msg tea.Msg, every time.Duration) (frame bool) {
 	case frameMsg:
 		x.due, x.again, x.waiting = false, !x.waiting, false
 		x.took = min(readingGlide, every*4/5)
+		if x.dragged {
+			x.took, x.dragged = 0, false
+		}
 		return true
+	case tea.MouseMotionMsg:
+		// There can be hundreds a second.
+		x.waiting, x.dragged = x.live, x.live
 	case tea.KeyPressMsg, tea.MouseMsg, tea.WindowSizeMsg:
 		// An answer is drawn at once.
 		x.took, x.again, x.waiting = moveGlide, false, false
@@ -75,6 +85,7 @@ func (x *motion) next() tea.Cmd {
 	x.due = true
 	every := frameEvery
 	switch {
+	case x.dragged:
 	case !moves:
 		every = gather
 	case x.unfinished && x.glide.Slow(time.Now()):
@@ -85,7 +96,7 @@ func (x *motion) next() tea.Cmd {
 
 // draws reports whether there's anything to draw that isn't on the screen.
 func (x *motion) draws() bool {
-	return x.text == "" || !x.waiting && (!x.again || x.unfinished)
+	return !x.drawn || !x.waiting && (!x.again || x.unfinished)
 }
 
 // once works something out once for a frame, though the lists, the hints

@@ -236,6 +236,9 @@ func (m *Model) pageMoment() design.Moment {
 	if m.rangeable() {
 		out.Range = m.graphSpan().name()
 	}
+	if m.tab == tabNow && m.haveDay() && m.graphSpan().d > 0 {
+		out.Marks = m.marksIn(m.span())
+	}
 	return out
 }
 
@@ -255,6 +258,24 @@ func (m *Model) momentIn(s span) design.Moment {
 		}
 	}
 	return out
+}
+
+// marksIn are where in a span something happened.
+func (m *Model) marksIn(s span) []design.Mark {
+	from, to := m.spanAt(s)
+	var out []design.Mark
+	for _, e := range m.events() {
+		if at := float64(e.at.Sub(from)) / float64(to.Sub(from)); at >= 0 && at < 1 {
+			out = append(out, design.Mark{At: at, Level: levelOf(e.status)})
+		}
+	}
+	return out
+}
+
+// hourOf is the time of day as a number, 13.5 at half past one.
+func hourOf(at time.Time) float64 {
+	at = at.Local()
+	return float64(at.Hour()) + float64(at.Minute())/60
 }
 
 // spanAt is a span's window, or for one that's too short to reach the
@@ -347,6 +368,11 @@ func (m *Model) chart(r reading, s span) design.Chart {
 		if c.Note == "" {
 			c.Note = "top is " + r.show(top)
 		}
+	}
+	c.Hour, c.Hours = hourOf(m.now), 0
+	if !c.Rolling && m.haveDay() && s.d > 0 {
+		from, _ := m.spanAt(s)
+		c.Hour, c.Hours = hourOf(from), s.d.Hours()
 	}
 	c.Figure, c.Unit = figure(r.show(at))
 	c.Warn, c.Bad = r.warn/top, r.crit/top

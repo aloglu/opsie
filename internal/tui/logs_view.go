@@ -80,9 +80,11 @@ func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 	c.Note = "in " + human.Plural(lines, "line", "lines")
 	at := design.Moment{Live: true, At: 1, Fixed: from.IsZero()}
 	if from.IsZero() {
+		c.Hour = hourOf(m.now)
 		return c, at
 	}
 	c.Ticks = logTicks(from, to)
+	c.Hour, c.Hours = hourOf(from), span.Hours()
 	if v.held && !line.at.IsZero() {
 		at.Live, at.At, at.When = false, design.Clamp(float64(line.at.Sub(from))/float64(span)), line.When
 	}

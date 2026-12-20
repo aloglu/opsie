@@ -13,7 +13,6 @@ import (
 	"strings"
 	"syscall"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 
 	"github.com/aloglu/opsie/internal/app"
@@ -135,11 +134,11 @@ func runDashboard(env *app.Env) error {
 	if !env.IsTerminal {
 		return errors.New("the dashboard needs a terminal; run opsie from an SSH session")
 	}
-	final, err := tea.NewProgram(tui.New(env)).Run()
+	m, err := tui.Run(env)
 	if err != nil {
 		return err
 	}
-	if m, ok := final.(*tui.Model); ok && m.Reexec {
+	if m.Reexec {
 		// opsie just replaced its own binary: start the new one in place.
 		exe, err := update.Executable()
 		if err != nil {

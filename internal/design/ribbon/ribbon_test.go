@@ -156,49 +156,47 @@ func TestChartsKeepTheirHeight(t *testing.T) {
 	}
 }
 
-// How wide a tile has to be follows from the names, not from what's read.
-func TestTileWidth(t *testing.T) {
-	list := make([]design.Tile, 10)
-	for i := range list {
-		list[i] = design.Tile{Name: "app", State: "up 9h", Figure: "0.1"}
-	}
-	short := Design{}.TileWidth(120, list)
-	list[3].Figure, list[3].State, list[3].Facts = "100", "up 19h 47m", []design.Fact{{Value: "↓ 1023K/s"}}
-	list[4].Name = "an-app-with-a-very-long-name-indeed"
-	if got := (Design{}).TileWidth(120, list); got != short {
-		t.Errorf("%d became %d", short, got)
-	}
-}
-
-// A tile's figure has the color of the name right above it, so there's
-// something free between them.
-func TestFiguresStandApart(t *testing.T) {
-	s := &design.Sheet{Tiles: []design.Tile{{ID: "a", Name: "a-long-name", State: "up 9h", Figure: "0.8", Unit: "%"}}}
-	lines := strings.Split(ansi.Strip(design.Draw(Design{}, 120, 40, &design.Screen{Sheet: s}, design.View{}).Text), "\n")
-	for i, l := range lines {
-		if strings.Contains(l, "a-long-name") {
-			if under := lines[i+1]; !strings.Contains(under, "▄") || strings.ContainsAny(under, "█▀") {
-				t.Errorf("under the name: %q", under)
+// The apps are a list: names start and figures end under each other,
+// whatever they read, and the figures are under what they're called.
+func TestAppsLineUp(t *testing.T) {
+	apps := func(cpu, mem string) *design.Screen {
+		s := &design.Sheet{TilesTitle: "Apps", Moment: design.Moment{Live: true, Fixed: true}}
+		for i, name := range []string{"app-a", "app-with-a-longer-name", "app-c"} {
+			t := design.Tile{ID: name, Name: name, State: "up 9d", Figure: cpu, Unit: "%", Of: "CPU", Part: .5,
+				Facts: []design.Fact{{Name: "Memory", Value: mem, Part: .5}, {Value: "↓ 12B/s"}, {Value: "↑ 12B/s"}}}
+			if i == 2 {
+				t.Figure, t.Facts[0].Value, t.Facts[1].Value = "0.1", "9M", "↓ 1023K/s"
 			}
-			return
+			s.Tiles = append(s.Tiles, t)
 		}
+		return &design.Screen{Sheet: s}
 	}
-	t.Error("no tile")
-}
-
-// Tiles differ by a column when the width can't be shared out evenly, and
-// still all say the same.
-func TestTilesSayTheSame(t *testing.T) {
-	s := &design.Sheet{}
-	for i := range 12 {
-		s.Tiles = append(s.Tiles, design.Tile{ID: fmt.Sprint(i), Name: "app", State: "up 1d 11h", Figure: "0.8", Unit: "%", Of: "CPU", Facts: []design.Fact{{Value: "12M", Name: "memory"}}})
+	end := func(w int, s *design.Screen, with string) []int {
+		var out []int
+		for _, row := range rows(t, w, s, with) {
+			i := strings.Index(string(row), with)
+			out = append(out, design.Width(string(row)[:i+len(with)]))
+		}
+		return out
 	}
-	for w := 40; w <= 220; w++ {
-		text := ansi.Strip(design.Draw(Design{}, w, 90, &design.Screen{Sheet: s}, design.View{}).Text)
-		for _, word := range []string{"CPU", "memory"} {
-			if n := strings.Count(text, word); n != 0 && n != 12 {
-				t.Errorf("%d wide: %q on %d of 12 tiles", w, word, n)
+	for _, w := range []int{46, 60, 80, 100, 120, 200} {
+		a, b := apps("2.5", "12M"), apps("400", "999M")
+		for _, pair := range [][3]string{{"2.5%", "400%", "0.1%"}, {"12M", "999M", "9M"}} {
+			at := append(append(end(w, a, pair[0]), end(w, b, pair[1])...), end(w, a, " "+pair[2])...)
+			if len(at) != 5 || len(slices.Compact(slices.Clone(at))) != 1 {
+				t.Errorf("%d wide: %v end at %v", w, pair, at)
 			}
+		}
+		if w < 80 {
+			continue
+		}
+		for _, of := range [][2]string{{"CPU", "2.5%"}, {"Memory", "12M"}} {
+			if head := end(w, a, of[0]); len(head) != 1 || head[0] != end(w, a, of[1])[0] {
+				t.Errorf("%d wide: %s is at %v", w, of[0], head)
+			}
+		}
+		if n := len(end(w, a, "↑ 12B/s")); n != 3 {
+			t.Errorf("%d wide: %d say what they send", w, n)
 		}
 	}
 }

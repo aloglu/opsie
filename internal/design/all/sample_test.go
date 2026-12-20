@@ -44,7 +44,8 @@ var (
 	quiet = curve(288, .03, [3]float64{.1, .012, .85}, [3]float64{.74, .02, .3})
 	drive = curve(288, .04, [3]float64{.1, .015, .6}, [3]float64{.5, .04, .2})
 	now   = design.Moment{Live: true}
-	then  = design.Moment{At: .73, When: "18:45", Event: design.Note{Text: "chat held the CPU over 60%", Level: design.Warn}}
+	then  = design.Moment{At: .73, When: "18:45", Event: design.Note{Text: "chat held the CPU over 60%", Level: design.Warn},
+		Marks: []design.Mark{{At: .73, Level: design.Warn}, {At: .93, Level: design.Bad}}}
 )
 
 // sample is the first page, with some of everything on it.
@@ -56,10 +57,10 @@ func sample() *design.Screen {
 			{ID: "need:b", Name: "Storage", Say: "full on Tuesday", Level: design.Warn},
 		},
 		Charts: []design.Chart{
-			{Kind: design.CPU, Name: "CPU", Figure: "97", Unit: "%", Note: "6 cores", Level: design.Bad, Values: busy, Warn: .8, Bad: .95, Page: "CPU", Key: "2", Ticks: hours()},
-			{Kind: design.Memory, Name: "Memory", Figure: "3.5", Unit: "G", Note: "of 11.5G", Values: level, Warn: .9, Bad: .97, Page: "Memory", Key: "3", Ticks: hours()},
-			{Kind: design.Network, Name: "Network", Figure: "1023", Unit: "K/s", Note: "top is 26M/s", Values: quiet, Page: "Network", Key: "4", Ticks: hours()},
-			{Kind: design.Disk, Name: "Drive", Figure: "9.5", Unit: "M/s", Note: "top is 116M/s", Values: drive, Page: "Storage", Key: "5", Ticks: hours()},
+			{Kind: design.CPU, Name: "CPU", Figure: "97", Unit: "%", Note: "6 cores", Level: design.Bad, Values: busy, Warn: .8, Bad: .95, Page: "CPU", Key: "2", Hour: 1.2, Hours: 24, Ticks: hours()},
+			{Kind: design.Memory, Name: "Memory", Figure: "3.5", Unit: "G", Note: "of 11.5G", Values: level, Warn: .9, Bad: .97, Page: "Memory", Key: "3", Hour: 1.2, Hours: 24, Ticks: hours()},
+			{Kind: design.Network, Name: "Network", Figure: "1023", Unit: "K/s", Note: "top is 26M/s", Values: quiet, Page: "Network", Key: "4", Hour: 1.2, Hours: 24, Ticks: hours()},
+			{Kind: design.Disk, Name: "Drive", Figure: "9.5", Unit: "M/s", Note: "top is 116M/s", Values: drive, Page: "Storage", Key: "5", Hour: 1.2, Hours: 24, Ticks: hours()},
 		},
 		Moment: then,
 		Behind: []design.Ranking{{Kind: design.CPU, Title: "CPU", Rows: []design.Share{
@@ -103,10 +104,10 @@ func amount(k design.Kind, v string, part float64) *design.Amount {
 // tiles is a page of them, with a table under it.
 func tiles() *design.Screen {
 	s := base("Services")
-	use := []design.Fact{{Name: "memory", Value: "12M"}, {Value: "↓ 1.2K/s"}, {Value: "↑ 1023K/s"}}
-	s.Sheet = &design.Sheet{Moment: now, Tiles: []design.Tile{
+	use := []design.Fact{{Name: "Memory", Value: "12M", Part: .4}, {Value: "↓ 1.2K/s"}, {Value: "↑ 1023K/s"}}
+	s.Sheet = &design.Sheet{Moment: now, TilesTitle: "Apps", Tiles: []design.Tile{
 		{ID: "app:photos", Name: "photos", Level: design.Bad, State: "down", Say: "not running"},
-		{ID: "app:chat", Name: "chat", Level: design.Warn, State: "4 restarts", Figure: "2.5", Unit: "%", Of: "CPU", Facts: use},
+		{ID: "app:chat", Name: "chat", Level: design.Warn, State: "4 restarts", Figure: "2.5", Unit: "%", Of: "CPU", Facts: use, Day: busy},
 		{ID: "app:wiki", Name: "wiki", State: "update", Figure: "0.0", Unit: "%", Of: "CPU", Facts: use},
 		{ID: "app:long", Name: "an-app-with-a-long-name", State: "up 19h 47m", Figure: "400", Unit: "%", Of: "CPU", Facts: use},
 		{ID: "app:cjk", Name: "写真サーバー", State: "up 3m", Figure: "12", Unit: "%", Of: "CPU", Facts: use[:1]},
@@ -146,7 +147,7 @@ func sheet() *design.Screen {
 	wiki.Tag = design.Note{Text: "update", Level: design.Warn}
 	s.Sheet = &design.Sheet{
 		Charts: []design.Chart{
-			{Kind: design.CPU, Name: "CPU", Figure: "13", Unit: "%", Note: "load 1.0 of 6", Values: busy, Warn: .9, Ticks: hours()},
+			{Kind: design.CPU, Name: "CPU", Figure: "13", Unit: "%", Note: "load 1.0 of 6", Values: busy, Warn: .9, Hour: 1.2, Hours: 24, Ticks: hours()},
 			{Kind: design.CPU, Name: "Cores", Parts: []design.Part{{Name: "1", Value: "10%", Part: .1}, {Name: "2", Value: "18%", Part: .18}, {Name: "3", Value: "8%", Part: .08},
 				{Name: "4", Value: "99%", Part: .99, Level: design.Bad}, {Name: "5", Value: "16%", Part: .16}, {Name: "6", Value: "0%"}}},
 		},
@@ -171,8 +172,8 @@ func detail() *design.Detail {
 	return &design.Detail{ID: "pid:photos", Title: "photos", State: "not answering since 00:21", Level: design.Bad, Moment: now,
 		About: []string{"Killed 3 times since 23:33 for reaching " + design.Caution.Say("its 512M memory limit") + ". Nothing has answered on its port since 00:21."},
 		Charts: []design.Chart{
-			{Kind: design.CPU, Name: "CPU", Figure: "1.9", Unit: "%", Note: "top is 100%", Values: busy, Ticks: hours()},
-			{Kind: design.Memory, Name: "Memory", Figure: "96", Unit: "M", Note: "limit is 512M", Values: level, Ticks: hours()}},
+			{Kind: design.CPU, Name: "CPU", Figure: "1.9", Unit: "%", Note: "top is 100%", Values: busy, Hour: 1.2, Hours: 24, Ticks: hours()},
+			{Kind: design.Memory, Name: "Memory", Figure: "96", Unit: "M", Note: "limit is 512M", Values: level, Hour: 1.2, Hours: 24, Ticks: hours()}},
 		Facts:      []design.Fact{{Name: "Version", Value: "2.4.1"}, {Name: "Site", Value: "photos.example.org", ID: "site:photos"}, {Name: "Backup", Value: "every night at 03:00"}},
 		Text:       []string{design.Quiet.Say("Made by Compose in ") + design.Link.Say("~/apps/photos")},
 		Tables:     []design.Table{{Title: "Kept", Rows: []design.Line{{ID: "in:a", Name: "Nightly", Text: "every night"}, {ID: "in:b", Name: "Disk warning", Main: amount(design.Disk, "80%", .8), Wide: true, Side: "75%"}}}},
@@ -209,7 +210,7 @@ func typed() *design.Screen {
 func logs() *design.Screen {
 	s := base("Logs")
 	l := &design.Log{Moment: now, Title: "What it wrote", Note: "line 70 of 80", Filter: "refused", Selected: 70, Empty: "Nothing matches. esc clears it.",
-		Chart: &design.Chart{Kind: design.Seen, Name: "Every log", Figure: "326", Note: "lines, errors red", Values: curve(96, .3, [3]float64{.1, .01, .3}, [3]float64{.97, .02, .6}), Errors: curve(96, 0, [3]float64{.97, .02, .5}), Ticks: hours()},
+		Chart: &design.Chart{Kind: design.Seen, Name: "Every log", Figure: "326", Note: "lines, errors red", Values: curve(96, .3, [3]float64{.1, .01, .3}, [3]float64{.97, .02, .6}), Errors: curve(96, 0, [3]float64{.97, .02, .5}), Hour: 1.2, Hours: 24, Ticks: hours()},
 		Chips: []design.Chip{{ID: "all", Label: "All", On: true}, {ID: "err", Label: "Errors"}, {ID: "own", Label: "opsie's own"}}}
 	for i := range 80 {
 		a := design.LogLine{When: fmt.Sprintf("00:%02d:%02d", i/2, i%2*30), Who: "feeds", Say: "refreshed 52 feeds, 7 new entries"}

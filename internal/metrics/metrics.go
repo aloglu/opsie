@@ -114,6 +114,7 @@ type Collector struct {
 
 	sessionsCache []Session
 	sessionsAt    time.Time
+	sessionsOpen  string
 }
 
 // NewCollector returns a collector primed so its first CPU reading is
@@ -379,12 +380,29 @@ func prettyOS(platform, version string) string {
 // no utmp, so systemd-logind is asked first; it's cached briefly because it
 // means running loginctl.
 func (c *Collector) sessions(ctx context.Context, now time.Time) []Session {
-	if now.Sub(c.sessionsAt) < 10*time.Second {
+	ago := now.Sub(c.sessionsAt)
+	if ago < 10*time.Second {
+		return c.sessionsCache
+	}
+	// systemd has a file for each session. While they're the same ones
+	// there's nothing to ask, but once a minute it's asked all the same.
+	open := openSessions("/run/systemd/sessions")
+	if open != "" && open == c.sessionsOpen && ago < time.Minute {
 		return c.sessionsCache
 	}
 	list := Sessions(ctx)
-	c.sessionsCache, c.sessionsAt = list, now
+	c.sessionsCache, c.sessionsAt, c.sessionsOpen = list, now, open
 	return list
+}
+
+// openSessions are the names of the sessions' files, or "" without any.
+func openSessions(dir string) string {
+	list, _ := os.ReadDir(dir)
+	var out strings.Builder
+	for _, e := range list {
+		out.WriteString(e.Name() + " ")
+	}
+	return out.String()
 }
 
 // Sessions are the logged-in users, asked for now.

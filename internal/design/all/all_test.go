@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,6 +82,17 @@ func TestEveryDesignDrawsEverything(t *testing.T) {
 			}
 			if !slices.Equal(drawn, ids) {
 				t.Errorf("%s: items are\n%v, not\n%v", at, drawn, ids)
+			}
+			// A chart that leads to a page says which key does, or on a phone
+			// that it leads on.
+			for _, c := range s.Overview.Charts {
+				key := c.Name + " " + c.Key
+				if design.IsPhone(w) {
+					key = "›"
+				}
+				if c.Key != "" && !spaced(ansi.Strip(out.Text), key) {
+					t.Errorf("%s: %q isn't there", at, key)
+				}
 			}
 			if travels == 0 {
 				t.Errorf("%s: a tap on the charts goes nowhere", at)
@@ -711,4 +723,13 @@ func TestEveryDesignDrawsSettings(t *testing.T) {
 			}
 		}
 	}
+}
+
+// spaced reports whether text has s, with any room between its words.
+func spaced(text, s string) bool {
+	words := strings.Fields(s)
+	for i := range words {
+		words[i] = regexp.QuoteMeta(words[i])
+	}
+	return regexp.MustCompile(strings.Join(words, ` +`)).MatchString(text)
 }

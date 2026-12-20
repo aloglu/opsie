@@ -1,17 +1,19 @@
 # Progress
 
-<!-- handoff: code=e97281c1ee347109 entries=51 -->
+<!-- handoff: code=d1b61019f64ca559 entries=54 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
-- **Working on:** Horizon (9), not started. Ribbon (8) is done and approved. Blocks (7) is done, the default, and released in 1.3.1.
-- **Next step:** Horizon (9), from [HORIZON.md](HORIZON.md). Should the owner run into something in Blocks or Ribbon, that goes first.
-- **Half done:** nothing. What's after 1.3.1 (Ribbon, `--help`) is committed on `designs`, not on `main` and not released.
+- **Working on:** Horizon (9): the owner has seen it ("Looks nice!"), and their notes are done: Services in its own language, dragging, less CPU. They haven't seen that yet. Ribbon (8) is done and approved. Blocks (7) is done, the default, and released in 1.3.1.
+- **Next step:** what the owner says about Horizon. With their yes, tidying up (10). Should they run into something in Blocks or Ribbon, that goes first.
+- **Half done:** nothing. What's after 1.3.1 isn't on `main` and not released: Ribbon and `--help` are committed on `designs`, Horizon and the painter aren't committed.
 - **Broken:** nothing known.
 
 ### Questions for the owner
+
+**Is Horizon done, and is the new Services page in Ribbon and Horizon right?**
 
 **Is the approval page's green wanted in the app?** Not yet, the owner said on 2026-12-20. Don't add it unasked.
 
@@ -68,6 +70,24 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, step 9, peaks stand apart
+- **Who:** Claude Code, Opus 5.5
+- **Did:** The owner's note on Horizon's Services: an app's highest peak touched the range above it. It leaves half a row of sky now (`ridge.draw` in `lists.go`).
+- **Checked:** `make check`, with `TestPeaksStandApart` new; looked at with real data at 120×40 and 46×44.
+- **Left:** the owner tries it all in their terminal.
+
+### 2026-12-20, step 9, the owner's notes on Horizon
+- **Who:** Claude Code, Opus 5.5
+- **Did:** *Services*: tiles are Blocks' own now. Ribbon has a list of ribbons and Horizon a range of hills for each app under one sky (RIBBON.md, HORIZON.md, "Apps on Services"; `Tiles` has the title, `Tile.Hour`, `Tile.Part`, `Fact.Part`, `tileCols`). `Canvas.BigUnder` is gone. *The same in every design*: dragging along a graph moves through time, live ones too (`held` in `input.go`), and Horizon shows the keys of the pages. The ranges were missing for the owner because a development build had no history: it reads the installed copy's now (`historyDir`). *CPU*: opsie writes to the terminal itself (`design.Painter`, `tui.Run`), `loginctl` is asked only when sessions change, `systemctl` every 10 s in place of 5, or 45 in place of 20 when Services isn't open.
+- **Checked:** all tests, the race detector, `staticcheck`. New: `painter_test.go`, `drag_test.go`, `TestAppsLineUp` in both designs, and the pages' keys in `TestEveryDesignDrawsEverything`. Gone with what they tested: `TestTileWidth`, `TestTilesSayTheSame` and `TestFiguresStandApart` in Ribbon and Horizon. Use of the CPU: the table in BEHAVIOUR.md. In tmux, in all three: start, dragging, `h`, quitting (the terminal is as it was); Ribbon and Horizon also after another size; Ribbon with 256 colours. Services looked at with real data at 120×40, 200×60 and 46×44, and made up at 80 and 30 columns. Not looked at in a real terminal, nor coming back from another program (a shell, `sudo`), which only `TestPainterAroundBubbleTea` covers in part.
+- **Left:** the owner's look.
+
+### 2026-12-20, step 9, Horizon is drawn
+- **Who:** Claude Code, Opus 5.5
+- **Did:** All of Horizon, in `internal/design/horizon/`: every page, details, questions, the log, Find and the phone. HORIZON.md says what's built, with what the reference left open (sections, tiles, the companies' colours, limits) and what's different from it and why. Content has more to draw from, for every design, and Blocks and Ribbon don't use it: the time of day a chart starts at and how long it is (`Chart.Hour`, `Hours`), where something happened (`Moment.Marks`), and the last day of an app's tile, a system service and a site (`Tile.Day`, `Line.Day`, worked out once a minute in `internal/tui/days.go`).
+- **Checked:** the shared tests, Horizon's own, and new ones in the app (`days_test.go`); the race detector; `staticcheck`. A frame at 200×60 takes 0.2 to 3.1 ms, Blocks' 0.2 to 2.3. Looked at with real data: every page but Agents at 120×40, six at 46×44, some at 200×60 and 80×24; live on Overview, CPU and Storage; with the made-up server also Agents' limits, details, a question, Find, the menu, and 30, 104 and 180 columns. Run live at 160×50 in a terminal without a screen: 4.4 to 4.8% of one core, Blocks 3.5 to 4.2% at the same time. Not looked at in a real terminal, nor its motion, nor Agents with real data.
+- **Left:** the owner's look.
 
 ### 2026-12-20, step 8, Ribbon is approved
 - **Who:** Claude Code, Opus 5.5

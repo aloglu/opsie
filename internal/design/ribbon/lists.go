@@ -215,92 +215,163 @@ var tails = func() map[design.RGB]*ramp {
 	return out
 }()
 
-// gutter is the room between tiles. A phone has none to spare.
-func gutter(w int) int {
-	if design.IsPhone(w) {
-		return 1
-	}
-	return 3
-}
+// TileWidth is the page's: each app is a ribbon of its own, in a list.
+func (Design) TileWidth(w int, _ []design.Tile) int { return w }
 
-// Tiles are a small ribbon each, in the app's own color, with its figure and
-// what else is measured under it.
-func (Design) Tiles(p *design.Pen, y int, rows [][]design.Tile) int {
+// longestRate is the widest a speed gets.
+const longestRate = "↓ 1023K/s"
+
+// Tiles are ribbons under each other: a band in the app's own color that
+// runs out behind its name, and what it uses in pips of the same color.
+func (Design) Tiles(p *design.Pen, y int, title string, rows [][]design.Tile) int {
+	var list []design.Tile
+	for _, r := range rows {
+		list = append(list, r...)
+	}
 	var names []string
-	for _, row := range rows {
-		for _, t := range row {
-			if !t.Sum {
-				names = append(names, t.Name)
+	longest, state := 0, len("up 999d")
+	// The figures are named over their columns, by what the first that has
+	// them calls them.
+	var of, facts string
+	for _, t := range list {
+		if !t.Sum {
+			names = append(names, t.Name)
+		}
+		longest = max(longest, design.Width(t.Name))
+		state = max(state, design.Width(shorter(t.State)))
+		if of == "" && t.Figure != "" {
+			of = t.Of
+			if len(t.Facts) > 0 {
+				facts = t.Facts[0].Name
 			}
 		}
 	}
 	colors := design.Distinct(names, own)
-	const h = 4
-	// What a figure and a fact are of is said on all tiles or on none,
-	// whatever their values are now and whichever is a column narrower.
-	told, named := true, true
-	for _, row := range rows {
-		for i, t := range row {
-			_, w := inner(p.W, len(row), i)
-			told = told && figureWidth(w)-design.BigWidth(fullFigure) > design.Width(t.Of)
-			for _, f := range t.Facts {
-				named = named && (f.Name == "" || design.Width(longestAmount)+1+design.Width(f.Name) <= w-figureWidth(w))
-			}
+
+	const figure, rate = least, len("1023K/s") + 4
+	c := ribbon{band: min(max(longest+8, 18), 30), rows: 1, end: p.W - margin}
+	if p.W < wide {
+		// Under the name, where the band leaves no room beside it.
+		c.rows, c.band = 2, p.W-2*margin
+		c.main, c.net = margin+figure, c.end-2*rate+2
+		switch {
+		case p.W < 40:
+			c.net = c.end - rate + 1 // only what comes in
+		case p.W >= 60:
+			c.main += 6 // so its name is beside the title
 		}
+		// Both have pips where there's room, or else the first.
+		if c.pips = (c.net - c.main - figure - 7) / 2; c.pips < 4 {
+			c.pips, c.short = c.net-c.main-figure-3, true
+		}
+	} else {
+		c.state = c.end - min(state, 16)
+		c.net = c.state - 2*rate - 1
+		c.main = margin + c.band + 2 + figure
+		c.pips = (c.net - c.main - figure - 7) / 2
 	}
-	for j, row := range rows {
-		if j > 0 {
-			y++
+	c.also = c.main + 2 + c.pips + 3 + figure
+	if c.short {
+		c.also = c.net - 2
+	}
+
+	head(p, margin, y, p.W-2*margin, title, pink, word{c.main - design.Width(of), of}, word{c.also - design.Width(facts), facts})
+	y++
+	for i := range list {
+		t := &list[i]
+		f := tails[soft]
+		if !t.Sum {
+			f = tails[colors[t.Name]]
 		}
-		for i, t := range row {
-			color := colors[t.Name]
-			if t.Sum {
-				color = soft
-			}
-			x, w := inner(p.W, len(row), i)
-			tx, tw := design.TileSpan(p.W, len(row), i)
-			on := p.Item(t.ID, tx, y, tw, h)
-			tile(p, x, y, w, h, t, color, told, named, on)
+		on := p.Item(t.ID, 0, y, p.W, c.rows)
+		if on {
+			picked(p, y, c.rows)
 		}
-		y += h
+		c.draw(p, y, t, f, on)
+		y += c.rows
 	}
 	return y
 }
 
-// inner is where what's in a tile goes: they're apart from each other, and
-// the first and the last start and end where everything else does.
-func inner(w, n, i int) (x, width int) {
-	x, width = design.TileSpan(w-2*margin+gutter(w), n, i)
-	return margin + x, width - gutter(w)
+// ribbon is where the parts of an app's ribbon are: how wide its band is, and
+// where its two figures end, which have pips after them. The speeds start at
+// net, and how it is at state, or at the end of the first row of two.
+type ribbon struct {
+	band, rows, main, also, pips, net, state, end int
+	// short is for a phone: only the CPU has pips.
+	short bool
 }
 
-// The longest readings a tile has to have room for: CPU on its left part,
-// and the memory and the network's speeds on the other.
-const (
-	fullFigure    = "100"
-	phoneFigure   = "10"
-	longestRate   = "↓ 1023K/s"
-	longestAmount = "1023M"
-)
-
-// TileWidth is the two parts of a tile beside each other, each as wide as
-// the longest it ever says, or more when most of the names need it.
-func (Design) TileWidth(w int, list []design.Tile) int {
-	figure := fullFigure
-	if design.IsPhone(w) {
-		figure = phoneFigure
+func (c ribbon) draw(p *design.Pen, y int, t *design.Tile, f *ramp, on bool) {
+	quiet := idle
+	if on {
+		quiet = ink
 	}
-	least := design.BigWidth(figure) + 2 + design.Width(longestRate) + gutter(w)
-	var needs []int
-	for _, t := range list {
-		// "up 9h" has the room of "up 19h" already, so the tiles don't
-		// move as time goes by.
-		state := max(design.Width(shorter(t.State)), len("up 999d"))
-		needs = append(needs, design.Width(t.Name)+2+1+state+gutter(w))
+	// How it is.
+	state := shorter(t.State)
+	if c.rows == 2 {
+		state = t.State
 	}
-	// Names alone never take more than half as much again: past that
-	// they're cut short.
-	return max(least, min(design.Most(needs), least*3/2))
+	state = design.Fit(state, 16)
+	at := c.state
+	if c.rows == 2 {
+		at = c.end - design.Width(state)
+	}
+	// The band: solid behind the name, and then it runs out. A problem is in
+	// the color of that.
+	band := alarm(t.Level, f)
+	room := c.band
+	if c.rows == 2 {
+		room -= design.Width(state) + 1
+	}
+	name := design.Fit(t.Name, room-2)
+	solid := design.Width(name) + 2
+	for i := range room {
+		color, back := band.at(float64(i)/float64(room)), ground
+		if on {
+			back = glow.at(float64(margin+i) / float64(p.W))
+		}
+		if i >= solid {
+			left := float64(room-i) / float64(room-solid+1)
+			color = design.Mix(back, color, .6*left*left)
+		}
+		p.Rect(margin+i, y, 1, 1, color)
+	}
+	p.Text(margin+1, y, name, ground, true)
+	p.Text(at, y, state, said(t.Level, quiet), t.Level != design.Calm)
+	if c.rows == 2 {
+		y++
+	}
+	if t.Figure == "" {
+		p.Text(c.main-least, y, design.Fit(t.Say, c.end-c.main), quiet, false)
+		return
+	}
+	amount := func(end int, s string, part float64, n int) {
+		color := shine(f, part)
+		if part <= 0 {
+			color = soft
+		}
+		if on {
+			color = ink
+		}
+		p.Right(end, y, s, color, true)
+		if n > 1 {
+			pips(p, end+1, y, n, part, f)
+		}
+	}
+	also := c.pips
+	if c.short {
+		also = 0
+	}
+	amount(c.main, t.Figure+t.Unit, t.Part, c.pips)
+	for i, a := range t.Facts {
+		switch x := c.net + (i-1)*(design.Width(longestRate)+2); {
+		case i == 0:
+			amount(c.also, a.Value, a.Part, also)
+		case x+design.Width(a.Value) <= c.end:
+			p.Text(x, y, a.Value, quiet, false)
+		}
+	}
 }
 
 // shorter is how something is in fewer words: "up 19h" says enough of
@@ -310,51 +381,6 @@ func shorter(state string) string {
 		return f[0] + " " + f[1]
 	}
 	return strings.TrimSuffix(state, " up")
-}
-
-// figureWidth is the part of a tile for the figure, with the room after it.
-// It has at least room for "9.9%".
-func figureWidth(w int) int { return max(min(16, w*6/10), w*2/5, 12) }
-
-func tile(p *design.Pen, x, y, w, h int, t design.Tile, color design.RGB, told, named, on bool) {
-	f := alarm(t.Level, tails[color])
-	figure, text, quiet := color, ink, soft
-	if t.Level != design.Calm {
-		figure = said(t.Level, color)
-	}
-	if on {
-		lit(p, x-1, y, w+2, h)
-		figure, quiet = ink, ink
-	}
-	state := t.State
-	if design.Width(t.Name)+design.Width(state)+3 > w {
-		state = shorter(state)
-	}
-	state = design.Fit(state, w/2)
-	name := design.Fit(t.Name, w-design.Width(state)-3)
-	if on {
-		p.Text(x+1, y, name, ink, true)
-		p.Right(x+w, y, state, ink, t.Level != design.Calm)
-	} else {
-		head(p, x, y, w, name, f, word{x + w - design.Width(state), state})
-	}
-	y++
-	if t.Figure == "" {
-		p.Text(x+1, y, design.Fit(t.Say, w-2), quiet, false)
-		return
-	}
-	n := figureWidth(w)
-	end := p.BigUnder(x, y, t.Figure, figure)
-	p.Text(end, y, design.Fit(t.Unit, x+n-end), figure, true)
-	if told && design.Width(t.Of) < x+n-end {
-		p.Text(end, y+2, t.Of, quiet, false)
-	}
-	for j, a := range t.Facts[:min(len(t.Facts), 3)] {
-		end := p.Text(x+n, y+j, design.Fit(a.Value, w-n), text, true)
-		if a.Name != "" && named {
-			p.Text(end+1, y+j, a.Name, quiet, false)
-		}
-	}
 }
 
 // --- tables ---

@@ -6,7 +6,7 @@ opsie opens on **Overview**. The charts are at the top. The line under them says
 
 **Snooze** (`z`, in a warning's details) puts it off for a day. It moves down to **Worth knowing**, where you can open it to bring it back. Problems can't be put off, and a warning that becomes one is back at once. It's only put off here: alerts still go out as before.
 
-**The charts** are of CPU, memory, network and drive, each with its reading. They're live; `h` shows the last 12 or 24 hours. A tap on a name, or the number beside it, goes to its page. `←` `→` move through the day, and `[` `]` go to when something happened: the readings, **CPU by app** and what's marked under **Last 24 hours** are then of that time, so you can see what a spike was. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Past its warning line a column is amber, and past the problem line red.
+**The charts** are of CPU, memory, network and drive, each with its reading. They're live; `h` shows the last 12 or 24 hours. A tap on a name, or the number beside it, goes to its page. `←` `→`, or dragging along a chart, move through the day, and `[` `]` go to when something happened: the readings, **CPU by app** and what's marked under **Last 24 hours** are then of that time, so you can see what a spike was. With [background checks](background-checks.md) off there's no history, so the charts show the time since you opened opsie. Past its warning line a column is amber, and past the problem line red.
 
 **CPU by app** has the apps that used the most at that time. **Last 24 hours** lists the last day's restarts, warnings, backups and the busiest stretch; opening one goes to when it was.
 

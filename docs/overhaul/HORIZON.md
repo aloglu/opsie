@@ -4,9 +4,9 @@
 
 The picture is at the top of a page and only there. Under it opsie is calm, plain text, for work.
 
-Pictures: `images/horizon-*.png`. Reference: `reference/horizon.js` (`H`), and the same picture in Go in `reference/horizon-original.go.txt` and `horizon-paint.go.txt`. Code, when it's begun: `internal/design/horizon/`.
+Pictures: `images/horizon-*.png`. Reference: `reference/horizon.js` (`H`), and the same picture in Go in `reference/horizon-original.go.txt` and `horizon-paint.go.txt`. Code: `internal/design/horizon/`: `horizon.go` (colours, what it's made of, the pages' names, the log), `land.go` (the picture and its reading), `lists.go` (Overview's lists, apps, tables). Built on 2026-12-20; where it isn't like the reference is under [Different from the reference](#different-from-the-reference).
 
-**Not to be started before the owner says Blocks and Ribbon are done.** Read [BEHAVIOUR.md](BEHAVIOUR.md) first. `mix` and *ramp* are as in [RIBBON.md](RIBBON.md).
+Read [BEHAVIOUR.md](BEHAVIOUR.md) first. `mix` and *ramp* are as in [RIBBON.md](RIBBON.md).
 
 ## Colours
 
@@ -17,6 +17,8 @@ Pictures: `images/horizon-*.png`. Reference: `reference/horizon.js` (`H`), and t
 | idle | `#b4c2ca` | told rows, names beside swatches |
 | soft | `#8a9ca8` | times, notes, column names, sources in the log |
 | panel | `#15202b` | the nav, popup, chips, beside the picture |
+| slate | `#3b556b` | the bar over details and over a part of Settings |
+| track | `mix(ground, soft, .1)`, on what's selected `mix(button, soft, .2)` | the part of a meter that isn't reached, and what wasn't recorded of a day |
 | button | `#283a4a` | buttons |
 | cream | `#f3d19a` | titles, the page you're on, the lit button |
 | bad, warn, pale | `#f47766` `#f4bd5c` `#f79a8c` | levels; pale is a problem as text in a log |
@@ -29,10 +31,16 @@ Pictures: `images/horizon-*.png`. Reference: `reference/horizon.js` (`H`), and t
 | Disk | `#24455a` `#4a8a80` `#e0b25c` `#e8674f` |
 | Tokens | `#2c5a52` `#6fa56a` `#d6d98a` |
 | Seen | `#3b4558` `#78859c` `#d5dbe6` |
+| Claude | `#7a4030` `#d97757` `#f6c9b0` |
+| OpenAI | `#5a6068` `#adb2b8` `#f4f4f2` |
+| Google | `#27508f` `#4f8af6` `#b9d4ff` |
+| OpenRouter | `#3f4196` `#7c7ff5` `#cfd0ff` |
+| a warning, whatever it's of | `#8a6120` `#f4bd5c` |
+| a problem | `#a3423a` `#f47766` |
 | **SKY**, high up, 00:00 to 24:00 every two hours | `#0a1020` `#0a1020` `#0b1124` `#141838` `#24396a` `#2b5a8c` `#2f6c9c` `#32709f` `#2f6797` `#2d4f82` `#2a2c5e` `#12162f` `#0a1020` |
 | **LOW**, near the ground, the same | `#16233a` `#18253d` `#262a4c` `#8a5570` `#e0a07e` `#9fc3cc` `#a6cfd6` `#b0d2cf` `#d8c596` `#e58f62` `#80456a` `#242848` `#16233a` |
 
-The agents' companies (Claude, OpenAI, Google, OpenRouter) need a ramp each too, round their own colours: see [BEHAVIOUR.md](BEHAVIOUR.md#agents). Work them out when this design is built.
+Both skies are smoothed, over an hour and a half each way (`even`): with corners in them there's a line down the sky (`TestSkyIsSmooth`).
 
 Colour says how much it *really* is, not who comes first. For CPU: `√(percent / 70)` along its ramp, so 4% is calm green even at the top of the list. The others: their part.
 
@@ -40,80 +48,101 @@ Roles in text: Ink ink, Soft soft, Faint `mix(ground, soft, .7)`, Link `#9adbe8`
 
 ## The landscape
 
-One picture over the whole width, `h` rows: 16 on Overview (short 8, phone 12); 9 on other pages (short, and Logs, 6; phone 7); 4 to 10 in details. Drawn in this order, two shades a cell throughout:
+One picture over the whole width, right under the pages' names and against them (a short window's and a phone's starts where the page does). `h` rows and one for the times under it:
 
-1. **Sky and water.** Where a chart hangs (below), the sky is the upper 74% (62% for a pair) and the rest is water; otherwise it's all sky. Each column has its hour, from the time it stands for. Sky at height p (0 top, 1 horizon): `mix(mix(SKY(hour), LOW(hour), p^2.1), ground, k)`, k = .25 on Overview, .5 on other pages, .7 in details, .85 over a week. Water at depth p: `mix(mix(LOW(hour), ground, .66), ground, p)`.
-2. **Stars**, on Overview only: where the hour is before 05:30 or after 19:30, 22% of the columns have a `·` in the upper half of the sky, mixed .25 to .7 with ink. Always in the same places (a fixed seed): they must not flicker.
+| | Rows |
+|---|---|
+| Overview | 14; short 7; phone 11 |
+| other pages | 9; short, and Logs, 6; phone 7; more if what's beside it has more rows |
+| details | 4 to 10, as there's room |
+
+Without times (live) the picture has their row too, so nothing under it moves when the range changes (`TestPicturesKeepTheirHeight`). Drawn in this order, two shades a cell throughout:
+
+1. **Sky and water.** Where a chart hangs (below), the sky is the upper 74% (62% for a pair) and the rest is water; otherwise it's all sky. Each column has its hour, from the time it stands for (`Chart.Hour` and `Hours`); live, all of it is now. Sky at height p (0 top, 1 horizon): `mix(mix(SKY(hour), LOW(hour), p^2.1), ground, k)`, k = .25 on Overview, .5 on other pages, .7 in details, .85 over a week. Water at depth p: `mix(mix(LOW(hour), ground, max(.66, k)), ground, p)`. Where a day would be under 8 columns wide (a week on a phone), the sky is one hour all along.
+2. **Stars**, on Overview only: where the hour is before 05:30 or after 19:30, 22% of the columns have a `·` in the upper half of the sky, mixed .25 to .7 with ink. Always in the same places: they must not flicker.
 3. **Memory, the far range**: an area in `mix(mix(#34507c, ramp(p), .45), ground, .12 + .3 × (1 − p/top))`: misty and even. When memory is alone (its own page) it's drawn as 4.
-4. **The hills**: an area in `mix(ground, ramp(1.02p + .06), .5 + .5 × (p/top)^.7)`. Colour is height: teal at the foot, gold, then red at the peaks.
+4. **The hills**: an area in `mix(ground, ramp(1.02p + .06), .5 + .5 × √(p/top))`. Colour is height: teal at the foot, gold, then red at the peaks. A column that reaches the warning or the problem of its reading is in that colour, but not the CPU's, as its ramp ends in red. Errors (Logs) are a second area in *bad*.
 5. **The shore**, when there are four charts: the first row of water has `▀` in `mix(ground, disk(.45 + .6v), .3 + .7√v)`: it glows where the drive was busy.
 6. **What hangs in the water**: an area (columns from `Chart.Columns`) from the waterline *down*, to an eighth of a cell, `mix(ground, ramp(1 − .6 × depth), .85 − .4 × depth)`.
-7. **The needle**: a column mixed .65 with ink, from sky to water.
+7. **The needle**: a column mixed .65 with ink, from sky to water. Its time is under it, on ink, and no other time touches it.
 
 Areas leave the top two rows of the sky free on Overview, one elsewhere.
 
-Which chart goes where: on Overview memory is far, CPU the hills, the drive the shore, the network hangs. Two charts of one kind (In and Out; two agents; disk and its activity): the first rises, the second hangs. One chart rises.
+Which chart goes where (`sceneOf`, `TestScene`): on Overview memory is far, CPU the hills, the drive the shore, the network hangs. Two charts of one kind (In and Out; disk and its activity): the first rises, the second hangs. One chart rises. Charts of different times (Storage, live: a week, and now) are pictures of their own, beside each other.
 
-On Overview (not when short), today's **events** are `▾` in the first row, in ink, warn or bad, to be tapped. Under the picture, a row of times in *soft*.
+On Overview (not when short), what **happened** is a `▾` in the first row, in ink, warn or bad (`Moment.Marks`).
 
-**Bars in place of a timeline** stand at the right of the picture on *panel*, 38% of the width and at most 40 columns; under the reading on a phone. Title in cream, then name in soft, a meter, value in ink, bold.
+**Bars in place of a timeline** stand at the right of the picture on *panel*, 38% of the width and at most 44 columns; under the reading on a phone. Title in cream, then name in soft, a meter, value in ink, bold. Agents' money has no picture: those are only bars, as many beside each other as fit at 34 columns.
 
 ## The reading
 
-The row under the times says what the picture shows at the moment: `now` or the time in cream, bold; then for each chart `■` in its ramp's colour, its name in *idle*, its figure in ink, bold, and with one or two charts its note in *soft*. At the right end what happened then, or `← → look back through the day`. It runs on into more rows on a phone. This takes the place of the line about the moment in the other designs.
+Under the times: for each chart `■` in its ramp's colour, its name in *idle*, its figure in ink, bold (or in its level's colour), and its note in *soft* where there's room. They're in equal columns, each with room for its longest figure, so nothing moves when one changes (`TestReadingStays`). On a phone and in a narrow window they're two and two. A tap goes to the chart's page.
 
 Swatches: CPU at .3 of its ramp, the others .7; of a pair, .45 and .9.
 
+The line after it is every design's: how things are with the range at its right, or away from now `At 18:45` in cream, what happened then, and `esc back to now`.
+
 ## Two ways to draw an amount
 
-- **A day line**: the thing's own day on one row, in `▄` a cell: colour `ramp(√(v / most of the table))`, mixed .35 to 1 with what's behind it by the same amount. The cell of the moment is ink. For everything that has a recorded day.
-- **A meter**: `▄` from the left to its part, in `ramp(.15 + .85 × i/w)`; the rest is its background mixed .22 with soft. For what has none.
+- **A day line**: the thing's own day on one row, in `▄` a cell: colour `ramp(√(v / most of the table))`, mixed .35 to 1 with what's behind it by the same amount. What wasn't recorded is only *track*. Where all rows of a table have one (`Line.Day`): the system's services, and sites.
+- **A meter**: `▄` from the left to its part, in `ramp(.15 + .85 × i/w)`; the rest is *track*. CPU is one colour all along: how busy that really is. For everything else. A warning or a problem has that ramp.
 
 They're half a row high, so rows stay apart.
 
 ## Selected
 
-**Lit**: each cell `mix(button, cream, .26 × (1 − i/w)²)`, so light falls in from the left, and the first cell is solid cream. Text in ink.
+**Lit**: each cell `mix(button, cream, .17 × (1 − i/w)²)`, so light falls in from the left, and the first cell is solid cream. Text in ink. More light than that and text in it doesn't read (`TestColorsRead`).
 
 ## What needs you
 
-Under the picture and the reading on Overview, after an empty row: a row each (two on a phone), on `mix(panel, level, .2 × (1 − i/w)²)`. Name in its level's colour, bold, what's wrong in ink, more in *soft* at column 42.
+On Overview and on the page it's about, under the line that says how things are: a row each (two on a phone), on `mix(panel, level, .11 × (1 − i/w)²)`. `●` in its level's colour, the name in *warn* or *pale*, bold, what's wrong in ink, and more in *idle*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one.
 
 ## Tables
 
-**Sections** (`Table.Section`, on Settings): not drawn yet. Whatever it looks like, a section's name has to stand over the titles of its tables, and a lit row that `Turns` has `<` and `>` around its value without moving it, quiet where it can't go further (`TestEveryDesignDrawsSettings`).
+**Sections** (`Table.Section`, on Settings): the same bar as over details, over the whole width, with the section's name in ink, bold, and how things are in it in *idle* where the values start. An empty row, then its tables. A lit row that `Turns` has `<` and `>` around its value, in cream and bold, or *soft* where it can't go further.
 
-Title in cream, bold. In the same row, in *soft*: `its day` (or `its week`) over the lines, and the amounts' names over their figures, right-aligned. Rows on the ground, with nothing behind them:
+Title in cream, bold. In the same row, in *soft*: `its day` over the lines, the amounts' names over their figures, right-aligned, and the note at the right end. Rows on the ground, with nothing behind them. The columns are the same for all tables of a page (`TestTablesLineUp`, `TestMetersLineUp`):
 
 | | Columns |
 |---|---|
-| name, ink; in its level's colour and bold if it has one; cream if something's new | the longest + 4, 14 to 19 |
-| day line or meter | what's left |
-| main figure, right-aligned, ink, bold | 10 (*Wide* rows 15) |
-| second figure, right-aligned, *idle* | 8 (none on *Wide* rows) |
-| tag (bad, or cream) or side (*soft*) | 14, none on a phone |
+| name, ink; in its level's colour and bold if it has one; cream if something's new | starts at 2; 22 with the margin, and 4 more at a time for long names, up to a third of the width |
+| day line or meter | from 100 columns 32% of what the names and figures leave; under that, all that's left |
+| main figure, right-aligned, ink, bold | 10 |
+| second figure, right-aligned, *idle*; on *Wide* rows the main one has this room too | 10 |
+| tag (bad, or cream) or side (*soft*) | 12 to 22 |
+| from 100 columns, more about it (`Sub`), in *soft* | the rest. Under that it's a second row of the selected one |
+
+A phone: name 14 to 20, line, and the figures at the right end, 8 columns each; no sides. A failure ("no answer") is in *bad*, without a line. A told row keeps its text where the lines start. Rows that add start with `+`.
+
+**Limits** (`Line.Limits`): a column for each: the value, a meter, and when it starts over in *soft*. Where they don't fit, each limit has a row under the name.
 
 ## Overview's lower half
 
-Three rankings beside each other: title in cream, name 9 columns, figure right-aligned to column 19, a meter. Then *Last 24 hours* in two columns.
+Sections beside each other, as many as fit at 35 columns each, 4 apart (`design.Sections`): the rankings (title in cream, name, figure, a meter), then *Last 24 hours*, then *Worth knowing* in what's left of the last row. The event of the moment is on *button*. Selected: lit, over the section's width.
 
 ## A log line
 
-Time in soft, source in soft, bold, text in ink, from column 21 (phone 15). A warning: source in *warn*. A problem: source and text in *pale*, on a wash of `mix(ground, bad, .13 × (1 − i/w)²)`. Selected: lit. No picture behind lines, ever.
+Time in soft, source in soft, text in ink, from column 22 (28 from 120 columns, phone 16). The source is bold where it has a level. A warning: source in *warn*. A problem: source and text in *pale*, on a wash of `mix(ground, bad, .13 × (1 − i/w)²)`. Selected: lit. No picture behind lines, ever.
 
 ## Details
 
-On *side*. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
+A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
 
-Buttons on *button*; the lit one is cream with ground. The owner wants buttons and questions coloured by what they do ([BEHAVIOUR.md](BEHAVIOUR.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) a colour to pick, as the reference has none, apart from cream, *warn* and *bad*. The question's first row is in its tone, flat.
+Buttons on *button*; the lit one is cream with ground. The owner wants buttons and questions coloured by what they do ([BEHAVIOUR.md](BEHAVIOUR.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) `#6fc3dc` with ground. The question's first row is in its tone, flat.
 
 ## The phone's menu
 
 Plain rows, as the owner wants them in every design: no picture and no day lines. Name, figure at the right, and what there is to say under it. The selected one is lit.
 
-## Tiles
+## Apps on Services
 
-Not in the reference: Services has one for each app, each in a colour of its own (see [BEHAVIOUR.md](BEHAVIOUR.md#services) and Blocks'). Work out how they look when this design is built, and how narrow one can be (`TileWidth`); the rows they go in come from that, and all have as many tiles. The two sums (`Tile.Sum`) need a quiet surface that's nobody's colour.
+Not in the reference, and a list, not tiles: those are Blocks' own (the owner, 2026-12-20). **Each app is a range of hills, its last day in a colour of its own, and all stand under one sky** that runs behind the whole list, faint (`behind`). All are of the same hours, so what happened at once is under each other. The times are over the sky, every 3 hours, or 6 or 12 where it's narrow.
+
+- Two rows each: its name in its colour with how it is under it, the sky, its CPU (bold) and its memory, and `↓` over `↑`. Under 60 columns three rows, with CPU, memory and `↓` under each other at the right, and no `↑`.
+- The day (`Tile.Day`, `Hour`) is measured against its own highest, or against a little CPU (`cpuFloor`) if it never used that much: next to nothing looks like nothing. It stands on a thin line, so a quiet day is a horizon. Its highest peak leaves half a row of sky, so it never touches the range above (the owner; `TestPeaksStandApart`).
+- The colours are round the whole circle in three tones, none near *warn*, *bad* or cream (`own`). A warning or a problem has its state and figure in that colour.
+- All figures end under each other, whatever they read (`TestAppsLineUp`).
+- The selected one is lit at both sides of the sky, with its text in ink.
 
 ## Don't
 
@@ -121,4 +150,15 @@ Don't let the picture past the top of the page or into a list. Don't make it tal
 
 ## What the graphs show
 
-Live, 12 or 24 hours: [BEHAVIOUR.md](BEHAVIOUR.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.
+Live, 12 or 24 hours: [BEHAVIOUR.md](BEHAVIOUR.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times.
+
+## Different from the reference
+
+The reference is older than some of the owner's decisions, and Blocks and Ribbon taught some more:
+
+- Overview's picture is 14 rows, not 16, so that it stays in place over the lists in a window of 32 rows.
+- The time of the moment is in the line under the reading, as in the other designs, not in the reading.
+- Details are a popup. In the reading the key of a chart's page is after its name (`›` on a phone), as in the other designs.
+- Processes and containers have meters: opsie doesn't record their days. The day lines don't mark the moment.
+- Less light on what's selected and on what needs you, as text in it didn't read. Tracks are quieter too.
+- What needs you has a `●`, as in the other designs: it says so without its colour.

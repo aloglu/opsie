@@ -2,12 +2,15 @@ package tui
 
 import (
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/aloglu/opsie/internal/design"
 )
 
 // pageRows is how far a page key moves the selection.
 const pageRows = 15
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	m.held = nil
 	key := msg.String()
 	switch {
 	case key == "ctrl+c":
@@ -55,8 +58,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.openSelected()
 	case "left", "right":
 		step := map[string]int{"left": -1, "right": 1}[key]
-		if len(m.tiles(m.tab)) > 0 {
-			m.alongTiles(step)
+		if n := m.tileCols(); n > 0 {
+			if n > 1 {
+				m.alongTiles(step)
+			}
 			return nil
 		}
 		if m.tab == tabSettings {
@@ -96,7 +101,18 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	mouse := msg.Mouse()
 	switch msg := msg.(type) {
+	case tea.MouseMotionMsg:
+		if msg.Button != tea.MouseLeft {
+			m.held = nil
+		}
+		if h := m.held; h != nil {
+			at := float64(mouse.X-h[0]) / float64(max(h[1]-h[0], 1))
+			return m.tapped(design.Target{Do: design.Travel, At: design.Clamp(at)})
+		}
+	case tea.MouseReleaseMsg:
+		m.held = nil
 	case tea.MouseClickMsg:
+		m.held = nil
 		if msg.Button != tea.MouseLeft {
 			return nil
 		}
@@ -104,6 +120,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		for i := len(m.targets) - 1; i >= 0; i-- {
 			t := m.targets[i]
 			if mouse.X >= t.X && mouse.X < t.X+t.W && mouse.Y >= t.Y && mouse.Y < t.Y+t.H {
+				m.held = m.chartAt(i)
 				return m.tapped(t)
 			}
 		}
@@ -129,4 +146,27 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// chartAt is the first and the last column of the chart a target is in, or
+// nil if it's in none. Its columns are targets one after the other.
+func (m *Model) chartAt(i int) *[2]int {
+	if m.targets[i].Do != design.Travel {
+		return nil
+	}
+	next := func(a, b int) bool {
+		if a < 0 || b >= len(m.targets) {
+			return false
+		}
+		l, r := m.targets[a], m.targets[b]
+		return l.Do == design.Travel && r.Do == design.Travel && l.Y == r.Y && r.X == l.X+l.W && r.At > l.At
+	}
+	from, to := i, i
+	for next(from-1, from) {
+		from--
+	}
+	for next(to, to+1) {
+		to++
+	}
+	return &[2]int{m.targets[from].X, m.targets[to].X}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/app"
@@ -138,10 +139,15 @@ type Model struct {
 	Reexec bool
 
 	motion motion
+	// painter draws on the terminal. Without one the view is text.
+	painter *design.Painter
 	// made is what was worked out for the frame that's being drawn: see once.
 	made map[string]any
 	// targets are what can be tapped, as last drawn.
 	targets []design.Target
+	// held is the first and the last column of the chart that's being dragged
+	// along: what's under the pointer then is of no matter.
+	held *[2]int
 }
 
 type flashKind int
@@ -444,6 +450,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		for i := range m.lists {
 			m.lists[i].follow = true
+		}
+		return m, nil
+
+	case tea.ColorProfileMsg:
+		if m.painter != nil {
+			m.painter.Colors(msg.Profile)
+		}
+		return m, nil
+
+	case tea.ModeReportMsg:
+		if m.painter != nil && msg.Mode == ansi.ModeSynchronizedOutput && msg.Value == ansi.ModeReset {
+			m.painter.Synced() // it can, and it's off
 		}
 		return m, nil
 

@@ -265,7 +265,9 @@ func (m *Model) sitesTable() design.Table {
 		r, ok := then[url]
 		return r, ok
 	}
+	days := m.siteDays()
 	answer := func(row *design.Line, r sites.Result) {
+		row.Day = days.in(r.URL, max(days.most, siteFloor))
 		row.Main, row.Wide = &design.Amount{Kind: design.Network, Value: answerTime(float64(r.Took) / float64(time.Millisecond)), Part: design.Clamp(float64(r.Took) / float64(time.Second))}, true
 		if r.Took >= slow {
 			row.Level, row.Tag = design.Warn, design.Note{Text: "slow", Level: design.Warn}

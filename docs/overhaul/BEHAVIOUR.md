@@ -44,7 +44,7 @@ A page is **charts**, then at most one **note**, then **what needs you** that th
 
 The owner: "we should have live, 12, and 24 hrs. Live being the default." `graphs` in `config.toml` (`live`, `12h`, `24h`), *Graph range* in Settings under Customize, and `h` (*range* in the hints, the owner's choice) on Overview, CPU, Memory, Network and Storage, in that order and round. One choice for all pages.
 
-- **Live**: the latest readings, a column each (`Chart.Rolling`), as many as fit, without times under them. A tap on such a chart goes nowhere; on its name, to its page.
+- **Live**: the latest readings, a column each (`Chart.Rolling`), as many as fit, without times under them. A tap on such a chart, or dragging along it, goes into the last 24 hours, as `←` does; on its name, to its page.
 - **12 hours** and **24 hours**: what's recorded, in steps of five minutes; a time every 2 or 3 hours. The last column is the reading now.
 - **`Moment.Range`** says which it is ("Live", "Last 12 hours"), and a tap on it (`design.Range`) does what `h` does. It's at the right of the line under the charts. Pages without a note have that line for it alone, so nothing moves when you go through time. The only way to change it in passing on a phone.
 - **Time**: `←`, `[`, an event or a tap goes into the recorded day from any of them. From live that shows the 24 hours; from 12 hours too, if the moment is older than that. `esc`, or coming back to the last step, shows what's chosen again. Choosing live goes to now.
@@ -108,7 +108,9 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 ### Services
 
-- **Tiles** in place of a chart, and of a list: one for each app (a Compose project is one, and opens to its containers), in rows that **all have the same number of them, whatever the width and however many there are** (below). Its name, how it is (`up 9d`, `update`, `down`), its CPU as the figure (100% is one core), its memory, and what comes in and goes out (`↓ ↑`), new with every reading. What's down first, then what has a new version, then by name.
+- **The apps** are at the top, in place of a chart. **How they look is the design's own** (the owner, 2026-12-20): Blocks has tiles, Ribbon a list of ribbons, Horizon a range of hills for each under one sky. What they say is the same, and so is what opens.
+- **Tiles** (Blocks): one for each app (a Compose project is one, and opens to its containers), in rows that **all have the same number of them, whatever the width and however many there are** (below). Its name, how it is (`up 9d`, `update`, `down`), its CPU as the figure (100% is one core), its memory, and what comes in and goes out (`↓ ↑`), new with every reading. What's down first, then what has a new version, then by name.
+- **A list** is a design whose `TileWidth` is the whole page. Then they're like any other list: no sums, the first is lit first, `↑` `↓` go through them, and `←` `→` do nothing, as the page has no time (`TestAppsAsAList`). The rest here is about tiles.
 - **How many in a row** isn't a number anyone wrote down; it follows from the page (`TileRows` in `internal/design/tiles.go`). The design says how narrow a tile can be and still be read (`TileWidth`): from its longest possible readings, and from most of the names, never from what's read now, or the tiles would jump about. That gives how many fit beside each other, and a row has the most of those that go into the number of tiles. So 12 are 4 and 4 and 4, or 6 and 6, never 5 and 5 and 2, and each row takes the whole width.
 - **Sums fill up.** Many numbers don't go into equal rows (13 only goes into rows of one). So there are two more tiles to spare, which say something too: **All apps**, what they use together, and **System**, what everything else on the server uses. They come last, in that order, and only when they're needed: as few as give the fewest rows (`TileSpares`). 13 apps at 200 columns are two rows of 7 with one of them, and at 120 five rows of 3 with both. They have no colour of their own, so they don't pass for an app, and they don't decide how wide a tile has to be. *All apps* opens the apps, the busiest first, and *System* the system's services. `TestTileRows` holds all this for 1 to 40 tiles at 30 to 300 columns.
 - **Each app has a colour of its own**, worked out from its name (`design.Distinct`): it starts at the colour its letters add up to, and goes on until there's one that's well apart from those of the others. So no two are alike, and an app keeps its colour as far as it can. A design says which colours there are to choose from; none may look like a warning, a problem or what's selected. The text is whichever of two inks reads best on it.
@@ -210,8 +212,8 @@ The owner: "The information comes in way too late throughout the app." So:
 - **Nothing waits for something slower.** What containers use, their list, and the room Docker takes are three messages; so are the agents' logs, each one's limits, and the services. Don't put a slow reading in the same message as a quick one.
 - **"Reading…" is only for what was never read.** Reading again leaves the last answer in sight (`TestMeasuringKeepsTheLast`).
 - **What containers use** is read from the kernel's control groups by the helper (`containers.go` in `priv`), as often as the server's own use. `docker stats` takes two seconds for the same numbers, and is only for servers that keep their control groups elsewhere.
-- **Everything live is read every second**, the server's own use, processes, containers and services, all on the same beat (`beat` in `model.go`); `refresh_seconds` changes it. What systemd's services use comes from the kernel's control groups too (`systemd.Uses`), and the rest about them from systemd every five seconds.
-- **Pages that aren't open are kept warm** (`nextReading`): processes and what containers use every five seconds, the list of containers every 15, services every 20. So a page has current numbers in its first frame, and what comes in right after only changes them a little (`TestPagesAreKeptWarm`).
+- **Everything live is read every second**, the server's own use, processes, containers and services, all on the same beat (`beat` in `model.go`); `refresh_seconds` changes it. What systemd's services use comes from the kernel's control groups too (`systemd.Uses`), and the rest about them from systemd every ten seconds: asking it takes a seventh of a second of the CPU's time.
+- **Pages that aren't open are kept warm** (`nextReading`): processes and what containers use every five seconds, the list of containers every 15, services every 45. So a page has current numbers in its first frame, and what comes in right after only changes them a little (`TestPagesAreKeptWarm`).
 - **Containers are listed by Docker itself**, over its socket (`inspectAll` in `priv`), in a third of the time of the `docker` command, which is for when the socket isn't at its usual place.
 - **The agents' logs** are read on from where the last reading stopped, also the last launch's (`reader.go` in `agents`, `agents.cache`).
 
@@ -222,7 +224,7 @@ Measured on the owner's server, 2026-12-19, from the key to a page that's full: 
 The owner: "graphs moving much more smoother. As well as the numbers switching smoother." The rules are in [design.md](../design.md#motion). How it works:
 
 - `design.Glide` (`internal/design/glide.go`) changes the *content* before a design draws it, so every design has it without doing a thing. `Aim` takes new content and finds what's measured in it, by page and ID; `Move` puts it where it is by now. It starts fast and slows down as it gets there.
-- What glides: a chart's figure, columns, last column and bars; the amounts in tables and rankings; tiles' figures and facts; the needle of the moment. A number in a text keeps its form on the way (`1010K/s`, `5.0%`). Names, states and levels are those of now.
+- What glides: a chart's figure, columns, last column and bars; the amounts in tables and rankings; apps' figures, facts and pips; the needle of the moment. A number in a text keeps its form on the way (`1010K/s`, `5.0%`). Names, states and levels are those of now.
 - What wasn't on the screen before is there at once, and so is a chart of another length.
 - `motion` (`internal/tui/motion.go`) asks for 30 frames a second while something is on its way: 400 ms for a reading, 160 ms for a key; 18 a second in the slow second half. It stops as soon as nothing more can be seen of it. The setting `motion` turns it off. A frame draws the same content again, without making it.
 - **What comes in waits for the next frame** (`waiting`), 12 ms if none is on its way, so that readings that come in together are drawn once. Keys and taps are drawn at once. What the lists, the hints and the page all ask for is worked out once a frame (`once`).
@@ -230,20 +232,24 @@ The owner: "graphs moving much more smoother. As well as the numbers switching s
 
 Measured on the owner's server at 160×46, 2026-12-20, before and after: CPU got its current processes 340 ms after the key, and now every page is full and current in its first frame, 6 to 21 ms after it. What it takes while it's open:
 
-| | Every 2 s, no motion | Now | Now, motion off |
-|---|---|---|---|
-| Overview | 1.3% of a core, 3 KB/s | 3.5%, 4 KB/s | 1.6%, 1 KB/s |
-| CPU | 2.4%, 4 KB/s | 3.8%, 19 KB/s | 1.9%, 6 KB/s |
-| Services | 5.6%, 2 KB/s | 4.1 to 4.6%, 16 KB/s | 2.2%, 5 KB/s |
-| CPU on a phone's screen | | 2.4%, 11 KB/s | 1.8%, 3 KB/s |
+| At 200×55, 2026-12-20, with motion | Before | Now |
+|---|---|---|
+| Overview | 4.2 to 4.9% of a core | 1.9 to 2.1% |
+| CPU | 4.7 to 5.3% | 2.1 to 2.3% |
+| Services | not measured | 2.7 to 3.2% |
 
-About half of what's left is Bubble Tea's renderer, which reads the whole screen again for every frame; fewer frames is all that helps there. What processes do is read with as few calls as there can be (`ProcSampler`): what hardly changes about one is kept for ten rounds, and so is all about the kernel's own threads.
+"Before" is Blocks and Horizon, "now" all three designs. Other programs opsie asks (`systemctl`, `loginctl`) come on top: 0.1% on CPU, and 1.2% on Services, which was 2.9%.
+
+More than half of it was Bubble Tea's renderer, which takes the screen as text, reads all of it again and compares it, for every frame. So **opsie draws on the terminal itself** (`design.Painter`): it compares the canvas of this frame with the last one and writes only the cells that changed. Bubble Tea still has the keys, the mouse and the terminal's state, and writes through the painter, which paints the whole screen again after anything that isn't its own. A preview and the tests get the same canvas as text.
+
+What processes do is read with as few calls as there can be (`ProcSampler`): what hardly changes about one is kept for ten rounds, and so is all about the kernel's own threads.
 
 ## The time machine
 
 Overview and the pages with a time have a moment, shared by all day pages; the week pages share another.
 
 - `←` `→` move it two steps. A day is 288 steps of five minutes, a week 336 of half an hour. A tap on a chart goes there.
+- **Dragging along a chart moves the moment with the pointer**, on every page, in every design, at every range (`TestDragThroughTime`). It starts with a press on a chart (`design.Travel`) and goes by that chart's columns until the button is up, wherever the pointer is: before its start is the start, past its end is now. What's drawn is where the pointer is, without gliding, once a frame (`motion.dragged`). Live graphs show the day while you do. On Logs it goes along the lines. Charts in details with a range of their own don't move.
 - `[` `]` go to the event before and after.
 - Away from now there's a line: `At 18:45  chat held the CPU over 60%` … `esc back to now`. Charts have a needle at the moment; their figures are of that moment.
 - **What's recorded is shown as it was**: charts, what apps used, sites' answers, agents' limits, the log. **What isn't is shown as it is now, and says so**: a table of things that have no history keeps its rows and its note becomes "as it is now". Don't invent the past, and don't hide the table.

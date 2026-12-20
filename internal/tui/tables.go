@@ -26,11 +26,13 @@ func scaled(least float64, values ...float64) func(float64) float64 {
 }
 
 // cpuFloor is the CPU that fills a bar when nothing uses more, and
-// memFloor the memory and netFloor the bytes a second.
+// memFloor the memory and netFloor the bytes a second; siteFloor is the
+// milliseconds an answer takes.
 const (
-	cpuFloor = 3
-	memFloor = 64 << 20
-	netFloor = 10 << 10
+	cpuFloor  = 3
+	memFloor  = 64 << 20
+	netFloor  = 10 << 10
+	siteFloor = 250
 )
 
 func cpuAmount(v float64, part func(float64) float64) *design.Amount {

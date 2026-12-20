@@ -518,7 +518,7 @@ func chart(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, times
 	if foot > 0 {
 		hours(p, x, y+h, w, c, m)
 	}
-	if !m.Fixed && !c.Rolling {
+	if !m.Fixed {
 		p.Timeline(x, y, w, h+foot)
 	}
 	return y + h + foot

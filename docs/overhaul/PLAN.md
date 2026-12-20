@@ -52,8 +52,8 @@ Model ──screen()──▶ design.Screen ──design.Draw(d, w, h, screen, v
 | `Needs`, `Below` | What needs you, on Overview and on the page it's about, and the sections of Overview (`design.Sections` says how many are beside each other) |
 | `Title(p, y, note, moment)` | The one thing to know, or the time and what happened then |
 | `Charts(p, y, charts, moment)` | The charts of any page: 1 to 4, timelines or parts |
-| `Tiles(p, y, rows)` | Rows of as many tiles each, over the whole width (`TileSpan`), each tile in a colour of its own (`distinct.go`), but for a `Sum` |
-| `TileWidth(w, list)` | The least a tile can be; how many go in a row follows from it (`tiles.go`) |
+| `Tiles(p, y, title, rows)` | The apps on Services, each in a colour of its own (`distinct.go`), but for a `Sum`: rows of as many tiles each, over the whole width (`TileSpan`), or a list under the title |
+| `TileWidth(w, list)` | The least a tile can be; how many go in a row follows from it (`tiles.go`). A list has the whole page |
 | `Table(p, y, table)` | A table, in the width of the pen |
 | `LogLine(p, y, rows, line, on)` | The background, time and source of a log line, and its level in the gutter; returns where the text goes and its colour |
 | `Strip(p, rect, level)` | The bar over details, and the colour of its text |

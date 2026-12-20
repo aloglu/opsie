@@ -167,11 +167,26 @@ func (c *Canvas) Rect(x, y, w, h int, color RGB) {
 	}
 }
 
+// Half fills the upper or the lower half of a cell.
+func (c *Canvas) Half(x, y int, lower bool, color RGB) {
+	if !lower {
+		c.Rect(x, y, 1, 1, color)
+		return
+	}
+	if p := c.at(x, y); p != nil && p.bg != color {
+		upper := p.bg
+		p = c.put(x, y, "▀")
+		p.fg, p.bg = upper, color
+	}
+}
+
 // Text writes s over whatever color is there, and returns where it ended.
 func (c *Canvas) Text(x, y int, s string, color RGB, bold bool) int {
 	for s != "" {
 		cluster, w := s[:1], 1
-		if s[0] >= 0x80 || len(s) > 1 && s[1] >= 0x80 {
+		if isBlock(s) && (len(s) == 3 || s[3] < 0x80 || isBlock(s[3:])) {
+			cluster = s[:3] // meters are many of them
+		} else if s[0] >= 0x80 || len(s) > 1 && s[1] >= 0x80 {
 			cluster, w = ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
 		}
 		if cluster == "" {
@@ -213,6 +228,12 @@ func (c *Canvas) Text(x, y int, s string, color RGB, bold bool) int {
 		x += w
 	}
 	return x
+}
+
+// isBlock reports whether s starts with one of the characters that areas and
+// lines are drawn with, from ─ to ▟.
+func isBlock(s string) bool {
+	return len(s) >= 3 && s[0] == 0xe2 && s[1] >= 0x94 && s[1] <= 0x96 && s[2] >= 0x80 && s[2] < 0xc0 && (s[1] < 0x96 || s[2] <= 0x9f)
 }
 
 // under is the color text gets behind it: a chart's own where it covers one.
@@ -345,13 +366,7 @@ func BigWidth(s string) int {
 
 // Big writes a figure three rows tall and returns where it ended. It's two
 // and a half rows really: the free half is under it.
-func (c *Canvas) Big(x, y int, s string, color RGB) int { return c.big(x, y, s, color, 0) }
-
-// BigUnder is Big with the free half above it, for right under something
-// filled, which it would run together with.
-func (c *Canvas) BigUnder(x, y int, s string, color RGB) int { return c.big(x, y, s, color, 1) }
-
-func (c *Canvas) big(x, y int, s string, color RGB, down int) int {
+func (c *Canvas) Big(x, y int, s string, color RGB) int {
 	for _, r := range s {
 		dots, ok := digits[r]
 		if !ok {
@@ -359,7 +374,7 @@ func (c *Canvas) big(x, y int, s string, color RGB, down int) int {
 		}
 		n := len(dots) / 5
 		for i := range n {
-			lit := func(j int) bool { j -= down; return j >= 0 && j < 5 && dots[j*n+i] == '#' }
+			lit := func(j int) bool { return j < 5 && dots[j*n+i] == '#' }
 			for row := range 3 {
 				up, down := lit(row*2), lit(row*2+1)
 				if !up && !down {
