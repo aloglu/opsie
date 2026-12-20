@@ -15,8 +15,8 @@ import (
 const (
 	// frameEvery is how long a frame is shown, and slowEvery one near the
 	// end, when things hardly move any more.
-	frameEvery = time.Second / 30
-	slowEvery  = time.Second / 18
+	frameEvery = time.Second / 60
+	slowEvery  = time.Second / 30
 	// readingGlide is how long a new reading takes to get there. It's there
 	// well before the next one, so there's time to read it. moveGlide is for
 	// what a key or a tap changes, such as the moment shown: an answer can't

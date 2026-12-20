@@ -136,3 +136,41 @@ func TestOrderIsSteady(t *testing.T) {
 		t.Errorf("a real change is placed by %v", is)
 	}
 }
+
+// Losing terminal focus slows background polling and pauses animations;
+// regaining focus restores live cadence immediately.
+func TestBlurThrottlesRefreshAndMotion(t *testing.T) {
+	m := testModel(t)
+	m.motion.live = true
+	normal := m.refreshEvery()
+	m.Update(tea.BlurMsg{})
+	if !m.blurred || m.refreshEvery() < 10*time.Second {
+		t.Fatalf("blurred=%v refreshEvery=%s", m.blurred, m.refreshEvery())
+	}
+	// While blurred, readings jump straight without animation frames.
+	m.width, m.height = 130, 44
+	m.View()
+	s := m.snap
+	s.CPU = 88
+	m.Update(sampleMsg(s))
+	m.Update(frameMsg{})
+	m.View()
+	if m.motion.unfinished {
+		t.Error("animations kept running while terminal is blurred")
+	}
+	_, cmd := m.Update(tea.FocusMsg{})
+	if m.blurred || m.refreshEvery() != normal || cmd == nil {
+		t.Fatalf("after focus: blurred=%v refresh=%s cmd=%v", m.blurred, m.refreshEvery(), cmd != nil)
+	}
+	// A stale sampleDueMsg from before focus must be ignored so focus cycles
+	// never leak duplicate polling loops.
+	staleGen := m.sampleGen - 1
+	_, staleCmd := m.Update(sampleDueMsg(staleGen))
+	if staleCmd != nil {
+		t.Fatalf("stale sampleDueMsg(%d) scheduled a duplicate sample", staleGen)
+	}
+	_, liveCmd := m.Update(sampleDueMsg(m.sampleGen))
+	if liveCmd == nil {
+		t.Fatalf("current sampleDueMsg(%d) did not schedule a sample", m.sampleGen)
+	}
+}

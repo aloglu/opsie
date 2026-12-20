@@ -69,9 +69,8 @@ type (
 // agentsPoll reads the logs, and asks for the limits and the keys when
 // that's due. Each comes in on its own: none waits for a slower one.
 //
-// It's only for when the page or something from it is open: at launch only
-// the logs are read (readAgents), as nobody is asked anything for a page
-// that isn't looked at.
+// It's only for when the page or something from it is open: agents' logs
+// can run to gigabytes, so nothing is read for a page that isn't looked at.
 func (m *Model) agentsPoll(again bool) tea.Cmd {
 	home, err := os.UserHomeDir()
 	if err != nil {

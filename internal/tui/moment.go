@@ -345,20 +345,26 @@ func (m *Model) chart(r reading, s span) design.Chart {
 	if r.page != tabNow {
 		c.Page, c.Key = tabs[r.page].name, tabs[r.page].key
 	}
-	// Without a recorded day it's the last few minutes.
-	values := slices.Clone([]float64(r.live))
+	// Avoid cloning r.live when recorded history is used.
+	var values []float64
 	at := r.last
-	c.Rolling = !r.slow && len(values) > 0
+	liveTail := -1.0
 	if m.haveDay() && s.d > 0 {
-		values, at = m.values(r, s)
+		values, liveTail, at = m.valuesReadOnly(r, s)
 		_, end := m.spanAt(s)
 		c.Rolling = false
 		c.Live = end.After(m.now)
+	} else {
+		values = []float64(r.live)
+		c.Rolling = !r.slow && len(values) > 0
 	}
 	top := r.top
 	if top == 0 {
 		for _, v := range values {
 			top = max(top, v)
+		}
+		if liveTail >= 0 {
+			top = max(top, liveTail)
 		}
 		if c.Live {
 			top = max(top, r.last) // also away from now, so moving doesn't rescale it
@@ -386,23 +392,66 @@ func (m *Model) chart(r reading, s span) design.Chart {
 	for i, v := range values {
 		c.Values[i] = design.Clamp(v / top)
 	}
+	if liveTail >= 0 && len(c.Values) > 0 {
+		c.Values[len(c.Values)-1] = design.Clamp(liveTail / top)
+	}
 	c.Now = design.Clamp(r.last / top)
 	return c
+}
+
+// valuesReadOnly returns the cached (read-only) bucket slice, the live last
+// bucket value (>= 0 when live), and the value at the page's moment without
+// cloning the slice.
+func (m *Model) valuesReadOnly(r reading, s span) (base []float64, liveTail, at float64) {
+	samples := r.samples
+	from, to := m.spanAt(s)
+	n := s.steps()
+	hold := max(r.hold, 2)
+	if samples == nil {
+		samples = m.hist.samples
+		if r.id != "" {
+			var lastUnix int64
+			if len(samples) > 0 {
+				lastUnix = samples[len(samples)-1].At.UnixNano()
+			}
+			key := bucketKey{id: r.id, d: s.d, step: s.step, from: from.Unix(), to: to.Unix(), hold: hold, sampleCount: len(samples), lastSampleUnix: lastUnix}
+			if cached, ok := m.hist.buckets[key]; ok && len(cached) == n {
+				base = cached
+			} else {
+				base = bucketValues(samples, from, to, n, hold, r.pick)
+				if m.hist.buckets == nil {
+					m.hist.buckets = make(map[bucketKey][]float64, 16)
+				} else if len(m.hist.buckets) > 64 {
+					clear(m.hist.buckets)
+				}
+				m.hist.buckets[key] = base
+			}
+		}
+	}
+	if base == nil {
+		base = bucketValues(samples, from, to, n, hold, r.pick)
+	}
+	if m.live() {
+		return base, max(base[n-1], r.last), r.last
+	}
+	return base, -1, base[min(max(int(m.moment.Sub(from)/s.step), 0), n-1)]
 }
 
 // values are the most a reading reached in each step of a span, and what it
 // was at the page's moment.
 func (m *Model) values(r reading, s span) (values []float64, at float64) {
-	samples := r.samples
-	if samples == nil {
-		samples = m.hist.samples
+	base, liveTail, at := m.valuesReadOnly(r, s)
+	values = slices.Clone(base)
+	if liveTail >= 0 && len(values) > 0 {
+		values[len(values)-1] = liveTail
 	}
-	from, to := m.spanAt(s)
-	n := s.steps()
-	values = make([]float64, n)
-	hold := max(r.hold, 2)
+	return values, at
+}
+
+func bucketValues(samples []history.Sample, from, to time.Time, n, hold int, pick func(history.Sample) (float64, bool)) []float64 {
+	values := make([]float64, n)
 	last, gap := 0.0, hold
-	for i, b := range history.Buckets(samples, from, to, n, r.pick) {
+	for i, b := range history.Buckets(samples, from, to, n, pick) {
 		if b.N > 0 {
 			last, gap = b.Max, 0
 		} else if gap++; gap > hold {
@@ -410,11 +459,7 @@ func (m *Model) values(r reading, s span) (values []float64, at float64) {
 		}
 		values[i] = last
 	}
-	if m.live() {
-		values[n-1] = max(values[n-1], r.last)
-		return values, r.last
-	}
-	return values, values[min(max(int(m.moment.Sub(from)/s.step), 0), n-1)]
+	return values
 }
 
 // averages says how a reading was over a span.

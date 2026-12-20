@@ -2,15 +2,17 @@ package metrics
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"os/user"
-	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 // Proc is one process.
@@ -37,6 +39,14 @@ type Proc struct {
 
 const clockTicks = 100 // USER_HZ, 100 on every Linux opsie runs on
 
+type procDirFD struct{ fd int }
+
+func (d *procDirFD) close() {
+	if d.fd >= 0 {
+		_ = syscall.Close(d.fd)
+	}
+}
+
 // ProcSampler lists processes; CPU use is measured between samples.
 type ProcSampler struct {
 	// NoKernel is set by who doesn't care for what the kernel's own threads
@@ -44,15 +54,19 @@ type ProcSampler struct {
 	// looked at now and then.
 	NoKernel bool
 
-	mu    sync.Mutex
-	prev  map[int]procTime
-	at    time.Time
-	users map[uint32]string
-	boot  time.Time
-	page  uint64
-	// round counts the samples, and room is what files are read into.
+	mu     sync.Mutex
+	prev   map[int]procTime
+	next   map[int]procTime
+	at     time.Time
+	users  map[uint32]string
+	boot   time.Time
+	page   uint64
+	procFD *procDirFD
+	// round counts the samples, and room/pids/getdents are scratch buffers.
 	round int
 	room  []byte
+	dbuf  []byte
+	pids  []int
 }
 
 // procTime is a process as it was last read, without its CPU use, and the
@@ -67,7 +81,23 @@ const knownFor = 10
 
 // NewProcSampler makes a sampler.
 func NewProcSampler() *ProcSampler {
-	return &ProcSampler{prev: map[int]procTime{}, users: map[uint32]string{}, boot: bootTime(), page: uint64(os.Getpagesize())}
+	fd, err := syscall.Open("/proc", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		fd = -1
+	}
+	dir := &procDirFD{fd: fd}
+	s := &ProcSampler{
+		prev:   map[int]procTime{},
+		next:   map[int]procTime{},
+		users:  map[uint32]string{},
+		boot:   bootTime(),
+		page:   uint64(os.Getpagesize()),
+		procFD: dir,
+		room:   make([]byte, 4096),
+		dbuf:   make([]byte, 32<<10),
+	}
+	runtime.AddCleanup(s, func(d *procDirFD) { d.close() }, dir)
+	return s
 }
 
 func bootTime() time.Time {
@@ -87,15 +117,15 @@ func (s *ProcSampler) Sample() []Proc {
 	defer s.mu.Unlock()
 	now := time.Now()
 	elapsed := now.Sub(s.at).Seconds()
-	pids := pidsOf("/proc")
-	next := make(map[int]procTime, len(pids))
+	pids := s.listPIDs()
+	clear(s.next)
 	procs := make([]Proc, 0, len(pids))
 	s.round++
 	for _, pid := range pids {
 		prev, known := s.prev[pid]
 		// The rounds the kernel's threads are read in are spread.
 		if s.NoKernel && known && prev.proc.Kernel && (s.round+pid)%knownFor != 0 {
-			next[pid] = prev
+			s.next[pid] = prev
 			procs = append(procs, prev.proc)
 			continue
 		}
@@ -103,14 +133,71 @@ func (s *ProcSampler) Sample() []Proc {
 		if !ok {
 			continue
 		}
-		next[pid] = procTime{proc: p, ticks: ticks}
+		s.next[pid] = procTime{proc: p, ticks: ticks}
 		if known && prev.proc.Start == p.Start && elapsed > 0 && ticks >= prev.ticks && !(s.NoKernel && p.Kernel) {
 			p.CPU = float64(ticks-prev.ticks) / clockTicks / elapsed * 100
 		}
 		procs = append(procs, p)
 	}
-	s.prev, s.at = next, now
+	s.prev, s.next = s.next, s.prev
+	s.at = now
 	return procs
+}
+
+// listPIDs reads /proc using getdents64 on the cached /proc dirfd with zero
+// string allocations.
+func (s *ProcSampler) listPIDs() []int {
+	s.pids = s.pids[:0]
+	if s.procFD == nil || s.procFD.fd < 0 {
+		return pidsOf("/proc")
+	}
+	if _, err := syscall.Seek(s.procFD.fd, 0, 0); err != nil {
+		return pidsOf("/proc")
+	}
+	if len(s.dbuf) == 0 {
+		s.dbuf = make([]byte, 32<<10)
+	}
+	for {
+		n, err := syscall.ReadDirent(s.procFD.fd, s.dbuf)
+		if err != nil {
+			break
+		}
+		if n <= 0 {
+			break
+		}
+		buf := s.dbuf[:n]
+		for len(buf) > 0 {
+			// linux_dirent64: d_ino(8), d_off(8), d_reclen(2), d_type(1), d_name(...)
+			if len(buf) < 19 {
+				break
+			}
+			reclen := int(binary.NativeEndian.Uint16(buf[16:18]))
+			if reclen <= 0 || reclen > len(buf) {
+				break
+			}
+			name := buf[19:reclen]
+			if len(name) > 0 && name[0] >= '1' && name[0] <= '9' {
+				pid := 0
+				ok := true
+				for _, ch := range name {
+					if ch == 0 {
+						break
+					}
+					if ch < '0' || ch > '9' {
+						ok = false
+						break
+					}
+					pid = pid*10 + int(ch-'0')
+				}
+				if ok && pid > 0 {
+					s.pids = append(s.pids, pid)
+				}
+			}
+			buf = buf[reclen:]
+		}
+	}
+	slices.Sort(s.pids)
+	return s.pids
 }
 
 // pidsOf lists the processes in a /proc.
@@ -133,12 +220,40 @@ func pidsOf(dir string) []int {
 	return out
 }
 
-// file reads a small file of /proc into the sampler's own room, until the
-// next one. These are hundreds a second, and os.ReadFile makes more calls
-// than are needed for what's always there at once.
-func (s *ProcSampler) file(path string) ([]byte, bool) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
-	if err != nil {
+// openatProc opens "<pid>/<suffix>" relative to /proc with zero heap allocations.
+func (s *ProcSampler) openatProc(pid int, suffix string) (int, bool) {
+	var path [64]byte
+	b := strconv.AppendInt(path[:0], int64(pid), 10)
+	if suffix != "" {
+		b = append(b, '/')
+		b = append(b, suffix...)
+	}
+	b = append(b, 0)
+	var dirfd uintptr
+	if s.procFD != nil && s.procFD.fd >= 0 {
+		dirfd = uintptr(s.procFD.fd)
+	} else {
+		var full [80]byte
+		fb := append(full[:0], "/proc/"...)
+		fb = append(fb, b...)
+		// ^uintptr(99) is Linux AT_FDCWD (-100).
+		fd, _, errno := syscall.Syscall6(syscall.SYS_OPENAT, ^uintptr(99), uintptr(unsafe.Pointer(&fb[0])), syscall.O_RDONLY|syscall.O_CLOEXEC, 0, 0, 0)
+		if errno != 0 {
+			return -1, false
+		}
+		return int(fd), true
+	}
+	fd, _, errno := syscall.Syscall6(syscall.SYS_OPENAT, dirfd, uintptr(unsafe.Pointer(&b[0])), syscall.O_RDONLY|syscall.O_CLOEXEC, 0, 0, 0)
+	if errno != 0 {
+		return -1, false
+	}
+	return int(fd), true
+}
+
+// readProcFile reads /proc/<pid>/<suffix> into s.room without allocating.
+func (s *ProcSampler) readProcFile(pid int, suffix string) ([]byte, bool) {
+	fd, ok := s.openatProc(pid, suffix)
+	if !ok {
 		return nil, false
 	}
 	defer syscall.Close(fd)
@@ -168,12 +283,15 @@ func (s *ProcSampler) file(path string) ([]byte, bool) {
 // hardly ever change: for one that's known they're read again only now and
 // then, or when it became another program.
 func (s *ProcSampler) read(pid int, was procTime, known bool) (Proc, uint64, bool) {
-	dir := "/proc/" + strconv.Itoa(pid)
-	stat, ok := s.file(dir + "/stat")
+	stat, ok := s.readProcFile(pid, "stat")
 	if !ok {
 		return Proc{}, 0, false
 	}
-	p, ticks, ok := ParseStat(stat)
+	oldName := ""
+	if known {
+		oldName = was.proc.Name
+	}
+	p, ticks, ok := parseStatInto(stat, oldName)
 	if !ok || p.PID != pid {
 		return Proc{}, 0, false
 	}
@@ -183,17 +301,29 @@ func (s *ProcSampler) read(pid int, was procTime, known bool) (Proc, uint64, boo
 		p.User, p.Cmd, p.Unit, p.Container = old.User, old.Cmd, old.Unit, old.Container
 		return p, ticks, true
 	}
-	if info, err := os.Stat(dir); err == nil {
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+	if fd, ok := s.openatProc(pid, ""); ok {
+		var st syscall.Stat_t
+		if syscall.Fstat(fd, &st) == nil {
 			p.User = s.userName(st.Uid)
 		}
+		_ = syscall.Close(fd)
 	}
 	if !p.Kernel {
-		if cmd, ok := s.file(dir + "/cmdline"); ok {
-			p.Cmd = strings.TrimSpace(string(bytes.ReplaceAll(cmd, []byte{0}, []byte{' '})))
+		if cmd, ok := s.readProcFile(pid, "cmdline"); ok && len(cmd) > 0 {
+			for i, b := range cmd {
+				if b == 0 {
+					cmd[i] = ' '
+				}
+			}
+			trimmed := bytes.TrimSpace(cmd)
+			if known && string(trimmed) == was.proc.Cmd {
+				p.Cmd = was.proc.Cmd
+			} else {
+				p.Cmd = string(trimmed)
+			}
 		}
-		if cg, ok := s.file(dir + "/cgroup"); ok {
-			p.Unit, p.Container = ParseCgroup(string(cg))
+		if cg, ok := s.readProcFile(pid, "cgroup"); ok {
+			p.Unit, p.Container = parseCgroupBytes(cg)
 		}
 	}
 	return p, ticks, true
@@ -211,52 +341,236 @@ func (s *ProcSampler) userName(uid uint32) string {
 	return name
 }
 
+func stateStr(b byte) string {
+	switch b {
+	case 'R':
+		return "R"
+	case 'S':
+		return "S"
+	case 'D':
+		return "D"
+	case 'Z':
+		return "Z"
+	case 'T':
+		return "T"
+	case 't':
+		return "t"
+	case 'I':
+		return "I"
+	}
+	return string(b)
+}
+
+func parseIntBytes(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+	neg := false
+	if b[0] == '-' {
+		neg = true
+		b = b[1:]
+	}
+	v := int(parseUintDirect(b))
+	if neg {
+		return -v
+	}
+	return v
+}
+
 // ParseStat reads /proc/PID/stat. ticks is user plus system CPU time. RSS
 // is in pages.
 func ParseStat(data []byte) (Proc, uint64, bool) {
-	text := string(data)
-	open, close := strings.IndexByte(text, '('), strings.LastIndexByte(text, ')')
+	return parseStatInto(data, "")
+}
+
+// parseStatInto parses /proc/PID/stat directly on bytes, reusing oldName when
+// unchanged to avoid string allocations on known processes.
+func parseStatInto(data []byte, oldName string) (Proc, uint64, bool) {
+	open := bytes.IndexByte(data, '(')
+	close := bytes.LastIndexByte(data, ')')
 	if open < 0 || close < open {
 		return Proc{}, 0, false
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(text[:open]))
-	if err != nil {
+	pidBytes := bytes.TrimSpace(data[:open])
+	if len(pidBytes) == 0 || pidBytes[0] < '0' || pidBytes[0] > '9' {
 		return Proc{}, 0, false
 	}
-	f := strings.Fields(text[close+1:])
-	if len(f) < 22 {
-		return Proc{}, 0, false
+	pid := int(parseUintDirect(pidBytes))
+	nameBytes := data[open+1 : close]
+	name := oldName
+	if len(oldName) != len(nameBytes) || string(nameBytes) != oldName {
+		name = string(nameBytes)
 	}
-	num := func(i int) uint64 { n, _ := strconv.ParseUint(f[i], 10, 64); return n }
-	p := Proc{PID: pid, Name: text[open+1 : close], State: f[0]}
-	p.PPID = int(num(1))
-	nice, _ := strconv.Atoi(f[16])
-	p.Nice = nice
-	p.Threads = int(num(17))
-	p.Start = num(19)
-	p.RSS = num(21)
-	// Kernel threads are children of kthreadd (PID 2), or kthreadd itself.
-	p.Kernel = pid == 2 || p.PPID == 2
-	return p, num(11) + num(12), true
+	rest := data[close+1:]
+	var (
+		state                    string
+		ppid, nice, threads      int
+		utime, stime, start, rss uint64
+	)
+	for idx := 0; idx <= 21; idx++ {
+		tok, next, ok := nextField(rest)
+		if !ok {
+			return Proc{}, 0, false
+		}
+		switch idx {
+		case 0:
+			if len(tok) == 1 {
+				state = stateStr(tok[0])
+			} else {
+				state = string(tok)
+			}
+		case 1:
+			ppid = parseIntBytes(tok)
+		case 11:
+			utime = parseUintDirect(tok)
+		case 12:
+			stime = parseUintDirect(tok)
+		case 16:
+			nice = parseIntBytes(tok)
+		case 17:
+			threads = parseIntBytes(tok)
+		case 19:
+			start = parseUintDirect(tok)
+		case 21:
+			rss = parseUintDirect(tok)
+		}
+		rest = next
+	}
+	p := Proc{
+		PID:     pid,
+		PPID:    ppid,
+		Name:    name,
+		State:   state,
+		Nice:    nice,
+		Threads: threads,
+		Start:   start,
+		RSS:     rss,
+		// Kernel threads are children of kthreadd (PID 2), or kthreadd itself.
+		Kernel: pid == 2 || ppid == 2,
+	}
+	return p, utime + stime, true
 }
 
-var (
-	cgServiceRe = regexp.MustCompile(`/system\.slice/(?:[^/]+\.slice/)*([^/]+\.service)(?:/|$)`)
-	cgDockerRe  = regexp.MustCompile(`docker[-/]([0-9a-f]{64})(?:\.scope)?`)
-)
+func isHex64(b []byte) bool {
+	if len(b) < 64 {
+		return false
+	}
+	for i := range 64 {
+		c := b[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// parseCgroupBytes finds the service or container a process runs in without
+// regexes or allocations when matching.
+func parseCgroupBytes(cg []byte) (unit, container string) {
+	for len(cg) > 0 {
+		line := cg
+		if nl := bytes.IndexByte(cg, '\n'); nl >= 0 {
+			line, cg = cg[:nl], cg[nl+1:]
+		} else {
+			cg = nil
+		}
+		line = bytes.TrimSpace(line)
+		if !bytes.HasPrefix(line, []byte("0::")) {
+			continue
+		}
+		path := line[3:]
+		if id := findDockerID(path); len(id) == 64 {
+			return "", string(id)
+		}
+		if svc := findSystemService(path); len(svc) > 0 {
+			return string(svc), ""
+		}
+	}
+	return "", ""
+}
+
+func findDockerID(path []byte) []byte {
+	for i := 0; i+71 <= len(path); i++ {
+		if path[i] == 'd' && bytes.HasPrefix(path[i:], []byte("docker")) && (path[i+6] == '-' || path[i+6] == '/') {
+			if isHex64(path[i+7:]) {
+				return path[i+7 : i+71]
+			}
+		}
+	}
+	return nil
+}
+
+func findSystemService(path []byte) []byte {
+	const prefix = "/system.slice/"
+	idx := bytes.Index(path, []byte(prefix))
+	if idx < 0 {
+		return nil
+	}
+	rest := path[idx+len(prefix):]
+	for len(rest) > 0 {
+		seg := rest
+		if slash := bytes.IndexByte(rest, '/'); slash >= 0 {
+			seg, rest = rest[:slash], rest[slash+1:]
+		} else {
+			rest = nil
+		}
+		if bytes.HasSuffix(seg, []byte(".slice")) {
+			continue
+		}
+		if bytes.HasSuffix(seg, []byte(".service")) {
+			return seg
+		}
+		return nil
+	}
+	return nil
+}
 
 // ParseCgroup finds the service or container a process runs in.
 func ParseCgroup(cg string) (unit, container string) {
-	for _, line := range strings.Split(strings.TrimSpace(cg), "\n") {
+	for len(cg) > 0 {
+		line := cg
+		if nl := strings.IndexByte(cg, '\n'); nl >= 0 {
+			line, cg = cg[:nl], cg[nl+1:]
+		} else {
+			cg = ""
+		}
+		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "0::") {
 			continue
 		}
 		path := line[3:]
-		if m := cgDockerRe.FindStringSubmatch(path); m != nil {
-			return "", m[1]
+		for i := 0; i+71 <= len(path); i++ {
+			if path[i] == 'd' && strings.HasPrefix(path[i:], "docker") && (path[i+6] == '-' || path[i+6] == '/') {
+				ok := true
+				for j := range 64 {
+					c := path[i+7+j]
+					if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					return "", path[i+7 : i+71]
+				}
+			}
 		}
-		if m := cgServiceRe.FindStringSubmatch(path); m != nil {
-			return m[1], ""
+		if idx := strings.Index(path, "/system.slice/"); idx >= 0 {
+			rest := path[idx+len("/system.slice/"):]
+			for len(rest) > 0 {
+				seg := rest
+				if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+					seg, rest = rest[:slash], rest[slash+1:]
+				} else {
+					rest = ""
+				}
+				if strings.HasSuffix(seg, ".slice") {
+					continue
+				}
+				if strings.HasSuffix(seg, ".service") {
+					return seg, ""
+				}
+				break
+			}
 		}
 	}
 	return "", ""

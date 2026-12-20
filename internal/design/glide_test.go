@@ -143,7 +143,7 @@ func TestBars(t *testing.T) {
 		c.Bar(0, 0, 4, part, RGB{255, 0, 0})
 		got := ""
 		for _, p := range c.cells {
-			got += p.text
+			got += c.cellText(p)
 		}
 		if got != want {
 			t.Errorf("%v of 4 is %q, not %q", part, got, want)

@@ -57,6 +57,7 @@ func (m *Model) View() tea.View {
 	v := tea.NewView(text)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	v.ReportFocus = true
 	v.WindowTitle = "opsie"
 	if host := m.snap.Host.Hostname; host != "" {
 		v.WindowTitle = "opsie · " + host
@@ -70,9 +71,7 @@ func (m *Model) phone() bool { return design.IsPhone(m.width) }
 func Run(env *app.Env) (*Model, error) {
 	m := New(env)
 	m.painter = design.NewPainter(os.Stdout)
-	// Bubble Tea only has to look now and then whether there's something to
-	// tell the terminal, such as another title.
-	_, err := tea.NewProgram(m, tea.WithOutput(m.painter), tea.WithFPS(20)).Run()
+	_, err := tea.NewProgram(m, tea.WithOutput(m.painter)).Run()
 	return m, err
 }
 
@@ -96,7 +95,7 @@ func (m *Model) compose() *design.Canvas {
 	}
 	s := m.motion.content(time.Now(), m.screen)
 	l := &m.lists[m.tab]
-	v := design.View{Scroll: l.scroll, Follow: l.follow, Top: l.top}
+	v := design.View{Scroll: l.scroll, Follow: l.follow, Top: l.top, Targets: m.targets}
 	if !l.moved && m.firstItem(m.tab) > 0 {
 		// What's lit first is under the tiles, perhaps out of sight. The page
 		// starts at its top all the same.
@@ -111,9 +110,7 @@ func (m *Model) compose() *design.Canvas {
 	v.Bar = m.bar.shown()
 	out := design.Compose(m.design(), m.width, m.height, s, v)
 	if m.bar.drawn(m.barPlace(), out) && !v.Bar {
-		v.Scroll, v.Follow, v.Inside, v.Seek, v.Ask, v.Bar = out.Scroll, false, out.Inside, false, out.Ask, true
-		out.Screen.Done()
-		out = design.Compose(m.design(), m.width, m.height, s, v)
+		out.ShowBars()
 	}
 	l.scroll, l.follow = out.Scroll, false
 	switch {
@@ -223,6 +220,10 @@ func (m *Model) goPage(id string) tea.Cmd {
 // --- what's on the screen ---
 
 func (m *Model) screen() *design.Screen {
+	if m.made == nil {
+		m.made = make(map[string]any, 4)
+		defer func() { m.made = nil }()
+	}
 	host, _, _ := strings.Cut(m.snap.Host.Hostname, ".")
 	s := &design.Screen{Host: host, Clock: m.now.Format("15:04"), Selected: m.selectedID(), Menu: m.menu, MenuPage: m.menuPage}
 	for _, tb := range tabs {

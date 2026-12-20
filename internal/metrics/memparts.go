@@ -1,11 +1,9 @@
 package metrics
 
 import (
-	"bufio"
 	"bytes"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 )
@@ -42,6 +40,14 @@ type Folder struct {
 	Used  uint64
 }
 
+// memInfoAll holds everything opsie needs from a single pass over /proc/meminfo.
+type memInfoAll struct {
+	mem   Memory
+	swap  Memory
+	parts MemParts
+	ok    bool
+}
+
 // ReadMemParts reads where the memory goes.
 func ReadMemParts() (MemParts, bool) {
 	data, err := os.ReadFile("/proc/meminfo")
@@ -53,42 +59,115 @@ func ReadMemParts() (MemParts, bool) {
 		return p, false
 	}
 	if mounts, err := os.ReadFile("/proc/self/mounts"); err == nil {
-		p.InMemory = memFolders(mounts, func(path string) (uint64, bool) {
-			var st syscall.Statfs_t
-			if syscall.Statfs(path, &st) != nil {
-				return 0, false
-			}
-			return (st.Blocks - st.Bfree) * uint64(st.Bsize), true
-		})
+		p.InMemory = memFolders(mounts, statfsUsed)
 	}
 	return p, true
 }
 
+func statfsUsed(path string) (uint64, bool) {
+	var st syscall.Statfs_t
+	if syscall.Statfs(path, &st) != nil {
+		return 0, false
+	}
+	return (st.Blocks - st.Bfree) * uint64(st.Bsize), true
+}
+
 func parseMemParts(data []byte) (MemParts, bool) {
-	kb := map[string]uint64{}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		name, rest, ok := strings.Cut(sc.Text(), ":")
+	all := parseMemInfoAll(data)
+	return all.parts, all.ok
+}
+
+// parseMemInfoAll parses /proc/meminfo in a single zero-allocation byte pass.
+func parseMemInfoAll(data []byte) memInfoAll {
+	var (
+		memTotal, memFree, memAvail          uint64
+		buffers, cached, anonPages, shmem    uint64
+		sReclaimable, sUnreclaim             uint64
+		kernelStack, pageTables, secPT, pcpu uint64
+		swapTotal, swapFree                  uint64
+	)
+	for len(data) > 0 {
+		line := data
+		if nl := bytes.IndexByte(data, '\n'); nl >= 0 {
+			line, data = data[:nl], data[nl+1:]
+		} else {
+			data = nil
+		}
+		colon := bytes.IndexByte(line, ':')
+		if colon <= 0 {
+			continue
+		}
+		key := line[:colon]
+		rest := line[colon+1:]
+		val, ok := parseFirstUintBytes(rest)
 		if !ok {
 			continue
 		}
-		f := strings.Fields(rest)
-		if len(f) == 0 {
-			continue
-		}
-		if v, err := strconv.ParseUint(f[0], 10, 64); err == nil {
-			kb[name] = v * 1024
+		val *= 1024
+		switch key[0] {
+		case 'M':
+			switch string(key) {
+			case "MemTotal":
+				memTotal = val
+			case "MemFree":
+				memFree = val
+			case "MemAvailable":
+				memAvail = val
+			}
+		case 'B':
+			if string(key) == "Buffers" {
+				buffers = val
+			}
+		case 'C':
+			if string(key) == "Cached" {
+				cached = val
+			}
+		case 'A':
+			if string(key) == "AnonPages" {
+				anonPages = val
+			}
+		case 'S':
+			switch string(key) {
+			case "Shmem":
+				shmem = val
+			case "SReclaimable":
+				sReclaimable = val
+			case "SUnreclaim":
+				sUnreclaim = val
+			case "SwapTotal":
+				swapTotal = val
+			case "SwapFree":
+				swapFree = val
+			case "SecPageTables":
+				secPT = val
+			}
+		case 'K':
+			if string(key) == "KernelStack" {
+				kernelStack = val
+			}
+		case 'P':
+			switch string(key) {
+			case "PageTables":
+				pageTables = val
+			case "Percpu":
+				pcpu = val
+			}
 		}
 	}
-	p := MemParts{Total: kb["MemTotal"], Free: kb["MemFree"], Programs: kb["AnonPages"], Files: kb["Shmem"]}
-	if p.Total == 0 {
-		return p, false
+	if memTotal == 0 {
+		return memInfoAll{}
 	}
-	p.Kernel = kb["SUnreclaim"] + kb["KernelStack"] + kb["PageTables"] + kb["SecPageTables"] + kb["Percpu"]
-	cached := kb["Cached"] + kb["Buffers"] + kb["SReclaimable"]
+	p := MemParts{
+		Total:    memTotal,
+		Free:     memFree,
+		Programs: anonPages,
+		Files:    shmem,
+		Kernel:   sUnreclaim + kernelStack + pageTables + secPT + pcpu,
+	}
+	allCached := cached + buffers + sReclaimable
 	// Files kept in memory are counted in Cached, but can't be given back.
-	if cached > p.Files {
-		p.Cache = cached - p.Files
+	if allCached > p.Files {
+		p.Cache = allCached - p.Files
 	}
 	if sum := p.Programs + p.Files + p.Kernel + p.Cache + p.Free; sum < p.Total {
 		p.Other = p.Total - sum
@@ -97,7 +176,35 @@ func parseMemParts(data []byte) (MemParts, bool) {
 		// cache, the least certain of them.
 		p.Cache -= min(p.Cache, sum-p.Total)
 	}
-	return p, true
+	avail := memAvail
+	if avail == 0 {
+		avail = memFree + buffers + cached
+	}
+	used := memTotal - min(avail, memTotal)
+	swapUsed := swapTotal - min(swapFree, swapTotal)
+	return memInfoAll{
+		mem:   Memory{Total: memTotal, Used: used, Available: avail, Percent: percent(used, memTotal)},
+		swap:  Memory{Total: swapTotal, Used: swapUsed, Available: swapFree, Percent: percent(swapUsed, swapTotal)},
+		parts: p,
+		ok:    true,
+	}
+}
+
+// parseFirstUintBytes parses the first decimal uint64 after leading spaces/tabs.
+func parseFirstUintBytes(b []byte) (uint64, bool) {
+	i := 0
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t') {
+		i++
+	}
+	if i >= len(b) || b[i] < '0' || b[i] > '9' {
+		return 0, false
+	}
+	var n uint64
+	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+		n = n*10 + uint64(b[i]-'0')
+		i++
+	}
+	return n, true
 }
 
 // memFolders are the tmpfs mounts in a mounts file with something in
@@ -105,17 +212,53 @@ func parseMemParts(data []byte) (MemParts, bool) {
 func memFolders(mounts []byte, used func(string) (uint64, bool)) []Folder {
 	var out []Folder
 	seen := map[string]bool{}
-	for _, line := range strings.Split(string(mounts), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 3 || f[2] != "tmpfs" || seen[f[1]] {
+	for len(mounts) > 0 {
+		line := mounts
+		if nl := bytes.IndexByte(mounts, '\n'); nl >= 0 {
+			line, mounts = mounts[:nl], mounts[nl+1:]
+		} else {
+			mounts = nil
+		}
+		_, rest, ok := nextField(line)
+		if !ok {
 			continue
 		}
-		seen[f[1]] = true
-		mount := strings.ReplaceAll(f[1], `\040`, " ")
-		if n, ok := used(mount); ok && n >= 1<<20 {
-			out = append(out, Folder{Mount: mount, Used: n})
+		mntB, rest, ok := nextField(rest)
+		if !ok {
+			continue
+		}
+		fsB, _, ok := nextField(rest)
+		if !ok || string(fsB) != "tmpfs" {
+			continue
+		}
+		mnt := string(mntB)
+		if seen[mnt] {
+			continue
+		}
+		seen[mnt] = true
+		if strings.Contains(mnt, `\040`) {
+			mnt = strings.ReplaceAll(mnt, `\040`, " ")
+		}
+		if n, ok := used(mnt); ok && n >= 1<<20 {
+			out = append(out, Folder{Mount: mnt, Used: n})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Used > out[j].Used })
 	return out
+}
+
+// nextField returns the next whitespace-separated token in b and the remainder.
+func nextField(b []byte) (tok, rest []byte, ok bool) {
+	i := 0
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
+		i++
+	}
+	if i >= len(b) {
+		return nil, nil, false
+	}
+	start := i
+	for i < len(b) && b[i] != ' ' && b[i] != '\t' && b[i] != '\r' && b[i] != '\n' {
+		i++
+	}
+	return b[start:i], b[i:], true
 }

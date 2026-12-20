@@ -35,7 +35,7 @@ import (
 	"github.com/aloglu/opsie/internal/watch"
 )
 
-func testModel(t *testing.T) *Model {
+func testModel(t testing.TB) *Model {
 	t.Helper()
 	t.Setenv("HOME", "/home/debian") // where the made-up server has its apps, whoever runs this
 	env := &app.Env{Version: "dev", Dev: true, Config: config.Default(), Paths: app.Paths{State: t.TempDir(), Config: t.TempDir(), Backups: "/home/debian/opsie-backups-dev"}}

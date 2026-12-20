@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,6 +21,22 @@ import (
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/metrics"
 )
+
+type bucketKey struct {
+	id             string
+	d, step        time.Duration
+	from, to       int64
+	hold           int
+	sampleCount    int
+	lastSampleUnix int64
+}
+
+type busiestCache struct {
+	sinceMin    int64
+	sampleCount int
+	at          time.Time
+	d           time.Duration
+}
 
 type histState struct {
 	samples []history.Sample
@@ -35,6 +52,10 @@ type histState struct {
 	grew map[string]growth
 	// days are the last 24 hours of what's in lists: see days.go.
 	days map[string]day
+	// buckets caches computed chart buckets for the current history snapshot.
+	buckets map[bucketKey][]float64
+	// busiest caches the longest busy CPU run for the current history snapshot.
+	busiest busiestCache
 }
 
 type histMsg struct {
@@ -62,7 +83,7 @@ func (m *Model) historyDir() string {
 }
 
 // loadHistory reads what the background checks recorded, at most once a
-// minute.
+// minute, reading all four files in parallel.
 func (m *Model) loadHistory() tea.Cmd {
 	if m.hist.loading || (!m.hist.at.IsZero() && time.Since(m.hist.at) < time.Minute) {
 		return nil
@@ -70,11 +91,20 @@ func (m *Model) loadHistory() tea.Cmd {
 	m.hist.loading = true
 	dir := m.historyDir()
 	return func() tea.Msg {
-		s, err := history.Read(dir, time.Now().Add(-7*24*time.Hour))
-		apps, _ := history.ReadApps(dir, time.Now().Add(-24*time.Hour))
-		services, _ := history.ReadServices(dir, time.Now().Add(-24*time.Hour))
-		visits, _ := history.ReadSites(dir, time.Now().Add(-24*time.Hour))
-		return histMsg{samples: s, apps: apps, services: services, sites: visits, err: err}
+		now := time.Now()
+		weekAgo := now.Add(-7 * 24 * time.Hour)
+		dayAgo := now.Add(-24 * time.Hour)
+		var (
+			msg histMsg
+			wg  sync.WaitGroup
+		)
+		wg.Add(4)
+		go func() { defer wg.Done(); msg.samples, msg.err = history.Read(dir, weekAgo) }()
+		go func() { defer wg.Done(); msg.apps, _ = history.ReadApps(dir, dayAgo) }()
+		go func() { defer wg.Done(); msg.services, _ = history.ReadServices(dir, dayAgo) }()
+		go func() { defer wg.Done(); msg.sites, _ = history.ReadSites(dir, dayAgo) }()
+		wg.Wait()
+		return msg
 	}
 }
 
@@ -116,7 +146,7 @@ func (m *Model) kindReadings(kind string) []reading {
 	case kind == "mem":
 		return []reading{m.memReading()}
 	case kind == "swap":
-		return []reading{{name: "Swap", kind: design.Memory, show: percent, live: m.swap, last: m.snap.Swap.Percent, top: 100, warn: th.SwapWarn,
+		return []reading{{id: "swap", name: "Swap", kind: design.Memory, show: percent, live: m.swap, last: m.snap.Swap.Percent, top: 100, warn: th.SwapWarn,
 			pick: func(s history.Sample) (float64, bool) { return s.Swap, true }}}
 	case strings.HasPrefix(kind, "disk:"):
 		for _, d := range m.snap.Disks {
@@ -137,8 +167,8 @@ func (m *Model) kindReadings(kind string) []reading {
 func (m *Model) netFlows() []reading {
 	n := m.snap.Net
 	return []reading{
-		{name: "In", kind: design.Network, show: human.Rate, live: m.rx, last: n.RxRate, pick: func(h history.Sample) (float64, bool) { return h.Rx, true }},
-		{name: "Out", kind: design.Network, show: human.Rate, live: m.tx, last: n.TxRate, pick: func(h history.Sample) (float64, bool) { return h.Tx, true }},
+		{id: "net:in", name: "In", kind: design.Network, show: human.Rate, live: m.rx, last: n.RxRate, pick: func(h history.Sample) (float64, bool) { return h.Rx, true }},
+		{id: "net:out", name: "Out", kind: design.Network, show: human.Rate, live: m.tx, last: n.TxRate, pick: func(h history.Sample) (float64, bool) { return h.Tx, true }},
 	}
 }
 
@@ -154,15 +184,15 @@ func (m *Model) ioFlows() []reading {
 		}
 	}
 	return []reading{
-		{name: "Read", kind: design.Disk, show: human.Rate, live: m.rd, last: io.ReadRate, pick: side(0)},
-		{name: "Written", kind: design.Disk, show: human.Rate, live: m.wr, last: io.WriteRate, pick: side(1)},
+		{id: "io:read", name: "Read", kind: design.Disk, show: human.Rate, live: m.rd, last: io.ReadRate, pick: side(0)},
+		{id: "io:write", name: "Written", kind: design.Disk, show: human.Rate, live: m.wr, last: io.WriteRate, pick: side(1)},
 	}
 }
 
 // diskReading is how full a disk is.
 func (m *Model) diskReading(d metrics.Disk) reading {
 	th := m.env.Config.Thresholds
-	return reading{name: "Used on " + d.Mount, kind: design.Disk, show: percent, last: d.Percent, slow: true, live: series{d.Percent, d.Percent}, top: 100, warn: th.DiskWarn, crit: th.DiskCrit,
+	return reading{id: "disk:" + d.Mount, name: "Used on " + d.Mount, kind: design.Disk, show: percent, last: d.Percent, slow: true, live: series{d.Percent, d.Percent}, top: 100, warn: th.DiskWarn, crit: th.DiskCrit,
 		note: human.Bytes(d.Used) + " of " + human.Bytes(d.Total),
 		pick: func(h history.Sample) (float64, bool) { v, ok := h.Disks[d.Mount]; return v, ok }}
 }

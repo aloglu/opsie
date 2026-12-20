@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/gob"
 	"encoding/json"
-	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -81,12 +80,23 @@ func (f *fileLog) name(s string) uint32 {
 	return uint32(len(f.Names) - 1)
 }
 
+func fnv64aString(s string) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	var h uint64 = offset64
+	for i := range len(s) {
+		h ^= uint64(s[i])
+		h *= prime64
+	}
+	return h
+}
+
 func (f *fileLog) add(at time.Time, key, model, session, version string, t Tokens) {
 	e := event{At: at, Model: f.name(model), Session: f.name(session), Version: f.name(version), Tokens: t}
 	if key != "" {
-		h := fnv.New64a()
-		_, _ = io.WriteString(h, key)
-		e.Key = h.Sum64()
+		e.Key = fnv64aString(key)
 	}
 	f.Events = append(f.Events, e)
 }
@@ -262,7 +272,7 @@ func (f *fileLog) read(path string, line func(*fileLog, []byte)) {
 	if _, err := file.Seek(f.Offset, io.SeekStart); err != nil {
 		return
 	}
-	r := bufio.NewReaderSize(file, 256<<10)
+	r := bufio.NewReaderSize(file, 64<<10)
 	var long []byte
 	for {
 		part, err := r.ReadSlice('\n')
@@ -281,7 +291,11 @@ func (f *fileLog) read(path string, line func(*fileLog, []byte)) {
 		}
 		line(f, whole)
 		f.Offset += int64(len(whole))
-		long = long[:0]
+		if cap(long) > 1<<20 {
+			long = nil // release huge tool-output line buffers promptly
+		} else {
+			long = long[:0]
+		}
 		if err != nil {
 			break
 		}

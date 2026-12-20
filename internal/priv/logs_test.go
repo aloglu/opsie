@@ -80,3 +80,18 @@ func TestMergeLogs(t *testing.T) {
 		t.Errorf("without what's older than b's it's %q, more %v", who(r), r.More)
 	}
 }
+
+func TestParseDockerTimestampValidation(t *testing.T) {
+	if ts, ok := parseDockerTimestamp([]byte("2026-12-20T04:05:06.123456789Z")); !ok || ts.Year() != 2026 || ts.Nanosecond() != 123456789 {
+		t.Fatalf("valid timestamp failed: %v %v", ts, ok)
+	}
+	for _, bad := range []string{
+		"2026-99-99T99:99:99Z",
+		"2026-12-20T24:00:00Z",
+		"2026-12-20T04:00:00.Z",
+	} {
+		if _, ok := parseDockerTimestamp([]byte(bad)); ok {
+			t.Errorf("parseDockerTimestamp accepted invalid %q", bad)
+		}
+	}
+}

@@ -69,10 +69,20 @@ type logState struct {
 	held    bool
 
 	// shown are the lines that are left, kept until something changes.
+	// shownDrawn is their pre-built design.LogLine projection.
 	// within are those that have what's looked for, before all but the
 	// errors are left out.
 	shown, within []shownLine
+	shownDrawn    []design.LogLine
 	shownFor      string
+
+	// chartCache holds the pre-bucketed log chart for chartFor so scrolling
+	// doesn't rescan thousands of lines per frame.
+	chartCache  *design.Chart
+	chartFrom   time.Time
+	chartTo     time.Time
+	chartFor    string
+	chartForSrc string
 }
 
 // shownLine is a line of the page. run is the run it tells of, if it's one
@@ -173,6 +183,8 @@ func (m *Model) readLogs(since time.Time) tea.Cmd {
 // logEntries are the helper's lines, with how each is drawn.
 func logEntries(list []priv.LogEntry) []logLine {
 	out := make([]logLine, 0, len(list))
+	var lastSec int64 = -1
+	var lastWhen string
 	for _, e := range list {
 		if strings.TrimSpace(e.Text) == "" {
 			continue
@@ -183,7 +195,16 @@ func logEntries(list []priv.LogEntry) []logLine {
 		} else if e.Of == "" && strings.Contains(l.text, "COMMAND=") {
 			l.text = sudoLine(l.text)
 		}
-		l.drawn = drawLine(l)
+		when := ""
+		if !l.at.IsZero() {
+			if sec := l.at.Unix(); sec == lastSec {
+				when = lastWhen
+			} else {
+				when = l.at.Local().Format("15:04:05")
+				lastSec, lastWhen = sec, when
+			}
+		}
+		l.drawn = drawLineWithWhen(l, when)
 		out = append(out, l)
 	}
 	return out
@@ -295,8 +316,88 @@ func newestFirst[T any](list []T, part func(T) bool) []T {
 	return out
 }
 
-// ownStamp is the time a program starts its lines with itself.
-var ownStamp = regexp.MustCompile(`^(?:(time|ts)="?\d{4}-\d{2}-\d{2}T[^\s"]+"?\s+)|^\[?(\d{4}[-/]\d{2}[-/]\d{2}[T ])?\d{2}:\d{2}:\d{2}([.,]\d+)?( ?(Z|UTC|[+-]\d{2}(:?\d{2})?))?\]?\s+`)
+// stripOwnStamp removes a leading timestamp that a program wrote itself
+// without running a regex on every log line.
+func stripOwnStamp(s string) string {
+	if len(s) < 9 {
+		return s
+	}
+	c0 := s[0]
+	// Case 1: time="..." or ts="..."
+	if c0 == 't' && (strings.HasPrefix(s, "time=") || strings.HasPrefix(s, "ts=")) {
+		if rest := ownStamp.ReplaceAllString(s, ""); rest != "" {
+			return rest
+		}
+		return s
+	}
+	// Case 2: optional '[', then YYYY-MM-DD[T ]HH:MM:SS or HH:MM:SS
+	if c0 != '[' && (c0 < '0' || c0 > '9') {
+		return s
+	}
+	i := 0
+	if s[i] == '[' {
+		i++
+	}
+	isDig := func(k int) bool { return k < len(s) && s[k] >= '0' && s[k] <= '9' }
+	// Optional date YYYY-MM-DD or YYYY/MM/DD followed by T or space.
+	if i+11 <= len(s) && isDig(i) && isDig(i+1) && isDig(i+2) && isDig(i+3) &&
+		(s[i+4] == '-' || s[i+4] == '/') && isDig(i+5) && isDig(i+6) &&
+		(s[i+7] == '-' || s[i+7] == '/') && isDig(i+8) && isDig(i+9) &&
+		(s[i+10] == 'T' || s[i+10] == ' ') {
+		i += 11
+	}
+	// Required HH:MM:SS
+	if i+8 > len(s) || !isDig(i) || !isDig(i+1) || s[i+2] != ':' || !isDig(i+3) || !isDig(i+4) || s[i+5] != ':' || !isDig(i+6) || !isDig(i+7) {
+		return s
+	}
+	i += 8
+	// Optional fractional seconds .[0-9]+ or ,[0-9]+
+	if i < len(s) && (s[i] == '.' || s[i] == ',') {
+		j := i + 1
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j > i+1 {
+			i = j
+		}
+	}
+	// Optional timezone: optional space, then Z | UTC | [+-]HH(:?MM)?
+	tz := i
+	if tz < len(s) && s[tz] == ' ' {
+		tz++
+	}
+	if tz < len(s) {
+		switch {
+		case s[tz] == 'Z':
+			i = tz + 1
+		case strings.HasPrefix(s[tz:], "UTC"):
+			i = tz + 3
+		case (s[tz] == '+' || s[tz] == '-') && isDig(tz+1) && isDig(tz+2):
+			i = tz + 3
+			if i < len(s) && s[i] == ':' && isDig(i+1) && isDig(i+2) {
+				i += 3
+			} else if isDig(i) && isDig(i+1) {
+				i += 2
+			}
+		}
+	}
+	if i < len(s) && s[i] == ']' {
+		i++
+	}
+	if i >= len(s) || (s[i] != ' ' && s[i] != '\t') {
+		return s
+	}
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i >= len(s) {
+		return s
+	}
+	return s[i:]
+}
+
+// ownStamp is kept for the rarer time=/ts= key-value timestamp prefix.
+var ownStamp = regexp.MustCompile(`^(?:(time|ts)="?\d{4}-\d{2}-\d{2}T[^\s"]+"?\s+)`)
 
 // parseLogs splits `docker logs --timestamps` output, dropping escape
 // codes so a program's colors or cursor moves can't break the layout.
@@ -328,41 +429,85 @@ func plainText(s string) string {
 	return s
 }
 
-var (
-	firewallRe = regexp.MustCompile(`^\[UFW ([A-Z ]+)\] `)
-	fieldRe    = regexp.MustCompile(`\b(IN|SRC|DPT|PROTO)=(\S+)`)
-)
-
 // firewallLine says what a line of the firewall's does, which is the
 // kernel's with everything about a packet in it. It's the firewall at work,
 // and not something wrong, whatever the kernel calls it.
 func firewallLine(text string) (who, say string, ok bool) {
-	did := firewallRe.FindStringSubmatch(text)
-	if did == nil {
+	if !strings.HasPrefix(text, "[UFW ") {
 		return "", "", false
 	}
-	f := map[string]string{}
-	for _, m := range fieldRe.FindAllStringSubmatch(text, -1) {
-		f[m[1]] = m[2]
-	}
-	if f["SRC"] == "" {
+	close := strings.IndexByte(text, ']')
+	if close <= 5 || close+1 >= len(text) || text[close+1] != ' ' {
 		return "", "", false
 	}
-	verb := map[string]string{"BLOCK": "Blocked", "LIMIT BLOCK": "Blocked, too many tries:", "ALLOW": "Let in", "AUDIT": "Saw"}[did[1]]
-	if verb == "" {
-		verb = "UFW " + strings.ToLower(did[1]) + ":"
+	action := text[5:close]
+	for i := range len(action) {
+		if c := action[i]; c != ' ' && (c < 'A' || c > 'Z') {
+			return "", "", false
+		}
 	}
-	say = verb + " " + f["SRC"]
-	if f["DPT"] != "" {
-		say += " on port " + f["DPT"]
+	var inIface, src, dpt, proto string
+	rest := text[close+2:]
+	for len(rest) > 0 {
+		for len(rest) > 0 && rest[0] == ' ' {
+			rest = rest[1:]
+		}
+		if len(rest) == 0 {
+			break
+		}
+		tok := rest
+		if sp := strings.IndexByte(rest, ' '); sp >= 0 {
+			tok, rest = rest[:sp], rest[sp+1:]
+		} else {
+			rest = ""
+		}
+		if eq := strings.IndexByte(tok, '='); eq > 0 && eq+1 < len(tok) {
+			switch tok[:eq] {
+			case "IN":
+				inIface = tok[eq+1:]
+			case "SRC":
+				src = tok[eq+1:]
+			case "DPT":
+				dpt = tok[eq+1:]
+			case "PROTO":
+				proto = tok[eq+1:]
+			}
+		}
 	}
-	if f["PROTO"] != "" {
-		say += ", " + strings.ToLower(f["PROTO"])
+	if src == "" {
+		return "", "", false
 	}
-	if f["IN"] != "" {
-		say += " through " + f["IN"]
+	var verb string
+	switch action {
+	case "BLOCK":
+		verb = "Blocked"
+	case "LIMIT BLOCK":
+		verb = "Blocked, too many tries:"
+	case "ALLOW":
+		verb = "Let in"
+	case "AUDIT":
+		verb = "Saw"
+	default:
+		verb = "UFW " + strings.ToLower(action) + ":"
 	}
-	return "firewall", say, true
+	var b strings.Builder
+	b.Grow(len(verb) + len(src) + len(dpt) + len(proto) + len(inIface) + 24)
+	b.WriteString(verb)
+	b.WriteByte(' ')
+	b.WriteString(src)
+	if dpt != "" {
+		b.WriteString(" on port ")
+		b.WriteString(dpt)
+	}
+	if proto != "" {
+		b.WriteString(", ")
+		b.WriteString(strings.ToLower(proto))
+	}
+	if inIface != "" {
+		b.WriteString(" through ")
+		b.WriteString(inIface)
+	}
+	return "firewall", b.String(), true
 }
 
 // sudoRe is what sudo writes of a command it ran, and not of one it
@@ -377,16 +522,20 @@ func sudoLine(text string) string {
 	return strings.TrimSpace(text) // it starts with spaces, as what goes on does
 }
 
-// strangerRe is what sshd says of those who didn't get as far as logging
+// isStranger reports what sshd says of those who didn't get as far as logging
 // in. It calls that an error, but anyone on the internet can make it say
 // so; who tries to get in is on Security.
-var strangerRe = regexp.MustCompile(`\[preauth\]$|^error: kex_|^error: maximum authentication attempts`)
+func isStranger(text string) bool {
+	return strings.HasSuffix(text, "[preauth]") ||
+		strings.HasPrefix(text, "error: kex_") ||
+		strings.HasPrefix(text, "error: maximum authentication attempts")
+}
 
 // lineLevel is how bad a line is: what the program calls it, or if it only
 // calls it a message, what's in it.
 func lineLevel(l logLine) design.Level {
 	switch {
-	case l.who == "firewall", strangerRe.MatchString(l.text):
+	case l.who == "firewall", isStranger(l.text):
 		return design.Calm
 	case l.priority >= 1 && l.priority <= 3:
 		return design.Bad
@@ -396,15 +545,44 @@ func lineLevel(l logLine) design.Level {
 	return logLevel(l.text)
 }
 
+// containsFoldASCII reports whether s contains lower (which must be lowercase
+// ASCII) case-insensitively without allocating.
+func containsFoldASCII(s, lower string) bool {
+	n := len(lower)
+	if n == 0 || len(s) < n {
+		return false
+	}
+	c0 := lower[0]
+	c0U := c0 - ('a' - 'A')
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		if s[i] != c0 && s[i] != c0U {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lower[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 // logLevel picks out lines that look like errors or warnings.
 func logLevel(text string) design.Level {
-	has := func(words ...string) bool {
-		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(text, w) })
-	}
-	switch text = strings.ToLower(text); {
-	case has("error", "fatal", "panic", "exception"):
+	switch {
+	case containsFoldASCII(text, "error") || containsFoldASCII(text, "fatal") || containsFoldASCII(text, "panic") || containsFoldASCII(text, "exception"):
 		return design.Bad
-	case has("warn"):
+	case containsFoldASCII(text, "warn"):
 		return design.Warn
 	}
 	return design.Calm
@@ -412,12 +590,18 @@ func logLevel(text string) design.Level {
 
 // drawLine is a line as it's drawn. A time isn't said twice.
 func drawLine(l logLine) design.LogLine {
-	d := design.LogLine{Who: l.who, Say: l.text, Level: lineLevel(l), Times: 1}
+	when := ""
 	if !l.at.IsZero() {
-		d.When = l.at.Local().Format("15:04:05")
-		if rest := ownStamp.ReplaceAllString(l.text, ""); rest != "" {
-			d.Say = rest
-		}
+		when = l.at.Local().Format("15:04:05")
+	}
+	return drawLineWithWhen(l, when)
+}
+
+func drawLineWithWhen(l logLine, when string) design.LogLine {
+	d := design.LogLine{Who: l.who, Say: l.text, Level: lineLevel(l), Times: 1}
+	if when != "" {
+		d.When = when
+		d.Say = stripOwnStamp(l.text)
 	}
 	if say, level, leveled, ok := plainJSON(d.Say); ok {
 		d.Say, d.Rest = say, len([]rune(say))
@@ -448,44 +632,55 @@ func drawnLog(lines []logLine) []design.LogLine {
 }
 
 // entry is what was written at once: a line, or one with those that go on
-// with it.
+// with it. Keeping the first line inline avoids per-line slice and pointer
+// heap allocations across 20,000 log lines.
 type entry struct {
-	lines []shownLine
+	first shownLine
+	more  []shownLine
 	text  string
 	gone  bool
 }
 
+func (e *entry) last() *shownLine {
+	if n := len(e.more); n > 0 {
+		return &e.more[n-1]
+	}
+	return &e.first
+}
+
+type logSourceKey struct{ source, who string }
+
 // entriesOf puts lines that belong together in one entry, oldest first.
 // Others can write in between, so it's per log: a line goes on with the one
 // before it in its own log, and the same line again in that log is one.
-func entriesOf(lines []logLine, named bool) []*entry {
-	out := make([]*entry, 0, len(lines))
-	last := map[string]*entry{}
-	for _, l := range lines {
+func entriesOf(lines []logLine, named bool) []entry {
+	out := make([]entry, 0, len(lines))
+	last := make(map[logSourceKey]int, 32)
+	for i := range lines {
+		l := &lines[i]
 		d := shownLine{at: l.at, source: l.source, LogLine: l.drawn}
 		if !named {
 			d.Who = ""
 		}
-		whose := l.source + "|" + l.who
-		was := last[whose]
-		if was != nil {
-			end := &was.lines[len(was.lines)-1]
+		key := logSourceKey{source: l.source, who: l.who}
+		if idx, ok := last[key]; ok {
+			was := &out[idx]
+			end := was.last()
 			switch {
 			case goesOn(l.text) && l.at.Sub(end.at) <= traceGap:
-				was.lines = append(was.lines, d)
+				was.more = append(was.more, d)
 				continue
-			case was.text == l.text && len(was.lines) == 1:
+			case was.text == l.text && len(was.more) == 0:
 				// It's where it was written last.
 				d.Times = end.Times + 1
 				d.before = append(end.before, end.at)
 				was.gone = true
 			}
 		}
-		e := &entry{lines: []shownLine{d}, text: l.text}
-		last[whose] = e
-		out = append(out, e)
+		last[key] = len(out)
+		out = append(out, entry{first: d, text: l.text})
 	}
-	return slices.DeleteFunc(out, func(e *entry) bool { return e.gone })
+	return slices.DeleteFunc(out, func(e entry) bool { return e.gone })
 }
 
 // sourceName is what a source is called.
@@ -544,26 +739,37 @@ func (m *Model) ownLines() []shownLine {
 // byDay puts the day before the first line of each, with an empty row over
 // it.
 func byDay(list []shownLine, now time.Time) []shownLine {
-	var out []shownLine
-	day := ""
+	out := make([]shownLine, 0, len(list)+8)
 	mark := func(at time.Time, say string) {
 		out = append(out, shownLine{at: at, LogLine: design.LogLine{Say: say, Mark: true, Times: 1}})
 	}
 	const format = "Monday 2 January"
-	today, yesterday := now.Local().Format(format), now.Local().AddDate(0, 0, -1).Format(format)
+	nowLocal := now.Local()
+	ty, tm, td := nowLocal.Date()
+	yy, ym, yd := nowLocal.AddDate(0, 0, -1).Date()
+	var prevY int
+	var prevM time.Month
+	var prevD int
+	haveDay := false
 	for _, l := range list {
 		if !l.at.IsZero() {
-			if d := l.at.Local().Format("Monday 2 January"); d != day {
-				if day = d; len(out) > 0 {
+			local := l.at.Local()
+			y, m, d := local.Date()
+			if !haveDay || y != prevY || m != prevM || d != prevD {
+				if len(out) > 0 {
 					mark(l.at, "")
 				}
-				switch d {
-				case today:
-					d = "Today"
-				case yesterday:
-					d = "Yesterday"
+				prevY, prevM, prevD, haveDay = y, m, d, true
+				var label string
+				switch {
+				case y == ty && m == tm && d == td:
+					label = "Today"
+				case y == yy && m == ym && d == yd:
+					label = "Yesterday"
+				default:
+					label = local.Format(format)
 				}
-				mark(l.at, d)
+				mark(l.at, label)
 			}
 		}
 		out = append(out, l)
@@ -599,27 +805,59 @@ func (m *Model) logLines() []shownLine {
 		if v.source == "" {
 			l.Who = "opsie"
 		}
-		all = append(all, &entry{lines: []shownLine{l}})
+		all = append(all, entry{first: l})
 	}
 	if len(own) > 0 {
-		slices.SortStableFunc(all, func(a, b *entry) int { return a.lines[0].at.Compare(b.lines[0].at) })
+		slices.SortStableFunc(all, func(a, b entry) int { return a.first.at.Compare(b.first.at) })
 	}
-	var out []shownLine
-	v.within = nil
-	for _, e := range slices.Backward(all) {
-		for _, l := range e.lines {
-			text := strings.ToLower(l.Who + " " + l.Say)
-			if slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(text, w) }) {
-				continue
-			}
-			v.within = append(v.within, l)
-			if !v.errors || l.Level == design.Bad {
-				out = append(out, l)
+	out := make([]shownLine, 0, len(all))
+	v.within = make([]shownLine, 0, len(all))
+	matches := func(l *shownLine) bool {
+		if len(want) == 0 {
+			return true
+		}
+		for _, w := range want {
+			if !containsFoldASCII(l.Who, w) && !containsFoldASCII(l.Say, w) {
+				// Fall back to Unicode-aware match if word has non-ASCII bytes.
+				if isPlainASCIIWord(w) || !strings.Contains(strings.ToLower(l.Who+" "+l.Say), w) {
+					return false
+				}
 			}
 		}
+		return true
 	}
-	v.shown, v.shownFor = byDay(out, m.now), key
+	addLine := func(l shownLine) {
+		if !matches(&l) {
+			return
+		}
+		v.within = append(v.within, l)
+		if !v.errors || l.Level == design.Bad {
+			out = append(out, l)
+		}
+	}
+	for i := len(all) - 1; i >= 0; i-- {
+		e := &all[i]
+		addLine(e.first)
+		for _, l := range e.more {
+			addLine(l)
+		}
+	}
+	shown := byDay(out, m.now)
+	drawn := make([]design.LogLine, len(shown))
+	for i := range shown {
+		drawn[i] = shown[i].LogLine
+	}
+	v.shown, v.shownDrawn, v.shownFor = shown, drawn, key
 	return v.shown
+}
+
+func isPlainASCIIWord(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // locked reports whether logs can't be read, for want of admin access.
@@ -667,10 +905,7 @@ func (m *Model) logSources() []string {
 func (m *Model) logPage() *design.Log {
 	v := &m.logs
 	list := m.logLines()
-	out := &design.Log{Selected: m.logAt(list), Filter: v.input.Value(), Following: !v.held, Title: m.logTitle(), Note: m.logNote(list)}
-	for _, l := range list {
-		out.Lines = append(out.Lines, l.LogLine)
-	}
+	out := &design.Log{Selected: m.logAt(list), Filter: v.input.Value(), Following: !v.held, Title: m.logTitle(), Note: m.logNote(list), Lines: v.shownDrawn}
 	line, _ := m.logLine()
 	out.Chart, out.Moment = m.logChart(line)
 	if v.typing {

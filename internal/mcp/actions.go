@@ -14,6 +14,7 @@ import (
 	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/daemon"
 	"github.com/aloglu/opsie/internal/priv"
+	"github.com/aloglu/opsie/internal/systemd"
 )
 
 func actionAnnotations(title string, destructive bool) *sdk.ToolAnnotations {
@@ -90,6 +91,7 @@ func (s *Server) callAction(ctx context.Context, op string, args map[string]stri
 		return nil, nil, err
 	}
 	s.gatherer.Invalidate()
+	systemd.Invalidate()
 
 	var decoded any
 	if len(raw) > 0 {

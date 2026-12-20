@@ -50,45 +50,65 @@ const logColumns = 160
 // what's looked for, also while only errors are listed.
 func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 	v := &m.logs
-	c := &design.Chart{Kind: design.Seen, Name: sourceName(m.shownSource()), Values: make([]float64, logColumns), Errors: make([]float64, logColumns)}
-	lines, bad := 0, 0
-	from, to := logWindow(v.within)
-	span := to.Sub(from)
-	for _, l := range v.within {
-		lines += l.Times
-		if l.Level == design.Bad {
-			bad += l.Times
+	src := m.shownSource()
+	if v.chartCache == nil || v.chartFor != v.shownFor || v.chartForSrc != src {
+		c := &design.Chart{Kind: design.Seen, Name: sourceName(src), Values: make([]float64, logColumns), Errors: make([]float64, logColumns)}
+		lines, bad := 0, 0
+		from, to := logWindow(v.within)
+		span := to.Sub(from)
+		invSpan := 0.0
+		if span > 0 {
+			invSpan = float64(logColumns) / float64(span)
 		}
-		if l.at.IsZero() {
-			continue
-		}
-		for _, when := range append(slices.Clip(l.before), l.at) {
-			i := min(int(float64(when.Sub(from))/float64(span)*logColumns), logColumns-1)
-			c.Values[i]++
-			if l.Level == design.Bad {
-				c.Errors[i]++
+		for i := range v.within {
+			l := &v.within[i]
+			lines += l.Times
+			isBad := l.Level == design.Bad
+			if isBad {
+				bad += l.Times
+			}
+			if l.at.IsZero() {
+				continue
+			}
+			for _, when := range l.before {
+				idx := min(max(int(float64(when.Sub(from))*invSpan), 0), logColumns-1)
+				c.Values[idx]++
+				if isBad {
+					c.Errors[idx]++
+				}
+			}
+			idx := min(max(int(float64(l.at.Sub(from))*invSpan), 0), logColumns-1)
+			c.Values[idx]++
+			if isBad {
+				c.Errors[idx]++
 			}
 		}
-	}
-	if most := slices.Max(c.Values); most > 0 {
-		for i := range c.Values {
-			c.Values[i] /= most * 1.1
-			c.Errors[i] /= most * 1.1
+		if most := slices.Max(c.Values); most > 0 {
+			scale := 1 / (most * 1.1)
+			for i := range c.Values {
+				c.Values[i] *= scale
+				c.Errors[i] *= scale
+			}
 		}
+		c.Figure, c.Unit = strconv.Itoa(bad), map[bool]string{true: "error", false: "errors"}[bad == 1]
+		c.Note = "in " + human.Plural(lines, "line", "lines")
+		if !from.IsZero() {
+			c.Ticks = logTicks(from, to)
+			c.Hour, c.Hours = hourOf(from), span.Hours()
+		}
+		v.chartCache, v.chartFrom, v.chartTo, v.chartFor, v.chartForSrc = c, from, to, v.shownFor, src
 	}
-	c.Figure, c.Unit = strconv.Itoa(bad), map[bool]string{true: "error", false: "errors"}[bad == 1]
-	c.Note = "in " + human.Plural(lines, "line", "lines")
+	c := *v.chartCache
+	from, to := v.chartFrom, v.chartTo
 	at := design.Moment{Live: true, At: 1, Fixed: from.IsZero()}
 	if from.IsZero() {
 		c.Hour = hourOf(m.now)
-		return c, at
+		return &c, at
 	}
-	c.Ticks = logTicks(from, to)
-	c.Hour, c.Hours = hourOf(from), span.Hours()
 	if v.held && !line.at.IsZero() {
-		at.Live, at.At, at.When = false, design.Clamp(float64(line.at.Sub(from))/float64(span)), line.When
+		at.Live, at.At, at.When = false, design.Clamp(float64(line.at.Sub(from))/float64(to.Sub(from))), line.When
 	}
-	return c, at
+	return &c, at
 }
 
 // shownSource is whose lines there are: without admin access, only

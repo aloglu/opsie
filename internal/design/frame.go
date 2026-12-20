@@ -1,6 +1,9 @@
 package design
 
-import "slices"
+import (
+	"slices"
+	"sync"
+)
 
 // Where the layouts change, in columns and rows.
 const (
@@ -32,6 +35,9 @@ type View struct {
 	// Bar shows where you are in what doesn't all fit. It's only there for
 	// a while after you scrolled.
 	Bar bool
+	// Targets is an optional backing slice reused for Drawing.Targets to
+	// avoid allocating a fresh target slice every animation frame.
+	Targets []Target
 }
 
 // Drawing is a screen that's been drawn.
@@ -46,10 +52,32 @@ type Drawing struct {
 	// AskMost are the question's.
 	Inside, Most int
 	Ask, AskMost int
+
+	// bars are scroll bars that would be drawn if View.Bar were set.
+	bars []scrollBarSpec
+}
+
+type scrollBarSpec struct {
+	x, y, thumb int
+	ink         RGB
+}
+
+// ShowBars paints the scroll bars onto Screen without re-composing it.
+func (d *Drawing) ShowBars() {
+	if d.Screen == nil {
+		return
+	}
+	for _, b := range d.bars {
+		d.Screen.Tint(b.x, b.y, 1, b.thumb, b.ink, .2)
+	}
+	d.bars = nil
 }
 
 // IsPhone reports whether a screen this wide gets the phone layout.
 func IsPhone(w int) bool { return w < phoneBelow }
+
+// spareTargets reuses scratch target slices for intermediate pens inside Compose.
+var spareTargets = sync.Pool{New: func() any { s := make([]Target, 0, 256); return &s }}
 
 // frame draws one screen.
 type frame struct {
@@ -62,6 +90,8 @@ type frame struct {
 	*Pen
 	// canvases are all that was drawn on, to use again.
 	canvases []*Canvas
+	// scratchPens hold intermediate target slices to return to spareTargets.
+	scratchPens []*Pen
 }
 
 // pen draws on a canvas of this screen.
@@ -72,7 +102,10 @@ func (f *frame) pen(c *Canvas) *Pen {
 
 // scroll is a canvas as tall as what's drawn on it.
 func (f *frame) scroll(w int, ground RGB) *Pen {
-	return f.pen(&Canvas{W: w, ground: ground, tall: true, cells: newCells()})
+	p := f.pen(&Canvas{W: w, ground: ground, tall: true, cells: newCells()})
+	p.targets = (*spareTargets.Get().(*[]Target))[:0]
+	f.scratchPens = append(f.scratchPens, p)
+	return p
 }
 
 // Draw draws a screen in a design, as text.
@@ -88,6 +121,9 @@ func Draw(d Design, w, h int, s *Screen, v View) Drawing {
 func Compose(d Design, w, h int, s *Screen, v View) Drawing {
 	f := &frame{d: d, pal: d.Palette(), s: s, v: v, w: w, h: h, out: Drawing{Scroll: v.Scroll}}
 	f.Pen = f.pen(NewCanvas(w, h, f.pal.Ground))
+	if v.Targets != nil {
+		f.Pen.targets = v.Targets[:0]
+	}
 	top, end := 1, h-1
 	if f.Phone {
 		top, end = 0, h-navRows
@@ -128,6 +164,13 @@ func Compose(d Design, w, h int, s *Screen, v View) Drawing {
 	f.out.Screen, f.out.Targets = f.Canvas, f.targets
 	for _, c := range f.canvases[1:] {
 		c.done()
+	}
+	for _, p := range f.scratchPens {
+		t := p.targets
+		clear(t)
+		t = t[:0]
+		p.targets = nil
+		spareTargets.Put(&t)
 	}
 	return f.out
 }
@@ -289,15 +332,24 @@ func firstItem(list []Target) Target {
 // bar shows how much of something there is and where you are in it, if it
 // doesn't all fit. It's over what's there, so nothing moves for it.
 func (f *frame) bar(x, y, room, length, at int) {
-	if most := length - room; f.v.Bar && most > 0 && room > 0 {
+	if most := length - room; most > 0 && room > 0 {
 		thumb := max(room*room/length, 1)
-		f.Tint(x, y+(room-thumb)*at/most, 1, thumb, f.pal.Ink, .2)
+		by := y + (room-thumb)*at/most
+		if f.v.Bar {
+			f.Tint(x, by, 1, thumb, f.pal.Ink, .2)
+		} else {
+			f.out.bars = append(f.out.bars, scrollBarSpec{x: x, y: by, thumb: thumb, ink: f.pal.Ink})
+		}
 	}
 }
 
 // keep takes over the targets of what was pasted: rows from on, shown at
 // column x from row top down.
 func (p *Pen) keep(list []Target, from, x, top, rows int) {
+	if len(list) == 0 {
+		return
+	}
+	p.targets = slices.Grow(p.targets, len(list))
 	for _, t := range list {
 		a, z := max(t.Y-from, 0), min(t.Y-from+t.H, rows)
 		if z <= a {

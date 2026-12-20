@@ -83,9 +83,17 @@ func airOf(key airKey) *air {
 	return a.(*air)
 }
 
-// hours is the step of the day each of w columns of a chart is of.
-func hours(c *design.Chart, w int) []int {
-	out := make([]int, w)
+func hours(c *design.Chart, w int) []int { return hoursInto(nil, c, w) }
+
+// hoursInto is the step of the day each of w columns of a chart is of, reusing
+// dst when it has capacity >= w.
+func hoursInto(dst []int, c *design.Chart, w int) []int {
+	var out []int
+	if cap(dst) >= w {
+		out = dst[:w]
+	} else {
+		out = make([]int, w)
+	}
 	long := c.Hours
 	if long > float64(w)*3 {
 		long = 0 // days too narrow to tell apart
@@ -151,15 +159,12 @@ func land(p *design.Pen, x, y, w, h int, list []design.Chart, m design.Moment, h
 		up = min(max(int(float64(h)*share+.5), 1), h-1)
 	}
 	down := h - up
-	day := hours(&list[0], w)
-	ones := make([]float64, w)
-	for i := range ones {
-		ones[i] = 1
-	}
+	var dayBuf [512]int
+	day := hoursInto(dayBuf[:0], &list[0], w)
 	fill := func(y, rows int, a *air) {
-		halves := float64(2 * rows)
-		p.Area(x, y, w, rows, ones, func(at, _ float64, _ design.RGB, i int) design.RGB {
-			return a[day[i]][min(int((1-at)*halves), 2*rows-1)]
+		p.FillHalves(x, y, w, rows, func(col, row int) (design.RGB, design.RGB) {
+			colAir := a[day[col]]
+			return colAir[row*2], colAir[row*2+1]
 		})
 	}
 	fill(y, up, airOf(airKey{false, up, haze}))
@@ -181,7 +186,8 @@ func land(p *design.Pen, x, y, w, h int, list []design.Chart, m design.Moment, h
 	top := 0
 	if at.shore != nil {
 		top = 1
-		for i, v := range at.shore.Columns(w) {
+		var colBuf [512]float64
+		for i, v := range at.shore.ColumnsInto(colBuf[:0], w) {
 			v = math.Round(v*16) / 16
 			p.Text(x+i, y+up, "▀", design.Mix(ground, ramps[design.Disk].at(.45+.6*v), .3+.7*math.Sqrt(v)), false)
 		}
@@ -214,7 +220,8 @@ func stars(p *design.Pen, x, y, w, rows int, day []int) {
 // foot and loud at the peaks. Behind another one it's only mist.
 func hill(p *design.Pen, x, y, w, h int, c *design.Chart, behind bool) {
 	f := ramps[c.Kind]
-	p.Area(x, y, w, h, c.Columns(w), func(at, top float64, _ design.RGB, _ int) design.RGB {
+	var colBuf [512]float64
+	p.Area(x, y, w, h, c.ColumnsInto(colBuf[:0], w), func(at, top float64, _ design.RGB, _ int) design.RGB {
 		part := at / max(top, .01)
 		color := f.at(1.02*at + .06)
 		switch {
@@ -229,7 +236,7 @@ func hill(p *design.Pen, x, y, w, h int, c *design.Chart, behind bool) {
 		return design.Mix(ground, color, .5+.5*math.Sqrt(design.Clamp(part)))
 	})
 	if c.Errors != nil {
-		p.Area(x, y, w, h, design.Columns(c.Errors, w), func(_, _ float64, _ design.RGB, _ int) design.RGB { return bad })
+		p.Area(x, y, w, h, design.ColumnsInto(colBuf[:0], c.Errors, w), func(_, _ float64, _ design.RGB, _ int) design.RGB { return bad })
 	}
 }
 
@@ -242,12 +249,19 @@ func hang(p *design.Pen, x, y, w, h int, c *design.Chart, day []int, under *air,
 		return
 	}
 	f := ramps[c.Kind]
-	shades := make([]design.RGB, h)
+	var shadeBuf [32]design.RGB
+	shades := shadeBuf[:0]
+	if h > len(shadeBuf) {
+		shades = make([]design.RGB, h)
+	} else {
+		shades = shadeBuf[:h]
+	}
 	for j := range shades {
 		depth := float64(j) / float64(h)
 		shades[j] = design.Mix(ground, f.at(1-.6*depth), .85-.4*depth)
 	}
-	for i, v := range c.Columns(w) {
+	var colBuf [512]float64
+	for i, v := range c.ColumnsInto(colBuf[:0], w) {
 		long := int(math.Round(design.Clamp(v) * float64(h*8)))
 		if v > 0 {
 			long = max(long, 1)

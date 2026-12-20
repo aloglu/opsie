@@ -1,17 +1,44 @@
 package metrics
 
 import (
-	"bufio"
 	"bytes"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 )
 
 // cgroupRoot is where the kernel shows control groups; tests point it
 // elsewhere.
 var cgroupRoot = "/sys/fs/cgroup"
+
+// readSmallFile reads a small sysfs/cgroup file into buf using a single
+// open/read/close sequence with zero heap allocations.
+func readSmallFile(path string, buf []byte) ([]byte, bool) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer syscall.Close(fd)
+	n := 0
+	for n < len(buf) {
+		k, err := syscall.Read(fd, buf[n:])
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return nil, false
+		}
+		if k == 0 {
+			return buf[:n], true
+		}
+		n += k
+	}
+	return buf[:n], true
+}
 
 // ContainerCPU is the CPU time, in microseconds, a container has used
 // since it started, read from its control group: cheaper than asking
@@ -19,11 +46,12 @@ var cgroupRoot = "/sys/fs/cgroup"
 // containers with the systemd and the cgroupfs drivers, on both versions
 // of control groups.
 func ContainerCPU(id string) (uint64, bool) {
+	var buf [4096]byte
 	for _, dir := range []string{
 		filepath.Join(cgroupRoot, "system.slice", "docker-"+id+".scope"),
 		filepath.Join(cgroupRoot, "docker", id),
 	} {
-		if data, err := os.ReadFile(filepath.Join(dir, "cpu.stat")); err == nil {
+		if data, ok := readSmallFile(dir+"/cpu.stat", buf[:]); ok {
 			if v, ok := usageUsec(data); ok {
 				return v, true
 			}
@@ -35,8 +63,8 @@ func ContainerCPU(id string) (uint64, bool) {
 		filepath.Join(cgroupRoot, "cpu,cpuacct", "docker", id),
 		filepath.Join(cgroupRoot, "cpuacct", "docker", id),
 	} {
-		if data, err := os.ReadFile(filepath.Join(dir, "cpuacct.usage")); err == nil {
-			if ns, err := strconv.ParseUint(string(bytes.TrimSpace(data)), 10, 64); err == nil {
+		if data, ok := readSmallFile(dir+"/cpuacct.usage", buf[:]); ok {
+			if ns, ok := parseTrimmedUint(data); ok {
 				return ns / 1000, true
 			}
 		}
@@ -45,15 +73,33 @@ func ContainerCPU(id string) (uint64, bool) {
 }
 
 func usageUsec(stat []byte) (uint64, bool) {
-	sc := bufio.NewScanner(bytes.NewReader(stat))
-	for sc.Scan() {
-		name, val, ok := bytes.Cut(sc.Bytes(), []byte{' '})
-		if ok && string(name) == "usage_usec" {
-			v, err := strconv.ParseUint(string(val), 10, 64)
-			return v, err == nil
+	for len(stat) > 0 {
+		line := stat
+		if nl := bytes.IndexByte(stat, '\n'); nl >= 0 {
+			line, stat = stat[:nl], stat[nl+1:]
+		} else {
+			stat = nil
+		}
+		if bytes.HasPrefix(line, []byte("usage_usec ")) {
+			return parseTrimmedUint(line[len("usage_usec "):])
 		}
 	}
 	return 0, false
+}
+
+func parseTrimmedUint(b []byte) (uint64, bool) {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || b[0] < '0' || b[0] > '9' {
+		return 0, false
+	}
+	var n uint64
+	for _, ch := range b {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + uint64(ch-'0')
+	}
+	return n, true
 }
 
 // ContainerUse is what a container uses now, read from its control group.
@@ -71,38 +117,92 @@ type ContainerUse struct {
 	PID int
 }
 
+// cgroupDirCache remembers which cgroup layout a running container uses so
+// we don't probe both systemd and cgroupfs paths every second. Capped so
+// ephemeral containers cannot grow it without bound in long-running daemons.
+var (
+	cgroupDirCache      sync.Map
+	cgroupDirCacheCount atomic.Int32
+)
+
+const cgroupDirCacheMax = 512
+
+func storeCgroupDir(id, dir string) {
+	if cgroupDirCacheCount.Load() >= cgroupDirCacheMax {
+		cgroupDirCache.Clear()
+		cgroupDirCacheCount.Store(0)
+	}
+	if _, loaded := cgroupDirCache.LoadOrStore(id, dir); !loaded {
+		cgroupDirCacheCount.Add(1)
+	}
+}
+
+func deleteCgroupDir(id string) {
+	if _, loaded := cgroupDirCache.LoadAndDelete(id); loaded {
+		cgroupDirCacheCount.Add(-1)
+	}
+}
+
 // ReadContainer reads a container's control group. It knows version 2 of
 // control groups; ok is false on version 1, and for a container that has
 // stopped.
 func ReadContainer(id string) (u ContainerUse, ok bool) {
-	for _, dir := range []string{
-		filepath.Join(cgroupRoot, "system.slice", "docker-"+id+".scope"),
-		filepath.Join(cgroupRoot, "docker", id),
-	} {
-		mem, ok := readNumber(filepath.Join(dir, "memory.current"))
+	var buf [4096]byte
+	readFrom := func(dir string) (ContainerUse, bool) {
+		var u ContainerUse
+		memData, ok := readSmallFile(dir+"/memory.current", buf[:])
 		if !ok {
-			continue
+			return u, false
 		}
-		stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
-		if err != nil {
-			continue
+		mem, ok := parseTrimmedUint(memData)
+		if !ok {
+			return u, false
+		}
+		stat, ok := readSmallFile(dir+"/cpu.stat", buf[:])
+		if !ok {
+			return u, false
 		}
 		if u.CPU, ok = usageUsec(stat); !ok {
-			continue
+			return u, false
 		}
-		if data, err := os.ReadFile(filepath.Join(dir, "memory.stat")); err == nil {
+		if data, ok := readSmallFile(dir+"/memory.stat", buf[:]); ok {
 			idle := field(data, "inactive_file")
 			mem -= min(idle, mem)
 		}
 		u.Mem = mem
-		u.Limit, _ = readNumber(filepath.Join(dir, "memory.max")) // "max" isn't a number: no limit
-		pids, _ := readNumber(filepath.Join(dir, "pids.current"))
-		u.PIDs = int(pids)
-		if data, err := os.ReadFile(filepath.Join(dir, "io.stat")); err == nil {
+		if data, ok := readSmallFile(dir+"/memory.max", buf[:]); ok {
+			u.Limit, _ = parseTrimmedUint(data) // "max" isn't a number: no limit
+		}
+		if data, ok := readSmallFile(dir+"/pids.current", buf[:]); ok {
+			pids, _ := parseTrimmedUint(data)
+			u.PIDs = int(pids)
+		}
+		if data, ok := readSmallFile(dir+"/io.stat", buf[:]); ok {
 			u.Read, u.Written = ioBytes(data)
 		}
-		u.PID = firstPID(dir)
+		u.PID = firstPID(dir, buf[:])
 		return u, true
+	}
+
+	root := cgroupRoot
+	if root == "/sys/fs/cgroup" {
+		if cached, ok := cgroupDirCache.Load(id); ok {
+			if u, ok := readFrom(cached.(string)); ok {
+				return u, true
+			}
+			deleteCgroupDir(id)
+		}
+	}
+	for _, dir := range []string{
+		root + "/system.slice/docker-" + id + ".scope",
+		root + "/docker/" + id,
+	} {
+		if u, ok := readFrom(dir); ok {
+			if root == "/sys/fs/cgroup" {
+				storeCgroupDir(id, dir)
+			}
+			return u, true
+		}
 	}
 	return u, false
 }
@@ -118,13 +218,14 @@ type ServiceUse struct{ CPU, Mem uint64 }
 // finds nothing on version 1.
 func ReadServices() map[string]ServiceUse {
 	out := map[string]ServiceUse{}
+	var buf [4096]byte
 	var walk func(dir string)
 	walk = func(dir string) {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			name, path := e.Name(), filepath.Join(dir, e.Name())
+			name := e.Name()
 			if strings.HasSuffix(name, ".slice") {
-				walk(path)
+				walk(dir + "/" + name)
 				continue
 			}
 			// What's inside a service, such as those of a user, is part of it.
@@ -132,12 +233,17 @@ func ReadServices() map[string]ServiceUse {
 			if !ok {
 				continue
 			}
-			mem, ok := readNumber(filepath.Join(path, "memory.current"))
+			path := dir + "/" + name
+			memData, ok := readSmallFile(path+"/memory.current", buf[:])
 			if !ok {
 				continue
 			}
-			stat, err := os.ReadFile(filepath.Join(path, "cpu.stat"))
-			if err != nil {
+			mem, ok := parseTrimmedUint(memData)
+			if !ok {
+				continue
+			}
+			stat, ok := readSmallFile(path+"/cpu.stat", buf[:])
+			if !ok {
 				continue
 			}
 			if cpu, ok := usageUsec(stat); ok {
@@ -149,20 +255,17 @@ func ReadServices() map[string]ServiceUse {
 	return out
 }
 
-func readNumber(path string) (uint64, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(string(bytes.TrimSpace(data)), 10, 64)
-	return n, err == nil
-}
-
 // field is the number after a name in a file of "name number" lines.
 func field(data []byte, want string) uint64 {
-	for line := range bytes.Lines(data) {
-		if name, val, ok := bytes.Cut(bytes.TrimSpace(line), []byte{' '}); ok && string(name) == want {
-			n, _ := strconv.ParseUint(string(val), 10, 64)
+	for len(data) > 0 {
+		line := data
+		if nl := bytes.IndexByte(data, '\n'); nl >= 0 {
+			line, data = data[:nl], data[nl+1:]
+		} else {
+			data = nil
+		}
+		if len(line) > len(want) && line[len(want)] == ' ' && string(line[:len(want)]) == want {
+			n, _ := parseTrimmedUint(line[len(want)+1:])
 			return n
 		}
 	}
@@ -171,17 +274,25 @@ func field(data []byte, want string) uint64 {
 
 // ioBytes adds up io.stat, which has a line for each disk.
 func ioBytes(data []byte) (read, written uint64) {
-	for _, f := range bytes.Fields(data) {
-		name, val, ok := bytes.Cut(f, []byte{'='})
-		if !ok {
-			continue
+	for len(data) > 0 {
+		line := data
+		if nl := bytes.IndexByte(data, '\n'); nl >= 0 {
+			line, data = data[:nl], data[nl+1:]
+		} else {
+			data = nil
 		}
-		n, _ := strconv.ParseUint(string(val), 10, 64)
-		switch string(name) {
-		case "rbytes":
-			read += n
-		case "wbytes":
-			written += n
+		rest := line
+		for {
+			tok, next, ok := nextField(rest)
+			if !ok {
+				break
+			}
+			rest = next
+			if bytes.HasPrefix(tok, []byte("rbytes=")) {
+				read += parseUintDirect(tok[7:])
+			} else if bytes.HasPrefix(tok, []byte("wbytes=")) {
+				written += parseUintDirect(tok[7:])
+			}
 		}
 	}
 	return read, written
@@ -189,16 +300,17 @@ func ioBytes(data []byte) (read, written uint64) {
 
 // firstPID is a process in the group, or in a group inside it, which is
 // where containers that run systemd keep theirs.
-func firstPID(dir string) int {
-	if data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil {
-		if f := bytes.Fields(data); len(f) > 0 {
-			n, _ := strconv.Atoi(string(f[0]))
-			return n
+func firstPID(dir string, buf []byte) int {
+	if data, ok := readSmallFile(dir+"/cgroup.procs", buf); ok {
+		if tok, _, ok := nextField(data); ok {
+			if n, err := strconv.Atoi(string(tok)); err == nil && n > 0 {
+				return n
+			}
 		}
 	}
 	inside, _ := filepath.Glob(filepath.Join(dir, "*", "cgroup.procs"))
 	for _, path := range inside {
-		if pid := firstPID(filepath.Dir(path)); pid != 0 {
+		if pid := firstPID(filepath.Dir(path), buf); pid != 0 {
 			return pid
 		}
 	}

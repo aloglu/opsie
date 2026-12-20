@@ -75,3 +75,40 @@ func TestVirtualInterfaces(t *testing.T) {
 		}
 	}
 }
+
+func TestRealStorageMounts(t *testing.T) {
+	cases := []struct {
+		dev, fs string
+		want    bool
+	}{
+		{"/dev/sda1", "ext4", true},
+		{"tank/data", "zfs", true},
+		{"10.0.0.5:/export", "nfs4", true},
+		{"hostshare", "virtiofs", true},
+		{"tmpfs", "tmpfs", false},
+		{"overlay", "overlay", false},
+		{"proc", "proc", false},
+		{"cgroup2", "cgroup2", false},
+	}
+	for _, tc := range cases {
+		if got := isRealStorageMount([]byte(tc.dev), tc.fs); got != tc.want {
+			t.Errorf("isRealStorageMount(%q, %q) = %v, want %v", tc.dev, tc.fs, got, tc.want)
+		}
+	}
+}
+
+func TestCollectorProcsCountsProcessesNotThreads(t *testing.T) {
+	c := NewCollector()
+	got := c.countProcs()
+	want := countProcs()
+	if got <= 0 || want <= 0 {
+		t.Fatalf("got=%d want=%d", got, want)
+	}
+	diff := got - want
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > 30 {
+		t.Errorf("Collector.countProcs()=%d diverged from /proc PID count=%d", got, want)
+	}
+}

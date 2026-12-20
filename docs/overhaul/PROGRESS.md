@@ -1,14 +1,14 @@
 # Progress
 
-<!-- handoff: code=d1b61019f64ca559 entries=55 -->
+<!-- handoff: code=bfeba86425f95380 entries=62 -->
 
 The line above is written by `make handoff`; don't edit it. Rules: [README.md](README.md#rules-for-every-agent). Stages and steps: [PLAN.md](PLAN.md#the-stages).
 
 ## Where it stands
 
-- **Working on:** Horizon (9): the owner has seen it ("Looks nice!"), and their notes are done: Services in its own language, dragging, less CPU. They haven't seen that yet. Ribbon (8) is done and approved. Blocks (7) is done, the default, and released in 1.3.1.
-- **Next step:** what the owner says about Horizon. With their yes, tidying up (10). Should they run into something in Blocks or Ribbon, that goes first.
-- **Half done:** nothing. What's after 1.3.1 is on `main` and not released: Ribbon, `--help`, Horizon and the painter.
+- **Working on:** Performance overhaul on branch `performance`. Safe middle-ground checkpoint ready for signed commit (waves 1–3 + full audit fixes + lazy `readAgents` + zero-alloc Horizon columns/hours): launch 203 ms → 93 ms, live RSS 227–265 MB → 55–59 MB, blurred CPU 1.87% → 1.07% (0.0 KB/s), 60 fps motion at ~2.0–2.4% CPU, zero `gopsutil`, direct D-Bus, lossless v2 `mmap` sidecars, Bubble Tea v2 still intact for terminal I/O. Horizon (9) awaits owner review on `main`.
+- **Next step:** After the signed middle-ground checkpoint commit on `performance`, proceed to Wave 4 (all-in performance: replace Bubble Tea v2 + `bubbles` with a direct `termios` + VT input/resize/focus loop driving `design.Painter` directly, with this signed commit as the safe rollback point).
+- **Half done:** Nothing half-done in the middle-ground checkpoint; Wave 4 has not started yet.
 - **Broken:** nothing known.
 
 ### Questions for the owner
@@ -70,6 +70,66 @@ Newest first. Copy this for a new entry, and fill in every line:
 ```
 
 (Without the space in front.)
+
+### 2026-12-20, middle-ground pass & live measurements before checkpoint commit (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Profiled live 160×50 PTY runs against clean `main` (`b6e0a1e`), implemented the low-risk middle-ground optimizations, and updated docs (`docs/overhaul/BEHAVIOUR.md`, `docs/background-checks.md`, `docs/overhaul/PROGRESS.md`):
+  - **Lazy `readAgents` & leaner agent log scanning (`internal/tui/model.go`, `agents.go`, `internal/agents/antigravity.go`, `reader.go`):** Stopped calling `m.readAgents(false)` in `Init()` (loads on demand when opening Agents or phone menu), cutting live RSS on `/home/debian` from 227–265 MB down to 55–59 MB and removing startup CPU contention. Replaced `filepath.WalkDir` in `recentTranscripts` with direct per-conversation `os.Stat` (skipping `.system_generated/steps/` and `scratch/`), lowered per-worker `bufio` buffer from 256 KB to 64 KB, and released >1 MB `long` line buffers after large JSONL lines.
+  - **Zero-alloc Horizon chart helpers (`internal/design/canvas.go`, `content.go`, `horizon/land.go`):** Added `ColumnsInto` / `Chart.ColumnsInto` and stack-backed `hoursInto` / `shades` in `horizon` to eliminate per-frame slice allocations during 60 fps rendering.
+- **Checked:** `make handoff`, `make build`, `make check`, `go test -race ./...`, `staticcheck ./...`, alternate-`HOME` `go test ./...`, and apples-to-apples 160×50 PTY benchmarks against `main` (`b6e0a1e`) with real 4.8 MB history: launch 202.9 ms → 92.6 ms (2.2× faster), Overview Blocks RSS 265.1 MB → 55.0 MB (4.8× less), Overview Horizon RSS 227.3 MB → 57.2 MB (4.0× less), Services RSS 244.9 MB → 59.3 MB (4.1× less), blurred Horizon CPU 1.87% → 1.07% and 0.8 → 0.0 KB/s, 60 fps steady CPU 2.0–2.4% (vs 1.7–2.1% at 30 fps on `main`).
+- **Left:** Safe signed checkpoint commit on `performance`, then Wave 4 (replacing Bubble Tea v2 + `bubbles` with a direct `termios` + VT event/input loop).
+
+### 2026-12-20, ring.go decodeHeader size check & gofmt (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Removed the whole-file length check from `decodeHeader` in `internal/history/ring.go` (checking file size in `appendRing` via `f.Stat()` and in `readRing` on the full mmap slice so `appendRing` stays O(1) instead of rebuilding), and ran `gofmt` on `internal/tui/model.go`.
+- **Checked:** `make handoff`, `make build`, `make check`, `go test -race ./...`, `staticcheck ./...`, and alternate-`HOME` `go test ./...`.
+- **Left:** Uncommitted on `performance`. Ready for owner review.
+
+### 2026-12-20, performance branch audit & fixes (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Audited every file changed on `performance` and fixed all findings with regression tests:
+  - **TUI & rendering (`internal/tui/model.go`, `screen.go`, `moment.go`, `history.go`, `logs_json.go`, `actions.go`, `internal/design/canvas.go`):** Added `sampleGen` / `sampleDueMsg` so terminal blur→focus cycles never leak duplicate `sampleLater()` loops; removed `tea.WithFPS(5)` so Bubble Tea's alt-screen flush has zero 200 ms startup/shell-return stall; hardened `plainJSONFast` (trailing commas, JSON number grammar, adjacent `prefix+msg` whitespace parity); keyed `bucketKey` on `lastSampleUnix`; clamped off-canvas `Canvas.Text` fast path.
+  - **Binary sidecars & history parsers (`internal/history/ring.go`, `apps_ring.go`, `history.go`, `apps.go`):** Upgraded `metrics.bin` & `apps.bin` to v2 with lossless `float64` records, `os.CreateTemp` atomic writes, `prevJsonlSize` stale-sidecar rebuild, header seqlock/double-check against concurrent `MAP_SHARED` readers, exact `headerLen`/`dataEnd` tracking in `apps.bin` (handling >64B names), clean fallback when disks can't be encoded, and `dirWritable` check so non-root TUI reads don't parse/pin discarded prefixes. Tightened `parseJSONFloat`/`parseRFC3339Fast` validation and removed unused `read`.
+  - **Linux metrics & cgroups (`internal/metrics/metrics.go`, `procs.go`, `cgroup.go`):** Restored accurate process counting (`Collector.countProcs()` via cached `/proc` dirfd `getdents64`, not `/proc/loadavg` threads); restored ZFS/NFS/VirtioFS/9p/sshfs mounts via `/proc/filesystems` + `realStorageFS`; capped `cgroupDirCache` at 512 entries; removed unused `stackedDisk` and `unsafe.Pointer` dirent read.
+  - **Systemd, D-Bus & Docker (`internal/systemd/dbus.go`, `systemd.go`, `internal/mcp/actions.go`, `internal/dbus/dbus.go`, `internal/priv/logs.go`):** Switched `monotonicMicros()` to `SYS_CLOCK_GETTIME(CLOCK_MONOTONIC)`; exported `systemd.Invalidate()` and wired it into TUI & MCP action paths; added `context.AfterFunc` cancel support and 64-bit-safe bounds checks in `dbus.Decoder`; started `watchDockerEvents()` only after `listContainers` succeeds; tightened `parseDockerTimestamp` validation; deleted stray `all.test`/`design.test`/`tui.test`.
+- **Checked:** `make handoff`, `make build`, `make check`, `go test -race ./...`, `staticcheck ./...` (zero new findings), and alternate-`HOME` `go test ./...`.
+- **Left:** Uncommitted on `performance`. Ready for owner review.
+
+### 2026-12-20, performance wave 3 exact division fix (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Kept exact `v / top` IEEE-754 division in `internal/tui/moment.go` (`chart`) instead of multiplying by `1 / top`, fixing `TestChartsMoveOnWithoutMotion` (`35/100 == 0.35`).
+- **Checked:** `make handoff`, `make build`, `make check`, `go test -race ./...`, and alternate-`HOME` `go test ./...`.
+- **Left:** Uncommitted on `performance`. Ready for owner review.
+
+### 2026-12-20, performance wave 3 (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Profile-guided wave 3 optimizations on branch `performance`:
+  - **Lazy graphics init & zero-alloc `Compose`/`Glide` (`internal/design/canvas.go`, `frame.go`, `glide.go`, `painter.go`):** Made the 16K gamma LUT (`linear`/`channel`) lazy via `sync.Once` (zero graphics init cost for `helper`/`daemon`/`version`/`motd`/`mcp`) and added a 512-entry `darkChannel` LUT eliminating all runtime `math.Pow` calls in `Mix`. Added fast-path direct cell loop in `Canvas.Area`, `decByte` cursor coordinate formatting in `Painter.changes`, `View.Targets` reuse across frames (slashing `Compose` memory 27–36× in Blocks/Ribbon!), and struct-valued `laneKey` + `parseFigure` in `Glide` (zero string-concat allocations in `Aim`).
+  - **Overview & chart zero-clone path (`internal/tui/moment.go`, `overview.go`, `history.go`, `screen.go`):** Stopped cloning `r.live` before checking `haveDay()`, added `valuesReadOnly` so `chart()` normalizes straight from cached buckets (1 slice instead of 3), wrapped `alerts`/`notes`/`fine` with `once()`, and cached `busiest()` on `histState`.
+  - **Terminal focus throttling & lower Bubble Tea FPS (`internal/tui/screen.go`, `model.go`, `motion_test.go`):** Enabled `v.ReportFocus = true`, lowered Bubble Tea's background renderer to `tea.WithFPS(5)` (since `design.Painter` drives 60 fps directly), and handled `tea.BlurMsg`/`tea.FocusMsg` to throttle live polling to 10 s and pause animations while the terminal is unfocused (`TestBlurThrottlesRefreshAndMotion`).
+  - **Binary sidecars for `apps.jsonl` and `services.jsonl` (`internal/history/apps_ring.go`, `apps.go`):** Added `mmap`-backed `apps.bin`/`services.bin` with interned app/service names and in-place `appendAppsBin` on `AppRecorder.Add`, validated against JSONL size/mtime (4× faster, 2× less RAM on 24h reads).
+- **Checked:** `make handoff`, `make build`, `make check`, `go test -race ./...`, alternate-`HOME` `go test ./...`, and benchmarks (`Compose200x60/blocks` 80.8 µs / 4.8 KB vs 331 µs / 171 KB — 4.1× faster / 36× less RAM; `Compose200x60/ribbon` 117.6 µs / 6.3 KB — 27× less RAM; `Compose200x60/horizon` 215 µs / 13.9 KB — 7× less RAM; `OverviewScreen` 58.6 µs / 39 KB vs 1,002 µs / 101 KB — 17.1× faster; `ReadApps24h` 4.48 ms vs 17.69 ms — 4× faster). Not checked: live interactive terminal session over SSH (including focus-out/focus-in reporting in real terminals).
+- **Left:** Uncommitted on `performance`. Ready for owner review or further work.
+
+### 2026-12-20, performance wave 2 (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Implemented wave 2 of the performance overhaul on branch `performance`:
+  - **Removed `gopsutil/v4` completely (`go.mod`, `internal/metrics/metrics.go`):** Replaced `host.InfoWithContext` and `host.UsersWithContext` with direct Linux `uname`/`/etc/os-release`/sysfs DMI virtualization detection and `/var/run/utmp` binary record parsing, dropping `gopsutil/v4` and 6 transitive dependencies via `go mod tidy`.
+  - **Zero-dependency pure-Go D-Bus wire client (`internal/dbus/dbus.go`, `internal/systemd/dbus.go`, `internal/metrics/metrics.go`, `internal/facts/facts.go`):** Speaks SASL EXTERNAL + pipelined `CallBatch` (chunked to stay under `dbus-daemon`'s `max_replies_per_connection`) directly over `/run/dbus/system_bus_socket` for `systemd1` (units, timers, failed units), `login1` (sessions), and `timedate1` (NTP/timezone), eliminating `systemctl`/`loginctl`/`timedatectl` subprocess forks with transparent CLI fallback.
+  - **`mmap` fixed-stride binary history ring (`internal/history/ring.go`, `internal/history/history.go`):** Sidecar `metrics.bin` (64-byte packed records, 13,000-slot ring, O(1) 64-byte `pwrite` on append, `mmap` + binary search + shared read-only `Disks` map on read) validated against `metrics.jsonl`'s size/mtime, falling back transparently to `metrics.jsonl`.
+  - **Log memory & helper pipe (`internal/priv/client.go`, `server.go`, `logs.go`, `internal/tui/logs.go`, `model.go`):** 64 KB buffered helper pipe I/O; reusable frame buffer + fast RFC3339Nano in `ParseContainerLog`; fast-path string `MESSAGE` & interned `who`/`of` in `ParseJournal`; value-slice `entriesOf` with inline first line and struct key, zero-alloc `logLines` filtering, date-integer `byDay` (49 total allocs to rebuild 4k lines), same-second `When` cache, and 50 ms initial settle window. Kept `sudo -n opsie helper` trust boundary strictly intact per `docs/admin-access.md`.
+- **Checked:** `make handoff`, `make build`, `make check`, `go test -race ./...`, alternate-`HOME` `go test ./...`, live D-Bus parity tests (`TestSystemBusTimedate`, `TestDBusMatchesSystemctl` against `systemctl`), and full benchmarks (`ServicesDBus/WarmCached` 1.10 ms / 0 forks vs ~150 ms `systemctl`; `history.ReadWeek/MmapRing` 0.85 ms & 13 allocs vs 9.46 ms & 70,679 allocs — 11.1× faster / 5,436× fewer allocs; `MmapRingLast24h` 157 µs; `logLinesRebuild4k` 1.10 ms & 49 allocs). Not checked: live interactive terminal session over SSH or live `opsie daemon` writing `metrics.bin` over 24+ hours.
+- **Left:** Optional wave 3 (replacing Bubble Tea v2 event/input loop with direct `termios` + `epoll`). Uncommitted on `performance`.
+
+### 2026-12-20, performance wave 1 (branch `performance`)
+- **Who:** Antigravity, Gemini Neon (High)
+- **Did:** Created branch `performance` and implemented wave 1 of the performance overhaul with permanent benchmarks (`bench_test.go` in `design`, `design/all`, `metrics`, `history`, `tui`):
+  - **Rendering & motion (`internal/design`, `internal/tui/motion.go`, `screen.go`):** Packed `cell` into a 12-byte pointer-free, padding-free struct (zero GC scanning, SIMD `bytes.Equal` row skipping in `Painter.changes`, `decByte` RGB formatting, zero-alloc `Area`/`Bar`, fast ASCII `Text`/`Width`/`Fit`, stack-cached `Tint`, `FillHalves` for Horizon sky/water, pooled scratch targets, deferred `Drawing.ShowBars()` avoiding double `Compose`). Reused `Glide` lanes/maps/scalar buffers with fast numeric convergence (`lane.there()`). Bumped animation to 60 fps (30 fps slow half) and updated `BEHAVIOUR.md` and `internal/design/README.md`.
+  - **Metrics & cgroups (`internal/metrics`, `internal/systemd/uses.go`, `internal/priv/containers.go`):** Replaced `gopsutil` in `Collector.Collect()` with persistent open `/proc` FDs + reusable scratch buffer (single `/proc/meminfo` pass for RAM/Swap/MemParts, cached mounts + `syscall.Statfs`, `/proc/loadavg` task count, cached `wholeDisk`). Zero-alloc byte `ParseStat`, regex-free `ParseCgroup`, `getdents64` + `openat` `/proc` walk, double-buffered `ProcSampler` maps. Stack-buffered cgroup reads, cached container cgroup dir, cached host `MemTotal`/netns.
+  - **History, logs & startup (`internal/history`, `internal/tui`):** Zero-reflection `metrics.jsonl` parser with slabbed `IO` and fast civil-time RFC3339 + binary-searched `Buckets`/`Stats`/`busiest`; parallel 4-file `loadHistory()`; O(1) cached chart bucketing in `moment.go`; concurrent `startAdmin()` overlap in `Init()`. Regex-free log parsing (`firewallLine`, `isStranger`, `stripOwnStamp`, zero-alloc `logLevel`, flat-object `plainJSONFast`) and cached `shownDrawn`/`logChart`.
+  - **Systemd, Docker, agents, daemon (`internal/systemd/systemd.go`, `internal/priv/logs.go`, `internal/agents/reader.go`, `internal/daemon/daemon.go`):** Delta-cached `systemctl show` (skipping unchanged units and overlaying live cgroup uses) + TTL-cached `Timers`; Docker `/events`-invalidated `inspectAll` cache; zero-alloc inline FNV-1a in `agents.Reader`; skip unchanged `state.json` writes in `daemon.Run`.
+- **Checked:** `make handoff`, `make check`, `go test -race ./...`, alternate-`HOME` `go test ./...`, `make build`, and before/after benchmarks across `design`, `design/all`, `metrics`, `history`, and `tui` (Painter SmallDiff 16× faster; CollectorCollect 16× faster / 238× less alloc; logPage4k 35× faster / 211× less alloc; logEntries4k 13× faster; OverviewScreen 14× faster; Compose200x60 1.6–3.5× faster / 6–10× fewer allocs; ReadWeek 1.9× faster / 2.3× fewer allocs). Not checked: live interactive terminal session over SSH, live `opsie daemon` / Docker `/events` stream under container churn.
+- **Left:** Wave 2 on `performance` (daemon-owned mmap binary ring + `SO_PEERCRED` Unix socket, native D-Bus for systemd/logind, dropping Bubble Tea v2 & `gopsutil` deps, slab-backed logs). Uncommitted on `performance`.
 
 ### 2026-12-20, step 9, merged to main
 - **Who:** Claude Code, Opus 5.5

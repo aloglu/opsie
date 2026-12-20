@@ -212,10 +212,11 @@ The owner: "The information comes in way too late throughout the app." So:
 - **Nothing waits for something slower.** What containers use, their list, and the room Docker takes are three messages; so are the agents' logs, each one's limits, and the services. Don't put a slow reading in the same message as a quick one.
 - **"Reading…" is only for what was never read.** Reading again leaves the last answer in sight (`TestMeasuringKeepsTheLast`).
 - **What containers use** is read from the kernel's control groups by the helper (`containers.go` in `priv`), as often as the server's own use. `docker stats` takes two seconds for the same numbers, and is only for servers that keep their control groups elsewhere.
-- **Everything live is read every second**, the server's own use, processes, containers and services, all on the same beat (`beat` in `model.go`); `refresh_seconds` changes it. What systemd's services use comes from the kernel's control groups too (`systemd.Uses`), and the rest about them from systemd every ten seconds: asking it takes a seventh of a second of the CPU's time.
+- **Everything live is read every second**, the server's own use, processes, containers and services, all on the same beat (`beat` in `model.go`); `refresh_seconds` changes it. When the terminal loses focus (`BlurMsg`), live polling backs off to 10 s and animations pause until focus returns (`FocusMsg`). System metrics read persistent `/proc` file descriptors directly with zero `gopsutil` dependency. What systemd's services use comes from the kernel's control groups (`systemd.Uses`), and systemd units, timers, failed units, logind sessions, and timedatectl state are read directly over the system D-Bus socket (`internal/dbus`) with zero subprocess forks (falling back to CLI tools when D-Bus is unavailable); `systemd.Invalidate()` drops caches after actions.
 - **Pages that aren't open are kept warm** (`nextReading`): processes and what containers use every five seconds, the list of containers every 15, services every 45. So a page has current numbers in its first frame, and what comes in right after only changes them a little (`TestPagesAreKeptWarm`).
-- **Containers are listed by Docker itself**, over its socket (`inspectAll` in `priv`), in a third of the time of the `docker` command, which is for when the socket isn't at its usual place.
-- **The agents' logs** are read on from where the last reading stopped, also the last launch's (`reader.go` in `agents`, `agents.cache`).
+- **Containers are listed by Docker itself**, over its socket (`inspectAll` in `priv`), with an `/events`-invalidated inspect cache so unchanged containers aren't re-inspected every poll; the `docker` command is the fallback when the socket isn't at its usual place.
+- **History binary sidecars** (`metrics.bin`, `apps.bin`, `services.bin`) sit beside the `.jsonl` files and are read via `mmap` with header validation and transparent JSONL fallback.
+- **The agents' logs** are read lazily when opening the Agents page or the phone menu (rather than at launch, avoiding hundreds of MB of RSS when Agents isn't visited) and resume from where the last reading stopped (`reader.go` in `agents`, `agents.cache`).
 
 Measured on the owner's server, 2026-12-19, from the key to a page that's full: Services 0.7 s before and 0.06 to 0.1 s now, Network 2.2 s and under 0.05 s, Storage 1.3 s and under 0.05 s. Before making something slower than that, look for another way.
 
@@ -226,21 +227,23 @@ The owner: "graphs moving much more smoother. As well as the numbers switching s
 - `design.Glide` (`internal/design/glide.go`) changes the *content* before a design draws it, so every design has it without doing a thing. `Aim` takes new content and finds what's measured in it, by page and ID; `Move` puts it where it is by now. It starts fast and slows down as it gets there.
 - What glides: a chart's figure, columns, last column and bars; the amounts in tables and rankings; apps' figures, facts and pips; the needle of the moment. A number in a text keeps its form on the way (`1010K/s`, `5.0%`). Names, states and levels are those of now.
 - What wasn't on the screen before is there at once, and so is a chart of another length.
-- `motion` (`internal/tui/motion.go`) asks for 30 frames a second while something is on its way: 400 ms for a reading, 160 ms for a key; 18 a second in the slow second half. It stops as soon as nothing more can be seen of it. The setting `motion` turns it off. A frame draws the same content again, without making it.
+- `motion` (`internal/tui/motion.go`) asks for 60 frames a second while something is on its way: 400 ms for a reading, 160 ms for a key; 30 a second in the slow second half. It stops as soon as nothing more can be seen of it. The setting `motion` turns it off. A frame draws the same content again, without making it.
 - **What comes in waits for the next frame** (`waiting`), 12 ms if none is on its way, so that readings that come in together are drawn once. Keys and taps are drawn at once. What the lists, the hints and the page all ask for is worked out once a frame (`once`).
 - **Keep frames cheap**: no reading of files, no looking things up and no slow sums while drawing. A color that goes by an amount goes in steps (`inSteps` in Blocks), or whole rows are sent again for every frame.
 
-Measured on the owner's server at 160×46, 2026-12-20, before and after: CPU got its current processes 340 ms after the key, and now every page is full and current in its first frame, 6 to 21 ms after it. What it takes while it's open:
+Measured on the owner's server at 160×50, 2026-12-20, comparing `main` (`b6e0a1e`, 30 fps) against `performance` (60 fps, real 4.8 MB history fixture and real `/home/debian`):
 
-| At 200×55, 2026-12-20, with motion | Before | Now |
+| At 160×50, 2026-12-20 | `main` (30 fps) | `performance` (60 fps) |
 |---|---|---|
-| Overview | 4.2 to 4.9% of a core | 1.9 to 2.1% |
-| CPU | 4.7 to 5.3% | 2.1 to 2.3% |
-| Services | not measured | 2.7 to 3.2% |
+| Launch → first frame (Horizon, 24h) | 202.9 ms | 92.6 ms |
+| Overview (Blocks, 24h) | 1.73% CPU, 265 MB RSS | 2.00% CPU (2× FPS), 55 MB RSS |
+| Overview (Horizon, 24h) | 1.93% CPU, 227 MB RSS | 2.13% CPU (2× FPS), 57 MB RSS |
+| Services (Blocks) | 2.07% CPU, 245 MB RSS | 2.40% CPU (2× FPS), 59 MB RSS |
+| Overview blurred (Horizon, focus-out) | 1.87% CPU, 0.8 KB/s | 1.07% CPU, 0.0 KB/s |
 
-"Before" is Blocks and Horizon, "now" all three designs. Other programs opsie asks (`systemctl`, `loginctl`) come on top: 0.1% on CPU, and 1.2% on Services, which was 2.9%.
+Previously (`main`), `systemctl` and `loginctl` subprocess forks added ~1.2% child CPU on Services; direct D-Bus eliminates those forks.
 
-More than half of it was Bubble Tea's renderer, which takes the screen as text, reads all of it again and compares it, for every frame. So **opsie draws on the terminal itself** (`design.Painter`): it compares the canvas of this frame with the last one and writes only the cells that changed. Bubble Tea still has the keys, the mouse and the terminal's state, and writes through the painter, which paints the whole screen again after anything that isn't its own. A preview and the tests get the same canvas as text.
+More than half of it was Bubble Tea's renderer, which takes the screen as text, reads all of it again and compares it, for every frame. So **opsie draws on the terminal itself** (`design.Painter`): it compares the canvas of this frame with the last one (12-byte pointer-free cells with SIMD row skipping) and writes only the cells that changed. Bubble Tea still has the keys, the mouse and the terminal's state, and writes through the painter, which paints the whole screen again after anything that isn't its own. A preview and the tests get the same canvas as text.
 
 What processes do is read with as few calls as there can be (`ProcSampler`): what hardly changes about one is kept for ten rounds, and so is all about the kernel's own threads.
 

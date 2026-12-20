@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,20 +65,25 @@ func antigravityLogSource(home string, dirs []string) string {
 }
 
 // recentTranscripts lists Antigravity transcript.jsonl files under dir changed
-// in the last Days days. It intentionally skips transcript_full.jsonl so each
-// conversation is only counted once.
+// in the last Days days. It checks each conversation's known logs path
+// directly instead of walking step outputs and scratch directories, and
+// intentionally skips transcript_full.jsonl so each conversation is counted once.
 func recentTranscripts(dir string, now time.Time) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
 	var files []string
 	cutoff := now.Add(-(Days + 1) * 24 * time.Hour)
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Name() != "transcript.jsonl" {
-			return nil
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
 		}
-		if info, err := d.Info(); err == nil && info.ModTime().After(cutoff) {
-			files = append(files, path)
+		p := filepath.Join(dir, e.Name(), ".system_generated", "logs", "transcript.jsonl")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.ModTime().After(cutoff) {
+			files = append(files, p)
 		}
-		return nil
-	})
+	}
 	sort.Strings(files)
 	return files
 }

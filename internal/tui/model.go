@@ -139,6 +139,13 @@ type Model struct {
 	Reexec bool
 
 	motion motion
+	// sampleGen invalidates superseded sampleDueMsg ticks (e.g. when focus
+	// returns early from a blurred 10s interval).
+	sampleGen int
+	// blurred is set while the terminal window/tab does not have focus,
+	// letting opsie throttle live polling and skip animations until focus
+	// returns.
+	blurred bool
 	// painter draws on the terminal. Without one the view is text.
 	painter *design.Painter
 	// made is what was worked out for the frame that's being drawn: see once.
@@ -193,10 +200,11 @@ func New(env *app.Env) *Model {
 
 // Messages.
 type (
-	clockMsg    time.Time
-	sampleMsg   metrics.Snapshot
-	factsDueMsg time.Time
-	factsMsg    facts.Facts
+	clockMsg     time.Time
+	sampleMsg    metrics.Snapshot
+	sampleDueMsg int
+	factsDueMsg  time.Time
+	factsMsg     facts.Facts
 	// onlineMsg is what the slower second step of the checks found: the
 	// images the containers run, newer ones out there, and the sites.
 	onlineMsg facts.Facts
@@ -230,20 +238,25 @@ type (
 )
 
 func (m *Model) Init() tea.Cmd {
+	// Start the admin helper immediately in the background so sudo/helper
+	// startup overlaps with the initial settle window and history load.
+	adminCh := make(chan tea.Msg, 1)
+	go func() { adminCh <- startAdmin()() }()
 	// The first frame waits a moment for what's read in no time, so it's
 	// whole instead of filling in bit by bit.
 	first := m.early(250*time.Millisecond, m.loadHistory(), m.sampleNow())
 	return tea.Batch(
 		first,
-		startAdmin(),
+		func() tea.Msg { return <-adminCh },
 		clockTick(),
 		m.checkUpdate(),
 		// Every page's own readings start now, so each is full by the time
 		// it's opened. The ones that need admin access start with it.
+		// Agents' multi-GB session logs are loaded lazily when opening Agents
+		// or the phone menu so startup stays fast and lean.
 		m.pollServices(),
 		m.pollProcs(),
 		m.networkPoll(),
-		m.readAgents(false),
 	)
 }
 
@@ -285,7 +298,11 @@ func clockTick() tea.Cmd {
 }
 
 func (m *Model) refreshEvery() time.Duration {
-	return time.Duration(m.env.Config.RefreshSeconds * float64(time.Second))
+	d := time.Duration(m.env.Config.RefreshSeconds * float64(time.Second))
+	if m.blurred {
+		return max(d, 10*time.Second)
+	}
+	return d
 }
 
 // beat is how long until everything that's live is read next. It's the same
@@ -315,7 +332,7 @@ func (m *Model) nextReading(shown bool) time.Duration {
 }
 
 // settled is how long the server's own use is watched before it's shown.
-const settled = 80 * time.Millisecond
+const settled = 50 * time.Millisecond
 
 // firstGap is between the first two readings of something that needs two.
 const firstGap = 300 * time.Millisecond
@@ -333,11 +350,10 @@ func (m *Model) sampleNow() tea.Cmd {
 }
 
 func (m *Model) sampleLater() tea.Cmd {
-	c := m.collector
+	m.sampleGen++
+	gen := m.sampleGen
 	return tea.Tick(m.beat(), func(time.Time) tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return sampleMsg(c.Collect(ctx))
+		return sampleDueMsg(gen)
 	})
 }
 
@@ -407,7 +423,7 @@ func (m *Model) checkUpdate() tea.Cmd {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.made = nil
 	waited := m.motion.waiting
-	m.motion.still = !m.env.Config.Motion
+	m.motion.still = !m.env.Config.Motion || m.blurred
 	if m.motion.before(msg, m.refreshEvery()) {
 		if !m.motion.again {
 			// Until it's drawn nothing changes.
@@ -462,6 +478,25 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.ModeReportMsg:
 		if m.painter != nil && msg.Mode == ansi.ModeSynchronizedOutput && msg.Value == ansi.ModeReset {
 			m.painter.Synced() // it can, and it's off
+		}
+		return m, nil
+
+	case tea.BlurMsg:
+		m.blurred = true
+		return m, nil
+
+	case tea.FocusMsg:
+		was := m.blurred
+		m.blurred = false
+		if was {
+			m.sampleGen++
+			return m, m.sampleNow()
+		}
+		return m, nil
+
+	case sampleDueMsg:
+		if int(msg) == m.sampleGen {
+			return m, m.sampleNow()
 		}
 		return m, nil
 

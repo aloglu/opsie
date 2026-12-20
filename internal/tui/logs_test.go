@@ -246,3 +246,19 @@ func TestLogsWithoutAdmin(t *testing.T) {
 	m.openLog("")
 	hasAll(t, shown(m), "What was done from opsie", "the rest needs admin access")
 }
+
+func TestPlainJSONEdgeCases(t *testing.T) {
+	for _, bad := range []string{
+		`{"msg":"hi",}`,
+		`{"msg":"hi","x":1abc}`,
+		`{"msg":"hi","x":---}`,
+	} {
+		if _, _, _, ok := plainJSON(bad); ok {
+			t.Errorf("plainJSON accepted invalid JSON %q", bad)
+		}
+	}
+	say, _, _, ok := plainJSON(`app:{"msg":"started","code":200}`)
+	if !ok || say != "app:started  code=200" {
+		t.Errorf("plainJSON prefix+msg = (%q, %v), want %q", say, ok, "app:started  code=200")
+	}
+}

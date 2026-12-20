@@ -19,6 +19,7 @@ import (
 	"github.com/aloglu/opsie/internal/offsite"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/sites"
+	"github.com/aloglu/opsie/internal/systemd"
 	"github.com/aloglu/opsie/internal/update"
 )
 
@@ -185,6 +186,7 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 			// at again.
 			m.gathering = false
 			facts.Invalidate()
+			systemd.Invalidate()
 			return tea.Batch(again, m.gather(), m.tabPoll())
 		}
 		return tea.Batch(m.setFlash("Failed: "+msg.err.Error(), flashError, 6*time.Second), again)
@@ -259,6 +261,7 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 	}
 	m.gathering = false
 	facts.Invalidate()
+	systemd.Invalidate()
 	var said tea.Cmd
 	if msg.job == nil {
 		said = m.setFlash(done, kind, 5*time.Second)
@@ -312,6 +315,7 @@ func (m *Model) tabPoll() tea.Cmd {
 // refresh checks everything again now.
 func (m *Model) refresh() tea.Cmd {
 	m.gathering = false
+	systemd.Invalidate()
 	m.asked = map[string]health.Result{}
 	m.askedOnline, m.onlineAgain = false, false
 	for _, r := range m.alerts() {

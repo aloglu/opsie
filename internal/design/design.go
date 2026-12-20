@@ -214,7 +214,16 @@ func (p *Pen) Tap(x, y, w, h int, do Do, id string) {
 // dragging along it moves through time. A live chart has one too: there it's
 // along the stretch the page moves through.
 func (p *Pen) Timeline(x, y, w, h int) {
+	if w < 1 {
+		return
+	}
+	if cap(p.targets)-len(p.targets) < w {
+		grown := make([]Target, len(p.targets), max(len(p.targets)+w, cap(p.targets)*2))
+		copy(grown, p.targets)
+		p.targets = grown
+	}
+	denom := float64(max(w-1, 1))
 	for i := range w {
-		p.targets = append(p.targets, Target{X: x + i, Y: y, W: 1, H: h, Do: Travel, At: float64(i) / float64(max(w-1, 1))})
+		p.targets = append(p.targets, Target{X: x + i, Y: y, W: 1, H: h, Do: Travel, At: float64(i) / denom})
 	}
 }

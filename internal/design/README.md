@@ -37,7 +37,7 @@ They're checked by the tests in `internal/design/all`.
 - **It keeps to itself.** It imports `internal/design` and nothing else of opsie's, never another design. Two designs that need the same drawing get it from `canvas.go`, or each have their own (`TestDesignsKeepToThemselves`).
 - **Nobody names it** outside its folder and `all.go`, in code or in tests (`TestDesignsKeepToThemselves`).
 - **opsie builds without it** (`TestEachDesignCanBeRemoved` builds it without each one in turn).
-- **It doesn't animate.** What's measured glides by itself, in the content it's given (`glide.go`). It's drawn up to 30 times a second, so drawing has to be cheap.
+- **It doesn't animate.** What's measured glides by itself, in the content it's given (`glide.go`). It's drawn up to 60 times a second, so drawing has to be cheap.
 
 ## See one
 

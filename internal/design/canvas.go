@@ -25,21 +25,38 @@ func Hex(s string) RGB {
 	return RGB{uint8(n >> 16), uint8(n >> 8), uint8(n)}
 }
 
-// linear is a color channel as light, which is what mixing has to add up.
-var linear = func() (out [256]float64) {
+// decByte holds the decimal text of every byte, avoiding strconv on every cell.
+var decByte = func() (out [256]string) {
 	for i := range out {
-		out[i] = math.Pow(float64(i)/255, 2.2)
+		out[i] = strconv.Itoa(i)
 	}
 	return out
 }()
 
-// channel is light as a color channel again, worked out beforehand.
-var channel = func() (out [1 << 14]uint8) {
-	for i := range out {
-		out[i] = uint8(math.Round(255 * math.Pow(float64(i)/float64(len(out)-1), 1/2.2)))
+// linear is a color channel as light, which is what mixing has to add up.
+// channel and darkChannel map linear light back to sRGB bytes and are
+// initialized lazily on first Mix so non-TUI commands (helper, daemon, version)
+// pay zero init cost.
+var (
+	mixOnce     sync.Once
+	linear      [256]float64
+	channel     [1 << 14]uint8
+	darkChannel [512]uint8
+)
+
+func initMixTables() {
+	for i := range linear {
+		linear[i] = math.Pow(float64(i)/255, 2.2)
 	}
-	return out
-}()
+	invCh := 1.0 / float64(len(channel)-1)
+	for i := range channel {
+		channel[i] = uint8(math.Round(255 * math.Pow(float64(i)*invCh, 1/2.2)))
+	}
+	invDark := (1.0 / 1024.0) / float64(len(darkChannel)-1)
+	for i := range darkChannel {
+		darkChannel[i] = uint8(math.Round(255 * math.Pow(float64(i)*invDark, 1/2.2)))
+	}
+}
 
 // Mix is a color t of the way from a to b.
 func Mix(a, b RGB, t float64) RGB {
@@ -48,13 +65,16 @@ func Mix(a, b RGB, t float64) RGB {
 		return a
 	case t >= 1:
 		return b
+	case a == b:
+		return a
 	}
+	mixOnce.Do(initMixTables)
+	invT := 1 - t
 	var out RGB
 	for i := range out {
-		light := linear[a[i]]*(1-t) + linear[b[i]]*t
+		light := linear[a[i]]*invT + linear[b[i]]*t
 		if light < 1./1024 {
-			// Nearly black the table's steps are too big.
-			out[i] = uint8(math.Round(255 * math.Pow(light, 1/2.2)))
+			out[i] = darkChannel[int(light*(1024*float64(len(darkChannel)-1))+.5)]
 			continue
 		}
 		out[i] = channel[int(light*float64(len(channel)-1)+.5)]
@@ -65,12 +85,33 @@ func Mix(a, b RGB, t float64) RGB {
 // Clamp keeps v between 0 and 1.
 func Clamp(v float64) float64 { return min(max(v, 0), 1) }
 
-// cell is one place on the screen. A character two cells wide is followed
-// by a cell whose text is "".
+// cell flags packed into cell.ch (Unicode code points use bits 0..20).
+const (
+	cellRuneMask uint32 = 0x1fffff
+	cellBold     uint32 = 1 << 30
+	cellMulti    uint32 = 1 << 31
+)
+
+// cell is one place on the screen. It is 12 bytes, pointer-free, and
+// padding-free so Go's GC never scans canvases and slices.Equal compiles to
+// SIMD memequal. ch == 0 is the trailing half of a wide character;
+// ch&cellMulti != 0 points into Canvas.extra[extra-1].
 type cell struct {
-	text   string
+	ch     uint32
+	extra  uint16
 	fg, bg RGB
-	bold   bool
+}
+
+func (p cell) rune() rune    { return rune(p.ch & cellRuneMask) }
+func (p cell) isBold() bool  { return p.ch&cellBold != 0 }
+func (p cell) isMulti() bool { return p.ch&cellMulti != 0 }
+
+func makeCh(r rune, bold bool) uint32 {
+	v := uint32(r)
+	if bold {
+		v |= cellBold
+	}
+	return v
 }
 
 // Canvas is a screen of cells. Drawing outside it does nothing, except
@@ -79,6 +120,9 @@ type Canvas struct {
 	W, H   int
 	ground RGB
 	cells  []cell
+	// extra holds rare multi-rune grapheme clusters (ZWJ emoji, combining
+	// marks), referenced by 1-based cell.extra.
+	extra []string
 	// tall canvases grow; H is then how far down anything was drawn.
 	tall bool
 }
@@ -92,8 +136,64 @@ func newCells() []cell { return (*spare.Get().(*[]cell))[:0] }
 
 func (c *Canvas) done() {
 	cells := c.cells
-	c.cells, c.H = nil, 0
+	c.cells, c.extra, c.H = nil, nil, 0
 	spare.Put(&cells)
+}
+
+// cellText returns the string drawn in p.
+func (c *Canvas) cellText(p cell) string {
+	if p.ch == 0 {
+		return ""
+	}
+	if p.isMulti() {
+		if p.extra > 0 && int(p.extra) <= len(c.extra) {
+			return c.extra[p.extra-1]
+		}
+		return ""
+	}
+	r := p.rune()
+	if r == ' ' {
+		return " "
+	}
+	return string(r)
+}
+
+// appendCellText appends p's UTF-8 text to b without allocating.
+func (c *Canvas) appendCellText(b []byte, p cell) []byte {
+	if p.ch == 0 {
+		return b
+	}
+	if p.isMulti() {
+		if p.extra > 0 && int(p.extra) <= len(c.extra) {
+			return append(b, c.extra[p.extra-1]...)
+		}
+		return b
+	}
+	r := p.rune()
+	if r < 0x80 {
+		return append(b, byte(r))
+	}
+	return utf8.AppendRune(b, r)
+}
+
+// addExtra stores a multi-rune grapheme cluster and returns its 1-based index.
+func (c *Canvas) addExtra(s string) uint16 {
+	if len(c.extra) >= math.MaxUint16 {
+		return 0
+	}
+	c.extra = append(c.extra, s)
+	return uint16(len(c.extra))
+}
+
+// fillCells fills dst with v using doubling copy.
+func fillCells(dst []cell, v cell) {
+	if len(dst) == 0 {
+		return
+	}
+	dst[0] = v
+	for filled := 1; filled < len(dst); filled *= 2 {
+		copy(dst[filled:], dst[:filled])
+	}
 }
 
 // NewCanvas is a screen filled with one color.
@@ -110,10 +210,7 @@ func (c *Canvas) grow(h int) {
 	// A tall one gets rows to spare, so that it isn't moved for every row.
 	n := len(c.cells)
 	c.cells = slices.Grow(c.cells, h*c.W-n)[:h*c.W]
-	blank := cell{text: " ", fg: c.ground, bg: c.ground}
-	for i := n; i < len(c.cells); i++ {
-		c.cells[i] = blank
-	}
+	fillCells(c.cells[n:], cell{ch: ' ', fg: c.ground, bg: c.ground})
 	c.H = h
 }
 
@@ -130,21 +227,44 @@ func (c *Canvas) at(x, y int) *cell {
 	return &c.cells[y*c.W+x]
 }
 
-// put writes one cell, and mends a wide character it lands on half of.
-func (c *Canvas) put(x, y int, text string) *cell {
+// putRune writes one single-rune cell, and mends a wide character it lands on
+// half of. ch == 0 marks the continuation half of a wide character.
+func (c *Canvas) putRune(x, y int, ch rune) *cell {
 	p := c.at(x, y)
 	if p == nil {
 		return nil
 	}
-	if p.text == "" {
+	if p.ch == 0 {
 		if left := c.at(x-1, y); left != nil {
-			left.text = " "
+			left.ch, left.extra = ' ', 0
 		}
 	}
-	if right := c.at(x+1, y); right != nil && right.text == "" {
-		right.text = " "
+	if x+1 < c.W {
+		if right := &c.cells[y*c.W+x+1]; right.ch == 0 {
+			right.ch, right.extra = ' ', 0
+		}
 	}
-	p.text, p.bold = text, false
+	p.ch, p.extra = uint32(ch), 0
+	return p
+}
+
+// putCluster writes a cluster string (single or multi-rune) into cell (x, y).
+func (c *Canvas) putCluster(x, y int, text string) *cell {
+	if text == "" {
+		return c.putRune(x, y, 0)
+	}
+	if len(text) == 1 && text[0] < 0x80 {
+		return c.putRune(x, y, rune(text[0]))
+	}
+	r, n := utf8.DecodeRuneInString(text)
+	if n == len(text) {
+		return c.putRune(x, y, r)
+	}
+	p := c.putRune(x, y, 0)
+	if p != nil {
+		p.ch = cellMulti
+		p.extra = c.addExtra(text)
+	}
 	return p
 }
 
@@ -154,16 +274,14 @@ func (c *Canvas) Rect(x, y, w, h int, color RGB) {
 	if from >= to {
 		return
 	}
+	blank := cell{ch: ' ', fg: color, bg: color}
 	for j := max(y, 0); j < y+h; j++ {
 		// The ends mend what they land on half of; nothing is left of the rest.
-		if c.put(from, j, " ") == nil {
+		if c.putRune(from, j, ' ') == nil {
 			return
 		}
-		c.put(to-1, j, " ")
-		row := c.cells[j*c.W+from : j*c.W+to]
-		for i := range row {
-			row[i] = cell{text: " ", fg: color, bg: color}
-		}
+		c.putRune(to-1, j, ' ')
+		fillCells(c.cells[j*c.W+from:j*c.W+to], blank)
 	}
 }
 
@@ -175,18 +293,92 @@ func (c *Canvas) Half(x, y int, lower bool, color RGB) {
 	}
 	if p := c.at(x, y); p != nil && p.bg != color {
 		upper := p.bg
-		p = c.put(x, y, "▀")
+		p = c.putRune(x, y, '▀')
 		p.fg, p.bg = upper, color
+	}
+}
+
+// FillHalves fills a w×h rectangle where each cell holds two vertical half
+// colors (top, bottom) returned by pair(col, row).
+func (c *Canvas) FillHalves(x, y, w, h int, pair func(col, row int) (top, bottom RGB)) {
+	from, to := max(x, 0), min(x+w, c.W)
+	if from >= to {
+		return
+	}
+	for r := range h {
+		rowY := y + r
+		if rowY < 0 {
+			continue
+		}
+		if c.putRune(from, rowY, ' ') == nil {
+			return
+		}
+		c.putRune(to-1, rowY, ' ')
+		row := c.cells[rowY*c.W : (rowY+1)*c.W]
+		for cx := from; cx < to; cx++ {
+			top, bot := pair(cx-x, r)
+			row[cx] = cell{ch: '▀', fg: top, bg: bot}
+		}
 	}
 }
 
 // Text writes s over whatever color is there, and returns where it ended.
 func (c *Canvas) Text(x, y int, s string, color RGB, bold bool) int {
+	// Fast path when y is outside a fixed canvas and s is plain ASCII.
+	if (y < 0 || (!c.tall && y >= c.H)) && isPlainASCII(s) {
+		return min(x+len(s), max(x, c.W))
+	}
 	for s != "" {
-		cluster, w := s[:1], 1
+		// Fast path for plain printable ASCII not followed by a non-ASCII byte
+		// (which could be a combining mark).
+		if b0 := s[0]; b0 >= ' ' && b0 < 0x7f && (len(s) == 1 || s[1] < 0x80) {
+			s = s[1:]
+			if x >= c.W {
+				break
+			}
+			if x >= 0 {
+				p := c.at(x, y)
+				if p != nil {
+					ground := p.under()
+					if p.ch == 0 {
+						if left := c.at(x-1, y); left != nil {
+							left.ch, left.extra = ' ', 0
+						}
+					}
+					if x+1 < c.W {
+						if right := &c.cells[y*c.W+x+1]; right.ch == 0 {
+							right.ch, right.extra = ' ', 0
+						}
+					}
+					p.ch, p.fg, p.bg, p.extra = makeCh(rune(b0), bold), color, ground, 0
+				}
+			}
+			x++
+			continue
+		}
+		// Fast path for box-drawing and block elements (U+2500..U+259F).
 		if isBlock(s) && (len(s) == 3 || s[3] < 0x80 || isBlock(s[3:])) {
-			cluster = s[:3] // meters are many of them
-		} else if s[0] >= 0x80 || len(s) > 1 && s[1] >= 0x80 {
+			r := rune(s[0]&0x0f)<<12 | rune(s[1]&0x3f)<<6 | rune(s[2]&0x3f)
+			s = s[3:]
+			if x >= c.W {
+				break
+			}
+			if x >= 0 {
+				if p := c.at(x, y); p != nil {
+					ground := p.under()
+					p = c.putRune(x, y, r)
+					p.ch, p.fg, p.bg = makeCh(r, bold), color, ground
+				}
+			}
+			x++
+			continue
+		}
+
+		var cluster string
+		var w int
+		if s[0] < 0x80 && (len(s) == 1 || s[1] < 0x80) {
+			cluster, w = s[:1], 1
+		} else {
 			cluster, w = ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
 		}
 		if cluster == "" {
@@ -212,18 +404,32 @@ func (c *Canvas) Text(x, y int, s string, color RGB, bold bool) int {
 			continue
 		}
 		ground := p.under()
-		for i := range w {
-			text := cluster
-			if i > 0 {
-				text = ""
+		var ch uint32
+		var extra uint16
+		r, n := utf8.DecodeRuneInString(cluster)
+		if n == len(cluster) {
+			ch = makeCh(r, bold)
+		} else {
+			ch = cellMulti
+			if bold {
+				ch |= cellBold
 			}
-			if q := c.put(x+i, y, text); q != nil {
-				q.fg, q.bg, q.bold = color, ground, bold
+			extra = c.addExtra(cluster)
+		}
+		for i := range w {
+			if i == 0 {
+				if q := c.putRune(x, y, ' '); q != nil {
+					q.ch, q.fg, q.bg, q.extra = ch, color, ground, extra
+				}
+			} else if q := c.putRune(x+i, y, 0); q != nil {
+				q.fg, q.bg = color, ground
 			}
 		}
-		// put takes a wide character's second half for half of another.
+		// putRune on the second half sees ch == 0 on the cell it overwrote
+		// only if that cell was already 0; restore the head cell cleanly.
 		if w > 1 {
-			c.at(x, y).text = cluster
+			head := &c.cells[y*c.W+x]
+			head.ch, head.extra = ch, extra
 		}
 		x += w
 	}
@@ -238,14 +444,17 @@ func isBlock(s string) bool {
 
 // under is the color text gets behind it: a chart's own where it covers one.
 func (p *cell) under() RGB {
-	switch i := strings.Index(eighths, p.text); {
-	case p.text == "▀":
-		return Mix(p.fg, p.bg, .5)
-	case p.text == " " || p.text == "" || i < 0:
+	r := p.rune()
+	switch r {
+	case ' ', 0:
 		return p.bg
-	default:
-		return Mix(p.bg, p.fg, float64(i/len("▁")+1)/8)
+	case '▀':
+		return Mix(p.fg, p.bg, .5)
 	}
+	if r >= '▁' && r <= '█' {
+		return Mix(p.bg, p.fg, float64(r-'▁'+1)/8)
+	}
+	return p.bg
 }
 
 // Wrapped writes text over as many rows of w columns as it needs, and
@@ -263,33 +472,67 @@ func (c *Canvas) Right(x, y int, s string, color RGB, bold bool) {
 	c.Text(x-Width(s), y, s, color, bold)
 }
 
-const eighths = "▁▂▃▄▅▆▇█"
+var (
+	eighthRunes = [8]rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
+	barRunes    = [7]rune{'▏', '▎', '▍', '▌', '▋', '▊', '▉'}
+)
 
 // Area fills a chart's columns from the bottom up, values running 0 to 1.
 // Its edge is drawn to an eighth of a cell, and there are two shades in
 // each cell below it. color is given a height and the height of its
 // column, both 0 to 1, the color that was there, and the column.
 func (c *Canvas) Area(x, y, w, h int, values []float64, color func(at, top float64, was RGB, col int) RGB) {
+	if h < 1 || w < 1 {
+		return
+	}
+	cols := min(w, len(values))
+	if cols < 1 {
+		return
+	}
+	if c.tall && y+h > c.H {
+		c.grow(y + h)
+	}
+	rStart := max(-y, 0)
+	rEnd := min(h, c.H-y)
+	if rStart >= rEnd {
+		return
+	}
+	iStart := max(-x, 0)
+	iEnd := min(cols, c.W-x)
+	if iStart >= iEnd {
+		return
+	}
 	full := float64(h * 8)
-	parts := []rune(eighths)
-	for i := 0; i < w && i < len(values); i++ {
+	invFull := 1 / full
+	cw := c.W
+	cells := c.cells
+	for i := iStart; i < iEnd; i++ {
+		cx := x + i
 		top := Clamp(values[i])
-		for r := range h {
+		topFull := top * full
+		if topFull < .5 {
+			continue
+		}
+		for r := rStart; r < rEnd; r++ {
 			base := float64((h - 1 - r) * 8)
-			fill := top*full - base
-			p := c.at(x+i, y+r)
-			if fill < .5 || p == nil {
+			fill := topFull - base
+			if fill < .5 {
 				continue
+			}
+			idx := (y+r)*cw + cx
+			p := &cells[idx]
+			if p.ch == 0 || (cx+1 < cw && cells[idx+1].ch == 0) {
+				p = c.putRune(cx, y+r, ' ')
 			}
 			was := p.bg
 			if fill >= 8 {
-				p = c.put(x+i, y+r, "▀")
-				p.fg, p.bg = color((base+6)/full, top, was, i), color((base+2)/full, top, was, i)
+				p.ch, p.extra = uint32('▀'), 0
+				p.fg, p.bg = color((base+6)*invFull, top, was, i), color((base+2)*invFull, top, was, i)
 				continue
 			}
 			n := min(max(int(math.Round(fill)), 1), 8)
-			p = c.put(x+i, y+r, string(parts[n-1]))
-			p.fg = color((base+fill/2)/full, top, was, i)
+			p.ch, p.extra = uint32(eighthRunes[n-1]), 0
+			p.fg = color((base+fill*.5)*invFull, top, was, i)
 		}
 	}
 }
@@ -307,7 +550,7 @@ func (c *Canvas) Bar(x, y, w int, part float64, color RGB) {
 	}
 	if p := c.at(x+n/8, y); p != nil {
 		ground := p.under()
-		p = c.put(x+n/8, y, string([]rune("▏▎▍▌▋▊▉")[n%8-1]))
+		p = c.putRune(x+n/8, y, barRunes[n%8-1])
 		p.fg, p.bg = color, ground
 	}
 }
@@ -315,21 +558,49 @@ func (c *Canvas) Bar(x, y, w int, part float64, color RGB) {
 // Tint mixes a color into a column of cells, such as the line that marks
 // a moment on a chart.
 func (c *Canvas) Tint(x, y, w, h int, color RGB, t float64) {
-	// There are few colors among many cells, and mixing two takes a while.
-	mixed := map[RGB]RGB{}
+	// Most tints touch only a handful of distinct colors; keep a small stack
+	// cache before falling back to a map.
+	type entry struct{ k, v RGB }
+	var small [12]entry
+	nSmall := 0
+	var mixed map[RGB]RGB
 	mix := func(a RGB) RGB {
-		out, ok := mixed[a]
-		if !ok {
-			out = Mix(a, color, t)
+		for i := range nSmall {
+			if small[i].k == a {
+				return small[i].v
+			}
+		}
+		if mixed != nil {
+			if out, ok := mixed[a]; ok {
+				return out
+			}
+		}
+		out := Mix(a, color, t)
+		if nSmall < len(small) {
+			small[nSmall] = entry{a, out}
+			nSmall++
+		} else {
+			if mixed == nil {
+				mixed = make(map[RGB]RGB, 32)
+			}
 			mixed[a] = out
 		}
 		return out
 	}
-	for j := y; j < y+h; j++ {
-		for i := x; i < x+w; i++ {
-			if p := c.at(i, j); p != nil {
-				p.fg, p.bg = mix(p.fg), mix(p.bg)
-			}
+	x0, x1 := max(x, 0), min(x+w, c.W)
+	y0 := max(y, 0)
+	y1 := y + h
+	if !c.tall {
+		y1 = min(y1, c.H)
+	}
+	for j := y0; j < y1; j++ {
+		if j >= c.H {
+			c.grow(j + 1)
+		}
+		row := c.cells[j*c.W : (j+1)*c.W]
+		for i := x0; i < x1; i++ {
+			p := &row[i]
+			p.fg, p.bg = mix(p.fg), mix(p.bg)
 		}
 	}
 }
@@ -337,7 +608,7 @@ func (c *Canvas) Tint(x, y, w, h int, color RGB, t float64) {
 // Invert swaps a cell's colors, such as under a cursor.
 func (c *Canvas) Invert(x, y int) {
 	if p := c.at(x, y); p != nil {
-		if p.text == " " {
+		if p.rune() == ' ' {
 			// A space has no color of its own to swap with.
 			p.bg = Mix(p.bg, RGB{255, 255, 255}, .7)
 			return
@@ -380,15 +651,15 @@ func (c *Canvas) Big(x, y int, s string, color RGB) int {
 				if !up && !down {
 					continue
 				}
-				text := "█"
+				ch := '█'
 				if !down {
-					text = "▀"
+					ch = '▀'
 				} else if !up {
-					text = "▄"
+					ch = '▄'
 				}
 				if p := c.at(x+i, y+row); p != nil {
 					ground := p.under()
-					p = c.put(x+i, y+row, text)
+					p = c.putRune(x+i, y+row, ch)
 					p.fg, p.bg = color, ground
 				}
 			}
@@ -400,80 +671,120 @@ func (c *Canvas) Big(x, y int, s string, color RGB) int {
 
 // paste copies h rows of another canvas, from its row from, to x, y.
 func (c *Canvas) paste(src *Canvas, from, x, y, h int) {
+	n := min(src.W, c.W-x)
+	if n < 1 {
+		return
+	}
+	hasExtra := len(src.extra) > 0
 	for j := range h {
 		if from+j < 0 || from+j >= src.H || y+j < 0 || y+j >= c.H {
 			continue
 		}
-		n := min(src.W, c.W-x)
-		if n < 1 {
-			return
-		}
 		// What it lands on half of is mended.
-		c.put(x, y+j, " ")
-		c.put(x+n-1, y+j, " ")
+		c.putRune(x, y+j, ' ')
+		c.putRune(x+n-1, y+j, ' ')
 		at := (y + j) * c.W
-		copy(c.cells[at+x:at+x+n], src.cells[(from+j)*src.W:(from+j)*src.W+n])
+		dst := c.cells[at+x : at+x+n]
+		copy(dst, src.cells[(from+j)*src.W:(from+j)*src.W+n])
+		if hasExtra {
+			for i := range dst {
+				if dst[i].isMulti() && dst[i].extra > 0 {
+					dst[i].extra = c.addExtra(src.extra[dst[i].extra-1])
+				}
+			}
+		}
 	}
 }
 
 // String is the screen as a terminal takes it.
 func (c *Canvas) String() string {
 	b := make([]byte, 0, len(c.cells)*6)
-	color := func(kind string, v RGB) {
-		b = append(b, kind...)
-		for i, n := range v {
-			if i > 0 {
-				b = append(b, ';')
-			}
-			b = strconv.AppendUint(b, uint64(n), 10)
-		}
-	}
 	for y := range c.H {
 		if y > 0 {
 			b = append(b, '\n')
 		}
 		// Only what's different from the cell before is said.
-		var last cell
+		var lastFG, lastBG RGB
+		var lastBold bool
 		inked, first := false, true
+		row := c.cells[y*c.W : (y+1)*c.W]
 		for x := range c.W {
-			p := &c.cells[y*c.W+x]
-			if p.text == "" {
+			p := &row[x]
+			if p.ch == 0 {
 				continue
 			}
 			// A space shows no text color, so it doesn't change it.
-			if p.text != " " && (!inked || p.fg != last.fg || p.bold != last.bold) {
-				if p.bold != last.bold {
-					if p.bold {
-						b = append(b, "\x1b[1m"...)
-					} else {
-						b = append(b, "\x1b[22m"...)
+			if p.rune() != ' ' {
+				bold := p.isBold()
+				if !inked || p.fg != lastFG || bold != lastBold {
+					if bold != lastBold {
+						if bold {
+							b = append(b, "\x1b[1m"...)
+						} else {
+							b = append(b, "\x1b[22m"...)
+						}
 					}
+					if !inked || p.fg != lastFG {
+						b = append(b, "\x1b[38;2;"...)
+						b = append(b, decByte[p.fg[0]]...)
+						b = append(b, ';')
+						b = append(b, decByte[p.fg[1]]...)
+						b = append(b, ';')
+						b = append(b, decByte[p.fg[2]]...)
+						b = append(b, 'm')
+					}
+					lastFG, lastBold, inked = p.fg, bold, true
 				}
-				if !inked || p.fg != last.fg {
-					color("\x1b[38;2;", p.fg)
-					b = append(b, 'm')
-				}
-				last.fg, last.bold, inked = p.fg, p.bold, true
 			}
-			if first || p.bg != last.bg {
-				color("\x1b[48;2;", p.bg)
+			if first || p.bg != lastBG {
+				b = append(b, "\x1b[48;2;"...)
+				b = append(b, decByte[p.bg[0]]...)
+				b = append(b, ';')
+				b = append(b, decByte[p.bg[1]]...)
+				b = append(b, ';')
+				b = append(b, decByte[p.bg[2]]...)
 				b = append(b, 'm')
-				last.bg, first = p.bg, false
+				lastBG, first = p.bg, false
 			}
-			b = append(b, p.text...)
+			b = c.appendCellText(b, *p)
 		}
 		b = append(b, "\x1b[m"...)
 	}
 	return string(b)
 }
 
+// isPlainASCII reports whether every byte in s is a printable ASCII character
+// (which has width 1 and no escape sequences).
+func isPlainASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] < ' ' || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // Width is how many cells s takes.
-func Width(s string) int { return ansi.StringWidth(s) }
+func Width(s string) int {
+	if isPlainASCII(s) {
+		return len(s)
+	}
+	return ansi.StringWidth(s)
+}
 
 // Fit cuts s to w cells, ending it in … when it's cut.
 func Fit(s string, w int) string {
 	if w < 1 {
 		return ""
+	}
+	if isPlainASCII(s) {
+		if len(s) <= w {
+			return s
+		}
+		if w == 1 {
+			return "…"
+		}
+		return s[:w-1] + "…"
 	}
 	return ansi.Truncate(s, w, "…")
 }
@@ -481,7 +792,22 @@ func Fit(s string, w int) string {
 // Columns brings values to n columns, each the highest of its stretch, so
 // a short spike isn't lost on a narrow screen.
 func Columns(values []float64, n int) []float64 {
-	out := make([]float64, max(n, 0))
+	return ColumnsInto(nil, values, n)
+}
+
+// ColumnsInto is Columns writing into dst when it has capacity >= n, avoiding
+// per-frame slice allocations on hot chart paths.
+func ColumnsInto(dst, values []float64, n int) []float64 {
+	if n <= 0 {
+		return nil
+	}
+	var out []float64
+	if cap(dst) >= n {
+		out = dst[:n]
+		clear(out)
+	} else {
+		out = make([]float64, n)
+	}
 	if len(values) == 0 {
 		return out
 	}

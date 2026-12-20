@@ -1,6 +1,7 @@
 package priv
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -100,7 +101,7 @@ func StartExe(ctx context.Context, exe string) (*Client, error) {
 }
 
 func (c *Client) read(out io.Reader) {
-	dec := json.NewDecoder(out)
+	dec := json.NewDecoder(bufio.NewReaderSize(out, 64<<10))
 	for {
 		var r response
 		if err := dec.Decode(&r); err != nil {

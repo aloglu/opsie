@@ -2,7 +2,10 @@ package history
 
 import (
 	"math"
+	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"time"
 )
 
@@ -110,7 +113,15 @@ func (r *AppRecorder) Add(now time.Time, used map[string]Use) error {
 			rates[app] = math.Round(v)
 		}
 	}
-	return r.file.add(s)
+	var prevSize int64
+	if preInfo, err := os.Stat(r.file.path); err == nil {
+		prevSize = preInfo.Size()
+	}
+	if err := r.file.add(s); err != nil {
+		return err
+	}
+	appendAppsBin(r.file.path, s, prevSize)
+	return nil
 }
 
 // ReadApps returns each app's minutes in dir from since on, oldest first.
@@ -125,7 +136,32 @@ func ReadServices(dir string, since time.Time) ([]AppSample, error) {
 }
 
 func readApps(path string, since time.Time) ([]AppSample, error) {
-	return readLines(path, since, func(s *AppSample) time.Time { return s.At })
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if samples, ok := readAppsBin(path, since, info); ok {
+		return samples, nil
+	}
+	dir := filepath.Dir(path)
+	if !since.IsZero() && !dirWritable(dir) {
+		return readLines(path, since, func(s *AppSample) time.Time { return s.At })
+	}
+	all, err := readLines(path, time.Time{}, func(s *AppSample) time.Time { return s.At })
+	if err != nil {
+		return nil, err
+	}
+	if dirWritable(dir) {
+		_ = writeAppsBin(path, all, info.Size(), info.ModTime().UnixNano())
+	}
+	if since.IsZero() {
+		return all, nil
+	}
+	start := sort.Search(len(all), func(i int) bool { return !all[i].At.Before(since) })
+	if start == 0 {
+		return all, nil
+	}
+	return slices.Clone(all[start:]), nil
 }
 
 // AppSamples are one app's minutes as samples, so Buckets and Stats work on

@@ -18,17 +18,48 @@ import (
 // It works on the content, before a design draws it, so every design has it
 // without doing anything.
 type Glide struct {
-	lanes map[string]*lane
+	lanes map[laneKey]*lane
 	spots []spot
+	gen   uint64
 }
 
+// laneKey identifies a moving value without string concatenation allocations.
+type laneKey struct {
+	scope string // page or detail ID
+	id    string // item ID, part name, or ""
+	slot  uint16 // chart index or fact index
+	kind  uint8  // lane sub-kind (see lk* constants)
+	extra uint8  // chart Kind or amount column (0/1)
+}
+
+const (
+	lkAt uint8 = iota + 1
+	lkBehindVal
+	lkBehindPart
+	lkTileFig
+	lkTilePart
+	lkTileFactVal
+	lkTileFactPart
+	lkChartFig
+	lkChartLive
+	lkChartValues
+	lkChartErrors
+	lkChartNow
+	lkChartPartVal
+	lkChartPartPart
+	lkTableVal
+	lkTablePart
+)
+
 // lane is one thing that moves: the columns of a chart, or the number in a
-// text.
+// text. Scalar lanes use inline 1-element arrays to avoid heap allocations.
 type lane struct {
 	from, to, shown []float64
+	from1, to1, sh1 [1]float64
 	form            form
 	start           time.Time
 	took            time.Duration
+	gen             uint64
 }
 
 // spot is where in the content a lane is shown.
@@ -46,9 +77,18 @@ type spot struct {
 // glides there over took; what wasn't, such as all of another page, is there
 // at once, as is everything when took is 0.
 func (g *Glide) Aim(s *Screen, now time.Time, took time.Duration) {
-	w := &walk{was: g.lanes, now: now, took: took, lanes: map[string]*lane{}}
+	if g.lanes == nil {
+		g.lanes = make(map[laneKey]*lane, 64)
+	}
+	g.gen++
+	w := walk{lanes: g.lanes, spots: g.spots[:0], now: now, took: took, gen: g.gen}
 	w.screen(s)
-	g.lanes, g.spots = w.lanes, w.spots
+	for k, l := range g.lanes {
+		if l.gen != g.gen {
+			delete(g.lanes, k)
+		}
+	}
+	g.spots = w.spots
 	g.Move(now)
 }
 
@@ -83,16 +123,32 @@ func (g *Glide) Slow(now time.Time) bool {
 	return true
 }
 
-func (l *lane) moving(now time.Time) bool { return now.Before(l.start.Add(l.took)) }
+func (l *lane) moving(now time.Time) bool { return l.took > 0 && now.Before(l.start.Add(l.took)) }
 
 // near is how far from where it's going a part of 1 can be without anybody
 // seeing it.
 const near = 1. / 300
 
+var pow10Neg = [...]float64{1, 1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6}
+
 // there reports whether what's shown looks like where it's going. The last
 // stretch is slow, and no frames are spent on what can't be seen.
 func (l *lane) there() bool {
 	if l.form.number {
+		diff := math.Abs(l.shown[0] - l.to[0])
+		if !l.form.size {
+			step := 1.0
+			if l.form.decimals >= 0 && l.form.decimals < len(pow10Neg) {
+				step = pow10Neg[l.form.decimals]
+			} else if l.form.decimals > 0 {
+				step = math.Pow10(-l.form.decimals)
+			}
+			if diff > step {
+				return false
+			}
+		} else if diff > max(1, math.Abs(l.to[0])*0.01) {
+			return false
+		}
 		return l.form.write(l.shown[0]) == l.form.write(l.to[0])
 	}
 	for i, v := range l.shown {
@@ -107,6 +163,9 @@ func (l *lane) there() bool {
 // gets there, so it reads as an answer and not as a delay.
 func (l *lane) move(now time.Time) {
 	if !l.moving(now) {
+		if l.took > 0 {
+			l.took = 0
+		}
 		copy(l.shown, l.to)
 		return
 	}
@@ -157,26 +216,45 @@ const sizes = "BKMGTPE"
 
 // parse takes the first number out of a text; ok is false without one.
 func parse(s string) (f form, v float64, ok bool) {
-	i := strings.IndexAny(s, "0123456789")
+	i := -1
+	for j := range len(s) {
+		if s[j] >= '0' && s[j] <= '9' {
+			i = j
+			break
+		}
+	}
 	if i < 0 {
 		return f, 0, false
 	}
-	n := strings.IndexFunc(s[i:], func(r rune) bool { return r != '.' && (r < '0' || r > '9') })
-	if n < 0 {
-		n = len(s) - i
+	end := i
+	dot := -1
+	for end < len(s) {
+		c := s[end]
+		if c >= '0' && c <= '9' {
+			end++
+			continue
+		}
+		if c == '.' {
+			if dot < 0 {
+				dot = end
+			}
+			end++
+			continue
+		}
+		break
 	}
-	number := s[i : i+n]
+	number := s[i:end]
 	v, err := strconv.ParseFloat(number, 64)
 	if err != nil {
 		return f, 0, false
 	}
-	f.before, f.after, f.number = s[:i], s[i+n:], true
-	if _, part, ok := strings.Cut(number, "."); ok {
-		f.decimals = len(part)
+	f.before, f.after, f.number = s[:i], s[end:], true
+	if dot >= 0 {
+		f.decimals = end - dot - 1
 	}
 	if f.after != "" {
 		if u := strings.IndexByte(sizes, f.after[0]); u >= 0 && (len(f.after) == 1 || f.after[1] == '/') {
-			v *= math.Pow(1024, float64(u))
+			v *= float64(uint64(1) << (10 * u))
 			f.size, f.after, f.decimals = true, f.after[1:], 0
 		}
 	}
@@ -211,35 +289,74 @@ func (f form) figure(v float64) (number, unit string) {
 
 // walk goes through the content and finds what's measured in it.
 type walk struct {
-	was, lanes map[string]*lane
-	spots      []spot
-	now        time.Time
-	took       time.Duration
+	lanes map[laneKey]*lane
+	spots []spot
+	now   time.Time
+	took  time.Duration
+	gen   uint64
 }
 
-// lane is the one called key, on its way to to.
-func (w *walk) lane(key string, to []float64, f form) *lane {
-	l := w.was[key]
+func newScalarLane(v float64, f form) *lane {
+	l := &lane{form: f}
+	l.to1[0], l.sh1[0], l.from1[0] = v, v, v
+	l.from, l.to, l.shown = l.from1[:], l.to1[:], l.sh1[:]
+	return l
+}
+
+// scalar is the 1-element lane called key, on its way to v.
+func (w *walk) scalar(key laneKey, v float64, f form) *lane {
+	l := w.lanes[key]
 	switch {
-	case w.lanes[key] != nil:
+	case l != nil && l.gen == w.gen:
 		// Two of one name can't be told apart: neither moves.
-		return &lane{to: to, shown: slices.Clone(to), form: f}
-	case l == nil || len(l.to) != len(to) || l.form.before != f.before || l.form.after != f.after || l.form.size != f.size:
-		l = &lane{to: to, shown: slices.Clone(to)}
-	case !slices.Equal(l.to, to):
+		return newScalarLane(v, f)
+	case l == nil || len(l.to) != 1 || l.form.before != f.before || l.form.after != f.after || l.form.size != f.size:
+		if l == nil {
+			l = newScalarLane(v, f)
+		} else {
+			l.to1[0], l.sh1[0], l.from1[0] = v, v, v
+			l.from, l.to, l.shown = l.from1[:], l.to1[:], l.sh1[:]
+			l.took = 0
+		}
+	case l.to[0] != v:
 		l.move(w.now)
-		l.from, l.to, l.start, l.took = slices.Clone(l.shown), to, w.now, w.took
+		l.from1[0] = l.shown[0]
+		l.to1[0] = v
+		l.from, l.to = l.from1[:], l.to1[:]
+		l.start, l.took = w.now, w.took
 	}
 	l.form = f
+	l.gen = w.gen
 	w.lanes[key] = l
 	return l
 }
 
-func (w *walk) num(key string, v *float64) {
-	w.spots = append(w.spots, spot{lane: w.lane(key, []float64{*v}, form{}), num: v})
+// lane is the slice lane called key, on its way to to.
+func (w *walk) lane(key laneKey, to []float64, f form) *lane {
+	l := w.lanes[key]
+	switch {
+	case l != nil && l.gen == w.gen:
+		// Two of one name can't be told apart: neither moves.
+		return &lane{to: to, shown: slices.Clone(to), form: f}
+	case l == nil || len(l.to) != len(to) || l.form.before != f.before || l.form.after != f.after || l.form.size != f.size:
+		l = &lane{to: slices.Clone(to), shown: slices.Clone(to)}
+	case !slices.Equal(l.to, to):
+		l.move(w.now)
+		l.from = append(l.from[:0], l.shown...)
+		l.to = append(l.to[:0], to...)
+		l.start, l.took = w.now, w.took
+	}
+	l.form = f
+	l.gen = w.gen
+	w.lanes[key] = l
+	return l
 }
 
-func (w *walk) list(key string, v *[]float64) {
+func (w *walk) num(key laneKey, v *float64) {
+	w.spots = append(w.spots, spot{lane: w.scalar(key, *v, form{}), num: v})
+}
+
+func (w *walk) list(key laneKey, v *[]float64) {
 	if len(*v) > 0 {
 		w.spots = append(w.spots, spot{lane: w.lane(key, *v, form{}), list: v})
 	}
@@ -247,26 +364,68 @@ func (w *walk) list(key string, v *[]float64) {
 
 // rolling is the latest readings. A new one makes the others move over, so
 // each goes on from where it was, and the new one from where the last was.
-func (w *walk) rolling(key string, v *[]float64) {
-	l, n := w.was[key], len(*v)
-	if l != nil && len(l.shown) > 0 && (len(l.to) == n || len(l.to) == n-1) && !slices.Equal(l.to, *v) {
+func (w *walk) rolling(key laneKey, v *[]float64) {
+	l, n := w.lanes[key], len(*v)
+	if l != nil && l.gen != w.gen && len(l.shown) > 0 && (len(l.to) == n || len(l.to) == n-1) && !slices.Equal(l.to, *v) {
 		l.move(w.now)
-		from := append(slices.Clone(l.shown), l.shown[len(l.shown)-1])
-		from = from[len(from)-n:]
-		w.was[key] = &lane{from: from, shown: slices.Clone(from), to: *v, start: w.now, took: w.took}
+		last := l.shown[len(l.shown)-1]
+		l.from = append(l.from[:0], l.shown...)
+		l.from = append(l.from, last)
+		if over := len(l.from) - n; over > 0 {
+			copy(l.from, l.from[over:])
+			l.from = l.from[:n]
+		}
+		l.shown = append(l.shown[:0], l.from...)
+		l.to = append(l.to[:0], *v...)
+		l.start, l.took = w.now, w.took
 	}
 	w.list(key, v)
 }
 
-func (w *walk) text(key string, s *string) {
+func (w *walk) text(key laneKey, s *string) {
 	if f, v, ok := parse(*s); ok {
-		w.spots = append(w.spots, spot{lane: w.lane(key, []float64{v}, f), text: s, is: *s})
+		w.spots = append(w.spots, spot{lane: w.scalar(key, v, f), text: s, is: *s})
 	}
 }
 
-func (w *walk) figure(key string, number, unit *string) {
-	if f, v, ok := parse(*number + *unit); ok && f.before == "" {
-		w.spots = append(w.spots, spot{lane: w.lane(key, []float64{v}, f), text: number, unit: unit, is: *number, isUnit: *unit})
+// parseFigure parses a split number + unit pair without concatenating them.
+func parseFigure(number, unit string) (f form, v float64, ok bool) {
+	if len(number) == 0 || number[0] < '0' || number[0] > '9' {
+		return parse(number + unit)
+	}
+	dot := -1
+	for i := range len(number) {
+		c := number[i]
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		if c == '.' && dot < 0 {
+			dot = i
+			continue
+		}
+		return parse(number + unit)
+	}
+	var err error
+	v, err = strconv.ParseFloat(number, 64)
+	if err != nil {
+		return f, 0, false
+	}
+	f.after, f.number = unit, true
+	if dot >= 0 {
+		f.decimals = len(number) - dot - 1
+	}
+	if f.after != "" {
+		if u := strings.IndexByte(sizes, f.after[0]); u >= 0 && (len(f.after) == 1 || f.after[1] == '/') {
+			v *= float64(uint64(1) << (10 * u))
+			f.size, f.after, f.decimals = true, f.after[1:], 0
+		}
+	}
+	return f, v, true
+}
+
+func (w *walk) figure(key laneKey, number, unit *string) {
+	if f, v, ok := parseFigure(*number, *unit); ok && f.before == "" {
+		w.spots = append(w.spots, spot{lane: w.scalar(key, v, f), text: number, unit: unit, is: *number, isUnit: *unit})
 	}
 }
 
@@ -279,37 +438,36 @@ func (w *walk) screen(s *Screen) {
 	}
 	if o := s.Overview; o != nil {
 		w.charts(page, o.Charts)
-		w.num(page+"/at", &o.Moment.At)
+		w.num(laneKey{scope: page, kind: lkAt}, &o.Moment.At)
 		for i := range o.Behind {
 			r := &o.Behind[i]
 			for j := range r.Rows {
-				key := page + "/" + r.Rows[j].ID
-				w.text(key, &r.Rows[j].Value)
-				w.num(key+"/part", &r.Rows[j].Part)
+				id := r.Rows[j].ID
+				w.text(laneKey{scope: page, id: id, kind: lkBehindVal}, &r.Rows[j].Value)
+				w.num(laneKey{scope: page, id: id, kind: lkBehindPart}, &r.Rows[j].Part)
 			}
 		}
 	}
 	if o := s.Sheet; o != nil {
 		w.charts(page, o.Charts)
-		w.num(page+"/at", &o.Moment.At)
+		w.num(laneKey{scope: page, kind: lkAt}, &o.Moment.At)
 		for i := range o.Tiles {
 			t := &o.Tiles[i]
-			key := page + "/" + t.ID
-			w.figure(key, &t.Figure, &t.Unit)
-			w.num(key+"/part", &t.Part)
+			w.figure(laneKey{scope: page, id: t.ID, kind: lkTileFig}, &t.Figure, &t.Unit)
+			w.num(laneKey{scope: page, id: t.ID, kind: lkTilePart}, &t.Part)
 			for j := range t.Facts {
-				w.text(key+"/"+strconv.Itoa(j), &t.Facts[j].Value)
-				w.num(key+"/"+strconv.Itoa(j)+"/part", &t.Facts[j].Part)
+				w.text(laneKey{scope: page, id: t.ID, slot: uint16(j), kind: lkTileFactVal}, &t.Facts[j].Value)
+				w.num(laneKey{scope: page, id: t.ID, slot: uint16(j), kind: lkTileFactPart}, &t.Facts[j].Part)
 			}
 		}
 		w.tables(page, o.Tables)
 	}
 	if o := s.Log; o != nil && o.Chart != nil {
-		w.num(page+"/at", &o.Moment.At)
+		w.num(laneKey{scope: page, kind: lkAt}, &o.Moment.At)
 	}
 	if o := s.Detail; o != nil {
 		w.charts(o.ID, o.Charts)
-		w.num(o.ID+"/at", &o.Moment.At)
+		w.num(laneKey{scope: o.ID, kind: lkAt}, &o.Moment.At)
 		w.tables(o.ID, o.Tables)
 	}
 }
@@ -317,19 +475,29 @@ func (w *walk) screen(s *Screen) {
 func (w *walk) charts(in string, list []Chart) {
 	for i := range list {
 		c := &list[i]
-		key := in + "/chart" + strconv.Itoa(i) + "/" + strconv.Itoa(int(c.Kind))
-		w.figure(key, &c.Figure, &c.Unit)
+		base := laneKey{scope: in, slot: uint16(i), extra: uint8(c.Kind)}
+		k := base
+		k.kind = lkChartFig
+		w.figure(k, &c.Figure, &c.Unit)
 		if c.Rolling {
-			w.rolling(key+"/live", &c.Values)
+			k.kind = lkChartLive
+			w.rolling(k, &c.Values)
 		} else {
-			w.list(key+"/values", &c.Values)
+			k.kind = lkChartValues
+			w.list(k, &c.Values)
 		}
-		w.list(key+"/errors", &c.Errors)
-		w.num(key+"/now", &c.Now)
+		k.kind = lkChartErrors
+		w.list(k, &c.Errors)
+		k.kind = lkChartNow
+		w.num(k, &c.Now)
 		for j := range c.Parts {
 			p := &c.Parts[j]
-			w.text(key+"/"+p.Name, &p.Value)
-			w.num(key+"/"+p.Name+"/part", &p.Part)
+			pk := base
+			pk.id = p.Name
+			pk.kind = lkChartPartVal
+			w.text(pk, &p.Value)
+			pk.kind = lkChartPartPart
+			w.num(pk, &p.Part)
 		}
 	}
 }
@@ -341,12 +509,13 @@ func (w *walk) tables(in string, list []Table) {
 			if r.ID == "" {
 				continue
 			}
-			for k, a := range []*Amount{r.Main, r.Also} {
-				if a != nil && !a.Off {
-					key := in + "/" + r.ID + "/" + strconv.Itoa(k)
-					w.text(key, &a.Value)
-					w.num(key+"/part", &a.Part)
-				}
+			if a := r.Main; a != nil && !a.Off {
+				w.text(laneKey{scope: in, id: r.ID, kind: lkTableVal, extra: 0}, &a.Value)
+				w.num(laneKey{scope: in, id: r.ID, kind: lkTablePart, extra: 0}, &a.Part)
+			}
+			if a := r.Also; a != nil && !a.Off {
+				w.text(laneKey{scope: in, id: r.ID, kind: lkTableVal, extra: 1}, &a.Value)
+				w.num(laneKey{scope: in, id: r.ID, kind: lkTablePart, extra: 1}, &a.Part)
 			}
 		}
 	}

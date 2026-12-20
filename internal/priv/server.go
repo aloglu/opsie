@@ -1,6 +1,7 @@
 package priv
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,7 +34,7 @@ func Serve(in io.Reader, out io.Writer) error {
 	}
 	serveCtx, cancelServe := context.WithCancel(context.Background())
 	defer cancelServe()
-	dec := json.NewDecoder(in)
+	dec := json.NewDecoder(bufio.NewReaderSize(in, 64<<10))
 	enc := json.NewEncoder(out)
 	var (
 		wmu sync.Mutex

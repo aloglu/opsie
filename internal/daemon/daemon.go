@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -108,6 +109,7 @@ func Run(ctx context.Context, opt Options) error {
 	}()
 	defer wg.Wait()
 	sp := &spendWatch{}
+	var lastStateRaw []byte
 
 	for {
 		select {
@@ -197,7 +199,10 @@ func Run(ctx context.Context, opt Options) error {
 				st.SendError, st.LastSent = "", now
 			}
 		}
-		saveJSON(filepath.Join(opt.StateDir, stateFile), state, 0o600)
+		if raw, err := json.MarshalIndent(state, "", "  "); err == nil && !bytes.Equal(raw, lastStateRaw) {
+			writeAtomic(filepath.Join(opt.StateDir, stateFile), raw, 0o600)
+			lastStateRaw = raw
+		}
 		st.Checked, st.Every = now, cfg.CheckSeconds
 		st.Crit, st.Warn = health.Issues(results)
 		st.Issues = nil
@@ -274,6 +279,10 @@ func saveJSON(path string, v any, mode os.FileMode) {
 	if err != nil {
 		return
 	}
+	writeAtomic(path, data, mode)
+}
+
+func writeAtomic(path string, data []byte, mode os.FileMode) {
 	tmp := path + ".tmp"
 	if os.WriteFile(tmp, data, mode) == nil {
 		_ = os.Chmod(tmp, mode)

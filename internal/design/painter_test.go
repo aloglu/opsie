@@ -46,9 +46,9 @@ func (c *terminal) take(t *testing.T, s string) {
 				case args == "":
 					c.pen = cell{}
 				case args == "1":
-					c.pen.bold = true
+					c.pen.ch |= cellBold
 				case args == "22":
-					c.pen.bold = false
+					c.pen.ch &^= cellBold
 				case strings.HasPrefix(args, "38;2;"):
 					fmt.Sscanf(args[5:], "%d;%d;%d", &v[0], &v[1], &v[2])
 					c.pen.fg = v
@@ -69,11 +69,16 @@ func (c *terminal) take(t *testing.T, s string) {
 			t.Fatalf("writes %q at %d, %d", cluster, c.x, c.y)
 		}
 		for i := range w {
-			p := c.pen
-			if p.text = ""; i == 0 {
-				p.text = cluster
+			var p *cell
+			if i == 0 {
+				p = c.putCluster(c.x, c.y, cluster)
+				if c.pen.isBold() {
+					p.ch |= cellBold
+				}
+			} else {
+				p = c.putRune(c.x+i, c.y, 0)
 			}
-			c.cells[c.y*c.W+c.x+i] = p
+			p.fg, p.bg = c.pen.fg, c.pen.bg
 		}
 		c.x += w
 	}
@@ -102,6 +107,7 @@ func TestPainterWritesWhatChanged(t *testing.T) {
 		c := NewCanvas(w, h, RGB{})
 		if was != nil {
 			copy(c.cells, was.cells)
+			c.extra = append([]string(nil), was.extra...)
 		}
 		draw(c)
 		p.synced = round%2 == 0
@@ -110,8 +116,8 @@ func TestPainterWritesWhatChanged(t *testing.T) {
 		}
 		screen.take(t, string(p.changes(nil, was, c)))
 		for i := range c.cells {
-			if !c.cells[i].same(&screen.cells[i]) {
-				t.Fatalf("round %d: at %d, %d there's %+v, not %+v", round, i%w, i/w, screen.cells[i], c.cells[i])
+			if !sameCell(c, &c.cells[i], screen.Canvas, &screen.cells[i]) {
+				t.Fatalf("round %d: at %d, %d there's %+v (%q), not %+v (%q)", round, i%w, i/w, screen.cells[i], screen.cellText(screen.cells[i]), c.cells[i], c.cellText(c.cells[i]))
 			}
 		}
 		if b := p.changes(nil, c, c); len(b) != 0 {

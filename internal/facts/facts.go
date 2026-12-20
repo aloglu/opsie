@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/aloglu/opsie/internal/config"
+	"github.com/aloglu/opsie/internal/dbus"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/registry"
 	"github.com/aloglu/opsie/internal/sites"
+	"github.com/aloglu/opsie/internal/systemd"
 )
 
 // Facts is one gathering pass. Each *Err field explains why its value is
@@ -396,6 +398,9 @@ func rebootRequired() (bool, []string) {
 func failedUnits(ctx context.Context) ([]string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if units, err := systemd.FailedUnits(ctx); err == nil {
+		return units, ""
+	}
 	out, err := exec.CommandContext(ctx, "systemctl", "list-units", "--failed", "--plain", "--no-legend", "--all").Output()
 	if err != nil {
 		return nil, "couldn't ask systemd: " + err.Error()
@@ -412,6 +417,9 @@ func failedUnits(ctx context.Context) ([]string, string) {
 func timeSync(ctx context.Context) TimeSync {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if t, ok := timeSyncDBus(ctx); ok {
+		return t
+	}
 	out, err := exec.CommandContext(ctx, "timedatectl", "show").Output()
 	if err != nil {
 		return TimeSync{Timezone: localZone()}
@@ -433,6 +441,38 @@ func timeSync(ctx context.Context) TimeSync {
 		t.Timezone = localZone()
 	}
 	return t
+}
+
+func timeSyncDBus(ctx context.Context) (TimeSync, bool) {
+	var arg dbus.Encoder
+	arg.String("org.freedesktop.timedate1")
+	reply, err := dbus.System().Call(ctx, dbus.CallSpec{
+		Dest:      "org.freedesktop.timedate1",
+		Path:      "/org/freedesktop/timedate1",
+		Interface: "org.freedesktop.DBus.Properties",
+		Member:    "GetAll",
+		Signature: "s",
+		Body:      arg.Bytes(),
+	})
+	if err != nil {
+		return TimeSync{}, false
+	}
+	props, err := dbus.NewDecoder(reply.Body, reply.Order).PropMap(map[string]bool{
+		"Timezone":        true,
+		"NTP":             true,
+		"NTPSynchronized": true,
+	})
+	if err != nil {
+		return TimeSync{}, false
+	}
+	t := TimeSync{Known: true}
+	t.Timezone, _ = props["Timezone"].(string)
+	t.NTP, _ = props["NTP"].(bool)
+	t.Synced, _ = props["NTPSynchronized"].(bool)
+	if t.Timezone == "" {
+		t.Timezone = localZone()
+	}
+	return t, true
 }
 
 func localZone() string {

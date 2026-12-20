@@ -6,11 +6,23 @@ import (
 	"os"
 	"strconv"
 	"sync"
-	"unicode/utf8"
+	"unsafe"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 )
+
+// Compile-time check that cell is 12 bytes with no implicit padding so
+// byte-level row comparisons are exact.
+var _ [12 - unsafe.Sizeof(cell{})]byte
+var _ [unsafe.Sizeof(cell{}) - 12]byte
+
+func cellBytes(row []cell) []byte {
+	if len(row) == 0 {
+		return nil
+	}
+	return unsafe.Slice((*byte)(unsafe.Pointer(&row[0])), len(row)*12)
+}
 
 // Painter puts canvases on a terminal, and writes only the cells that
 // changed. Bubble Tea's own renderer is given text, which it has to read
@@ -144,9 +156,22 @@ func (p *Painter) Close() error { return p.out.Close() }
 // Fd is the terminal's.
 func (p *Painter) Fd() uintptr { return p.out.Fd() }
 
-// same reports whether two cells look the same. A space shows no text color.
-func (p *cell) same(q *cell) bool {
-	return p.bg == q.bg && p.text == q.text && (p.text == " " || p.fg == q.fg && p.bold == q.bold)
+// sameCell reports whether two cells from canvases a and b look identical.
+// A space shows no text color.
+func sameCell(a *Canvas, p *cell, b *Canvas, q *cell) bool {
+	if p.bg != q.bg {
+		return false
+	}
+	if p.rune() == ' ' && q.rune() == ' ' && !p.isMulti() && !q.isMulti() {
+		return true
+	}
+	if p.ch != q.ch || p.fg != q.fg {
+		return false
+	}
+	if p.isMulti() {
+		return a.cellText(*p) == b.cellText(*q)
+	}
+	return true
 }
 
 // changes appends what turns was into c. Without was, or with one of another
@@ -162,49 +187,85 @@ func (p *Painter) changes(b []byte, was, c *Canvas) []byte {
 	b = append(b, "\x1b[m"...)
 	head := len(b)
 
-	var pen cell
+	var penFG, penBG RGB
+	var penBold bool
 	inked, filled := false, false
 	atX, atY := -1, -1 // where the terminal writes next, if that's known
+	w := c.W
+	hasExtra := len(c.extra) > 0 || (was != nil && len(was.extra) > 0)
 	for y := range c.H {
-		for x := range c.W {
-			q := &c.cells[y*c.W+x]
-			if q.text == "" || was != nil && q.same(&was.cells[y*c.W+x]) {
+		rowOff := y * w
+		cRow := c.cells[rowOff : rowOff+w]
+		var wRow []cell
+		if was != nil {
+			wRow = was.cells[rowOff : rowOff+w]
+			// Fast SIMD row skip when the entire row is byte-identical.
+			if !hasExtra && bytes.Equal(cellBytes(wRow), cellBytes(cRow)) {
 				continue
+			}
+		}
+		for x := range w {
+			q := &cRow[x]
+			if q.ch == 0 {
+				continue
+			}
+			if wRow != nil {
+				wCell := &wRow[x]
+				if !hasExtra {
+					if *wCell == *q || (wCell.rune() == ' ' && q.rune() == ' ' && wCell.bg == q.bg) {
+						continue
+					}
+				} else if sameCell(was, wCell, c, q) {
+					continue
+				}
 			}
 			switch {
 			case atY != y:
 				b = append(b, "\x1b["...)
-				b = strconv.AppendInt(b, int64(y+1), 10)
+				if y+1 < len(decByte) {
+					b = append(b, decByte[y+1]...)
+				} else {
+					b = strconv.AppendInt(b, int64(y+1), 10)
+				}
 				b = append(b, ';')
-				b = strconv.AppendInt(b, int64(x+1), 10)
+				if x+1 < len(decByte) {
+					b = append(b, decByte[x+1]...)
+				} else {
+					b = strconv.AppendInt(b, int64(x+1), 10)
+				}
 				b = append(b, 'H')
 			case atX != x:
 				b = append(b, "\x1b["...)
-				b = strconv.AppendInt(b, int64(x-atX), 10)
+				if dx := x - atX; dx > 0 && dx < len(decByte) {
+					b = append(b, decByte[dx]...)
+				} else {
+					b = strconv.AppendInt(b, int64(x-atX), 10)
+				}
 				b = append(b, 'C')
 			}
-			if q.text != " " {
-				if q.bold != pen.bold {
-					if q.bold {
+			if q.rune() != ' ' || q.isMulti() {
+				bold := q.isBold()
+				if bold != penBold {
+					if bold {
 						b = append(b, "\x1b[1m"...)
 					} else {
 						b = append(b, "\x1b[22m"...)
 					}
 				}
-				if !inked || q.fg != pen.fg {
+				if !inked || q.fg != penFG {
 					b = p.color(b, &p.fg, "38", 30, q.fg)
 				}
-				pen.fg, pen.bold, inked = q.fg, q.bold, true
+				penFG, penBold, inked = q.fg, bold, true
 			}
-			if !filled || q.bg != pen.bg {
+			if !filled || q.bg != penBG {
 				b = p.color(b, &p.bg, "48", 40, q.bg)
-				pen.bg, filled = q.bg, true
+				penBG, filled = q.bg, true
 			}
-			b = append(b, q.text...)
+			b = c.appendCellText(b, *q)
 			atX, atY = x+1, y
 			// Terminals don't agree on how wide some characters are, nor on
 			// where they are after the last column.
-			if _, n := utf8.DecodeRuneInString(q.text); n < len(q.text) || atX >= c.W || c.cells[y*c.W+x+1].text == "" {
+			if q.isMulti() || atX >= w || cRow[atX].ch == 0 {
 				atY = -1
 			}
 		}
@@ -225,11 +286,12 @@ func (p *Painter) color(b []byte, known *map[RGB]string, kind string, basic int,
 	if p.profile == colorprofile.TrueColor {
 		b = append(b, "\x1b["...)
 		b = append(b, kind...)
-		b = append(b, ";2"...)
-		for _, n := range v {
-			b = append(b, ';')
-			b = strconv.AppendUint(b, uint64(n), 10)
-		}
+		b = append(b, ";2;"...)
+		b = append(b, decByte[v[0]]...)
+		b = append(b, ';')
+		b = append(b, decByte[v[1]]...)
+		b = append(b, ';')
+		b = append(b, decByte[v[2]]...)
 		return append(b, 'm')
 	}
 	s, ok := (*known)[v]

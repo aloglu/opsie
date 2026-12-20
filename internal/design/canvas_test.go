@@ -67,8 +67,8 @@ func TestRolesBecomeThePalettesColors(t *testing.T) {
 	}
 	want := []uint8{1, 2, 1, 3, 1, 1, 1, 1, 1, 5}
 	for i, n := range want {
-		if c := p.cells[i]; c.fg[0] != n || c.bold != (i == 4 || i == 8) {
-			t.Errorf("%s is %v, bold %v", c.text, c.fg, c.bold)
+		if c := p.cells[i]; c.fg[0] != n || c.isBold() != (i == 4 || i == 8) {
+			t.Errorf("%s is %v, bold %v", p.cellText(c), c.fg, c.isBold())
 		}
 	}
 }
@@ -79,8 +79,8 @@ func TestWrapKeepsRoles(t *testing.T) {
 		p := &Pen{Canvas: NewCanvas(9, 1, RGB{}), pal: pal}
 		p.Styled(0, 0, l)
 		for _, c := range p.cells {
-			if w := strings.Contains("twothreefourfive", c.text) && i > 0 && i < 3; w && c.fg != pal.WarnText {
-				t.Errorf("line %d: %q lost its role", i, c.text)
+			if txt := p.cellText(c); strings.Contains("twothreefourfive", txt) && i > 0 && i < 3 && c.fg != pal.WarnText {
+				t.Errorf("line %d: %q lost its role", i, txt)
 			}
 		}
 	}
@@ -101,7 +101,7 @@ func TestCanvasesStartClean(t *testing.T) {
 	for range 5 {
 		c := NewCanvas(8, 2, RGB{1, 2, 3})
 		for _, p := range c.cells {
-			if p != (cell{text: " ", fg: c.ground, bg: c.ground}) {
+			if p != (cell{ch: ' ', fg: c.ground, bg: c.ground}) {
 				t.Fatalf("it starts with %+v", p)
 			}
 		}

@@ -1,13 +1,15 @@
 package history
 
 import (
-	"github.com/aloglu/opsie/internal/sites"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aloglu/opsie/internal/metrics"
+	"github.com/aloglu/opsie/internal/sites"
 )
 
 func TestRecordReadAndTrim(t *testing.T) {
@@ -236,5 +238,103 @@ func TestLineFileTrims(t *testing.T) {
 	}
 	if most > 22 || f.lines < 10 {
 		t.Errorf("it grew to %d lines and has %d", most, f.lines)
+	}
+}
+
+func TestRingStaleSidecarAndLosslessFloat64(t *testing.T) {
+	dir := t.TempDir()
+	rec := &Recorder{Dir: dir}
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	s1 := Sample{At: t0, CPU: 12.5, Mem: 45.25, Rx: 1234567890.5, Tx: 987654321.25, IO: []float64{1024.5, 2048.75}, Disks: map[string]float64{"/": 33.33}}
+	if err := rec.Add(s1); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an external writer appending directly to metrics.jsonl (making
+	// metrics.bin stale before the next Recorder.Add).
+	s2 := Sample{At: t0.Add(time.Minute), CPU: 77.7, Mem: 50, Disks: map[string]float64{"/": 34}}
+	line, _ := json.Marshal(s2)
+	f, err := os.OpenFile(filepath.Join(dir, file), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(append(line, '\n'))
+	_ = f.Close()
+
+	s3 := Sample{At: t0.Add(2 * time.Minute), CPU: 25, Mem: 55, Disks: map[string]float64{"/": 35}}
+	if err := rec.Add(s3); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(dir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d samples, want 3 (stale ring dropped external sample): %+v", len(got), got)
+	}
+	if got[0].Rx != s1.Rx || got[0].Tx != s1.Tx || got[0].IO[0] != s1.IO[0] || got[0].IO[1] != s1.IO[1] {
+		t.Errorf("float64 precision lost: got %+v, want %+v", got[0], s1)
+	}
+	if got[1].CPU != s2.CPU {
+		t.Errorf("middle sample CPU=%v, want %v", got[1].CPU, s2.CPU)
+	}
+	// A long mount path (>63 bytes) must not be silently dropped: sidecar falls back to JSONL.
+	longMount := "/" + strings.Repeat("a", 80)
+	s4 := Sample{At: t0.Add(3 * time.Minute), CPU: 30, Disks: map[string]float64{"/": 35, longMount: 42}}
+	if err := rec.Add(s4); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Read(dir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[3].Disks[longMount] != 42 {
+		t.Fatalf("long mount disk dropped: %+v", got[len(got)-1].Disks)
+	}
+}
+
+func TestAppsBinLongNamesAndStaleRecovery(t *testing.T) {
+	dir := t.TempDir()
+	rec := Services(dir)
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	longSvc := strings.Repeat("systemd-long-service-name-", 4) + "svc"
+	_ = rec.Add(t0, map[string]Use{"a": {App: longSvc, Usec: 1000, Mem: 1024, HaveMem: true}})
+	if err := rec.Add(t0.Add(time.Minute), map[string]Use{"a": {App: longSvc, Usec: 2000, Mem: 2048, HaveMem: true}}); err != nil {
+		t.Fatal(err)
+	}
+	// External append to services.jsonl so services.bin falls behind.
+	ext := AppSample{At: t0.Add(2 * time.Minute), CPU: map[string]float64{longSvc: 12.5}, Mem: map[string]float64{longSvc: 3072}}
+	line, _ := json.Marshal(ext)
+	f, err := os.OpenFile(filepath.Join(dir, servicesFile), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(append(line, '\n'))
+	_ = f.Close()
+
+	if err := rec.Add(t0.Add(3*time.Minute), map[string]Use{"a": {App: longSvc, Usec: 4000, Mem: 4096, HaveMem: true}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadServices(dir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[1].CPU[longSvc] != 12.5 || got[2].Mem[longSvc] != 4096 {
+		t.Fatalf("unexpected services samples (%d): %+v", len(got), got)
+	}
+}
+
+func TestFastParsersRejectMalformed(t *testing.T) {
+	if _, _, ok := parseJSONFloat([]byte("1.2.3"), 0); ok {
+		t.Error("parseJSONFloat accepted 1.2.3")
+	}
+	for _, bad := range []string{
+		"2026-13-01T00:00:00Z",
+		"2026-01-32T00:00:00Z",
+		"2026-01-01T25:00:00Z",
+		"2026-01-01T00:00:00.Z",
+	} {
+		if _, ok := parseRFC3339Fast([]byte(bad)); ok {
+			t.Errorf("parseRFC3339Fast accepted %q", bad)
+		}
 	}
 }

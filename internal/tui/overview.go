@@ -21,35 +21,41 @@ import (
 
 // alerts are the results that need looking at, the worst first.
 func (m *Model) alerts() []health.Result {
-	var out []health.Result
-	for _, r := range m.results {
-		if r.Status >= health.Warn && !m.snoozed(r) {
-			out = append(out, r)
+	return once(m, "alerts", func() []health.Result {
+		var out []health.Result
+		for _, r := range m.results {
+			if r.Status >= health.Warn && !m.snoozed(r) {
+				out = append(out, r)
+			}
 		}
-	}
-	return out
+		return out
+	})
 }
 
 // notes are the results worth knowing about that don't need anything, with
 // the warnings that were put off.
 func (m *Model) notes() []health.Result {
-	var out []health.Result
-	for _, r := range m.results {
-		if r.Status == health.Info || r.Status == health.Unknown || m.snoozed(r) {
-			out = append(out, r)
+	return once(m, "notes", func() []health.Result {
+		var out []health.Result
+		for _, r := range m.results {
+			if r.Status == health.Info || r.Status == health.Unknown || m.snoozed(r) {
+				out = append(out, r)
+			}
 		}
-	}
-	return out
+		return out
+	})
 }
 
 func (m *Model) fine() []health.Result {
-	var out []health.Result
-	for _, r := range m.results {
-		if r.Status == health.OK {
-			out = append(out, r)
+	return once(m, "fine", func() []health.Result {
+		var out []health.Result
+		for _, r := range m.results {
+			if r.Status == health.OK {
+				out = append(out, r)
+			}
 		}
-	}
-	return out
+		return out
+	})
 }
 
 func (m *Model) overview() *design.Overview {
@@ -495,12 +501,16 @@ func (m *Model) listEvents() []event {
 // busiest is the longest the CPU was over 80% since a time, and when that
 // started.
 func (m *Model) busiest(since time.Time) (at time.Time, d time.Duration) {
+	samples := m.hist.samples
+	sinceMin := since.Truncate(time.Minute).Unix()
+	if bc := m.hist.busiest; bc.sinceMin == sinceMin && bc.sampleCount == len(samples) && len(samples) > 0 {
+		return bc.at, bc.d
+	}
+	// Samples are oldest-first; skip everything before since with binary search.
+	from := sort.Search(len(samples), func(i int) bool { return !samples[i].At.Before(since) })
 	var start, last time.Time
-	for i := range m.hist.samples {
-		s := &m.hist.samples[i]
-		if s.At.Before(since) {
-			continue
-		}
+	for i := from; i < len(samples); i++ {
+		s := &samples[i]
 		if s.CPU < 80 || (!last.IsZero() && s.At.Sub(last) > 10*time.Minute) {
 			start, last = time.Time{}, time.Time{}
 		}
@@ -515,6 +525,7 @@ func (m *Model) busiest(since time.Time) (at time.Time, d time.Duration) {
 			at, d = start, run
 		}
 	}
+	m.hist.busiest = busiestCache{sinceMin: sinceMin, sampleCount: len(samples), at: at, d: d}
 	return at, d
 }
 

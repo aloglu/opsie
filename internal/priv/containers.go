@@ -142,16 +142,36 @@ func (r *containerReader) forget() {
 	}
 }
 
+var (
+	hostMemOnce sync.Once
+	hostMemSize uint64
+	hostNSOnce  sync.Once
+	hostNetNS   string
+)
+
+func cachedMemTotal() uint64 {
+	hostMemOnce.Do(func() {
+		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
+			hostMemSize = memTotal(string(data))
+		}
+	})
+	return hostMemSize
+}
+
+func cachedHostNetNS() string {
+	hostNSOnce.Do(func() {
+		hostNetNS, _ = os.Readlink("/proc/1/ns/net")
+	})
+	return hostNetNS
+}
+
 // measure reads every container once; all is false when one couldn't be.
 func (r *containerReader) measure() (list []Stats, all bool) {
 	if r.last == nil {
 		r.last = map[string]containerCounts{}
 	}
-	total := uint64(0)
-	if data, err := os.ReadFile("/proc/meminfo"); err == nil {
-		total = memTotal(string(data))
-	}
-	hostNS, _ := os.Readlink("/proc/1/ns/net")
+	total := cachedMemTotal()
+	hostNS := cachedHostNetNS()
 	list, all = make([]Stats, 0, len(r.names)), true
 	for id, name := range r.names {
 		u, ok := metrics.ReadContainer(id)
@@ -206,8 +226,7 @@ func (s *Stats) readNet(pid, hostNS string) {
 // server's network, which has no counts of its own. It needs root.
 func ContainerNet(pid int) (rx, tx uint64, ok bool) {
 	var s Stats
-	hostNS, _ := os.Readlink("/proc/1/ns/net")
-	s.readNet(strconv.Itoa(pid), hostNS)
+	s.readNet(strconv.Itoa(pid), cachedHostNetNS())
 	return s.NetRx, s.NetTx, s.HaveNet
 }
 

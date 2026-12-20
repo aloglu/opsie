@@ -153,16 +153,31 @@ type Chart struct {
 // The last one of a live chart is the reading now, which goes up and down
 // with the figure. The day is in the ones before it, whole.
 func (c Chart) Columns(n int) []float64 {
+	return c.ColumnsInto(nil, n)
+}
+
+// ColumnsInto is Columns reusing dst when it has capacity >= n.
+func (c Chart) ColumnsInto(dst []float64, n int) []float64 {
+	if n <= 0 {
+		return nil
+	}
 	if c.Rolling {
-		out := make([]float64, max(n, 0))
+		var out []float64
+		if cap(dst) >= n {
+			out = dst[:n]
+			clear(out)
+		} else {
+			out = make([]float64, n)
+		}
 		k := min(len(out), len(c.Values))
 		copy(out[len(out)-k:], c.Values[len(c.Values)-k:])
 		return out
 	}
 	if !c.Live || n < 2 {
-		return Columns(c.Values, n)
+		return ColumnsInto(dst, c.Values, n)
 	}
-	return append(Columns(c.Values, n-1), c.Now)
+	out := ColumnsInto(dst, c.Values, n-1)
+	return append(out, c.Now)
 }
 
 // Part is one bar of a chart that isn't of a time. Part is 0 to 1.
