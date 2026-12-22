@@ -380,15 +380,17 @@ func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 	nameW = min(nameW, p.W/2)
 	// One or two have an empty row over and under them, where there's room.
 	const label = 5
-	text, air := 1, 1
-	if p.Phone {
-		text = 2
-	}
+	air := 1
 	if p.Short || len(list) > 2 {
 		air = 0
 	}
-	h := text + 2*air
 	for i, n := range list {
+		h := 1 + 2*air
+		var name, say []string
+		if p.Phone {
+			name, say = n.Lines(p.W - label - 4)
+			h = len(name) + len(say) + 2*air
+		}
 		field := amber
 		if n.Level == design.Bad {
 			field = coral
@@ -407,12 +409,12 @@ func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 		p.Text(2, row, sign(n.Level), ember, true)
 		x := label + 2
 		if p.Phone {
-			p.Text(x, row, design.Fit(n.Name, p.W-x-2), ink, true)
-			say := n.Say
-			if n.More != "" {
-				say += " · " + n.More
+			for i, l := range name {
+				p.Text(x, row+i, l, ink, true)
 			}
-			p.Text(x, row+1, design.Fit(say, p.W-x-2), quiet, false)
+			for i, l := range say {
+				p.Text(x, row+len(name)+i, l, quiet, false)
+			}
 		} else {
 			const open = "⏎ open"
 			end := p.W - 2 - design.Width(open) - 2

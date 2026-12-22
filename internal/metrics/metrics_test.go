@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -110,5 +112,45 @@ func TestCollectorProcsCountsProcessesNotThreads(t *testing.T) {
 	}
 	if diff > 30 {
 		t.Errorf("Collector.countProcs()=%d diverged from /proc PID count=%d", got, want)
+	}
+}
+
+func TestSkipMount(t *testing.T) {
+	for mount, skip := range map[string]bool{"/dev": true, "/dev/shm": true, "/sys/fs/cgroup": true, "/proc": true, "/run/user/1000": true, "/var/lib/docker/overlay2/x": true,
+		"/devdata": false, "/system": false, "/processed": false, "/": false, "/var/lib/docker": false, "/run-backups": false} {
+		if skipMount(mount) != skip {
+			t.Errorf("%s: skipped %v", mount, !skip)
+		}
+	}
+}
+
+// What goes through a bond, a bridge or a VLAN goes through the cards it's on
+// as well, and counts once.
+func TestStackedInterfacesCountOnce(t *testing.T) {
+	was := netClass
+	defer func() { netClass = was }()
+	netClass = t.TempDir()
+	for name, lower := range map[string][]string{"eth0": nil, "eth1": nil, "bond0": {"eth0", "eth1"}, "bond0.100": {"bond0"}, "vmbr0": {"eth0", "veth12"}, "lxcbr0": {"veth34"}} {
+		if err := os.MkdirAll(filepath.Join(netClass, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range lower {
+			if err := os.Symlink("../"+l, filepath.Join(netClass, name, "lower_"+l)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	c, now := &Collector{}, time.Now()
+	for name, want := range map[string]bool{"eth0": false, "eth1": false, "bond0": true, "bond0.100": true, "vmbr0": true, "lxcbr0": false, "gone": false} {
+		if got := c.stacked(name, now); got != want {
+			t.Errorf("%s: stacked %v", name, got)
+		}
+	}
+	// What an interface is made of can change.
+	if err := os.Remove(filepath.Join(netClass, "bond0.100", "lower_bond0")); err != nil {
+		t.Fatal(err)
+	}
+	if !c.stacked("bond0.100", now.Add(time.Second)) || c.stacked("bond0.100", now.Add(stackedFor+time.Second)) {
+		t.Error("it isn't looked at again, or every time")
 	}
 }

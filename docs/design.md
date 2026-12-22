@@ -19,10 +19,12 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 - **Page names stay calm.** Tab labels never change color to signal errors; Overview shows what needs attention (`TestTabsStayCalm`).
 - **The scrollbar auto-hides.** It appears only while scrolling and for 3 seconds afterward, without shifting content (`TestScrollBarComesAndGoes`).
 - **The phone navigation bar stays still.** Highlighting or opening an item never shifts labels in the phone bar (`TestPhoneBarStaysPut`).
-- **Problems appear first.** Items that need attention appear worst-first on Overview and on their own page, using the same style. Overview shows the worst five plus a row that opens the rest. Opening an item on Overview opens it in place with a button to jump to its page (`TestOverviewListsWhatNeedsYou`, `TestOpenPage`, `TestDesignedItemsOpen`).
+- **Problems appear first.** Items that need attention appear worst-first on Overview and on their own page, using the same style. Warnings that say the same thing share one row that opens to each of them; problems never do (`TestAlikeWarningsShareARow`). Overview shows the worst five plus a row that opens the rest. Opening an item on Overview opens it in place with a button to jump to its page (`TestOverviewListsWhatNeedsYou`, `TestOpenPage`, `TestDesignedItemsOpen`).
 - **Tables on a page align their columns** (`TestTablesLineUp`).
 - **Each app gets a distinct color** derived from its name (`TestDistinctColors`).
 - **Every chart page has a time cursor.** `←`, `→`, clicking a chart, or dragging along a chart moves through time—including from live charts—identically across designs (`TestDragThroughTime`). `[` and `]` jump between events. Figures update for that moment. Pressing `esc` or leaving the page returns to now (`TestTimeMachine`). Without recorded history, opsie states why time travel is unavailable (`TestNoDayNoTimeMachine`).
+- **Each thing appears once.** A failed service is with what needs you, not also in the services list (`TestFailedServiceIsThereOnce`).
+- **Phones never cut what needs you.** Names and what is wrong wrap onto as many rows as they need (`TestPhoneCutsNothingThatNeedsYou`).
 - **Phones can reach every page** via the bottom bar or the menu (`m`) (`TestPhoneReachesEverything`).
 - **Related items stay together.** Ports live with firewall rules on Security, disk consumers live on Storage, and all backup settings live in one Settings section. Settings live with the feature they control (`TestWhereThingsAre`).
 - **All settings appear directly on the Settings page** under alphabetically ordered section headers (`TestSettingsAreOnThePage`).

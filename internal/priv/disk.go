@@ -3,8 +3,10 @@ package priv
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -99,7 +101,13 @@ func opDiskUsage(ctx context.Context, args map[string]string) (any, error) {
 	// du exits with an error for folders it can't read (like /proc's), but
 	// still measures the rest.
 	out, err := command(ctx, argv[0], argv[1:]...).Output()
-	if len(out) == 0 && err != nil {
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("measuring %s took too long, so it was stopped", dir)
+	case errors.As(err, &exit) && !exit.Exited():
+		return nil, fmt.Errorf("measuring %s was cut short", dir)
+	case len(out) == 0 && err != nil:
 		return nil, err
 	}
 	return ParseDu(string(out), dir), nil

@@ -183,6 +183,7 @@ func (s *Server) toolServerOverview(ctx context.Context, _ *sdk.CallToolRequest,
 			Running: watcher.Running(time.Now()),
 		},
 		HaveNightly: haveWatcher,
+		Spending:    s.spend.Read(ctx, cfg.Agents, time.Now()),
 	})
 	crit, warn := health.Issues(results)
 	items := make([]healthItem, 0, len(results))
@@ -360,8 +361,8 @@ type processesArgs struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum processes to return (1-100, default 25)"`
 }
 
-func (s *Server) toolProcessesList(_ context.Context, _ *sdk.CallToolRequest, args processesArgs) (*sdk.CallToolResult, any, error) {
-	list := s.collectProcs()
+func (s *Server) toolProcessesList(ctx context.Context, _ *sdk.CallToolRequest, args processesArgs) (*sdk.CallToolResult, any, error) {
+	list := s.collectProcs(ctx)
 	sortBy := strings.ToLower(strings.TrimSpace(args.SortBy))
 	if sortBy == "memory" || sortBy == "mem" {
 		sort.Slice(list, func(i, j int) bool { return list[i].RSS > list[j].RSS })

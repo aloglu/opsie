@@ -11,7 +11,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -169,6 +171,9 @@ type Collector struct {
 	mountsAt   time.Time
 	realMounts []mountSpec
 	tmpMounts  []string
+	// stacks are the network interfaces made of others.
+	stacks   map[string]bool
+	stacksAt time.Time
 	// waiting are the mounts that were asked and haven't answered.
 	waiting map[string]chan diskAnswer
 
@@ -486,12 +491,12 @@ var skipFS = map[string]bool{
 }
 
 func skipMount(mount string) bool {
-	for _, prefix := range []string{"/snap/", "/var/lib/docker/", "/run/", "/sys", "/proc", "/dev"} {
-		if strings.HasPrefix(mount, prefix) {
+	for _, dir := range []string{"/snap", "/var/lib/docker", "/run", "/sys", "/proc", "/dev"} {
+		if strings.HasPrefix(mount, dir+"/") {
 			return true
 		}
 	}
-	return false
+	return mount == "/sys" || mount == "/proc" || mount == "/dev"
 }
 
 // realStorageFS lists non-block filesystems that still represent real storage
@@ -872,6 +877,30 @@ func virtualInterface(name string) bool {
 	return false
 }
 
+// netClass is where the kernel says what an interface is; tests replace it.
+var netClass = "/sys/class/net"
+
+// stackedFor is how long it's believed what an interface is made of.
+const stackedFor = 30 * time.Second
+
+// stacked reports whether an interface is made of others that are counted
+// themselves, like a bond of two network cards, a bridge with one in it, or a
+// VLAN on one: what it carries is what they do.
+func (c *Collector) stacked(name string, now time.Time) bool {
+	if now.Sub(c.stacksAt) > stackedFor || c.stacks == nil {
+		c.stacks, c.stacksAt = map[string]bool{}, now
+	}
+	on, known := c.stacks[name]
+	if !known {
+		lower, _ := filepath.Glob(filepath.Join(netClass, name, "lower_*"))
+		on = slices.ContainsFunc(lower, func(l string) bool {
+			return !virtualInterface(strings.TrimPrefix(filepath.Base(l), "lower_"))
+		})
+		c.stacks[name] = on
+	}
+	return on
+}
+
 func (c *Collector) network(now time.Time) Net {
 	data, ok := c.readFD(c.fds.net)
 	if !ok {
@@ -898,7 +927,7 @@ func (c *Collector) network(now time.Time) Net {
 			continue
 		}
 		name := string(nameB)
-		if virtualInterface(name) {
+		if virtualInterface(name) || c.stacked(name, now) {
 			continue
 		}
 		rest := line[colon+1:]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +28,6 @@ const (
 
 type dockerState struct {
 	stats map[string]priv.Stats
-	cpu   map[string]*series
 	// net turns each container's network counts into speeds.
 	net  map[string]netRate
 	df   []priv.DiskUsage
@@ -171,17 +171,10 @@ func (m *Model) statsUpdated(msg statsMsg) tea.Cmd {
 	d := &m.dock
 	d.statsBusy = false
 	if msg.err == nil {
-		if d.cpu == nil {
-			d.cpu = map[string]*series{}
-		}
 		// Only the ones running now: the rest stopped since.
 		d.stats = map[string]priv.Stats{}
 		for _, s := range msg.list {
 			d.stats[s.Name] = s
-			if d.cpu[s.Name] == nil {
-				d.cpu[s.Name] = &series{}
-			}
-			d.cpu[s.Name].push(s.CPU)
 		}
 		d.statsAt = time.Now()
 		d.trackNet(msg.list, d.statsAt)
@@ -389,11 +382,11 @@ func (m *Model) containerDetail(name string, b *detailBuilder) detail {
 // headline.
 func (m *Model) containerInfo(c priv.Container, b *detailBuilder) (word, summary string) {
 	t := m.th
-	word = c.State
-	if c.State == "exited" && c.Exit == 0 {
-		word = "stopped"
+	word, summary = c.State, health.ContainerStatus(c, m.now)
+	if c.State == "exited" {
+		word = health.Ended(c)
+		summary = strings.TrimSpace(strings.TrimPrefix(summary, word))
 	}
-	summary = health.ContainerStatus(c, m.now)
 	if c.Health != "" {
 		summary += " · " + c.Health
 	}
@@ -414,6 +407,9 @@ func (m *Model) containerInfo(c priv.Container, b *detailBuilder) (word, summary
 		restarts += t.dim.Render(" · policy " + c.Policy)
 	}
 	b.kv("Restarts", restarts)
+	if c.State == "exited" {
+		b.kv("Exit code", strconv.Itoa(c.Exit))
+	}
 	if len(c.Ports) > 0 {
 		b.kv("Ports", strings.Join(c.Ports, ", "))
 	}

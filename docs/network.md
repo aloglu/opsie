@@ -4,7 +4,7 @@ The **Network** page monitors server bandwidth, container traffic, public websit
 
 ## Traffic and connections
 
-At the top, Network charts incoming and outgoing throughput (`live`, `12h`, or `24h` with `h`), showing current rates and 24-hour totals.
+At the top, Network charts incoming and outgoing throughput (`live`, `12h`, or `24h` with `h`), showing current rates and 24-hour totals. Traffic through a bond, bridge, or VLAN counts once.
 
 Below the charts:
 

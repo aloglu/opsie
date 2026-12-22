@@ -55,6 +55,7 @@ func spending(in Spending) []Result {
 		switch {
 		case s.Refused():
 			r.Status, r.Summary = Warn, "refused"
+			r.Alike, r.Of = "keys are refused", r.Title
 			r.Detail = []string{s.Name + " refused this key. It may have been deleted or turned off there; what it has spent can't be shown until it's replaced."}
 		case s.Err != "":
 			unasked++
@@ -64,12 +65,14 @@ func spending(in Spending) []Result {
 			r.Detail = []string{"Requests are refused until there's more to spend."}
 		case s.HaveLimit && low(s.Remaining, s.Limit):
 			r.Status, r.Summary = Warn, dollars(s.Remaining)+" left of "+dollars(s.Limit)
+			r.Alike, r.Of = "keys have little left", r.Title
 			r.Detail = []string{fmt.Sprintf("Less than %s%% of this key's spending limit is left. Once it's used up, requests with the key are refused.", trimPct(in.LowPercent))}
 			if s.Reset != "" {
 				r.Detail = append(r.Detail, "The limit starts over "+s.Reset+".")
 			}
 		case s.HaveCredits && low(credits, s.Bought):
 			r.Status, r.Summary = Warn, dollars(credits)+" of credits left"
+			r.Alike, r.Of = "keys have little left", r.Title
 			r.Detail = []string{fmt.Sprintf("Less than %s%% of the account's credits is left: %s of %s. Once they're gone, requests are refused.", trimPct(in.LowPercent), dollars(credits), dollars(s.Bought))}
 		default:
 			fine++

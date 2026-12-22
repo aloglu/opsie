@@ -461,6 +461,13 @@ var cgnatCIDR = func() *net.IPNet {
 	return n
 }()
 
+// PrivateAddr reports whether an address is only reached from a private
+// network: the ranges set aside for those, and the one Tailscale gives out,
+// which Go doesn't count among them.
+func PrivateAddr(ip net.IP) bool {
+	return ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnatCIDR.Contains(ip)
+}
+
 func isValidMCPListen(addr string) bool {
 	if raw, ok := strings.CutPrefix(addr, "unix:"); ok {
 		raw = strings.TrimPrefix(raw, "//")
@@ -477,7 +484,7 @@ func isValidMCPListen(addr string) bool {
 	if ip == nil || ip.IsUnspecified() {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnatCIDR.Contains(ip)
+	return ip.IsLoopback() || PrivateAddr(ip)
 }
 
 func trim(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }

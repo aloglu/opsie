@@ -26,6 +26,7 @@ var (
 	APIBase      = envOr("OPSIE_API_BASE", "https://api.github.com")
 	DownloadBase = envOr("OPSIE_DOWNLOAD_BASE", "https://github.com/"+app.Repo+"/releases")
 	httpClient   = &http.Client{Timeout: 30 * time.Second}
+	downloads    = &http.Client{}
 )
 
 func envOr(key, fallback string) string {

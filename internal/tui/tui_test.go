@@ -118,7 +118,6 @@ func testModel(t testing.TB) *Model {
 		"web":                            {Name: "web", CPU: 12.5, MemUsed: 120 << 20, MemLimit: 4 << 30, MemPct: 3, NetIO: "1MB / 2MB", BlockIO: "0B / 0B", PIDs: 4},
 		"site-database-with-a-long-name": {Name: "site-database-with-a-long-name", CPU: 0.4, MemUsed: 300 << 20},
 	}
-	m.dock.cpu = map[string]*series{"web": {1, 5, 20, 12}}
 	m.dock.df = []priv.DiskUsage{
 		{Type: "Images", Total: 17, Active: 8, Size: "7.2GB", Reclaimable: "3.2GB (44%)"},
 		{Type: "Build Cache", Total: 29, Size: "5.2GB", Reclaimable: "2.5GB"},
@@ -843,8 +842,12 @@ const testPubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthEC3exNQSmVGJF5mrLIKN
 func TestServicesGroupByState(t *testing.T) {
 	m := testModel(t)
 	ids := m.items(tabServices)
-	if i := slices.Index(ids, "unit:a-service-with-a-really-long-name-for-testing.service"); i < 0 || i > slices.Index(ids, "unit:ssh.service") {
+	const failed = "unit:a-service-with-a-really-long-name-for-testing.service"
+	if i := slices.Index(ids, "result:"+failed); i < 0 || i > slices.Index(ids, "unit:ssh.service") {
 		t.Errorf("what failed comes before what runs: %v", ids)
+	}
+	if slices.Contains(ids, failed) {
+		t.Errorf("what failed is there twice: %v", ids)
 	}
 	for _, want := range []string{"unit:docker.service", "timer:apt-daily.timer", "cron:job:0", "cron:every:daily", "unit:cron.service"} {
 		if !slices.Contains(ids, want) {

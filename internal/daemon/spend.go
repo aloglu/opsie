@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/aloglu/opsie/internal/agents"
@@ -15,17 +16,20 @@ import (
 // they're asked.
 const spendEvery = 15 * time.Minute
 
-// spendWatch keeps the services' last answers between checks.
-type spendWatch struct {
+// SpendWatch keeps the services' last answers between checks.
+type SpendWatch struct {
+	mu   sync.Mutex
 	keys agents.Keys
 	at   time.Time
 	list []agents.Service
 	ask  func(context.Context, agents.Keys) []agents.Service
 }
 
-// read is what the services last said, asking again when that's old or
+// Read is what the services last said, asking again when that's old or
 // the keys have changed. With the check off or no keys, it's nothing.
-func (w *spendWatch) read(ctx context.Context, cfg config.Agents, now time.Time) health.Spending {
+func (w *SpendWatch) Read(ctx context.Context, cfg config.Agents, now time.Time) health.Spending {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	keys := cfg.Keys()
 	if !cfg.Check || !keys.Any() {
 		w.list, w.at = nil, time.Time{}

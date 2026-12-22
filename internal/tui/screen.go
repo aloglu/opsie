@@ -313,11 +313,8 @@ func (m *Model) pageNote() design.Note {
 // pageSay is how things are on a page in a few words, with its reading if
 // it has one, for a phone's menu.
 func (m *Model) pageSay(tab tabID) (say, figure string) {
-	for _, r := range m.alerts() {
-		if resultTab(r.ID) == tab {
-			say = r.Title + ": " + r.Summary
-			break
-		}
+	if list := m.needsOn(tab); len(list) > 0 {
+		say = list[0].Name + ": " + list[0].Say
 	}
 	if !m.haveSnap {
 		return say, ""

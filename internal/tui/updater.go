@@ -168,7 +168,9 @@ func (u *updater) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		u.pending, u.phase = msg.pending, phaseInstalling
 		tag, target, cfg := msg.pending[0].Tag, u.target, u.env.Paths.ConfigFile()
 		return u, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			// A slow connection gets the time it needs: a download that no
+			// longer comes in ends by itself.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 			defer cancel()
 			if err := update.InstallRelease(ctx, tag, target); err != nil {
 				return installedMsg{err: err}

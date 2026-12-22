@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPendingIsNewestFirstAndSkipsDrafts(t *testing.T) {
@@ -274,5 +276,32 @@ func TestDailyRemembersForADay(t *testing.T) {
 	}
 	if _, newer := Cached(path, "v0.3.0"); newer {
 		t.Fatal("v0.3.0 isn't newer than itself")
+	}
+}
+
+// A download may take as long as it needs, but not stop coming in.
+func TestSlowDownloadIsWaitedFor(t *testing.T) {
+	was, base := stalled, DownloadBase
+	t.Cleanup(func() { stalled, DownloadBase = was, base })
+	stalled = 200 * time.Millisecond
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for range 10 {
+			w.Write([]byte("x"))
+			w.(http.Flusher).Flush()
+			time.Sleep(stalled / 4)
+		}
+		if strings.HasSuffix(r.URL.Path, "/hangs") {
+			<-hang
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(hang) })
+	DownloadBase = srv.URL
+	if data, err := fetch(context.Background(), "v1.0.0", "slow"); err != nil || len(data) != 10 {
+		t.Errorf("a slow one: %d bytes, %v", len(data), err)
+	}
+	if _, err := fetch(context.Background(), "v1.0.0", "hangs"); !errors.Is(err, errStalled) {
+		t.Errorf("one that stopped: %v", err)
 	}
 }

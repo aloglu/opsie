@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	osuser "os/user"
@@ -150,13 +151,13 @@ func ParseKeys(content string) []AuthorizedKey {
 }
 
 var (
-	failRes = []*regexp.Regexp{
-		regexp.MustCompile(`Invalid user (\S*) from (\S+)`),
-		regexp.MustCompile(`Failed \S+ for (?:invalid user )?(\S+) from (\S+)`),
-		regexp.MustCompile(`Connection (?:closed|reset) by authenticating user (\S+) (\S+) port`),
-		regexp.MustCompile(`Disconnected from authenticating user (\S+) (\S+) port`),
-	}
-	acceptRe = regexp.MustCompile(`Accepted (\S+) for (\S+) from (\S+) port \d+ [^:\s]+(?:: \S+ (SHA256:\S+))?`)
+	// The lines a failed login leaves, each with who and from where. unknownRe
+	// comes first, for an account that isn't there, then triedRe for every
+	// password it got wrong, and endedRe at the end.
+	unknownRe = regexp.MustCompile(`Invalid user (\S*) from (\S+)(?: port (\d+))?`)
+	triedRe   = regexp.MustCompile(`Failed \S+ for (?:invalid user )?(\S*) from (\S+)(?: port (\d+))?`)
+	endedRe   = regexp.MustCompile(`(?:Connection (?:closed|reset) by|Disconnected from) (?:authenticating|invalid) user (\S*) (\S+) port (\d+)`)
+	acceptRe  = regexp.MustCompile(`Accepted (\S+) for (\S+) from (\S+) port \d+ [^:\s]+(?:: \S+ (SHA256:\S+))?`)
 )
 
 // ParseAuthLog reads `journalctl -o short-unix` lines from sshd.
@@ -164,6 +165,10 @@ func ParseAuthLog(out string) Failures {
 	f := Failures{}
 	byIP := map[string]*IPCount{}
 	users := map[string]int{}
+	// said is what was counted of each connection already, as one try leaves
+	// more than one line.
+	type conn struct{ unknown, counted bool }
+	said := map[string]*conn{}
 	for _, line := range strings.Split(out, "\n") {
 		stamp, rest, ok := strings.Cut(line, " ")
 		if !ok {
@@ -180,26 +185,52 @@ func ParseAuthLog(out string) Failures {
 			f.Accepted = append(f.Accepted, Login{At: at, Method: m[1], User: m[2], From: m[3], Fingerprint: m[4]})
 			continue
 		}
-		for _, re := range failRes {
-			m := re.FindStringSubmatch(rest)
+		m, kind := unknownRe.FindStringSubmatch(rest), unknownRe
+		for _, re := range []*regexp.Regexp{triedRe, endedRe} {
 			if m == nil {
-				continue
+				m, kind = re.FindStringSubmatch(rest), re
 			}
-			f.Total++
-			if f.Times == nil {
-				f.Times = map[int64]int{}
-			}
-			f.Times[at.Truncate(FailureStep).Unix()]++
-			users[m[1]]++
-			c := byIP[m[2]]
-			if c == nil {
-				c = &IPCount{IP: m[2]}
-				byIP[m[2]] = c
-			}
-			c.Count++
-			c.Last, c.User = at, m[1]
-			break
 		}
+		if m == nil {
+			continue
+		}
+		if m[3] != "" {
+			from := m[2] + " " + m[3]
+			s := said[from]
+			if s == nil {
+				s = &conn{}
+				said[from] = s
+			}
+			switch kind {
+			case unknownRe:
+				s.unknown = true
+			case triedRe:
+				if s.unknown {
+					s.unknown = false // the try that line was about
+					continue
+				}
+			case endedRe:
+				counted := s.counted
+				delete(said, from) // the port may be used again
+				if counted {
+					continue
+				}
+			}
+			s.counted = true
+		}
+		f.Total++
+		if f.Times == nil {
+			f.Times = map[int64]int{}
+		}
+		f.Times[at.Truncate(FailureStep).Unix()]++
+		users[m[1]]++
+		c := byIP[m[2]]
+		if c == nil {
+			c = &IPCount{IP: m[2]}
+			byIP[m[2]] = c
+		}
+		c.Count++
+		c.Last, c.User = at, m[1]
 	}
 	f.IPs = len(byIP)
 	for _, c := range byIP {
@@ -894,15 +925,24 @@ func aptGet(ctx context.Context, args ...string) (string, error) {
 	// needrestart, if installed, only lists what needs restarting; opsie
 	// shows that in Settings.
 	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l", "LC_ALL=C")
-	out, err := cmd.CombinedOutput()
+	// It can take minutes, so what it prints is told as it prints it.
+	var log strings.Builder
+	var out io.Writer = &log
+	if say := progressOf(ctx); say != nil {
+		live := &lineWriter{say: say}
+		defer live.flush()
+		out = io.MultiWriter(&log, live)
+	}
+	cmd.Stdout, cmd.Stderr = out, out
+	err = cmd.Run()
+	text := log.String()
 	if err != nil {
-		text := string(out)
 		if strings.Contains(text, "Could not get lock") || strings.Contains(text, "is held by process") {
 			return text, errors.New("apt is busy, probably with automatic updates; try again in a few minutes")
 		}
 		return text, fmt.Errorf("apt-get %s failed: %s", args[0], lastLines(text, 2))
 	}
-	return string(out), nil
+	return text, nil
 }
 
 func opFail2banInstall(ctx context.Context, _ map[string]string) (any, error) {

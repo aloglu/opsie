@@ -1,6 +1,7 @@
 package priv
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,5 +172,49 @@ func TestRestoreTarget(t *testing.T) {
 		if got := restoreTarget(c.folder, c.apps); got != c.want {
 			t.Errorf("restoreTarget(%q, %q) = %q, want %q", c.folder, c.apps, got, c.want)
 		}
+	}
+}
+
+// An app is brought up again with the environment files it was started with.
+func TestComposeCommandKeepsEnvFiles(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	compose, prod := file("compose.yaml"), file("prod.env")
+	file("extra.env")
+	start := "compose --project-name wiki --project-directory " + dir + " --file " + compose
+	for labels, want := range map[string]string{
+		dir + "|" + compose:                             start,
+		dir + "|" + compose + "|":                       start,
+		dir + "|" + compose + "|" + prod:                start + " --env-file " + prod,
+		dir + "|" + compose + "|" + prod + ",extra.env": start + " --env-file " + prod + " --env-file " + filepath.Join(dir, "extra.env"),
+	} {
+		args, err := composeCommand("wiki", labels)
+		if got := strings.Join(args, " "); err != nil || got != want {
+			t.Errorf("%s\n got %s, %v\nwant %s", labels, got, err, want)
+		}
+	}
+	for _, labels := range []string{"", "|", dir + "|" + compose + "|" + dir + "/gone.env", dir + "|" + dir + "/gone.yaml"} {
+		if args, err := composeCommand("wiki", labels); err == nil {
+			t.Errorf("%q: %v; want it turned down", labels, args)
+		}
+	}
+}
+
+// A folder that wasn't measured to the end has no size, rather than a part of
+// one.
+func TestCutShortMeasuringIsAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if u, err := opDiskUsage(ctx, map[string]string{"path": t.TempDir()}); err == nil {
+		t.Errorf("got %+v", u)
+	}
+	if _, err := opDiskUsage(context.Background(), map[string]string{"path": t.TempDir()}); err != nil {
+		t.Error(err)
 	}
 }

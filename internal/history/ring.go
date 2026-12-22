@@ -92,11 +92,7 @@ func decodeHeader(buf []byte) (ringHeader, bool) {
 		if ln > ringMountWidth-1 {
 			return ringHeader{}, false
 		}
-		s := string(buf[off+1 : off+1+ln])
-		if s == "/" {
-			s = "/"
-		}
-		mounts[i] = s
+		mounts[i] = string(buf[off+1 : off+1+ln])
 		off += ringMountWidth
 	}
 	return ringHeader{

@@ -200,28 +200,39 @@ func (o *oauthServer) validCSRF(tok, clientID, redirectURI, challenge, state str
 	return hmac.Equal([]byte(tok), []byte(o.formToken(exp, clientID, redirectURI, challenge, state)))
 }
 
-// clientIP is who the attempts are counted for. Cloudflare says who in a
-// header of its own. Any other proxy adds the address it was reached from at
-// the end of X-Forwarded-For; what's before that is the visitor's own word.
-// Whoever has an IPv6 address has a /64 of them, so that counts as one.
+// clientIP is who the attempts are counted for: the address the last proxy was
+// reached from, which it adds at the end of X-Forwarded-For, or without a
+// proxy whoever this is. What's before that is the visitor's own word, and so
+// is Cloudflare's header, unless what's reached from is on this side, as
+// cloudflared is: a visitor from elsewhere could have written it. Whoever has
+// an IPv6 address has a /64 of them, so that counts as one.
 func clientIP(r *http.Request) string {
 	list := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	remote, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		remote = r.RemoteAddr
 	}
-	for _, s := range []string{r.Header.Get("CF-Connecting-IP"), list[len(list)-1], remote} {
+	read := func(s string) (netip.Addr, bool) {
 		ip, err := netip.ParseAddr(strings.TrimSpace(s))
-		if err != nil {
-			continue
-		}
-		if ip = ip.Unmap().WithZone(""); ip.Is6() {
-			net, _ := ip.Prefix(64)
-			return net.String()
-		}
-		return ip.String()
+		return ip.Unmap().WithZone(""), err == nil
 	}
-	return "unknown"
+	ip, ok := read(list[len(list)-1])
+	if !ok {
+		ip, ok = read(remote)
+	}
+	if !ok || ip.IsLoopback() || ip.IsPrivate() {
+		if cf, said := read(r.Header.Get("CF-Connecting-IP")); said {
+			ip, ok = cf, true
+		}
+	}
+	switch {
+	case !ok:
+		return "unknown"
+	case ip.Is6():
+		net, _ := ip.Prefix(64)
+		return net.String()
+	}
+	return ip.String()
 }
 
 // hits are the times of something, by address.

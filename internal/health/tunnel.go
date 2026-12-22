@@ -143,9 +143,11 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 			r.Detail = []string{s.URL + " doesn't work for visitors: " + s.Problem() + "."}
 		case !s.CertExpires.IsZero() && days < 14:
 			r.Status, r.Summary = Warn, "certificate expires in "+human.Plural(max(days, 0), "day", "days")
+			r.Alike, r.Of = "certificates run out soon", s.Host
 			r.Detail = []string{"Visitors get a warning once it runs out. Cloudflare renews its own, so this is usually a site not behind it."}
 		case s.Took > slow:
 			r.Status, r.Summary = Warn, "slow · "+human.Seconds(s.Took)
+			r.Alike, r.Of = "sites are slow", s.Host
 			r.Detail = []string{fmt.Sprintf("It took %s to answer; more than %s counts as slow.", human.Seconds(s.Took), human.Seconds(slow))}
 		default:
 			continue

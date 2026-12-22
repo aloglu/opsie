@@ -36,9 +36,9 @@ func BenchmarkParseStat(b *testing.B) {
 }
 
 func BenchmarkParseCgroup(b *testing.B) {
-	cg := "0::/system.slice/docker-4f1c0e2b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b.scope\n"
+	cg := []byte("0::/system.slice/docker-4f1c0e2b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b.scope\n")
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _ = ParseCgroup(cg)
+		_, _ = parseCgroupBytes(cg)
 	}
 }

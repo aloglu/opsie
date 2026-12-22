@@ -181,4 +181,4 @@ Rotate the passphrase in **Settings → MCP → Passphrase** (or run `opsie mcp 
 - `service_action` refuses whole-system targets such as `reboot.target` (reboots require `allow_destructive` via the dedicated maintenance action).
 - Firewall blocking refuses your active SSH IP and ranges broader than `/8` (IPv4) or `/16` (IPv6).
 - Critical connectivity services (such as SSH) cannot be stopped.
-- The OAuth sign-in page rate-limits failed passphrases to 5 attempts per IP per 15 minutes. Behind a reverse proxy other than Cloudflare, forward the client IP in `X-Forwarded-For`.
+- The OAuth sign-in page rate-limits failed passphrases to 5 attempts per IP per 15 minutes. Behind a reverse proxy other than Cloudflare, make the proxy add the client IP to the end of `X-Forwarded-For`. opsie uses only the last address there.

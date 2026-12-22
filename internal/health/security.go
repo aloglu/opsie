@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/priv"
@@ -395,8 +396,10 @@ func PublicPorts(c priv.Container) []PublishedPort {
 			p.Proto = proto
 		}
 		if p.Host != "*" {
+			// Tailscale's addresses are of a private network too, though Go
+			// doesn't count them.
 			ip := net.ParseIP(strings.Trim(p.Host, "[]"))
-			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+			if ip == nil || ip.IsLoopback() || config.PrivateAddr(ip) {
 				continue
 			}
 		}
@@ -447,6 +450,7 @@ func dockerPorts(f facts.Facts, ok []string) []Result {
 		if f.Rules.Active {
 			r.Detail = append(r.Detail, "The firewall doesn't stop it: ufw doesn't filter the ports Docker publishes.")
 		}
+		r.Alike, r.Of = "containers are open to the internet", c.Name
 		if risky != "" {
 			r.Status = Crit
 			r.Detail = append(r.Detail, "That's "+risky+", which should only be reached from this server. Exposed databases are found and attacked within hours.")

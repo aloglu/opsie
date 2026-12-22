@@ -108,7 +108,7 @@ func Run(ctx context.Context, opt Options) error {
 		nb.loop(ctx)
 	}()
 	defer wg.Wait()
-	sp := &spendWatch{}
+	sp := &SpendWatch{}
 	out := newSender(opt.StateDir, logf)
 	var lastStateRaw []byte
 
@@ -124,7 +124,7 @@ func Run(ctx context.Context, opt Options) error {
 			st.Problems = append([]string{cfgErr.Error()}, st.Problems...)
 		}
 		now := time.Now()
-		results, snap, f := check(ctx, collector, cfg, opt.User, ReadBackups(opt.StateDir), sp.read(ctx, cfg.Agents, now))
+		results, snap, f := check(ctx, collector, cfg, opt.User, ReadBackups(opt.StateDir), sp.Read(ctx, cfg.Agents, now))
 		if err := rec.Add(history.FromSnapshot(snap)); err != nil {
 			logf("couldn't record the history: %v", err)
 		}

@@ -95,7 +95,7 @@ They're half a row high, so rows stay apart.
 
 ## What needs you
 
-On Overview and on the page it's about, under the line that says how things are: a row each (two on a phone), on `mix(panel, level, .11 × (1 − i/w)²)`. `●` in its level's colour, the name in *warn* or *pale*, bold, what's wrong in ink, and more in *idle*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one.
+On Overview and on the page it's about, under the line that says how things are: a row each (on a phone as many as `Need.Lines` gives: the name, and under it the rest, both wrapped), on `mix(panel, level, .11 × (1 − i/w)²)`. `●` in its level's colour, the name in *warn* or *pale*, bold, what's wrong in ink, and more in *idle*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one.
 
 ## Tables
 

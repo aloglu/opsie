@@ -403,11 +403,19 @@ func composeArgs(ctx context.Context, project string) ([]string, error) {
 		return nil, fmt.Errorf("%q isn't a project name", project)
 	}
 	out, err := output(ctx, "docker", "ps", "-a", "--filter", "label=com.docker.compose.project="+project, "--format",
-		`{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project.config_files"}}`)
+		`{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project.config_files"}}|{{.Label "com.docker.compose.project.environment_file"}}`)
 	if err != nil {
 		return nil, err
 	}
-	dir, files, _ := strings.Cut(strings.TrimSpace(strings.Split(out, "\n")[0]), "|")
+	return composeCommand(project, strings.TrimSpace(strings.Split(out, "\n")[0]))
+}
+
+// composeCommand is the start of a compose command for a project, from the
+// labels of one of its containers: its folder, compose files and, when it was
+// started with other ones than .env, environment files.
+func composeCommand(project, labels string) ([]string, error) {
+	dir, files, _ := strings.Cut(labels, "|")
+	files, envs, _ := strings.Cut(files, "|")
 	if dir == "" || files == "" {
 		return nil, fmt.Errorf("project %s wasn't started with docker compose, so there's no compose file to use", project)
 	}
@@ -417,6 +425,19 @@ func composeArgs(ctx context.Context, project string) ([]string, error) {
 			return nil, fmt.Errorf("the compose file %s is gone", f)
 		}
 		args = append(args, "--file", f)
+	}
+	for _, f := range strings.Split(envs, ",") {
+		if f == "" {
+			continue
+		}
+		if !filepath.IsAbs(f) {
+			f = filepath.Join(dir, f)
+		}
+		// Without it the app would come up with other settings.
+		if _, err := os.Stat(f); err != nil {
+			return nil, fmt.Errorf("the environment file %s is gone", f)
+		}
+		args = append(args, "--env-file", f)
 	}
 	return args, nil
 }

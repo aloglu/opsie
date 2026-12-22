@@ -2,10 +2,12 @@ package term
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -396,6 +398,8 @@ func (p *Program) handleMsg(msg Msg, reader *inputReader) bool {
 		return false
 	case quitMsg:
 		return true
+	case panicMsg:
+		panic(fmt.Sprintf("%v\n\n%s", m.what, m.stack))
 	case BatchMsg:
 		for _, c := range m {
 			p.execCmd(c)
@@ -456,6 +460,7 @@ func (p *Program) execCmd(cmd Cmd) {
 		return
 	}
 	go func() {
+		defer p.caught()
 		msg := cmd()
 		if msg == nil {
 			return
@@ -475,8 +480,24 @@ func (p *Program) execCmd(cmd Cmd) {
 
 func (p *Program) execSequence(cmds []Cmd) {
 	go func() {
+		defer p.caught()
 		p.runSequence(cmds)
 	}()
+}
+
+// panicMsg is a panic in a command, with where it was.
+type panicMsg struct {
+	what  any
+	stack []byte
+}
+
+// caught hands a command's panic to Run, which puts the terminal back before
+// it ends the program. On its own goroutine it would end it in raw mode, with
+// the message lost on the other screen.
+func (p *Program) caught() {
+	if r := recover(); r != nil {
+		p.Send(panicMsg{r, debug.Stack()})
+	}
 }
 
 func (p *Program) runSequence(cmds []Cmd) bool {

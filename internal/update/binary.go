@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // AssetName is the release archive for an architecture. It has no version
@@ -63,14 +64,43 @@ func InstallRelease(ctx context.Context, tag, target string) error {
 	return replaceFile(target, binary)
 }
 
-func fetch(ctx context.Context, tag, name string) ([]byte, error) {
+// stalled is how long a download may go without anything coming in. How long
+// it takes in all is up to the connection.
+var stalled = 30 * time.Second
+
+var errStalled = errors.New("the download stopped coming in; please try again")
+
+// alive puts off the end of a download each time something comes in.
+type alive struct {
+	r    io.Reader
+	stop *time.Timer
+}
+
+func (a alive) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.stop.Reset(stalled)
+	}
+	return n, err
+}
+
+func fetch(ctx context.Context, tag, name string) (data []byte, err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stop := time.AfterFunc(stalled, func() { cancel(errStalled) })
+	defer stop.Stop()
+	defer func() {
+		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+			err = errStalled
+		}
+	}()
 	url := DownloadBase + "/download/" + tag + "/" + name
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "opsie-updater")
-	resp, err := httpClient.Do(req)
+	resp, err := downloads.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't download %s: %w", name, err)
 	}
@@ -78,7 +108,7 @@ func fetch(ctx context.Context, tag, name string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("couldn't download %s from %s (%s)", name, tag, resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 200<<20))
+	return io.ReadAll(io.LimitReader(alive{resp.Body, stop}, 200<<20))
 }
 
 func checksumFor(sums []byte, name string) (string, error) {

@@ -3,6 +3,7 @@ package priv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/user"
@@ -408,5 +409,36 @@ func TestSudoerMatchesChecksGroupMembership(t *testing.T) {
 	}
 	if sudoerMatches("%backup", "alice", groups) {
 		t.Error("unrelated group must not match")
+	}
+}
+
+// A failed login counts once however many lines it leaves, and every wrong
+// password counts.
+func TestFailedLoginCountsOnce(t *testing.T) {
+	line := func(pid int, text string) string {
+		return fmt.Sprintf("1794235%03d.0 harbor sshd-session[%d]: %s\n", pid, pid, text)
+	}
+	for name, c := range map[string]struct {
+		log  string
+		want int
+	}{
+		"a wrong password": {line(1, "Failed password for root from 192.0.2.1 port 1001 ssh2") +
+			line(1, "Connection closed by authenticating user root 192.0.2.1 port 1001 [preauth]"), 1},
+		"three wrong passwords": {strings.Repeat(line(1, "Failed password for root from 192.0.2.1 port 1001 ssh2"), 3) +
+			line(1, "Disconnected from authenticating user root 192.0.2.1 port 1001 [preauth]"), 3},
+		"an account that isn't there": {line(1, "Invalid user bob from 192.0.2.1 port 1001") +
+			line(1, "Failed password for invalid user bob from 192.0.2.1 port 1001 ssh2") +
+			line(1, "Connection closed by invalid user bob 192.0.2.1 port 1001 [preauth]"), 1},
+		"the same, twice": {line(1, "Invalid user bob from 192.0.2.1 port 1001") +
+			strings.Repeat(line(1, "Failed password for invalid user bob from 192.0.2.1 port 1001 ssh2"), 2), 2},
+		"no password tried": {line(1, "Connection closed by authenticating user root 192.0.2.1 port 1001 [preauth]"), 1},
+		"a port that's used again": {line(1, "Connection closed by authenticating user root 192.0.2.1 port 1001 [preauth]") +
+			line(2, "Connection closed by authenticating user root 192.0.2.1 port 1001 [preauth]"), 2},
+		"two at the same time": {line(1, "Failed password for root from 192.0.2.1 port 1001 ssh2") + line(2, "Failed password for root from 192.0.2.1 port 1002 ssh2") +
+			line(1, "Connection closed by authenticating user root 192.0.2.1 port 1001 [preauth]") + line(2, "Connection closed by authenticating user root 192.0.2.1 port 1002 [preauth]"), 2},
+	} {
+		if f := ParseAuthLog(c.log); f.Total != c.want {
+			t.Errorf("%s: %d; want %d", name, f.Total, c.want)
+		}
 	}
 }

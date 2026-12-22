@@ -370,6 +370,8 @@ func (m *Model) appRow(id, name string, list []priv.Container) design.Line {
 			switch {
 			case c.Health == "unhealthy":
 				row.Tag.Text = "unhealthy"
+			case c.Crashed():
+				row.Tag.Text = "crashed"
 			case c.State != "running":
 				row.Tag.Text = "down"
 			}
@@ -387,6 +389,8 @@ func (m *Model) appRow(id, name string, list []priv.Container) design.Line {
 	case row.Tag.Text != "":
 	case isNew:
 		row.Tag = design.Note{Text: "update"}
+	case countUp(list) == 0:
+		row.Side = "stopped"
 	case countUp(list) < len(list):
 		row.Side = fmt.Sprintf("%d of %d up", countUp(list), len(list))
 	case !since.IsZero():

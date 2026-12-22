@@ -191,9 +191,9 @@ func (m *Model) needsOn(tab tabID) []design.Need {
 		return nil
 	}
 	var out []design.Need
-	for _, r := range m.alerts() {
-		if resultTab(r.ID) == tab {
-			out = append(out, design.Need{ID: "result:" + r.ID, Name: r.Title, Level: levelOf(r.Status), Say: r.Summary, More: firstLine(r.Detail)})
+	for _, r := range inRows(m.alerts()) {
+		if resultTab(r.id()) == tab {
+			out = append(out, r.need("result:"))
 		}
 	}
 	return out
@@ -249,7 +249,7 @@ func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 		}
 		return nil
 	}
-	m.lists[tab].pick(id, m.items(tab))
+	m.lists[tab].pick(m.rowWith(tab, id), m.items(tab))
 	if id == "procs:all" {
 		m.procs.all = !m.procs.all
 		m.syncLists()

@@ -25,7 +25,7 @@ func TestParseCgroup(t *testing.T) {
 		"0::/init.scope": {"", ""},
 	}
 	for in, want := range cases {
-		u, c := ParseCgroup(in)
+		u, c := parseCgroupBytes([]byte(in))
 		if u != want[0] || c != want[1] {
 			t.Errorf("%s: %q %q", in, u, c)
 		}

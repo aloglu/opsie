@@ -128,7 +128,25 @@ func TestNoDayNoTimeMachine(t *testing.T) {
 		if o := m.overview(); !o.Moment.Live || !o.Moment.Fixed || len(o.Charts[0].Values) == 0 {
 			t.Errorf("%+v", o.Moment)
 		}
-		hasAll(t, shown(m), "background checks record")
+		// The checks that record it are offered once, where the lists would
+		// start, and not in each of them.
+		m.watcher, m.haveWatcher = health.Watcher{}, true
+		m.evaluate()
+		frame := shown(m)
+		hasAll(t, frame, "Background checks", "off, so nothing is recorded")
+		if strings.Contains(frame, "by app") || strings.Count(frame, "ackground checks") != 1 {
+			t.Errorf("the lists they're for are there all the same:\n%s", frame)
+		}
+		if also := m.also(); also[0].ID != "also:watcher" {
+			t.Errorf("they're offered under %v", also[0])
+		}
+		if f := m.detailFor("result:watcher").fixes; len(f) == 0 || f[0].Op != "service.install" {
+			t.Errorf("there they can't be turned on: %+v", f)
+		}
+		// Once they're on, or while they're being asked, the lists are back.
+		m.watcher = health.Watcher{Installed: true, HaveStatus: true, Checked: m.now, Every: 60}
+		m.evaluate()
+		hasAll(t, shown(m), "CPU by app", "Not recorded yet.")
 	})
 }
 

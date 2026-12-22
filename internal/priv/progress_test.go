@@ -62,6 +62,25 @@ func TestRunStreams(t *testing.T) {
 	}
 }
 
+// What apt prints is told while it works, as an update of the whole system
+// can take minutes. This only asks it for its version.
+func TestAptStreams(t *testing.T) {
+	if _, err := lookPath("apt-get"); err != nil {
+		t.Skip("there's no apt here")
+	}
+	var s said
+	out, err := aptGet(WithProgress(context.Background(), s.say), "--version")
+	if err != nil || out == "" {
+		t.Fatalf("%q, %v", out, err)
+	}
+	if first, _, _ := strings.Cut(out, "\n"); len(s.lines) == 0 || s.lines[0] != strings.TrimSpace(first) {
+		t.Errorf("told %q of %q", s.lines, out)
+	}
+	if quiet, err := aptGet(context.Background(), "--version"); err != nil || quiet != out {
+		t.Errorf("without progress it says %q, %v", quiet, err)
+	}
+}
+
 // An update and going back check what they're asked before they ask
 // Docker anything.
 func TestComposeArgsChecked(t *testing.T) {

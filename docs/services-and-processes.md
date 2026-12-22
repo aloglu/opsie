@@ -43,7 +43,7 @@ Each entry shows which process was killed, how many times, and whether it hit:
 The **Services** page lists everything running on the server, with failing items first:
 
 - **Apps:** Docker Compose projects and standalone containers. See [Apps (Docker)](docker.md).
-- **System services:** Systemd services ordered by failed state first, then busiest running services (CPU where 100% equals one core, memory, and uptime). Open a service to view its 24-hour CPU and memory chart, restart, reload, start, stop, enable or disable at boot, clear a failure, or view its journal log (`l` jumps straight to logs).
+- **System services:** Running systemd services, busiest first (CPU where 100% equals one core, memory, and uptime). A failed service appears above the lists, with everything else on this page that needs you. Open a service to view its 24-hour CPU and memory chart, restart, reload, start, stop, enable or disable at boot, clear a failure, or view its journal log (`l` jumps straight to logs).
 - **Enabled, not running:** Services configured to start at boot that are currently stopped.
 - **Scheduled jobs:** Systemd timers and cron jobs sorted by next run time. You can trigger systemd timers immediately. Cron entries read `/etc/crontab`, `/etc/cron.d`, user crontabs, and `cron.daily`-style directories and are view-only. If the `cron` daemon is not installed or stopped, opsie warns you because those cron files will not run.
 

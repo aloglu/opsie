@@ -318,6 +318,18 @@ func (m *Model) detailOf(key string) detail {
 }
 
 func (m *Model) resultDetail(id string, b *detailBuilder) detail {
+	if list := m.alikeTo(id); len(list) == 1 {
+		id = list[0].ID // the others are fine by now
+	} else if len(list) > 1 {
+		return m.alikeDetail(id, list, b)
+	}
+	// A service opens as itself wherever it's opened from, as the restart
+	// and the clock below, once systemd has been read.
+	if name, ok := strings.CutPrefix(id, "unit:"); ok {
+		if _, ok := m.unit(name); ok {
+			return m.unitDetail(name, b)
+		}
+	}
 	for _, r := range m.results {
 		if r.ID != id {
 			continue
@@ -354,7 +366,7 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 			fixes = append(fixes[:len(fixes):len(fixes)], m.historyCharts(kind, b)...)
 		}
 		if m.snoozed(r) {
-			b.text("You put this off until "+m.snooze.until(r.ID).Local().Format("Mon 15:04")+". It comes back sooner if it turns into a problem.", m.th.subtle)
+			b.text("You put this off "+m.offUntil(r)+". It comes back sooner if it turns into a problem.", m.th.subtle)
 			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Unsnooze", Special: "unsnooze:" + r.ID})
 		} else if r.Status == health.Warn {
 			b.text("Snooze puts this off for a day, unless it turns into a problem.", m.th.subtle)
@@ -388,8 +400,8 @@ func (m *Model) loadFor(k string) tea.Cmd {
 		return tea.Batch(m.pollDocker(), m.loadTail(k))
 	case k == "prune", strings.HasPrefix(k, "prune:"), strings.HasPrefix(k, "app:"):
 		return m.pollDocker()
-	case strings.HasPrefix(k, "unit:"):
-		return tea.Batch(m.pollServices(), m.loadTail(k))
+	case strings.HasPrefix(k, "unit:"), strings.HasPrefix(k, "result:unit:"):
+		return tea.Batch(m.pollServices(), m.loadTail(strings.TrimPrefix(k, "result:")))
 	case strings.HasPrefix(k, "timer:"), strings.HasPrefix(k, "cron:"):
 		return m.pollServices()
 	case k == "clock" || k == "result:clock":

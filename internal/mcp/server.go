@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/aloglu/opsie/internal/app"
 	"github.com/aloglu/opsie/internal/config"
+	"github.com/aloglu/opsie/internal/daemon"
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/metrics"
 	"github.com/aloglu/opsie/internal/ops"
@@ -53,7 +55,12 @@ type Server struct {
 	collectorMu sync.Mutex
 	collector   *metrics.Collector
 	procs       *metrics.ProcSampler
-	gatherer    *facts.Gatherer
+	// last and lastProcs are the last readings, and lastAt and procsAt when.
+	last            metrics.Snapshot
+	lastProcs       []metrics.Proc
+	lastAt, procsAt time.Time
+	gatherer        *facts.Gatherer
+	spend           daemon.SpendWatch
 
 	mcp *sdk.Server
 }
@@ -110,12 +117,6 @@ func New(ctx context.Context, opt Options) *Server {
 		procs:     metrics.NewProcSampler(),
 		gatherer:  facts.NewGatherer(),
 	}
-
-	// Prime rate-based collectors once so the first tool call has a baseline.
-	primeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	s.collector.Collect(primeCtx)
-	s.procs.Sample()
-	cancel()
 
 	s.mcp = sdk.NewServer(&sdk.Implementation{
 		Name:        "opsie",
@@ -179,11 +180,6 @@ func UnixSocketPath(addr string) (string, bool) {
 	return cleaned, true
 }
 
-var cgnatNet = func() *net.IPNet {
-	_, n, _ := net.ParseCIDR("100.64.0.0/10")
-	return n
-}()
-
 // IsValidListenAddr reports whether addr is allowed for opsie mcp --http:
 // a Unix domain socket ("unix:/run/opsie-mcp/mcp.sock"), a loopback TCP
 // address ("127.0.0.1:7337", "[::1]:7337", "localhost:7337"), or a private /
@@ -204,7 +200,7 @@ func IsValidListenAddr(addr string) bool {
 	if ip == nil || ip.IsUnspecified() {
 		return false
 	}
-	return ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnatNet.Contains(ip)
+	return config.PrivateAddr(ip)
 }
 
 // ListenDisplay formats a listen address for human display (URL or unix socket).
@@ -357,16 +353,49 @@ func (s *Server) currentConfig() config.Config {
 	return cfg
 }
 
+// Speeds and CPU use are what changed between two readings. liveGap is how far
+// those are apart at least, and liveFor how far at most: over longer it would
+// be what the server did since someone last asked, and not what it does now.
+const (
+	liveGap = time.Second
+	liveFor = 10 * time.Second
+)
+
+// live takes a reading that says how things are now: read is asked again
+// after a moment when the last reading is too long ago to go by. It reports
+// whether there's a new one.
+func live(ctx context.Context, last time.Time, read func()) bool {
+	since := time.Since(last)
+	if since < liveGap {
+		return false
+	}
+	if since > liveFor {
+		read()
+		select {
+		case <-ctx.Done():
+		case <-time.After(liveGap):
+		}
+	}
+	read()
+	return true
+}
+
 func (s *Server) collectMetrics(ctx context.Context) metrics.Snapshot {
 	s.collectorMu.Lock()
 	defer s.collectorMu.Unlock()
-	return s.collector.Collect(ctx)
+	if live(ctx, s.lastAt, func() { s.last = s.collector.Collect(ctx) }) {
+		s.lastAt = time.Now()
+	}
+	return s.last
 }
 
-func (s *Server) collectProcs() []metrics.Proc {
+func (s *Server) collectProcs(ctx context.Context) []metrics.Proc {
 	s.collectorMu.Lock()
 	defer s.collectorMu.Unlock()
-	return s.procs.Sample()
+	if live(ctx, s.procsAt, func() { s.lastProcs = s.procs.Sample() }) {
+		s.procsAt = time.Now()
+	}
+	return slices.Clone(s.lastProcs)
 }
 
 func (s *Server) adminAvailable() bool {

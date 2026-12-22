@@ -2,7 +2,7 @@
 
 The top of the **Services** page displays all running Docker Compose projects and standalone containers.
 
-Each app shows its status, CPU usage (100% equals one core), memory usage, and network traffic (`↓` received, `↑` sent), refreshed every second by default. Stopped or unhealthy apps appear first, followed by apps with available updates. Every app gets a distinct color based on its name; amber and red indicate warnings or problems.
+Each app shows its status, CPU usage (100% equals one core), memory usage, and network traffic (`↓` received, `↑` sent), refreshed every second by default. Crashed or unhealthy apps appear first, followed by apps with available updates. **stopped** means you stopped it or it finished; **crashed** means it ended by itself with an error. Every app gets a distinct color based on its name; amber and red indicate warnings or problems.
 
 How apps are laid out depends on your active [design](using.md#designs):
 

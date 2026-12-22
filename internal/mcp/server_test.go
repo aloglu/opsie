@@ -725,3 +725,21 @@ func TestGenerateSecretWordlistAndFormat(t *testing.T) {
 		t.Fatalf("two generated secrets collided: %q", s1)
 	}
 }
+
+// Speeds are of now, and not of the time since someone last asked.
+func TestReadingsAreOfNow(t *testing.T) {
+	reads := 0
+	read := func() { reads++ }
+	start := time.Now()
+	if !live(context.Background(), time.Time{}, read) || reads != 2 || time.Since(start) < liveGap {
+		t.Errorf("asked first: %d readings in %v; want two, %v apart", reads, time.Since(start), liveGap)
+	}
+	reads = 0
+	if !live(context.Background(), time.Now().Add(-3*time.Second), read) || reads != 1 {
+		t.Errorf("soon after: %d readings", reads)
+	}
+	reads = 0
+	if live(context.Background(), time.Now(), read) || reads != 0 {
+		t.Errorf("right after: %d readings; want the last one", reads)
+	}
+}

@@ -23,7 +23,9 @@ Below the summary line, **What needs you** lists active issues, worst first:
 - **Red** indicates a problem (failed service, unhealthy container, critical disk/memory usage, down site).
 - **Amber** indicates a warning (pending security updates, expiring storage, elevated load).
 
-Overview shows the top five items. If more exist, a sixth row opens the full list.
+Overview shows the top five rows. If more exist, a sixth row opens the full list.
+
+Warnings of the same kind share one row, such as `3 containers are open to the internet`. Open it to see each one. Problems always have their own row, and background alerts are still sent one by one.
 
 Press `enter` on any item to see what it means and run a fix directly (such as **Restart** or **Install all**). Every detail view also has a button to jump to the item's full page. Resolved items disappear on the next check.
 
@@ -32,6 +34,7 @@ Press `enter` on any item to see what it means and run a fix directly (such as *
 To hide a warning for 24 hours, open it and select **Snooze** (or press `z`).
 
 - Snoozed warnings move to **Worth knowing**, where you can un-snooze them at any time.
+- Snoozing a shared row hides all of its warnings. To hide only one, open it from that row.
 - Problems cannot be snoozed. If a snoozed warning worsens into a problem, it returns immediately.
 - Snoozing affects only the dashboard display; background alerts continue normally.
 
@@ -39,7 +42,7 @@ To hide a warning for 24 hours, open it and select **Snooze** (or press `z`).
 
 Below **What needs you**, Overview displays:
 
-- **CPU, Memory, and Network by app:** The Docker apps using the most resources now (or at the selected past moment).
+- **CPU, Memory, and Network by app:** The Docker apps using the most resources now (or at the selected past moment). These lists need [background checks](background-checks.md). While they are off, **Worth knowing** starts with a row to turn them on.
 - **Last 24 hours:** Recent restarts, warnings, out-of-memory kills, backups, and busy periods. Open any event to jump to its time on the charts.
 - **Worth knowing:** Informational items that need no immediate action (such as newer Docker images or SSH key counts).
 - **Everything that happened:** Complete list of recent events and opsie job runs.
@@ -54,7 +57,7 @@ opsie runs the following checks every 30 seconds (configurable via `check_second
 | CPU load, memory, swap | Load per CPU core, available memory, and swap usage against configured thresholds |
 | Disks | Used space and inode usage on all real filesystems, and drives that do not respond |
 | Services | Systemd units in the `failed` state |
-| Containers | Unhealthy Docker containers, restart loops, containers that exited with errors, and Docker not responding. Containers you stopped are not issues |
+| Containers | Unhealthy Docker containers, restart loops, crashed containers, and Docker not responding. Containers you stopped are not issues |
 | Restart required | Whether an installed package update (such as a kernel) requires a reboot |
 | SSH login | Whether SSH password authentication or root password login is enabled |
 | SSH keys | Number of authorized SSH keys per user |

@@ -62,6 +62,11 @@ type Result struct {
 	// doesn't answer, nothing is known of its containers. That they're gone
 	// doesn't mean they're fine.
 	Covers []string `json:"-"`
+	// Alike is what a warning has in common with others of its kind, as
+	// it's said of several: "containers are open to the internet". The
+	// dashboard has those in one row. Of is what this one is about.
+	Alike string `json:"-"`
+	Of    string `json:"-"`
 }
 
 // Fix is an action that addresses a result.
@@ -287,11 +292,16 @@ func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 			r.Detail = append(r.Detail, "When a disk fills up, databases, logs and containers start failing.")
 		case d.Percent >= t.DiskWarn:
 			r.Status = Warn
+			r.Alike, r.Of = "disks are filling up", d.Mount
 		}
 		if d.InodePercent >= 90 && r.Status < Warn {
 			r.Status = Warn
 			r.Summary = fmt.Sprintf("%.0f%% of inodes", d.InodePercent)
-			r.Detail = append(r.Detail, "No inodes are left, so no new files can be made despite the space. Usually millions of tiny files.")
+			what := fmt.Sprintf("%.0f%% of its inodes are used. At 100%% no new files can be made", d.InodePercent)
+			if d.InodePercent > 99.95 {
+				what = "No inodes are left, so no new files can be made"
+			}
+			r.Detail = append(r.Detail, what+", however much space is free. It's usually millions of tiny files.")
 		}
 		out = append(out, r)
 	}
@@ -324,8 +334,18 @@ func services(f facts.Facts) []Result {
 	return out
 }
 
+// Ended is what became of a container that isn't running: "crashed" when it
+// ended by itself with an error, and "stopped" when it was told to, or was
+// done.
+func Ended(c priv.Container) string {
+	if c.Crashed() {
+		return "crashed"
+	}
+	return "stopped"
+}
+
 // ContainerStatus describes a container's state in a few words, like
-// "up 3d", "exited (1) 2h ago" or "restarting".
+// "up 3d", "crashed 2h ago" or "restarting".
 func ContainerStatus(c priv.Container, now time.Time) string {
 	switch c.State {
 	case "running":
@@ -334,7 +354,7 @@ func ContainerStatus(c priv.Container, now time.Time) string {
 		}
 		return "up " + human.Duration(now.Sub(c.Started))
 	case "exited":
-		s := fmt.Sprintf("exited (%d)", c.Exit)
+		s := Ended(c)
 		if !c.Finished.IsZero() && c.Finished.Year() > 1 {
 			s += " " + human.Duration(now.Sub(c.Finished)) + " ago"
 		}
@@ -367,13 +387,16 @@ func containers(f facts.Facts) []Result {
 	}
 	now := time.Now()
 	var out []Result
-	running := 0
+	running, crashed := 0, 0
 	for _, c := range f.Containers {
 		restart := Fix{Label: "Restart", Op: "docker.restart", Args: map[string]string{"container": c.Name}, Done: "Restarted " + c.Name}
 		logs := Fix{Label: "Logs", Special: "logs", Args: map[string]string{"container": c.Name}}
 		about := []string{"Image: " + c.Image + ". Status: " + ContainerStatus(c, now) + "."}
 		if c.State == "running" {
 			running++
+		}
+		if c.Crashed() {
+			crashed++
 		}
 		if _, ok := pausedNow(f, c.Project); ok {
 			continue // it's stopped on purpose, or only just back
@@ -392,28 +415,31 @@ func containers(f facts.Facts) []Result {
 			if c.OOM {
 				why = "The container was killed for using too much memory."
 			}
-			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: fmt.Sprintf("exited (%d)", c.Exit),
+			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: "crashed", Alike: "containers crashed", Of: c.Name,
 				Detail: append([]string{why}, about...),
 				Fixes:  []Fix{logs, {Label: "Start", Op: "docker.start", Args: map[string]string{"container": c.Name}, Done: "Started " + c.Name}}})
 		case c.State == "dead":
 			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "dead",
 				Detail: append([]string{"Docker couldn't stop or remove this container cleanly."}, about...)})
 		case c.State == "running" && c.Restarts >= restartWarn:
-			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: fmt.Sprintf("restarted %d times", c.Restarts),
+			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: fmt.Sprintf("restarted %d times", c.Restarts), Alike: "containers crash now and then", Of: c.Name,
 				Detail: append([]string{fmt.Sprintf("Docker has restarted it %d times since it was made, so it crashes now and then. Restarting it yourself resets the count.", c.Restarts)}, about...),
 				Fixes:  []Fix{logs, restart}})
 		}
 	}
 	summary := human.Plural(running, "running", "running")
-	if stopped := len(f.Containers) - running; stopped > 0 {
+	if stopped := len(f.Containers) - running - crashed; stopped > 0 {
 		summary += fmt.Sprintf(" · %d stopped", stopped)
+	}
+	if crashed > 0 {
+		summary += fmt.Sprintf(" · %d crashed", crashed)
 	}
 	status := OK
 	if len(out) > 0 {
 		status = Info
 	}
 	out = append(out, Result{ID: "docker", Status: status, Title: "Containers", Summary: summary,
-		Detail: []string{fmt.Sprintf("%s in total. Containers that exited cleanly, like one-off setup jobs, or that were stopped, aren't problems. Apps has the details.", human.Plural(len(f.Containers), "container", "containers"))},
+		Detail: []string{fmt.Sprintf("%s in total. Ones that were stopped, or were done, like one-off setup jobs, aren't problems. Services has the details.", human.Plural(len(f.Containers), "container", "containers"))},
 		Fixes:  []Fix{{Label: "Open Services", Special: "tab:services"}}})
 	return out
 }

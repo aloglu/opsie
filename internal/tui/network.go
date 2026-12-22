@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aloglu/opsie/internal/config"
 	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/design"
@@ -476,7 +477,7 @@ func (m *Model) addresses() (public []string, own []metrics.Interface) {
 		own = append(own, f)
 		for _, a := range f.Addrs {
 			ip := net.ParseIP(strings.Split(a, "/")[0])
-			if ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			if ip != nil && ip.IsGlobalUnicast() && !config.PrivateAddr(ip) {
 				public = append(public, a)
 			}
 		}

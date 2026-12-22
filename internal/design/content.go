@@ -113,6 +113,24 @@ type Need struct {
 	Level Level
 }
 
+// Lines are what a phone shows of it, w wide: the name, and under it what's
+// wrong. Neither is ever cut. More about it follows when all of that fits in
+// moreRows; if not, it's in the details, whole.
+func (n Need) Lines(w int) (name, say []string) {
+	const moreRows = 3
+	name, say = Wrap(n.Name, w), Wrap(n.Say, w)
+	switch {
+	case n.More == "":
+	case n.Say == "":
+		say = Wrap(n.More, w)
+	default:
+		if all := Wrap(n.Say+" · "+n.More, w); len(all) <= max(moreRows, len(say)) {
+			say = all
+		}
+	}
+	return name, say
+}
+
 // Chart is a reading and its last day.
 type Chart struct {
 	Kind Kind

@@ -131,14 +131,15 @@ const needsShown = 5
 
 func (m *Model) needs() []design.Need {
 	var out []design.Need
-	list := m.alerts()
-	for i, r := range list {
-		if i == needsShown && len(list) > needsShown+1 {
+	rows, shown := inRows(m.alerts()), 0
+	for i, r := range rows {
+		if i == needsShown && len(rows) > needsShown+1 {
 			// The rest are in the list of them all.
-			more := design.Need{ID: "need:attention", Name: fmt.Sprintf("%d more", len(list)-i), Say: "see them all", Level: levelOf(r.Status)}
+			more := design.Need{ID: "need:attention", Name: fmt.Sprintf("%d more", len(m.alerts())-shown), Say: "see them all", Level: levelOf(r[0].Status)}
 			return append(out, more)
 		}
-		out = append(out, design.Need{ID: "need:" + r.ID, Name: r.Title, Say: r.Summary, Level: levelOf(r.Status), More: firstLine(r.Detail)})
+		out = append(out, r.need("need:"))
+		shown += len(r)
 	}
 	return out
 }
@@ -173,8 +174,15 @@ func (m *Model) usedThen() []*history.AppSample {
 // recorded for apps.
 func (m *Model) behindIt() []design.Ranking { return once(m, "behind", m.listBehind) }
 
+// unrecorded is set when nothing says what apps used, and nothing will: the
+// background checks are off. Overview offers them in one row then, instead
+// of having empty lists.
+func (m *Model) unrecorded() bool {
+	return m.haveWatcher && len(m.hist.apps) == 0 && !m.watcher.Running(m.now)
+}
+
 func (m *Model) listBehind() []design.Ranking {
-	if m.facts.NoDocker {
+	if m.facts.NoDocker || m.unrecorded() {
 		return nil
 	}
 	then := m.usedThen()
@@ -182,8 +190,10 @@ func (m *Model) listBehind() []design.Ranking {
 	for _, ms := range measures {
 		r := design.Ranking{Kind: ms.kind, Title: ms.name + " by app", Empty: "Nothing was recorded then."}
 		switch {
+		case m.hist.at.IsZero():
+			r.Empty = "Reading the history…"
 		case len(m.hist.apps) == 0:
-			r.Empty = "The background checks record this once they're on."
+			r.Empty = "Not recorded yet."
 		case ms.recorded(m.hist.apps):
 		case ms.kind == design.Network && len(m.hist.apps[len(m.hist.apps)-1].Mem) > 0:
 			r.Empty = "No app has a network of its own."
@@ -252,10 +262,19 @@ func (m *Model) today() []design.Event {
 // everything that happened.
 func (m *Model) also() []design.Row {
 	var out []design.Row
-	for _, r := range m.notes() {
-		row := design.Row{ID: "also:" + r.ID, Name: r.Title, Say: r.Summary}
-		if m.snoozed(r) {
-			row.Say, row.Level = "until "+m.snooze.until(r.ID).Local().Format("Mon 15:04"), levelOf(r.Status)
+	for _, r := range inRows(m.notes()) {
+		row := design.Row{ID: "also:" + r.id(), Name: r.name(), Say: r.say()}
+		switch {
+		case m.snoozed(r[0]):
+			row.Say, row.Level = m.offUntil(r[0]), levelOf(r[0].Status)
+		case r[0].ID == "watcher" && m.unrecorded():
+			// The lists of who used what would be from these, so they're
+			// offered where those would start.
+			if r[0].Summary == "off" {
+				row.Say = "off, so nothing is recorded"
+			}
+			out = slices.Insert(out, 0, row)
+			continue
 		}
 		out = append(out, row)
 	}
@@ -341,7 +360,7 @@ func (m *Model) openPage(name, key string) tea.Cmd {
 	}
 	cmd := m.switchTab(tab)
 	if !m.phone() { // nothing is lit there until you choose it
-		m.lists[tab].pick(key, m.items(tab))
+		m.lists[tab].pick(m.rowWith(tab, key), m.items(tab))
 	}
 	return cmd
 }
@@ -370,8 +389,8 @@ func (m *Model) attentionDetail(b *detailBuilder) detail {
 	d.headline = headline(t, list[0].Status, m.countThem(list), "")
 	b.text("Warnings can be put off until tomorrow; problems can't.", t.subtle)
 	d.body = b.body
-	for _, r := range list {
-		d.links = append(d.links, link{key: "result:" + r.ID, name: r.Title, say: r.Summary, status: r.Status})
+	for _, r := range inRows(list) {
+		d.links = append(d.links, link{key: "result:" + r.id(), name: r.name(), say: r.say(), status: r[0].Status})
 	}
 	return d
 }

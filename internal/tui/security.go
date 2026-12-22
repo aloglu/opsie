@@ -2,10 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/aloglu/opsie/internal/config"
 	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/daemon"
@@ -328,12 +331,23 @@ func firstPolicy(d string) string {
 	return strings.TrimSpace(first)
 }
 
+// privateOnly reports whether a listener is only on addresses of a private
+// network, like the one Tailscale gives the server.
+func privateOnly(l priv.Listener) bool {
+	return len(l.Addrs) > 0 && !slices.ContainsFunc(l.Addrs, func(a string) bool {
+		ip := net.ParseIP(a)
+		return ip == nil || !ip.IsLoopback() && !config.PrivateAddr(ip)
+	})
+}
+
 // exposure says who can reach a listener.
 func (m *Model) exposure(l priv.Listener) (string, health.Status) {
 	r := m.facts.Rules
 	switch {
 	case !l.Public:
 		return "this server only", health.OK
+	case privateOnly(l):
+		return "private network only", health.OK
 	case l.Docker:
 		return "open, past the firewall by Docker", health.Info
 	case !r.Active:
@@ -595,6 +609,8 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			switch {
 			case !l.Public:
 				b.text("It only listens on this server's own addresses, so nothing outside can reach it.", plain)
+			case privateOnly(l):
+				b.text("It only listens on a private network, like Tailscale's, so nothing on the internet can reach it.", plain)
 			case l.Docker:
 				b.text("Docker publishes it past ufw, so it's open to the internet. To keep it private, publish it on 127.0.0.1 (\"127.0.0.1:8080:80\").", plain)
 			case word == "blocked":

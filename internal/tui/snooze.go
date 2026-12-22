@@ -40,16 +40,26 @@ func (m *Model) snoozed(r health.Result) bool {
 }
 
 // setSnooze puts a warning off until at, or brings it back when at is
-// zero.
+// zero: all of them, when it's a row of several that are alike.
 func (m *Model) setSnooze(id string, at time.Time) tea.Cmd {
 	next := snoozes{}
 	for k, v := range m.snooze {
-		if m.now.Before(v) && k != id {
+		if m.now.Before(v) {
 			next[k] = v
 		}
 	}
-	if !at.IsZero() {
-		next[id] = at
+	ids := []string{id}
+	if list := m.alikeTo(id); len(list) > 0 {
+		ids = nil
+		for _, r := range list {
+			ids = append(ids, r.ID)
+		}
+	}
+	for _, id := range ids {
+		delete(next, id)
+		if !at.IsZero() {
+			next[id] = at
+		}
 	}
 	data, err := json.Marshal(next)
 	if err == nil {
@@ -65,7 +75,7 @@ func (m *Model) setSnooze(id string, at time.Time) tea.Cmd {
 	m.lists[tabNow].moved = false
 	m.syncLists()
 	if at.IsZero() {
-		return m.setFlash("It's back on Overview", flashOK, 4*time.Second)
+		return m.setFlash("Back on Overview", flashOK, 4*time.Second)
 	}
 	return m.setFlash("Put off until "+at.Local().Format("Mon 15:04")+". Alerts still arrive", flashOK, 5*time.Second)
 }

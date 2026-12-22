@@ -209,8 +209,9 @@ func (m *Model) servicesTables() []design.Table {
 	return out
 }
 
-// unitsTables are the services that failed or run, and the ones that
-// should but don't.
+// unitsTables are the services that run, and the ones that should but
+// don't. One that failed needs you, so it's over the tables already; it's
+// only among these until the checks have seen it as well.
 func (m *Model) unitsTables() []design.Table {
 	s := &m.svc
 	t := design.Table{Title: "System services", Note: m.asItIsNow("none failed"), Empty: "Reading systemd…"}
@@ -224,6 +225,7 @@ func (m *Model) unitsTables() []design.Table {
 	t.Empty = "None."
 	stopped := design.Table{Title: "Enabled, not running"}
 	var failed, rows []design.Line
+	above := 0
 	var cpus, mems []float64
 	for _, u := range s.units {
 		cpus = append(cpus, s.cpu[u.Name])
@@ -236,6 +238,10 @@ func (m *Model) unitsTables() []design.Table {
 	// memory, which hardly moves, so that rows don't change places for
 	// nothing.
 	units := slices.Clone(s.units)
+	told := map[string]bool{}
+	for _, n := range m.needsOn(tabServices) {
+		told[n.ID] = true
+	}
 	days := m.cpuDays("services", m.hist.services)
 	slices.SortStableFunc(units, func(a, b systemd.Unit) int {
 		shown := func(u systemd.Unit) int { return int(math.Round(s.rank[u.Name] * 10)) }
@@ -248,6 +254,8 @@ func (m *Model) unitsTables() []design.Table {
 			up = human.Duration(m.now.Sub(u.Since))
 		}
 		switch {
+		case u.Failed() && told["result:"+row.ID]:
+			above++
 		case u.Failed():
 			row.Level, row.Text = design.Bad, "failed"
 			if up != "" {
@@ -276,8 +284,8 @@ func (m *Model) unitsTables() []design.Table {
 			stopped.Rows = append(stopped.Rows, row)
 		}
 	}
-	if len(failed) > 0 {
-		t.Note = fmt.Sprintf("%d failed", len(failed))
+	if n := len(failed) + above; n > 0 {
+		t.Note = fmt.Sprintf("%d failed", n)
 	}
 	t.Cols = []string{"CPU", "Memory"}
 	t.Rows = append(failed, rows...)

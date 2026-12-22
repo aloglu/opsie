@@ -89,7 +89,7 @@ A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), 
 
 ## What needs you
 
-On Overview and on the page it's about, the same. A heading `Needs you` in hot, or amber if they're only warnings, with how many at its right. Then a row each: `●` in its level's colour; the name in the same, bold; what's wrong in ink; more about it in *soft*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one. On a phone two rows: the name, and under it the rest with ` · ` between.
+On Overview and on the page it's about, the same. A heading `Needs you` in hot, or amber if they're only warnings, with how many at its right. Then a row each: `●` in its level's colour; the name in the same, bold; what's wrong in ink; more about it in *soft*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one. On a phone the name, and under it the rest with ` · ` between, both wrapped (`Need.Lines`). The glow is behind all of it.
 
 ## Tables
 

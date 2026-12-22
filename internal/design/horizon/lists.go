@@ -17,11 +17,13 @@ func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 		nameW, sayW = max(nameW, design.Width(n.Name)), max(sayW, design.Width(n.Say))
 	}
 	nameW = min(nameW, p.W/2)
-	h := 1
-	if p.Phone {
-		h = 2
-	}
 	for _, n := range list {
+		h := 1
+		var called, say []string
+		if p.Phone {
+			called, say = n.Lines(p.W - 2*margin - 2)
+			h = len(called) + len(say)
+		}
 		color, name, more := warn, warn, idle
 		if n.Level == design.Bad {
 			color, name = bad, pale
@@ -36,12 +38,12 @@ func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 		p.Text(margin, y, "●", color, false)
 		at, end := margin+2, p.W-margin
 		if p.Phone {
-			say := n.Say
-			if n.More != "" {
-				say += " · " + n.More
+			for i, l := range called {
+				p.Text(at, y+i, l, name, true)
 			}
-			p.Text(at, y, design.Fit(n.Name, end-at), name, true)
-			p.Text(at, y+1, design.Fit(say, end-at), ink, false)
+			for i, l := range say {
+				p.Text(at, y+len(called)+i, l, ink, false)
+			}
 			y += h
 			continue
 		}

@@ -119,8 +119,28 @@ func TestContainerProblems(t *testing.T) {
 	if _, ok := find(results, "ctr:init"); ok {
 		t.Error("a container that exited cleanly isn't a problem")
 	}
-	if r, _ := find(results, "docker"); r.Summary != "3 running · 3 stopped" {
+	if r, _ := find(results, "docker"); r.Summary != "3 running · 2 stopped · 1 crashed" {
 		t.Errorf("summary %q", r.Summary)
+	}
+	if r, _ := find(results, "ctr:crashed"); r.Summary != "crashed" {
+		t.Errorf("one that ended with an error is %q", r.Summary)
+	}
+}
+
+// One that ended by itself with an error crashed. One you stopped didn't,
+// whatever it ended with, nor did one that was done.
+func TestStoppedAndCrashed(t *testing.T) {
+	now := time.Now()
+	ago := now.Add(-3 * time.Minute)
+	for want, c := range map[string]priv.Container{
+		"crashed 3m ago": {State: "exited", Exit: 1, Finished: ago},
+		"stopped 3m ago": {State: "exited", Exit: 137, Stopped: true, Finished: ago},
+		"stopped":        {State: "exited"},
+		"restarting":     {State: "restarting", Exit: 1},
+	} {
+		if got := ContainerStatus(c, now); got != want {
+			t.Errorf("%+v is %q, not %q", c, got, want)
+		}
 	}
 }
 
@@ -205,7 +225,7 @@ func TestDockerPortsBypassFirewall(t *testing.T) {
 	f.Containers = []priv.Container{
 		{Name: "game-server", State: "running", Project: "game", Service: "game", ConfigFiles: "/x/compose.yaml", Ports: []string{"203.0.113.50:27015 → 27015/udp"}},
 		{Name: "db", State: "running", Project: "app", Service: "db", ConfigFiles: "/y/compose.yaml", Ports: []string{"*:5432 → 5432/tcp", "*:5432 → 5432/tcp"}},
-		{Name: "web", State: "running", Ports: []string{"127.0.0.1:8040 → 3000/tcp", "10.0.0.5:9000 → 9000/tcp"}},
+		{Name: "web", State: "running", Ports: []string{"127.0.0.1:8040 → 3000/tcp", "10.0.0.5:9000 → 9000/tcp", "100.101.102.103:9443 → 9443/tcp", "[fd7a:115c:a1e0::1]:9443 → 9443/tcp"}},
 		{Name: "old", State: "exited", Ports: []string{"*:80 → 80/tcp"}},
 	}
 	rs := eval(f, metrics.Snapshot{Cores: 1})
@@ -462,5 +482,19 @@ func TestTunnelSiteComesBack(t *testing.T) {
 	f.Sites[0].Status = 502
 	if status() != Warn {
 		t.Errorf("a visit that failed cleared it: %v", status())
+	}
+}
+
+// It's only said that none are left once that's so.
+func TestInodesSaidAsTheyAre(t *testing.T) {
+	say := func(percent float64) string {
+		r, _ := find(eval(baseFacts(), metrics.Snapshot{Disks: []metrics.Disk{{Mount: "/data", Percent: 10, InodePercent: percent}}}), "disk:/data")
+		return strings.Join(r.Detail, " ")
+	}
+	if got := say(92); strings.Contains(got, "No inodes are left") || !strings.Contains(got, "92% of its inodes") {
+		t.Errorf("at 92%%: %s", got)
+	}
+	if got := say(100); !strings.Contains(got, "No inodes are left") {
+		t.Errorf("at 100%%: %s", got)
 	}
 }

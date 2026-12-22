@@ -3,6 +3,7 @@ package term
 import (
 	"bytes"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,5 +168,34 @@ func TestProgramDeliversInitAndLiveTicks(t *testing.T) {
 	}
 	if !m.gotSize || !m.gotColor || !m.gotColorTick || !m.gotInitTick {
 		t.Fatalf("missing startup messages: %+v", m)
+	}
+}
+
+type panicModel struct{}
+
+func (panicModel) Init() Cmd                 { return func() Msg { panic("boom") } }
+func (m panicModel) Update(Msg) (Model, Cmd) { return m, nil }
+func (panicModel) View() View                { return NewView("ok") }
+
+// A command that panics ends the program from where the terminal is put back,
+// saying where it was.
+func TestPanicInACommandReachesRun(t *testing.T) {
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	p := NewProgram(panicModel{}, WithInput(r), WithOutput(io.Discard), WithWindowSize(80, 24))
+	got := make(chan any, 1)
+	go func() {
+		defer func() { got <- recover() }()
+		_, _ = p.Run()
+	}()
+	select {
+	case r := <-got:
+		if s, _ := r.(string); !strings.Contains(s, "boom") || !strings.Contains(s, "term_test.go") {
+			t.Errorf("Run ended with %v", r)
+		}
+	case <-time.After(5 * time.Second):
+		p.Quit()
+		t.Fatal("the panic went nowhere")
 	}
 }
