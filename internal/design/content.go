@@ -41,8 +41,9 @@ type Screen struct {
 	Pages []Page
 	// Host and Clock are the server's name and time.
 	Host, Clock string
-	// Job is the action that's running, or ended and wasn't seen; "" if none.
-	Job   Note
+	// Bar is the action that's running, or ended and wasn't seen. It's nil if
+	// there's none, or while its own screen is open.
+	Bar   *Bar
 	Hints []Hint
 	// Flash is the latest message while it's news; "" if there's none.
 	Flash Note
@@ -57,11 +58,11 @@ type Screen struct {
 	Sheet    *Sheet
 	Log      *Log
 
-	// Detail is the selected item, or what's open; Find is the search. Ask
-	// is a question over either.
+	// Detail is the selected item, or what's open; Find is the search. Act
+	// is an action, in the place of both.
 	Detail *Detail
 	Find   *Find
-	Ask    *Ask
+	Act    *Act
 }
 
 // Page is a place to go.
@@ -292,6 +293,9 @@ type Tile struct {
 	// measured, the most telling first, with no name where the value says it. Without a figure there's only Say.
 	Figure, Unit, Of string
 	Facts            []Fact
+	// Now is what's being done to it, or how that went until it's been seen:
+	// in the place of how it is, and of the facts. Nil if there's nothing.
+	Now *Bar
 	// Sum is set when it sums up others. It has no color of its own.
 	Sum bool
 	Say string
@@ -404,10 +408,7 @@ type Detail struct {
 	Charts []Chart
 	Moment Moment
 	Facts  []Fact
-	// Steps are those of an action that runs, or ran, which StepsTitle names.
-	StepsTitle string
-	Steps      []Step
-	Text       []string
+	Text   []string
 	// Tables are lists of things that open, as on a page. Links open other
 	// things too, a row each. Lit is the ID of the row or the fact that's
 	// lit, or "" while a button is.
@@ -431,25 +432,6 @@ type Fact struct {
 	Part            float64
 }
 
-// Step is one step of an action. Say may have roles.
-type Step struct {
-	Say, Took string
-	// Last is the last thing it printed, while it's worth knowing.
-	Last  string
-	State StepState
-}
-
-// StepState is how far a step is.
-type StepState int
-
-const (
-	Waiting StepState = iota
-	Running
-	Done
-	Failed
-	Skipped
-)
-
 // Button is something to press, with the letter that presses it.
 type Button struct {
 	Key, Label string
@@ -470,33 +452,91 @@ const (
 	Drastic
 )
 
-// Ask is a question that has to be answered first.
-type Ask struct {
-	Title string
-	Say   []string
+// Act is an action on one screen, from the question before it to how it
+// went. What it's called, its steps and its choices stay in their places
+// all along.
+type Act struct {
+	// ID tells it from other actions.
+	ID string
+	// Title is what it does, is doing or did, such as "Updating photos", and
+	// Say how far it is or how things are now.
+	Title, Say string
+	Stage      Stage
+	// Level is how it went: Calm is as it should, Warn only partly, and Bad
+	// is that it failed.
+	Level Level
+	// Part is how much of it is done, 0 to 1, and Clock how long it's been
+	// at it, like "0:41".
+	Part  float64
+	Clock string
+
+	Steps []Step
+	// About is what it means, which may have roles, and "" is an empty row.
+	About []string
 	// Input is a line to type in, if there's something to type.
 	Input *Input
-	// Wait is said while the answer can't be given yet.
-	Wait string
-	// No and Yes are the answers, and Other, if it isn't "", a second way
-	// to go ahead.
-	No, Other, Yes string
-	// Tone is what going ahead does. A question that's harmless is Usual;
-	// its answer is then what's called for.
-	Tone   Tone
-	Picked Reply
+	// Next are the actions that wait for it.
+	Next []Row
+	// Output is what it printed. With Prints it has its place before there
+	// is any, so that nothing moves once there is.
+	Output []LogLine
+	Prints bool
+
+	// Choices are what can be done, the harmless one first. Picked is the
+	// one that's lit, or -1 for none, as on a phone until it's chosen.
+	Choices []Choice
+	Picked  int
 }
 
-// Reply is an answer to a question.
-type Reply int
+// Stage is where an action is: it's still a question, it's under way, or
+// it's over.
+type Stage int
 
 const (
-	No Reply = iota
-	Other
-	Yes
-	// NoReply is none of them: on a phone nothing is lit until it's chosen.
-	NoReply
+	Asking Stage = iota
+	Going
+	Over
 )
+
+// Step is one step of an action: what it's called, what it does or why it
+// failed, and how long it took.
+type Step struct {
+	Name, About, Took string
+	State             StepState
+}
+
+// StepState is how far a step is.
+type StepState int
+
+const (
+	Waiting StepState = iota
+	Running
+	Done
+	Failed
+	Skipped
+)
+
+// Choice is something to choose, with the key that does and a few words on
+// what comes of it. Tag says why to choose it, if there's a reason.
+type Choice struct {
+	Key, Label, Say, Tag string
+	Tone                 Tone
+}
+
+// Bar is an action in a line or a few words, wherever its own screen isn't
+// open.
+type Bar struct {
+	// ID, Title, Say, Stage, Level, Part and Clock are as in Act.
+	ID, Title, Say string
+	Stage          Stage
+	Level          Level
+	Part           float64
+	Clock          string
+	// Wait is how many wait for it, like "2 waiting", or "".
+	Wait string
+	// Key is the key that opens it.
+	Key string
+}
 
 // Input is a line to type in. At is where the cursor is, in characters.
 type Input struct {

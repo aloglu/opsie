@@ -318,7 +318,12 @@ func (c ribbon) draw(p *design.Pen, y int, t *design.Tile, f *ramp, on bool) {
 	if c.rows == 2 {
 		state = t.State
 	}
-	state = design.Fit(state, 16)
+	if t.Now != nil {
+		if state = t.Now.Title + " " + t.Now.Say; c.rows == 2 && p.W < 40 {
+			state = t.Now.Title
+		}
+	}
+	state = design.Fit(state, 18)
 	at := c.state
 	if c.rows == 2 {
 		at = c.end - design.Width(state)
@@ -344,7 +349,18 @@ func (c ribbon) draw(p *design.Pen, y int, t *design.Tile, f *ramp, on bool) {
 		p.Rect(margin+i, y, 1, 1, color)
 	}
 	p.Text(margin+1, y, name, ground, true)
-	p.Text(at, y, state, said(t.Level, quiet), t.Level != design.Calm)
+	switch {
+	case t.Now == nil:
+		p.Text(at, y, state, said(t.Level, quiet), t.Level != design.Calm)
+	case c.rows == 2:
+		ink, _ := Design{}.Act(p, at-1, y, c.end-at+2, 1, t.Now.Stage, t.Now.Level, t.Now.Part)
+		p.Text(at, y, state, ink, true)
+	default:
+		// The speeds make room for it.
+		ink, quiet := Design{}.Act(p, c.net-1, y, c.end-c.net+2, 1, t.Now.Stage, t.Now.Level, t.Now.Part)
+		end := p.Text(c.net, y, t.Now.Title, ink, true)
+		p.Right(c.end, y, design.Fit(t.Now.Say, c.end-end-1), quiet, false)
+	}
 	if c.rows == 2 {
 		y++
 	}
@@ -371,6 +387,9 @@ func (c ribbon) draw(p *design.Pen, y int, t *design.Tile, f *ramp, on bool) {
 	}
 	amount(c.main, t.Figure+t.Unit, t.Part, c.pips)
 	for i, a := range t.Facts {
+		if i > 0 && t.Now != nil && c.rows == 1 {
+			break
+		}
 		switch x := c.net + (i-1)*(design.Width(longestRate)+2); {
 		case i == 0:
 			amount(c.also, a.Value, a.Part, also)

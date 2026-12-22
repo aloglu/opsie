@@ -6,12 +6,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Details, the buttons under them, and questions. They're a popup, or on a
-// phone a page. What's in them, and its order, is the same.
+// Details and the buttons under them. They're a popup, or on a phone a page.
+// What's in them, and its order, is the same.
 
 const (
 	popupWidth = 100
-	askWidth   = 60
 	// factName is how wide the names of facts are at most, and factsApart
 	// the width from which they're in two columns.
 	factName   = 16
@@ -41,14 +40,19 @@ func (f *frame) detailPage(bottom int) {
 	f.detail(0, high+1, f.W, bottom-high-1, 2, rows+1, f.pal.Ground, t)
 }
 
+// popupW is how wide a popup is.
+func (f *frame) popupW() int {
+	if f.W >= 100 {
+		return min(popupWidth, f.W-12)
+	}
+	return f.W - 4
+}
+
 // detailPopup is them over the page: a head on the color of how it is, what
 // there is to say, and the buttons on a foot of their own.
 func (f *frame) detailPopup() {
 	t := f.s.Detail
-	w := min(popupWidth, f.W-4)
-	if f.W >= 100 {
-		w = min(popupWidth, f.W-12)
-	}
+	w := f.popupW()
 	const pad = 4
 	body := f.body(w-2*pad, f.pal.Panel, t, 0)
 	_, rows := f.plan(t, w-2*pad)
@@ -189,13 +193,6 @@ func (f *frame) body(w int, ground RGB, t *Detail, room int) *Pen {
 	if len(t.Facts) > 0 {
 		gap()
 		y = f.facts(p, y, t)
-	}
-	if len(t.Steps) > 0 {
-		gap()
-		if t.StepsTitle != "" {
-			y = f.d.Heading(p, y, t.StepsTitle)
-		}
-		y = f.steps(p, y, t.Steps)
 	}
 	if len(t.Text) > 0 {
 		gap()
@@ -345,36 +342,6 @@ func (f *frame) value(p *Pen, x, y int, s string, a Fact, lit string) int {
 	return p.Text(x, y, ansi.Strip(s), f.pal.OnPick, true)
 }
 
-func (f *frame) steps(p *Pen, y int, list []Step) int {
-	for _, s := range list {
-		mark, color, say := "·", f.pal.Faint, Quiet
-		switch s.State {
-		case Running:
-			mark, color, say = "▸", f.pal.Link, Key
-		case Done:
-			mark, color, say = "✓", f.pal.Good, Plain
-		case Failed:
-			mark, color, say = "✗", f.pal.BadText, Trouble
-		case Skipped:
-			mark = "–"
-		}
-		p.Text(0, y, mark, color, true)
-		p.Right(p.W, y, s.Took, f.pal.Soft, false)
-		for i, l := range Wrap(s.Say, p.W-3-Width(s.Took)) {
-			if i > 0 {
-				y++
-			}
-			p.styled(2, y, l, say)
-		}
-		y++
-		if s.Last != "" {
-			p.Text(2, y, Fit(s.Last, p.W-2), f.pal.Faint, false)
-			y++
-		}
-	}
-	return y
-}
-
 // place is where a button goes.
 type place struct {
 	Button
@@ -465,104 +432,9 @@ func (f *frame) button(x, y, w, h int, b Button, on bool) {
 	f.Text(at, y, Fit(b.Label, x+w-at), ink, true)
 }
 
-// ask is a question, over everything else.
-func (f *frame) ask(a *Ask) {
-	w, pad := f.W, 2
-	if !f.Phone {
-		w, pad = min(askWidth, f.W-4), 3
-	}
-	iw := w - 2*pad
-	ground := f.pal.Panel
-	if f.Phone {
-		ground = f.pal.Ground // a page of its own
-	}
-	text := f.scroll(iw, ground)
-	n := 0
-	for i, s := range a.Say {
-		if i > 0 {
-			n++
-		}
-		for _, l := range Wrap(s, iw) {
-			text.Styled(0, n, l)
-			n++
-		}
-	}
-	// What's under the text, which is always in sight.
-	under := 0
-	if a.Input != nil {
-		under += 3
-	}
-	if a.Wait != "" {
-		under += 2
-	}
-
-	x, y, h := 0, 0, f.H
-	high, big := 3, 3
-	if f.H < 20 {
-		high, big = 1, 1
-	}
-	if !f.Phone {
-		high, big = 1, 1
-		h = min(n+under+6, f.H-2)
-		x, y = (f.W-w)/2, (f.H-h)/2
-	}
-	f.dim(Answer, "no")
-	f.Rect(x, y, w, h, ground)
-	f.Tap(x, y, w, h, Stay, "")
-	tone := max(a.Tone, Main)
-	strip, _, title := f.pal.Tone(tone, true)
-	f.Rect(x, y, w, high, strip)
-	f.Text(x+pad, y+high/2, Fit(a.Title, iw), title, true)
-
-	at := y + high + 1
-	room := max(min(n, h-high-big-3-under), 0)
-	f.out.AskMost = max(n-room, 0)
-	f.out.Ask = min(max(f.v.Ask, 0), f.out.AskMost)
-	f.paste(text.Canvas, f.out.Ask, x+pad, at, room)
-	f.bar(x+w-1, at, room, n, f.out.Ask)
-	at += room
-	if a.Input != nil {
-		f.input(x+pad, at+1, iw, a.Input)
-		at += 3
-	}
-	if a.Wait != "" {
-		f.Text(x+pad, at+1, Fit(a.Wait, iw), f.pal.WarnText, true)
-	}
-
-	// Cancel comes first and is as wide as it needs; the rest share what's
-	// left, and on a phone they're all as wide as each other.
-	type reply struct {
-		name string
-		is   Reply
-		id   string
-	}
-	var list []reply
-	for _, r := range []reply{{a.No, No, "no"}, {a.Other, Other, "other"}, {a.Yes, Yes, "yes"}} {
-		if r.name != "" {
-			list = append(list, r)
-		}
-	}
-	by, bx := y+h-big-1, x+pad
-	left := iw - (len(list) - 1)
-	for i, r := range list {
-		bw := min(Width(r.name)+2, left)
-		if f.Phone {
-			bw = left / (len(list) - i)
-		}
-		b := Button{Label: r.name}
-		if r.is != No {
-			b.Tone = tone
-		}
-		f.button(bx, by, bw, big, b, r.is == a.Picked)
-		f.Tap(bx, by, bw, big, Answer, r.id)
-		bx += bw + 1
-		left -= bw
-	}
-}
-
 // input is a line to type in, with what's wrong with it under it.
-func (f *frame) input(x, y, w int, in *Input) {
-	f.Rect(x, y, w, 1, f.pal.Button)
+func (f *frame) input(p *Pen, x, y, w int, in *Input) {
+	p.Rect(x, y, w, 1, f.pal.Button)
 	value := []rune(Clean(in.Value))
 	at := min(max(in.At, 0), len(value))
 	// The end of what's too long to show is what's being typed.
@@ -571,15 +443,15 @@ func (f *frame) input(x, y, w int, in *Input) {
 		from++
 	}
 	if len(value) == 0 {
-		f.Text(x+1, y, Fit(in.Hint, w-2), f.pal.Soft, false)
+		p.Text(x+1, y, Fit(in.Hint, w-2), f.pal.Soft, false)
 	} else {
-		f.Text(x+1, y, ansiCut(string(value[from:]), w-2), f.pal.Ink, false)
+		p.Text(x+1, y, ansiCut(string(value[from:]), w-2), f.pal.Ink, false)
 	}
-	f.Invert(x+1+Width(string(value[from:at])), y)
+	p.Invert(x+1+Width(string(value[from:at])), y)
 	if in.Error != "" {
-		f.Text(x, y+1, Fit(in.Error, w), f.pal.BadText, false)
+		p.Text(x, y+1, Fit(in.Error, w), f.pal.BadText, false)
 	} else {
-		f.Text(x, y+1, Fit(in.Note, w), f.pal.Good, false)
+		p.Text(x, y+1, Fit(in.Note, w), f.pal.Good, false)
 	}
 }
 

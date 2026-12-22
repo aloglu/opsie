@@ -76,7 +76,7 @@ Times are white, on the chart's last row, over the picture. The needle of the mo
 
 ## Tiles
 
-7 rows each (a phone 6, short 5), with nothing between them, over the whole width. The left part, 17 columns or 60% if that's less, and 40% of a wide one, is the colour mixed with black (.3, or .14 under dark text), and the rest is the colour itself. On the left the name, bold, and under an empty row (none on a phone) the CPU in big digits, with `%` after it and `CPU` in its last row. On the right how it is, and beside the digits a row each: memory, `↓`, `↑`, bold. A long name goes on over the right part, with how it is after it. What the memory is is said on all tiles or on none. Where how it is doesn't fit, it says less: `up 19h` for `up 19h 47m`, `1 of 2` for `1 of 2 up`.
+7 rows each (a phone 6, short 5), with nothing between them, over the whole width. The left part, 17 columns or 60% if that's less, and 40% of a wide one, is the colour mixed with black (.3, or .14 under dark text), and the rest is the colour itself. On the left the name, bold, and under an empty row (none on a phone) the CPU in big digits, with `%` after it and `CPU` in its last row. On the right how it is, and beside the digits a row each: memory, `↓`, `↑`, bold. A long name goes on over the right part, with how it is after it. What the memory is is said on all tiles or on none. While something is done to it, or that wasn't seen yet, the right part is the action's (*An action*), with what's being done and how far, and no figures. Where how it is doesn't fit, it says less: `up 19h` for `up 19h 47m`, `1 of 2` for `1 of 2 up`.
 
 **The least a tile can be** (`TileWidth`) is room for `100%` in big digits (a phone: `10%`) beside `↓ 1023K/s`, 26 columns, or more if most names (8 in 10) need it to stand beside how it is, up to half as much again. How many go in a row follows from that: see [docs/behaviour.md](../../../docs/behaviour.md#services).
 
@@ -165,7 +165,12 @@ Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from
 
 **Buttons**: *raised*, with the letter in *soft*, bold, and the name in white, bold; the one that's lit is cream with ground. One with a tone has a colour: Main is mint `#7ff0d4` with `#06302a`, Careful amber and Drastic coral, both with ember. Solid when it's lit; otherwise ground mixed with the colour, up to .6 and as much as leaves the white name a contrast of 5, and the letter in `mix(colour, white, .65)` (`Palette.Tone`). One row, 1 column apart; a phone 3 rows, centred. An empty row between two rows of them.
 
-**The question** is a popup over everything, 60 columns: its first row in the solid colour of its tone (mint, amber or coral), bold; the action's button has the same tone, and Cancel is a plain one, cream when it's lit. On a phone all of it is on ground.
+## An action
+
+What's on its screen, and the bar: [docs/behaviour.md](../../../docs/behaviour.md#actions). Blocks draws the surfaces (`Design.Act`, `Design.Step`):
+
+- **The head, the bar and the right part of a tile.** A question is on *raised*, white and *idle*. Under way it's a block that fills up: `#0f6b60` on `#0a403d`, white, with `#c9fff0` for what only tells. Over, it's one colour: mint with pine, amber or coral with ember.
+- **A step** is a block, its first 6 columns (a phone 5) mixed with black .2. To come: *even* and *odd* in turns, *idle*, with what it does in *soft*. Done: `mix(#0c5752, panel, .55)`, white, its `✓` mint. **The one it's on is solid mint with pine**, and one that failed solid coral with ember.
 
 ## The phone's menu
 

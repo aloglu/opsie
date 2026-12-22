@@ -123,7 +123,15 @@ On the ground, quiet. Time in *dim*, source in *soft*, text in ink. A warning or
 
 A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
 
-Buttons are on *button*; the lit one is ink with ground. The owner wants buttons and questions coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) mint with ground. The question's first row is in its tone, flat.
+Buttons are on *button*; the lit one is ink with ground. The owner wants buttons coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) mint with ground.
+
+## An action
+
+What's on its screen, and the bar: [docs/behaviour.md](../../../docs/behaviour.md#actions). Ribbon draws the surfaces (`Design.Act`, `Design.Step`):
+
+- **The head, the bar and an app's row** are the strip of the pages. Under way the pink ramp, .46 over the ground, runs along it as far as the action is, and goes on as 8 columns of hatching that fade. Done is `#1fd6a5` to `#b6ffe6` with ground, a failure hot, partly done amber.
+- **A step** is a ribbon, its first 6 columns (a phone 5) a little darker. To come: the pink ramp, .1 over *panel*. Done: a green ramp, .22 over *panel*, in ink with a mint `✓`. **The one it's on is the whole pink ramp with ground**, and one that failed the hot one.
+- An app's row has it in the place of its speeds and how it is; in two rows, only of how it is.
 
 ## The phone's menu
 
@@ -142,7 +150,7 @@ A list, not tiles: those are Blocks' own (the owner, 2026-12-20). Under a headin
 
 ## Don't
 
-Don't fill anything big with the gradient: the strip on a phone (4 rows) is the biggest there may be. Don't use hatching for anything but a heading's tail. Don't add a second hue to a kind's ramp "for variety". Don't put a border anywhere.
+Don't fill anything big with the gradient: the head of an action (5 rows, a phone 6) is the biggest there may be. Don't use hatching for anything but a heading's tail and the end of what's under way. Don't add a second hue to a kind's ramp "for variety". Don't put a border anywhere.
 
 ## What the graphs show
 

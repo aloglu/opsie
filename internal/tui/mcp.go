@@ -182,7 +182,7 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 		fixes = append(fixes,
 			health.Fix{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit},
 				Done: "Restarted " + priv.MCPServiceUnit},
-			health.Fix{Label: "Turn off", Op: "mcp.service-remove", Danger: true,
+			health.Fix{Label: "Turn off", Full: "Turn off remote MCP access", Op: "mcp.service-remove", Danger: true,
 				Confirm: "Stops and removes " + priv.MCPServiceUnit + ". Remote AI clients will lose access.",
 				Done:    "Turned off remote MCP access"},
 		)

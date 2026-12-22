@@ -41,7 +41,7 @@ The confirmation lists every step in order:
 3. **Recreate and start** the containers.
 4. **Verify health** for every container that was running.
 
-If any step fails, opsie stops immediately and explains why. A failed backup aborts the update before touching the running containers. The confirmation also shows the equivalent manual commands.
+The same screen then shows each step as it runs. If any step fails, opsie stops immediately and explains why. A failed backup aborts the update before touching the running containers. **Retry** continues from the failed step (or recreates the containers again if only the health check failed), and **Roll back** returns to the previous images when they are still available. The confirmation also shows the equivalent manual commands.
 
 ## Image update checks
 

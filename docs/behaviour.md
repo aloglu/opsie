@@ -265,6 +265,7 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 | Key | What |
 |---|---|
 | `1`…`9`, `0` | Go to a page. Works from an open item too. Not in a question or a text field |
+| `p` | Open the action in [the bar](#the-bar). Not in a question or a text field |
 | `↑` `↓` `k` `j` | Select. Through everything on the page in one order; stops at the ends |
 | `pgup` `pgdn` | 15 rows; `space` goes down too |
 | `g` `G` | First, last |
@@ -324,21 +325,56 @@ An item of Overview opens **right there**, over Overview, and never takes you to
 
 What's alike stays in the order the view gives it. *What's called for* is one thing at most: what the view itself marks (`Fix.Wanted`: an update that's out, updates to install, backing up on the page for that); or else what starts something that's off; or, when something's wrong with it, the first that does something without ending or destroying anything. So a container that's down starts with `Start`, one that's unhealthy with `Restart`, and one that's fine with `Logs`. What ends or destroys never gets the colour of what's called for. `TestArrange`, `TestButtonsGoFromHarmless`.
 
-**On a phone nothing is lit until you choose it**: on no page, in no details, question or Find, nor in the menu (`TestNothingIsLitOnAPhone`). `enter` and `space` do nothing then, and the first arrow or `tab` lights what's first. Where you type, `enter` ends it all the same: it goes to the first result in Find, and on from a field. What you opened is lit when you come back to it, as you chose it. A design has nothing to do for this: no ID is selected, `Detail.Picked` is -1, and `Ask.Picked` is `NoReply`.
+**On a phone nothing is lit until you choose it**: on no page, in no details, question or Find, nor in the menu (`TestNothingIsLitOnAPhone`). `enter` and `space` do nothing then, and the first arrow or `tab` lights what's first. Where you type, `enter` ends it all the same: it goes to the first result in Find, and on from a field. What you opened is lit when you come back to it, as you chose it. A design has nothing to do for this: no ID is selected, `Detail.Picked` is -1, and so is `Act.Picked`.
 
 **What's lit when it opens**, on anything wider, is always the first button (`TestFirstButtonIsLit`). With nothing to do but close it, it's the first fact, row or link that opens, as in the list of logs, and with none of those Close. Find starts on its first row. While what it shows is still coming in and no key was pressed, what's first then is lit. It may be an action: that's safe, as what changes the server asks first, with Cancel lit.
 
 **Scrolling** inside details: `↑` `↓` scroll when there's more to see, and reach the buttons at the end; `pgup` `pgdn` too, and where there's a list they move 15 rows along it. Coming back to a list, the row that was opened is lit. The buttons stay in sight.
 
-## Questions
+## Actions
 
-Anything that changes the server asks first, the same way everywhere:
+Anything that changes the server has **one screen**, from the question to how it went (`internal/tui/act.go`, `internal/design/act.go`). It takes the place of the details it was asked from: a popup as wide as those, on a phone a full page, without the tabs while it asks. The title, the steps, what it prints and the choices stay where they are from the first to the last (`TestActionsStay`).
 
-- A popup, 60 columns, over everything else dimmed; on a phone a full page without the tabs, its buttons at the bottom.
-- First row in the colour of what it would do: `photos: raise limit to 1G?` is Careful, `photos: stop?` is Drastic, and something harmless is Main. It follows from the effect alone, not from whether it's called for: an update that was mint asks in amber.
-- What it does and what it costs: "Restarts photos, allowed 1G of memory. The server has 7G to spare."
-- `Cancel` and the action's own name. **Cancel is selected**, but on a phone neither is. `enter` answers, `←` `→` choose, `esc` is Cancel. Letters don't answer. The action's button has the colour of the first row, dark while it isn't selected and solid when it is. Cancel has no tone.
-- Where there's a countdown or something to type first, it's in the same place.
+From the top:
+
+1. The **head**: what it is, what there is to say about it, and the time it has taken in big digits. It fills from the left with how far it is.
+2. The **steps**, a band each: number, name, what it does, how long it took. The one it's on is the brightest thing on the screen. An action with one step has no list.
+3. What it means, what it costs, and how to do it by hand; something to type; or the actions that wait for this one.
+4. **Output**: what it prints, 10 rows of it, the last line lit. It follows the newest until it's scrolled, and again from its end.
+5. The **choices**, a row each: the key, the name, and what comes of it. The edge has the colour of what it does. The first is always the harmless one.
+
+| Stage | Title | Under it | Choices |
+|---|---|---|---|
+| Question | *Update photos?* | *4 steps* | `Cancel`, `Update`, `Without a backup` |
+| Something to type | *Block an address* | | `Cancel`, the action's name |
+| Countdown | *Restarting server* | *Cancel stops it*, and the seconds left | `Cancel` |
+| Running | *Updating photos* | *step 2 of 4* | `Close`, `Stop after this step` |
+| Waiting | its name | what it waits for | `Close`, `Discard` |
+| Done | *Updated photos* | how it is now | `Close`, `Logs` |
+| Failed | *Couldn't update photos* | *failed at step 4 of 4* | `Close`, `Logs`, `Roll back`, `Retry`, `Continue`, `Discard rest` |
+
+Only what can be done is there: `Roll back` when there's something to go back to, `Continue` and `Discard rest` when actions are held back. `Without a backup` is there for an update that would back up first. Cancelling something that's planned has `Leave it` in place of `Cancel`.
+
+**What's lit** is the first choice, at each stage anew, and on a phone none. `↑` `↓` and `tab` choose, `enter` does it, `esc` is the first. **A letter does its choice, and so does a tap, but only after half a second without a key or a tap**: `r` held down on Restart doesn't restart (`TestLettersNeedCalm`). `esc` and `enter` never wait. `pgup` `pgdn` scroll the output, or the whole where it's all in one on a small screen. `[` and `]` go to the next one's details once it's no longer a question, and `/`, `?`, `p` and the pages' keys work then too.
+
+**Closing never stops it.** While it's under way, closing it goes to the page, and the bar has it. When it's over, the details are under it.
+
+### The bar
+
+While an action runs and its screen isn't open, a bar is on every page and in every details: over the hints, on a phone over the tabs; 3 rows, 1 when short. It says what it's doing, *2 of 4 · Download*, *2 waiting*, for how long, and `p open`. It fills as the head does. When it's over it says how it went, in that colour, until it's been seen; after a failure also as long as others are held back. `p` or a tap opens it. What there's no room for goes from the least of it.
+
+In the place of how an app is, its tile or its row on Services says *updating* and *2 of 4*, and then *updated* or *failed*, until it's been seen.
+
+### The rest
+
+- **Opening what it's done to** shows the action first, while it runs and until how it went was seen. After that the details have a fact at the top, *Last action*, that opens it again.
+- **Several at once**: one runs, the others wait in their order. The screen of the one that runs lists them under *Waiting*.
+- **After a failure** the ones that waited are held back. `Retry` goes on from the step that failed, or, when that only looks whether it works, from the last one before it that did something. It says which: *from step 3*.
+- **Every action has a check at the end**, that what it did works, and says what it finds.
+- **Quitting** while one runs asks, like every question: *Quit?*, with Cancel lit. It says what becomes of the step it's on (it finishes by itself, or stops where it is when opsie itself does the work, or only the check is left), which steps don't run any more, and how many actions wait behind it. It keeps up with the job while it's open. Cancel goes back to what was open, a question included. `ctrl+c` again quits.
+- What was left to finish shows as the job it was the next time opsie opens, with its own times. It doesn't close what's open. Steps that didn't run say "Stopped before the next step, as opsie was closed."
+- Logs keeps what it did, under opsie's own. A kept one opens on the same screen, with the day it was.
+- What an action says is made of its name and what it's done to (`saying.go`): *Update photos*, *Updating photos*, *Updated photos*, *Couldn't update photos*. A new action needs its verb in the table there, or `TestEveryActionCanBeSaid` fails.
 
 ## The approval page
 
@@ -351,19 +387,6 @@ The one part of opsie that's in a browser: where an AI agent that connects from 
 - What can't be asked (expired, a bad link, no passphrase set) is a page with a title and what to do, never bare JSON.
 
 No pictures, no script, and nothing loaded from anywhere; the page's security policy forbids it. `PAGES=<folder> go test ./internal/mcp -run ApprovalPage` writes the pages there to look at.
-
-## Running actions
-
-Every action is a job with steps and a check at the end ([design.md](design.md), "Every action is a job"). How that's shown:
-
-- While it runs, the details it was asked from show its steps in the place of the facts, and leave out what it means and the charts: what it does, how long it has taken, the last line it printed.
-- The pages' row says what runs (right end; on a phone, the row above the tabs), and what came of it until it's been seen.
-- `esc` leaves it running.
-- Quitting while one runs asks, like every question: *Quit?*, with Cancel lit. It says what becomes of the step it's on (it finishes by itself, or stops where it is when opsie itself does the work, or only the check is left), which steps don't run any more, and how many actions wait behind it. It keeps up with the job while it's open. Cancel goes back to what was open, a question included. `ctrl+c` again quits.
-- What was left to finish shows as the job it was the next time opsie opens, with its own times. It doesn't close what's open. Steps that didn't run say "Stopped before the next step, as opsie was closed."
-- Logs keeps what it did, under opsie's own.
-
-The owner finds the way 1.2.1 shows jobs "a usability nightmare" (issue 2 of the project) without saying yet what hurt. Carry over how jobs *work*, keep how they're *shown* simple, and ask before building more than this.
 
 ## The phone's menu
 

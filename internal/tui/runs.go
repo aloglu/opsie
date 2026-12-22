@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -36,7 +37,9 @@ type runRecord struct {
 	Meant   string    `json:"meant,omitempty"`
 	Steps   []runStep `json:"steps"`
 	Out     []string  `json:"out,omitempty"`
-	Last    []string  `json:"last_words,omitempty"`
+	// Last is only in runs of before: the end of the log of what didn't come
+	// up, which is in Out now.
+	Last []string `json:"last_words,omitempty"`
 	// Partly is a job that did only some of what it was asked.
 	Partly bool `json:"partly,omitempty"`
 	// Left is a job that went on after opsie was closed.
@@ -52,7 +55,7 @@ func recordOf(j *job) runRecord {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	r := runRecord{ID: j.id, Title: j.title, Done: j.done, Keys: j.keys, Started: j.started, Ended: j.ended,
-		Err: j.err, Result: j.result, Meant: j.meant, Out: append([]string{}, j.out...), Last: append([]string{}, j.lastWords...), Partly: j.partly, Left: j.left}
+		Err: j.err, Result: j.result, Meant: j.meant, Out: append([]string{}, j.out...), Partly: j.partly, Left: j.left}
 	switch j.state {
 	case runFailed:
 		r.State = "failed"
@@ -62,7 +65,7 @@ func recordOf(j *job) runRecord {
 		r.State = "done"
 	}
 	for _, s := range j.steps {
-		st := runStep{Name: s.name, About: s.about}
+		st := runStep{Name: s.name, About: cmp.Or(s.note, s.about)}
 		switch s.state {
 		case stepDone:
 			st.State = "done"

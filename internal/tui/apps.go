@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -144,6 +145,9 @@ func (m *Model) listTiles() []design.Tile {
 		default:
 			t.Say = "running"
 		}
+		t.Now = m.tileNow(t.ID, func(name string) bool {
+			return slices.ContainsFunc(a.list, func(c priv.Container) bool { return c.Name == name })
+		})
 		out = append(out, t)
 	}
 	var cpus, mems []float64

@@ -28,7 +28,7 @@ func (b *scrollBar) shown() bool { return time.Now().Before(b.until) }
 
 // drawn takes in what was drawn, and reports whether you scrolled it.
 func (b *scrollBar) drawn(place string, out design.Drawing) bool {
-	at := [3]int{out.Scroll, out.Inside, out.Ask}
+	at := [3]int{out.Scroll, out.Inside, out.Act}
 	scrolled := b.touched && place == b.place && at != b.at
 	if place != b.place {
 		b.until = time.Time{} // another page starts without it

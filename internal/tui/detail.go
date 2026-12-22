@@ -30,6 +30,8 @@ const (
 	stageConfirm
 	stageCountdown
 	stageInput
+	// stageJob is an action that was asked for: its steps, and how it went.
+	stageJob
 )
 
 // modal is the detail view of one item. key says what it shows
@@ -50,13 +52,21 @@ type modal struct {
 	fix     health.Fix
 	count   int
 	countID int
-	// answer is the lit answer of a question.
-	answer design.Reply
-	err    string
+	err     string
 	// scroll is how far it's scrolled and most how far it goes, and
-	// askScroll and askMost are the question's.
+	// actScroll and actMost are the action's.
 	scroll, most       int
-	askScroll, askMost int
+	actScroll, actMost int
+	// pick is the choice of an action that's lit, or -1 for none; follow
+	// keeps what it prints at its end.
+	pick   int
+	follow bool
+	// job is the one whose screen it is, at stageJob, and jobState how that
+	// was when what's lit was chosen. record is a run from before, of which
+	// only the record is left.
+	job      *job
+	jobState runState
+	record   bool
 	// input is the field for a fix that asks for a value.
 	input tea.TextInput
 	// direct modals went straight to their one action, so backing out of
@@ -109,23 +119,20 @@ type state struct {
 }
 
 // content is the body of a detail, in the order it's drawn: what it's
-// about, charts, facts, the steps of an action, the rest of its text, and
-// the last lines of a log.
+// about, charts, facts, the rest of its text, and the last lines of a log.
 type content struct {
-	about      []string
-	charts     []design.Chart
-	moment     design.Moment
-	span       span // what the charts are of
-	facts      []design.Fact
-	stepsTitle string
-	steps      []design.Step
-	more       []string
-	logTitle   string
-	log        []design.LogLine
+	about    []string
+	charts   []design.Chart
+	moment   design.Moment
+	span     span // what the charts are of
+	facts    []design.Fact
+	more     []string
+	logTitle string
+	log      []design.LogLine
 }
 
 func (c content) empty() bool {
-	return len(c.about)+len(c.charts)+len(c.facts)+len(c.steps)+len(c.more)+len(c.log) == 0
+	return len(c.about)+len(c.charts)+len(c.facts)+len(c.more)+len(c.log) == 0
 }
 
 // link is a row of a detail view that opens another one.
@@ -225,6 +232,9 @@ func (m *Model) detailFor(key string) detail {
 	return d
 }
 
+// goneTitle is what the details of something that isn't there are called.
+const goneTitle = "Gone"
+
 func (m *Model) detailOf(key string) detail {
 	b := &detailBuilder{t: m.th}
 	switch {
@@ -314,7 +324,7 @@ func (m *Model) detailOf(key string) detail {
 		return d
 	}
 	b.text("This item isn't there anymore.", m.th.subtle)
-	return detail{title: "Gone", body: b.body}
+	return detail{title: goneTitle, body: b.body}
 }
 
 func (m *Model) resultDetail(id string, b *detailBuilder) detail {
@@ -535,21 +545,12 @@ func (d *modal) lightFirst(opens []string, btns []button) {
 	}
 }
 
-// firstReply is the answer that's lit when a question opens: Cancel, and on
-// a phone none.
-func (m *Model) firstReply() design.Reply {
-	if m.phone() {
-		return design.NoReply
-	}
-	return design.No
-}
-
 func (m *Model) chooseFix(f health.Fix) tea.Cmd {
 	if f.Special == "span" {
 		m.modal.span = m.nextSpan(m.kindReadings(f.Args["kind"]))
 		return m.loadHistory()
 	}
-	m.modal.err, m.modal.askScroll, m.modal.answer = "", 0, m.firstReply()
+	m.modal.err, m.modal.actScroll, m.modal.follow, m.modal.pick = "", 0, false, m.firstPick()
 	if f.Input != nil {
 		in := tea.NewTextInput()
 		in.Placeholder = f.Input.Placeholder
@@ -560,7 +561,7 @@ func (m *Model) chooseFix(f health.Fix) tea.Cmd {
 		}
 		m.modal.stage, m.modal.fix, m.modal.input = stageInput, f, in
 		if !m.phone() {
-			m.modal.answer = design.Yes // typing it is the first half of the answer
+			m.modal.pick = 1 // typing it is the first half of the answer
 		}
 		return m.modal.input.Focus()
 	}
@@ -591,6 +592,7 @@ func (m *Model) submitInput() tea.Cmd {
 	}
 	args[f.Input.Arg] = value
 	if !f.Input.Secret {
+		f.Full = strings.ReplaceAll(f.Full, "{"+f.Input.Arg+"}", value)
 		f.Confirm = strings.ReplaceAll(f.Confirm, "{"+f.Input.Arg+"}", value)
 		f.Done = strings.ReplaceAll(f.Done, "{"+f.Input.Arg+"}", value)
 	}
@@ -720,7 +722,7 @@ var portInputRe = regexp.MustCompile(`^\d{1,5}(:\d{1,5})?(/(tcp|udp)| (tcp|udp))
 func (m *Model) confirmFix() tea.Cmd {
 	d := m.modal
 	if d.fix.Countdown > 0 {
-		d.stage, d.count, d.answer = stageCountdown, d.fix.Countdown, m.firstReply()
+		d.stage, d.count, d.pick = stageCountdown, d.fix.Countdown, m.firstPick()
 		d.countID++
 		return countdown(d.countID)
 	}
@@ -741,67 +743,6 @@ func (m *Model) countdownTick(id int) tea.Cmd {
 		return m.runFix(d.fix)
 	}
 	return countdown(id)
-}
-
-// answer gives one of the answers to the question that's open.
-func (m *Model) answer(r design.Reply) tea.Cmd {
-	d := m.modal
-	switch {
-	case r == design.NoReply:
-	case r == design.No:
-		m.leaveStage()
-	case d.stage == stageInput:
-		return m.submitInput()
-	case d.stage != stageConfirm:
-	case r == design.Other:
-		if alt, ok := m.otherWay(d.fix); ok {
-			return m.runFix(alt)
-		}
-	default:
-		return m.confirmFix()
-	}
-	return nil
-}
-
-// askKey handles the keys of a question. Letters don't answer one: a stray
-// key mustn't go ahead.
-func (m *Model) askKey(msg tea.KeyPressMsg) tea.Cmd {
-	d := m.modal
-	answers := m.answers()
-	at := slices.Index(answers, d.answer) // -1 while none is lit
-	typing := d.stage == stageInput
-	switch key := msg.String(); {
-	case key == "esc", !typing && (key == "q" || key == "backspace"):
-		return m.answer(design.No)
-	case key == "enter" && typing && d.answer == design.NoReply:
-		return m.answer(design.Yes) // it ends what's typed, as it does in any field
-	case key == "enter", !typing && key == "space":
-		return m.answer(d.answer)
-	case key == "tab", !typing && (key == "right" || key == "l"):
-		if at++; key == "tab" {
-			at %= len(answers)
-		}
-		d.answer = answers[min(at, len(answers)-1)]
-	case key == "shift+tab", !typing && (key == "left" || key == "h"):
-		if at--; key == "shift+tab" && at < 0 {
-			at = len(answers) - 1
-		}
-		d.answer = answers[max(at, 0)]
-	case key == "up", !typing && key == "k":
-		d.askScroll = max(d.askScroll-1, 0)
-	case key == "down", !typing && key == "j":
-		d.askScroll = min(d.askScroll+1, d.askMost)
-	case key == "pgup":
-		d.askScroll = max(d.askScroll-5, 0)
-	case key == "pgdown":
-		d.askScroll = min(d.askScroll+5, d.askMost)
-	case typing:
-		var cmd tea.Cmd
-		d.input, cmd = d.input.Update(msg)
-		d.err = ""
-		return cmd
-	}
-	return nil
 }
 
 // modalKey handles the keys of an open detail view.
@@ -904,18 +845,8 @@ func (m *Model) modalKey(key string) tea.Cmd {
 			return m.openLink(d.link)
 		}
 		return btns[d.focus].press(m)
-	case "f5":
-		return m.refresh()
-	case "/":
-		return m.openFind()
-	case "?":
-		return m.openKeys()
 	default:
-		for _, tb := range tabs {
-			if key == tb.key {
-				return m.switchTab(tb.id)
-			}
-		}
+		return m.anywhere(key)
 	}
 	return nil
 }

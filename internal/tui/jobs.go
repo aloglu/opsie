@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,10 +25,10 @@ import (
 // each shown as it happens, and a result that says whether the thing
 // works afterwards, not only whether the command returned. Jobs run one
 // at a time; one asked for while another runs waits its turn, and a job
-// that fails holds the ones after it. Leaving a job's detail leaves it
-// running: the header says what it's doing on every page, and keeps how
-// it went until it's been seen. Each finished job is kept as a run, which
-// What happened opens.
+// that fails holds the ones after it. Closing a job's screen leaves it
+// running: the bar says what it's doing on every page, and keeps how it went
+// until it's been seen. Each finished job is kept as a run, which What
+// happened opens.
 
 type runState int
 
@@ -70,6 +71,8 @@ type jobStep struct {
 	started, ended time.Time
 	// note is what it found or did, said after it's done.
 	note string
+	// usual is how long it took the last time, or 0.
+	usual time.Duration
 }
 
 type job struct {
@@ -97,11 +100,9 @@ type job struct {
 	// result is what the check found, when it worked; meant is what it
 	// meant afterwards, like how long the sites were out.
 	result, meant string
-	// last is what it printed last; out, the rest of it.
-	last string
-	out  []string
-	// lastWords are the thing's own last log lines, when it didn't come up.
-	lastWords []string
+	// out is what its commands printed and its checks found, and at the end,
+	// if the thing didn't come up, its own last words.
+	out       []string
 	stopAfter bool
 	seen      bool
 	// answer is a job asked for from a failed one (try again, go back):
@@ -114,13 +115,18 @@ type job struct {
 	// partly is a job that did only some of what it was asked, like
 	// restarting services when one of them wouldn't.
 	partly bool
+	// outSince is when the thing went out in the job this one tries again,
+	// if it did.
+	outSince time.Time
 	// back is what going back to the images before an update needs:
 	// "ref=id" pairs; backTo names them ("2025.11.1").
 	back, backTo string
 	// raw is what the helper answered, for the result's wording.
 	raw json.RawMessage
-	// live says what a step that reports on its own is on now.
+	// live says what a step that reports on its own is on now, and far how
+	// much of it is done.
 	live func() string
+	far  func() float64
 	// after runs on the model when the job ends, however it ends.
 	after func(m *Model, j *job) tea.Cmd
 }
@@ -131,7 +137,6 @@ const jobOutLines = 400
 func (j *job) print(line string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.last = line
 	j.out = append(j.out, line)
 	if len(j.out) > jobOutLines {
 		j.out = j.out[len(j.out)-jobOutLines:]
@@ -146,6 +151,75 @@ func (j *job) current() (int, *jobStep) {
 		}
 	}
 	return -1, nil
+}
+
+// These need the job locked.
+
+// said is what a step that reports on its own is on now.
+func (j *job) said() string {
+	if j.live == nil {
+		return ""
+	}
+	return j.live()
+}
+
+// printing are the operations of a single step that print as they go.
+var printing = map[string]bool{
+	"apt.upgrade": true, "apt.update": true, "apt.autoremove": true, "ufw.install": true, "fail2ban.install": true,
+	"compose.update": true, "compose.up": true, "backup.create": true, "backup.restore": true,
+}
+
+// prints reports whether there will be something to read while it runs.
+func (j *job) prints() bool {
+	return len(j.steps) > 1 || printing[j.fix.Op] || j.live != nil
+}
+
+// changed reports whether it got as far as changing what runs, so that there
+// is something to go back from.
+func (j *job) changed() bool {
+	return slices.ContainsFunc(j.steps, func(s *jobStep) bool { return s.down && !s.started.IsZero() })
+}
+
+// againFrom is the step trying again starts from: the one that failed, or
+// where that only looks, the last one before it that did something.
+func (j *job) againFrom() int {
+	at := slices.IndexFunc(j.steps, func(s *jobStep) bool { return s.state == stepFailed })
+	for at > 0 && j.steps[at].check {
+		at--
+	}
+	return max(at, 0)
+}
+
+// part is how much of it is done. It goes by how long its steps took the last
+// time. The first time they count the same, and the one it's on comes nearer
+// to its end without getting there.
+func (j *job) part() float64 {
+	known := !slices.ContainsFunc(j.steps, func(s *jobStep) bool { return s.usual == 0 })
+	all, done := 0.0, 0.0
+	for _, s := range j.steps {
+		size := 1.0
+		if known {
+			size = max(s.usual.Seconds(), 1)
+		}
+		all += size
+		switch s.state {
+		case stepDone:
+			done += size
+		case stepNow:
+			switch t := time.Since(s.started).Seconds(); {
+			case j.far != nil:
+				done += size * j.far()
+			case known:
+				done += size * min(t/size, .95)
+			default:
+				done += size * .95 * t / (t + 15)
+			}
+		}
+	}
+	if all == 0 {
+		return 0
+	}
+	return done / all
 }
 
 // belongs reports whether the job shows in the detail view key.
@@ -210,14 +284,12 @@ func (m *Model) startJob(j *job) tea.Cmd {
 		}
 		m.jobs = kept
 	}
-	// The question it was the answer to is closed.
-	if m.modal != nil && m.modal.stage != stageView && !j.left {
-		m.modal.stage, m.modal.err, m.modal.arrived, m.modal.scroll = stageView, "", false, 0
-		if m.modal.direct {
-			m.closeModal()
-		}
+	m.timeSteps(j)
+	cmd := m.runNext()
+	if m.modal != nil && !j.left {
+		m.showJob(j) // in the place of where it was asked for
 	}
-	return m.runNext()
+	return cmd
 }
 
 // needsAdmin reports whether any of its steps asks the helper.
@@ -281,7 +353,6 @@ func (m *Model) work(j *job) tea.Cmd {
 			if s.started.IsZero() {
 				s.started = time.Now()
 			}
-			j.last = ""
 			part := j.partOf(i)
 			j.mu.Unlock()
 			err := s.do(priv.WithJob(ctx, part), j)
@@ -325,9 +396,9 @@ func (m *Model) jobDone(j *job) tea.Cmd {
 	state := j.state
 	// How long it was out, from the step that took it down to the check
 	// that saw it back.
-	var down time.Time
+	down := j.outSince
 	for _, s := range j.steps {
-		if s.down && !s.started.IsZero() {
+		if s.down && !s.started.IsZero() && down.IsZero() {
 			down = s.started
 			break
 		}
@@ -343,8 +414,8 @@ func (m *Model) jobDone(j *job) tea.Cmd {
 			j.meant = "It was out for about " + out + "."
 		}
 	}
-	// The detail view it ran in is what's open: it's been seen if so.
-	if m.modal != nil && j.belongs(m.modal.key) {
+	// Its screen, or what it was done to, is what's open: it's been seen.
+	if d := m.modal; d != nil && (d.stage == stageJob && d.job == j || d.stage == stageView && j.belongs(d.key)) {
 		j.seen = true
 	}
 	j.mu.Unlock()
@@ -394,13 +465,14 @@ func (m *Model) jobSpecial(f health.Fix) (tea.Cmd, bool) {
 	case "drop":
 		if j := find(); j != nil {
 			m.dropJob(j)
+			if m.shownJob() == j {
+				m.leaveJob()
+			}
 		}
 		return nil, true
 	case "retry":
 		if j := find(); j != nil {
-			again := m.jobFor(j.fix, j.keys)
-			again.answer = true
-			return m.startJob(again), true
+			return m.retry(j), true
 		}
 		return nil, true
 	case "back":
@@ -418,7 +490,11 @@ func (m *Model) jobSpecial(f health.Fix) (tea.Cmd, bool) {
 			}
 			h.mu.Unlock()
 		}
-		return m.runNext(), true
+		cmd := m.runNext()
+		if j := m.running(); j != nil && m.shownJob() != nil {
+			m.showJob(j)
+		}
+		return cmd, true
 	case "dropheld":
 		for _, h := range slices.Clone(m.jobs) {
 			h.mu.Lock()
@@ -489,7 +565,75 @@ func titled(f health.Fix, name string) string {
 	if f.Full != "" || name == "" || strings.Contains(strings.ToLower(label), strings.ToLower(name)) {
 		return label
 	}
-	return label + " " + name
+	if act, ok := strings.CutSuffix(label, " now"); ok {
+		return act + " " + name + " now"
+	}
+	return strings.TrimSuffix(label, " all") + " " + name
+}
+
+// stepName is what an action's own step is called: the action, as what it's
+// done to is in the title.
+func stepName(f health.Fix) string {
+	return strings.TrimSuffix(strings.TrimSuffix(f.Name(), " all"), " now")
+}
+
+// timeSteps notes how long each step took the last time all of this worked.
+func (m *Model) timeSteps(j *job) {
+	m.loadRuns()
+	for i := len(m.runs) - 1; i >= 0; i-- {
+		r := m.runs[i]
+		if r.Title != j.title || r.State != "done" || len(r.Steps) != len(j.steps) {
+			continue
+		}
+		for k, s := range j.steps {
+			s.usual = r.Steps[k].Took
+		}
+		return
+	}
+}
+
+// retry does a failed job again, though the rest are held.
+func (m *Model) retry(j *job) tea.Cmd {
+	if j.fix.Op != "" {
+		return m.startJob(m.retryJob(j))
+	}
+	// It's done by opsie itself, with the settings as they are now.
+	cmd := m.runFix(j.fix)
+	if again := m.jobs[len(m.jobs)-1]; again.state == runHeld {
+		again.state = runQueued
+		cmd = tea.Batch(cmd, m.runNext())
+	}
+	return cmd
+}
+
+// retryJob is a job that failed, done again from the step that did: what
+// worked before it isn't done twice.
+func (m *Model) retryJob(old *job) *job {
+	j := m.jobFor(old.fix, old.keys)
+	j.answer = true
+	old.mu.Lock()
+	defer old.mu.Unlock()
+	if len(j.steps) != len(old.steps) {
+		return j // it was picked up from an opsie before, which kept less
+	}
+	from := old.againFrom()
+	for i, s := range old.steps[:from] {
+		if s.name != j.steps[i].name || s.state != stepDone {
+			return j
+		}
+	}
+	for i, s := range old.steps[:from] {
+		n := j.steps[i]
+		n.state, n.started, n.ended, n.about, n.note = s.state, s.started, s.ended, s.about, s.note
+	}
+	// What ran before it all is known only from then.
+	j.back, j.backTo, j.outSince = old.back, old.backTo, old.outSince
+	for _, s := range old.steps {
+		if s.down && !s.started.IsZero() && j.outSince.IsZero() {
+			j.outSince = s.started
+		}
+	}
+	return j
 }
 
 // jobFor turns an action into the steps it takes. keys are the detail
@@ -503,7 +647,7 @@ func (m *Model) jobFor(f health.Fix, keys []string) *job {
 		}
 	}
 	if j.done == "" {
-		j.done = j.title + ": done"
+		j.done = did(j.title)
 	}
 	project, container := f.Args["project"], f.Args["container"]
 	switch {
@@ -514,29 +658,33 @@ func (m *Model) jobFor(f health.Fix, keys []string) *job {
 		down.down = true
 		j.steps = []*jobStep{down, m.checkStep(project, "")}
 	case f.Op == "compose.update" || f.Op == "compose.up":
-		s := m.opStep(f.Name(), "every container, keeping the volumes", f.Op, f.Args)
+		s := m.opStep(stepName(f), "every container, keeping the volumes", f.Op, f.Args)
 		s.down = f.Op == "compose.update"
 		j.steps = []*jobStep{s, m.checkStep(project, "")}
 	case f.Op == "docker.restart" || f.Op == "docker.start":
-		s := m.opStep(f.Name(), "docker "+strings.TrimPrefix(f.Op, "docker.")+" "+container, f.Op, f.Args)
+		s := m.opStep(stepName(f), "docker "+strings.TrimPrefix(f.Op, "docker.")+" "+container, f.Op, f.Args)
 		s.down = f.Op == "docker.restart"
 		j.steps = []*jobStep{s, m.checkStep("", container)}
 	case f.Op == "docker.project" && (f.Args["action"] == "restart" || f.Args["action"] == "start"):
-		s := m.opStep(f.Name(), "docker "+f.Args["action"]+" every container of "+project, f.Op, f.Args)
+		s := m.opStep(stepName(f), "docker "+f.Args["action"]+", every container", f.Op, f.Args)
 		s.down = f.Args["action"] == "restart"
 		j.steps = []*jobStep{s, m.checkStep(project, "")}
 	case f.Op == "docker.project" && f.Args["action"] == "stop", f.Op == "docker.stop":
-		s := m.opStep(f.Name(), "", f.Op, f.Args)
+		what := "docker stop " + container
+		if project != "" {
+			what = "docker stop, every container"
+		}
+		s := m.opStep(stepName(f), what, f.Op, f.Args)
 		j.steps = []*jobStep{s, m.stoppedStep(project, container)}
 		m.meanOut(j, project, container, "Stopping it takes it out of service")
 	case (f.Op == "unit.restart" || f.Op == "unit.start" || f.Op == "unit.reload") && f.Args["unit"] != "":
-		s := m.opStep(f.Name(), "systemctl "+strings.TrimPrefix(f.Op, "unit.")+" "+f.Args["unit"], f.Op, f.Args)
+		s := m.opStep(stepName(f), "systemctl "+strings.TrimPrefix(f.Op, "unit.")+" "+f.Args["unit"], f.Op, f.Args)
 		j.steps = []*jobStep{s, unitStep(f.Args["unit"])}
 		if f.Args["unit"] == priv.MCPServiceUnit {
 			j.meaning = "AI agents connected over MCP lose their connection for a moment and connect again."
 		}
 	default:
-		j.steps = []*jobStep{m.opStep(f.Name(), f.Confirm, f.Op, f.Args)}
+		j.steps = []*jobStep{m.opStep(stepName(f), "", f.Op, f.Args)}
 	}
 	if j.meaning == "" {
 		switch f.Op {
@@ -566,20 +714,20 @@ func afterFix(f health.Fix) func(*Model, *job) tea.Cmd {
 
 // funcJob is a job of one step that does its work in this process, like
 // sending a test alert. then takes what the work produced, on the model.
-func (m *Model) funcJob(f health.Fix, keys []string, step string, live func() string, work func() (tea.Msg, error), then func(m *Model, msg tea.Msg) tea.Cmd) *job {
-	j := &job{fix: f, title: f.Label, done: f.Done, keys: slices.Clone(keys), live: live}
+func (m *Model) funcJob(f health.Fix, keys []string, live func() string, work func(j *job) (tea.Msg, error), then func(m *Model, j *job, msg tea.Msg) tea.Cmd) *job {
+	j := &job{fix: f, title: f.Name(), done: f.Done, keys: slices.Clone(keys), live: live}
 	if j.done == "" {
-		j.done = j.title + ": done"
+		j.done = did(j.title)
 	}
 	var msg tea.Msg
-	j.steps = []*jobStep{{name: step, do: func(context.Context, *job) error {
+	j.steps = []*jobStep{{name: stepName(f), do: func(_ context.Context, j *job) error {
 		var err error
-		msg, err = work()
+		msg, err = work(j)
 		return err
 	}}}
 	j.after = func(m *Model, j *job) tea.Cmd {
 		if then != nil {
-			return then(m, msg)
+			return then(m, j, msg)
 		}
 		j.mu.Lock()
 		var err error
@@ -677,13 +825,14 @@ func (m *Model) updatePlan(j *job) {
 			args[k] = v
 		}
 	}
-	stop := ""
+	stop, n := "", 0
 	var back []string
 	var was string
 	for _, c := range m.facts.Containers {
 		if c.Project != project {
 			continue
 		}
+		n++
 		if c.State == "running" {
 			stop = "1"
 		}
@@ -698,18 +847,13 @@ func (m *Model) updatePlan(j *job) {
 		}
 	}
 	j.back, j.backTo = strings.Join(back, " "), was
-	steps, _ := m.stepsOf(f)
-	about := func(name string) string {
-		for _, s := range steps {
-			if s.name == name {
-				return s.about
-			}
-		}
-		return ""
-	}
 	if f.Args[withBackup] != "" {
 		copyArgs := m.backupArgs(project, stop)
-		s := m.opStep("Back up", about("Back up"), "backup.create", copyArgs)
+		about := "it stops while its data is copied"
+		if z := m.appSizes[project]; z.ok {
+			about = "it stops while its " + human.Bytes(z.bytes) + " is copied"
+		}
+		s := m.opStep("Back up", about, "backup.create", copyArgs)
 		inner := s.do
 		s.do = func(ctx context.Context, j *job) error {
 			if err := inner(ctx, j); err != nil {
@@ -724,12 +868,15 @@ func (m *Model) updatePlan(j *job) {
 	for k, v := range args {
 		fetch[k], start[k] = v, v
 	}
-	fetchName := "Download"
-	if f.Args["mode"] == "build" {
-		fetchName = "Build"
+	name, about := "Download", "the newest images there are"
+	if list := m.newIn(project); len(list) > 0 {
+		about = "new images for " + strings.Join(list, ", ")
 	}
-	j.steps = append(j.steps, m.opStep(fetchName, about(fetchName), "compose.update", fetch))
-	recreate := m.opStep("Recreate", "stop the old containers, start new ones on the new images", "compose.update", start)
+	if f.Args["mode"] == "build" {
+		name, about = "Build", "new images from the app's own files, which can take a while"
+	}
+	j.steps = append(j.steps, m.opStep(name, about, "compose.update", fetch))
+	recreate := m.opStep("Recreate", human.Plural(n, "container", "containers")+" on the new images, keeping the volumes", "compose.update", start)
 	recreate.down = true
 	j.steps = append(j.steps, recreate, m.checkStep(project, ""))
 	m.meanOut(j, project, "", "Recreating stops it for a few seconds")
@@ -738,15 +885,45 @@ func (m *Model) updatePlan(j *job) {
 // rollbackJob goes back to the images a failed update replaced.
 func (m *Model) rollbackJob(failed *job) *job {
 	project := failed.fix.Args["project"]
-	label := "Roll back"
+	full := "Roll back " + project
 	if failed.backTo != "" {
-		label = "Roll back to " + failed.backTo
+		full += " to " + failed.backTo
 	}
-	f := health.Fix{Label: label, Op: "compose.rollback", Args: map[string]string{"project": project, "images": failed.back},
-		Done: "Went back to the images " + project + " ran before"}
-	j := m.jobFor(f, failed.keys)
-	j.title = label + " · " + project
-	return j
+	return m.jobFor(health.Fix{Label: "Roll back", Full: full, Op: "compose.rollback", Args: map[string]string{"project": project, "images": failed.back},
+		Done: did(full)}, failed.keys)
+}
+
+// works is what the check found, of what does.
+func (j *job) works(found string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.result = found
+	if _, s := j.current(); s != nil {
+		s.note = found
+	}
+}
+
+// finds is for what a check sees while it waits: each thing is printed once,
+// until it's something else.
+func (j *job) finds() func(string) {
+	was := ""
+	return func(s string) {
+		if s != was {
+			was = s
+			j.print(s)
+		}
+	}
+}
+
+// printLast adds the last words of what didn't come up.
+func printLast(ctx context.Context, j *job, runner ops.Runner, project, container string, admin priv.Caller) {
+	name, lines := lastWordsOf(ctx, runner, project, container, admin)
+	if len(lines) > 0 {
+		j.print("The last that " + name + " wrote:")
+	}
+	for _, l := range lines {
+		j.print(l)
+	}
 }
 
 // checkStep sees that a container or app works after it's started: every
@@ -776,17 +953,13 @@ func (m *Model) checkStep(project, container string) *jobStep {
 		var found []string
 		// Running, and healthy if it has a check.
 		if project != "" && len(up) > 0 {
-			if err := waitUp(ctx, admin, project, up); err != nil {
-				j.mu.Lock()
-				j.lastWords = lastWordsOf(ctx, runner, project, container, admin)
-				j.mu.Unlock()
+			if err := waitUp(ctx, admin, project, up, j.finds()); err != nil {
+				printLast(ctx, j, runner, project, container, admin)
 				return err
 			}
 		} else if container != "" {
-			if err := waitContainer(ctx, admin, container); err != nil {
-				j.mu.Lock()
-				j.lastWords = lastWordsOf(ctx, runner, "", container, admin)
-				j.mu.Unlock()
+			if err := waitContainer(ctx, admin, container, j.finds()); err != nil {
+				printLast(ctx, j, runner, "", container, admin)
 				return err
 			}
 		}
@@ -795,25 +968,30 @@ func (m *Model) checkStep(project, container string) *jobStep {
 		j.mu.Unlock()
 		found = append(found, "running")
 		if tunnel != "" {
-			n, err := waitTunnel(ctx, admin, tunnel)
+			n, err := waitTunnel(ctx, admin, tunnel, j.finds())
 			if err != nil {
 				return err
 			}
-			found = append(found, human.Plural(n, "connection", "connections")+" to Cloudflare")
+			if n > 0 {
+				found = append(found, human.Plural(n, "connection", "connections")+" to Cloudflare")
+			}
 		}
 		if len(urls) > 0 {
-			ok, bad, err := waitSites(ctx, urls)
+			ok, bad, err := waitSites(ctx, urls, j.finds())
 			if err != nil {
 				return err
 			}
 			if len(bad) > 0 {
 				return fmt.Errorf("it's running, but %d of %d sites don't answer: %s", len(bad), len(urls), strings.Join(bad, "; "))
 			}
-			found = append(found, fmt.Sprintf("%d of %d sites answer", ok, len(urls)))
+			switch len(urls) {
+			case 1:
+				found = append(found, "its site answers")
+			default:
+				found = append(found, fmt.Sprintf("%d of %d sites answer", ok, len(urls)))
+			}
 		}
-		j.mu.Lock()
-		j.result = strings.Join(found, " · ")
-		j.mu.Unlock()
+		j.works(strings.Join(found, " · "))
 		return nil
 	}}
 }
@@ -831,46 +1009,59 @@ func (m *Model) stoppedStep(project, container string) *jobStep {
 				return errors.New(c.Name + " is still running")
 			}
 		}
-		j.mu.Lock()
-		j.result = "stopped"
-		j.mu.Unlock()
+		j.works("stopped")
 		return nil
 	}}
 }
 
-// unitStep sees that a service runs after it's started.
+// unitStep sees that a service runs after it's started, or that what only
+// runs once did.
 func unitStep(unit string) *jobStep {
 	return &jobStep{name: "See that it runs", about: "systemctl is-active " + unit, up: true, check: true, do: func(ctx context.Context, j *job) error {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		state := ""
+		say, state := j.finds(), ""
 		for {
-			out, _ := exec.CommandContext(ctx, "systemctl", "is-active", "--", unit).Output()
-			state = strings.TrimSpace(string(out))
-			if state == "active" {
-				j.mu.Lock()
-				j.result = "running"
-				j.mu.Unlock()
-				return nil
+			out, _ := exec.CommandContext(ctx, "systemctl", "show", "-p", "Type,Result,ActiveState", "--", unit).Output()
+			ran := false
+			state, ran = unitState(string(out))
+			if state != "" {
+				say(unit + " is " + state)
 			}
-			if state == "failed" {
+			switch {
+			case state == "active":
+				j.works("running")
+				return nil
+			case ran:
+				j.works("it ran, and is done")
+				return nil
+			case state == "failed":
 				return errors.New(unit + " failed to start. Its log usually says why")
 			}
 			select {
 			case <-ctx.Done():
-				if state == "" {
-					state = "not running"
-				}
-				return errors.New(unit + " is " + state)
+				return errors.New(unit + " is " + cmp.Or(state, "not running"))
 			case <-time.After(time.Second):
 			}
 		}
 	}}
 }
 
+// unitState reads how a unit is from systemctl show. ran is one that does its
+// work and ends, and has: it isn't active any more.
+func unitState(show string) (state string, ran bool) {
+	is := map[string]string{}
+	for _, l := range strings.Split(show, "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(l), "=")
+		is[k] = v
+	}
+	state = is["ActiveState"]
+	return state, is["Type"] == "oneshot" && state == "inactive" && is["Result"] == "success"
+}
+
 // waitContainer waits for a container to be running, and healthy when it
 // has a check.
-func waitContainer(ctx context.Context, admin priv.Caller, name string) error {
+func waitContainer(ctx context.Context, admin priv.Caller, name string, say func(string)) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	last := name + " didn't start"
@@ -888,9 +1079,11 @@ func waitContainer(ctx context.Context, admin priv.Caller, name string) error {
 				case c.Health != "" && c.Health != "healthy":
 					last = name + " is " + c.Health
 				default:
+					say(name + " is " + cmp.Or(c.Health, "running"))
 					return nil
 				}
 			}
+			say(last)
 		}
 		select {
 		case <-ctx.Done():
@@ -902,7 +1095,7 @@ func waitContainer(ctx context.Context, admin priv.Caller, name string) error {
 
 // waitTunnel waits for a tunnel connector to be connected to Cloudflare,
 // and says on how many connections.
-func waitTunnel(ctx context.Context, admin priv.Caller, name string) (int, error) {
+func waitTunnel(ctx context.Context, admin priv.Caller, name string, say func(string)) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for {
@@ -917,8 +1110,10 @@ func waitTunnel(ctx context.Context, admin priv.Caller, name string) (int, error
 					return 0, nil
 				}
 				if t.Ready > 0 {
+					say(name + " has " + human.Plural(t.Ready, "connection", "connections") + " to Cloudflare")
 					return t.Ready, nil
 				}
+				say(name + " isn't connected to Cloudflare yet")
 			}
 		}
 		select {
@@ -931,7 +1126,7 @@ func waitTunnel(ctx context.Context, admin priv.Caller, name string) (int, error
 
 // waitSites visits each address until they all answer, or a minute is
 // up, and says how many did and what's wrong with the rest.
-func waitSites(ctx context.Context, urls []string) (ok int, bad []string, err error) {
+func waitSites(ctx context.Context, urls []string, say func(string)) (ok int, bad []string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	targets := make([]sites.Target, len(urls))
@@ -949,8 +1144,14 @@ func waitSites(ctx context.Context, urls []string) (ok int, bad []string, err er
 			}
 		}
 		if len(bad) == 0 {
+			if len(urls) == 1 {
+				say(hostOf(urls[0]) + " answers")
+			} else {
+				say(fmt.Sprintf("all %d sites answer", ok))
+			}
 			return ok, nil, nil
 		}
+		say("no answer yet: " + strings.Join(bad, ", "))
 		select {
 		case <-ctx.Done():
 			return ok, bad, nil
@@ -960,11 +1161,11 @@ func waitSites(ctx context.Context, urls []string) (ok int, bad []string, err er
 }
 
 // lastWordsOf is the last few lines a container that didn't come up
-// wrote, or the first of an app's that isn't running.
-func lastWordsOf(ctx context.Context, runner ops.Runner, project, container string, admin priv.Caller) []string {
+// wrote, or the first of an app's that isn't running, and which it is.
+func lastWordsOf(ctx context.Context, runner ops.Runner, project, container string, admin priv.Caller) (name string, lines []string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	name := container
+	name = container
 	if name == "" {
 		var list []priv.Container
 		if admin.Call(ctx, "docker.list", nil, &list) == nil {
@@ -977,19 +1178,18 @@ func lastWordsOf(ctx context.Context, runner ops.Runner, project, container stri
 		}
 	}
 	if name == "" {
-		return nil
+		return "", nil
 	}
 	var text string
-	if err := runner.Run(ctx, "docker.logs", map[string]string{"container": name, "tail": "5"}, &text); err != nil {
-		return nil
+	if err := runner.Run(ctx, "docker.logs", map[string]string{"container": name, "tail": "20"}, &text); err != nil {
+		return name, nil
 	}
-	var lines []string
 	for _, l := range strings.Split(strings.TrimSpace(text), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
 			lines = append(lines, l)
 		}
 	}
-	return lines[max(len(lines)-3, 0):]
+	return name, lines[max(len(lines)-8, 0):]
 }
 
 // covers reports whether an action's line in the audit log is part of this

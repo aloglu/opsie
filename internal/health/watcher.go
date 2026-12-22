@@ -109,7 +109,7 @@ func watcher(w Watcher, now time.Time) Result {
 		r.Detail = append([]string{"The last alert couldn't be sent: " + w.SendError + ". It's tried again on the next check."}, r.Detail...)
 	}
 	if len(targets) > 0 {
-		r.Fixes = append(r.Fixes, Fix{Label: "Send test", Special: "notify:test"})
+		r.Fixes = append(r.Fixes, Fix{Label: "Send test", Full: "Send a test alert", Special: "notify:test"})
 	} else {
 		r.Fixes = append(r.Fixes, Fix{Label: "Set up alerts", Special: "tab:settings"})
 	}

@@ -299,7 +299,16 @@ func (r ridge) draw(p *design.Pen, y int, t *design.Tile, color design.RGB, on b
 		name, quiet = ink, ink
 	}
 	p.Text(margin, y, design.Fit(t.Name, r.sky-margin-1), name, true)
-	p.Text(margin, y+1, design.Fit(t.State, r.sky-margin-1), said(t.Level, quiet), t.Level != design.Calm)
+	if room := r.sky - margin - 1; t.Now != nil {
+		ink, _ := Design{}.Act(p, margin-1, y+1, room+1, 1, t.Now.Stage, t.Now.Level, t.Now.Part)
+		say := t.Now.Title + " " + t.Now.Say
+		if design.Width(say) > room {
+			say = t.Now.Title
+		}
+		p.Text(margin, y+1, design.Fit(say, room), ink, true)
+	} else {
+		p.Text(margin, y+1, design.Fit(t.State, room), said(t.Level, quiet), t.Level != design.Calm)
+	}
 
 	if r.w > 0 {
 		// It stands on a line, so there's a horizon on a quiet day too.

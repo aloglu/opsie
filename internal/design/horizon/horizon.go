@@ -114,6 +114,29 @@ func said(l design.Level, calm design.RGB) design.RGB {
 	return calm
 }
 
+// An action is a day: the sea lights up from the left as far as it is, with
+// the sun where it's got to.
+var (
+	sea   = through("#1d4f6e", "#2b6f8a")
+	deep  = through("#162838", "#13212d")
+	noon  = through("#a5d08d", "#6fb39a")
+	dusk  = through("#f4bd5c", "#d9984a")
+	fire  = through("#f47766", "#d5604f")
+	foam  = design.Hex("#d3ebf0")
+	light = through("#7fd0e6", "#5fb4cf")
+)
+
+// over is the color of an action that went like that.
+func over(l design.Level) *ramp {
+	switch l {
+	case design.Warn:
+		return dusk
+	case design.Bad:
+		return fire
+	}
+	return noon
+}
+
 // margin is the room on both sides of a page.
 const margin = 2
 
@@ -236,13 +259,6 @@ func (Design) Nav(p *design.Pen, y int, s *design.Screen) {
 		x += w - apart
 	}
 	room := p.W - x - 4
-	if s.Job.Text != "" {
-		text := design.Fit(s.Job.Text, room)
-		w := design.Width(text)
-		p.Right(p.W-2, y, text, said(s.Job.Level, ink), true)
-		p.Tap(p.W-2-w, y, w, 1, design.OpenJob, "")
-		return
-	}
 	if where := s.Host + "  " + s.Clock; design.Width(where) <= room {
 		p.Right(p.W-2, y, where, idle, false)
 	} else if design.Width(s.Clock) <= room {
@@ -379,6 +395,55 @@ func (Design) Heading(p *design.Pen, y int, title string) int {
 func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
 	strip(p, x, y, w, h, l)
 	return ink
+}
+
+// --- actions ---
+
+// Act is the sea with the sun over it, and in the light of how it went once
+// it's over.
+func (Design) Act(p *design.Pen, x, y, w, h int, s design.Stage, l design.Level, part float64) (ink_, quiet design.RGB) {
+	paint := func(from, to int, f *ramp) {
+		for i := from; i < to; i++ {
+			p.Rect(x+i, y, 1, h, f.at(float64(i)/float64(w)))
+		}
+	}
+	switch s {
+	case design.Asking:
+		strip(p, x, y, w, h, design.Calm)
+		return ink, foam
+	case design.Over:
+		paint(0, w, over(l))
+		return ground, ground
+	}
+	n := 0
+	if part > 0 {
+		n = max(int(design.Clamp(part)*float64(w)+.5), 1)
+	}
+	paint(n, w, deep)
+	paint(0, n, sea)
+	return ink, foam
+}
+
+// Step is quiet until its turn comes: then the light is on it.
+func (Design) Step(p *design.Pen, x, y, w, h, label, i int, s design.StepState) (mark, ink_, quiet design.RGB) {
+	back := design.Mix(panel, button, .3)
+	p.Rect(x, y, w, h, back)
+	mark, ink_, quiet = soft, idle, design.Mix(soft, idle, .5)
+	f := light
+	switch s {
+	case design.Done:
+		wash(p, x, y, w, h, back, noon[0], .26)
+		return noon[0], ink, foam
+	case design.Running:
+	case design.Failed:
+		f = fire
+	default:
+		return mark, ink_, quiet
+	}
+	for i := range w {
+		p.Rect(x+i, y, 1, h, f.at(float64(i)/float64(w)))
+	}
+	return ground, ground, ground
 }
 
 // --- the log ---

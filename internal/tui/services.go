@@ -440,7 +440,7 @@ func unitFixes(u systemd.Unit) []health.Fix {
 	switch u.FileState {
 	case "enabled":
 		if !priv.Vital(u.Name) {
-			out = append(out, health.Fix{Label: "Disable", Full: "Don't start " + short + " at boot", Op: "unit.disable", Args: args, Danger: true,
+			out = append(out, health.Fix{Label: "Disable", Full: "Keep " + short + " from starting at boot", Op: "unit.disable", Args: args, Danger: true,
 				Confirm: short + " won't start when the server boots anymore. It keeps running now.", Done: short + " won't start at boot"})
 		}
 	case "disabled":

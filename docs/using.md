@@ -81,18 +81,19 @@ Buttons appear in order of impact:
 
 Each button shows a single-letter shortcut that works only while the detail view is open. Use `←`/`→` or `tab` to select a button and `enter` to run it.
 
-Every action that changes the server opens a confirmation prompt with **Cancel** selected by default and shortcut letters disabled, preventing accidental changes.
+Every action that changes the server asks first and shows its steps. **Cancel** is selected by default. Select another choice with `↑`/`↓` and press `enter`, or press its letter. Letters and taps work only after a half-second pause, which prevents accidental changes.
 
-### Running jobs
+### Running actions
 
-When you run an action (such as updating or restarting an app), opsie shows each step live with elapsed time and command output. After the change completes, opsie verifies that the service or container is healthy and reports total downtime.
+When you run an action (such as updating or restarting an app), the same screen shows each step live with its time and the command output. After the change completes, opsie verifies that the service or container is healthy and reports total downtime.
 
-- Press `esc` to leave the job running in the background. The top bar shows progress and completion status.
-- Starting a second action queues it automatically.
-- If a step fails, opsie stops, shows the error and recent container logs, pauses queued jobs, and offers **Retry** or **Roll back** (for failed updates).
-- If you quit while a job is running, opsie asks first. The current step finishes in the background. Later steps and queued jobs do not run.
+- Press `esc` to close the screen. The action continues, and a bar at the bottom of every page shows its progress and result. Press `p` or tap the bar to open the action again.
+- Starting a second action queues it automatically. The bar shows how many actions wait, and the open screen lists them.
+- Select **Stop after this step** to run no further steps.
+- If a step fails, opsie stops, shows the error and recent container logs, and holds back queued actions. **Retry** continues from the failed step, or repeats the change if only the check after it failed. **Roll back** returns a failed update to the previous images. **Continue** runs the held actions, and **Discard rest** removes them.
+- If you quit while an action is running, opsie asks first. The current step finishes in the background. Later steps and queued actions do not run.
 - If your connection drops, the current step also finishes. The next time you open opsie, it shows how that step ended.
-- Past job records are saved in `~/.local/state/opsie/runs.jsonl` and can be viewed in **Logs → opsie's own** or **Overview → Everything that happened**.
+- Past actions are saved in `~/.local/state/opsie/runs.jsonl` and can be viewed in **Logs → opsie's own** or **Overview → Everything that happened**.
 
 ## Logs
 

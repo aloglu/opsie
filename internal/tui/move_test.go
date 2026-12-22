@@ -101,16 +101,25 @@ func TestSettingsTravel(t *testing.T) {
 	os.WriteFile(cfgFile, []byte("theme = \"mono\"\n"), 0o600)
 	m.modal = &modal{key: "restoreall"}
 	wrong, _, _ := backup.NewKey()
-	m.restoreSettings(wrong)
+	with := func(key string) health.Fix {
+		return health.Fix{Label: "Restore settings", Full: "Restore opsie's settings", Special: "move:settings", Args: map[string]string{"identity": key}}
+	}
+	m.runFix(with(wrong))
 	finishJob(t, m)
 	if r := m.moving().report; len(r) == 0 || r[0].status != health.Crit {
 		t.Fatalf("a wrong key brought settings back: %+v", r)
 	}
+	if text := actText(m); !strings.Contains(text, "Couldn't restore opsie's settings") || !strings.Contains(text, "the secret key doesn't open them") {
+		t.Errorf("it doesn't say what's wrong:\n%s", text)
+	}
 	if data, _ := os.ReadFile(cfgFile); string(data) != "theme = \"mono\"\n" {
 		t.Fatalf("a wrong key changed the settings: %s", data)
 	}
-	m.restoreSettings(secret)
+	m.runFix(with(secret))
 	finishJob(t, m)
+	if text := actText(m); !strings.Contains(text, "Restored opsie's settings") || !strings.Contains(text, "> ✓ opsie's settings are the ones from") {
+		t.Errorf("it doesn't say what it did:\n%s", text)
+	}
 	if m.env.Config.CheckSeconds != 77 || m.env.Config.Notify.NtfyURL != "https://ntfy.sh/a-long-secret-topic" {
 		t.Errorf("settings not in use: %+v", m.env.Config.Notify)
 	}

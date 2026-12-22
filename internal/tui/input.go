@@ -11,6 +11,7 @@ const pageRows = 15
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.held = nil
+	m.pressed()
 	key := msg.String()
 	switch {
 	case key == "ctrl+c":
@@ -18,7 +19,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case m.find != nil:
 		return m.findKey(msg)
 	case m.modal != nil && m.modal.stage != stageView:
-		return m.askKey(msg)
+		return m.actKey(msg)
 	case m.modal != nil:
 		return m.modalKey(key)
 	case m.tab == tabLogs && m.logs.typing:
@@ -84,6 +85,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	case "r", "f5":
 		return m.refresh()
+	case barKey:
+		return m.openBar()
 	case "tab":
 		return m.switchTab((m.tab + 1) % tabCount)
 	case "shift+tab":
@@ -116,6 +119,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		if msg.Button != tea.MouseLeft {
 			return nil
 		}
+		m.pressed()
 		// What was drawn last is on top.
 		for i := len(m.targets) - 1; i >= 0; i-- {
 			t := m.targets[i]
@@ -138,7 +142,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		case m.find != nil:
 			m.findMove(delta / 2)
 		case m.modal != nil && m.modal.stage != stageView:
-			m.modal.askScroll = min(max(m.modal.askScroll+delta, 0), m.modal.askMost)
+			m.scrollAct(delta)
 		case m.modal != nil:
 			m.modal.scroll = min(max(m.modal.scroll+delta, 0), m.modal.most)
 		default:

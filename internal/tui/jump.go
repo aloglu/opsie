@@ -53,7 +53,7 @@ func (m *Model) place(d *modal) string {
 // before. Like the arrows on a page, it stops at the ends.
 func (m *Model) jump(later bool) tea.Cmd {
 	d := m.modal
-	if d == nil || d.stage != stageView {
+	if d == nil || d.asking() || d.direct {
 		return nil
 	}
 	i, ids := m.at(d)

@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -165,7 +167,7 @@ func TestEveryDesignFitsEverySize(t *testing.T) {
 				s := sample()
 				ids, _ := itemIDs(s.Overview)
 				s.Flash = design.Note{Text: strings.Repeat("a long message ", 20), Level: design.Warn}
-				s.Job = design.Note{Text: strings.Repeat("a long job ", 20)}
+				s.Bar = &design.Bar{Title: strings.Repeat("a long action ", 20), Say: strings.Repeat("a long step ", 20), Stage: design.Going, Part: .4, Clock: "1:00:41", Wait: "2 waiting", Key: "p"}
 				scroll := 0
 				for _, id := range ids {
 					s.Selected = id
@@ -306,7 +308,6 @@ func TestEveryDesignDrawsDetails(t *testing.T) {
 	for _, d := range Designs {
 		for _, w := range widths {
 			s := sheet()
-			s.Detail.Steps, s.Detail.StepsTitle = running().Detail.Steps, "Update photos"
 			at := fmt.Sprintf("%s at %d", d.Name(), w)
 			out := design.Draw(d, w, 90, s, design.View{})
 			fits(t, at, out.Text, w, 90)
@@ -325,7 +326,7 @@ func TestEveryDesignDrawsDetails(t *testing.T) {
 			if links = slices.Compact(links); !slices.Equal(links, []string{"site:photos", "in:a", "in:b", "ctr:a", "ctr:b"}) {
 				t.Errorf("%s: the links are %v", at, links)
 			}
-			has(t, at, ansi.Strip(out.Text), []string{"Killed 3", "CPU", "Memory", "2.4.1", "photos.example.org", "~/apps/photos", "Update photos", "Pull the new image", "12s", "Containers", "photos-db", "up 9d", "It last wrote", "server listening", "×14", "Raise limit", "Close"}, w)
+			has(t, at, ansi.Strip(out.Text), []string{"Killed 3", "CPU", "Memory", "2.4.1", "photos.example.org", "~/apps/photos", "Containers", "photos-db", "up 9d", "It last wrote", "server listening", "×14", "Raise limit", "Close"}, w)
 			if out.Most != 0 {
 				t.Errorf("%s: it all fits, but %d rows are out of sight", at, out.Most)
 			}
@@ -355,38 +356,192 @@ func TestEveryDesignShowsTheLitLink(t *testing.T) {
 	}
 }
 
-// A question has all its answers, and what doesn't fit of its text can be
-// scrolled to.
+// An action's screen has all its choices, and what doesn't fit of what it says
+// can be scrolled to.
 func TestEveryDesignAsks(t *testing.T) {
 	for _, d := range Designs {
 		for _, w := range widths {
 			for _, h := range []int{16, 24, 50} {
 				s := asked(sheet())
-				s.Ask.Other, s.Ask.Picked = "Without a backup", design.Other
-				for i := range 30 {
-					s.Ask.Say = append(s.Ask.Say, fmt.Sprintf("step %d", i))
+				for i := range 40 {
+					s.Act.About = append(s.Act.About, fmt.Sprintf("line %d", i))
 				}
 				at := fmt.Sprintf("%s at %dx%d", d.Name(), w, h)
 				out := design.Draw(d, w, h, s, design.View{})
-				var ids []string
-				for _, g := range out.Targets {
-					if g.Do == design.Answer {
-						ids = append(ids, g.ID)
-					}
+				if got, want := chosen(out), []string{"esc", "u", "w"}; !slices.Equal(got, want) {
+					t.Errorf("%s: the choices are %v, not %v", at, got, want)
 				}
-				for _, id := range []string{"no", "other", "yes"} {
-					if !slices.Contains(ids, id) {
-						t.Errorf("%s: no way to answer %s: %v", at, id, ids)
-					}
-				}
-				if out.AskMost == 0 {
+				if out.ActMost == 0 {
 					t.Errorf("%s: it can't all fit, but there's nothing to scroll", at)
 				}
-				out = design.Draw(d, w, h, s, design.View{Ask: 999})
+				out = design.Draw(d, w, h, s, design.View{Act: 999})
 				fits(t, at, out.Text, w, h)
-				if !strings.Contains(ansi.Strip(out.Text), "step 29") {
+				if !strings.Contains(ansi.Strip(out.Text), "line 39") {
 					t.Errorf("%s: the end of it can't be reached", at)
 				}
+			}
+		}
+	}
+}
+
+// chosen are the keys of the choices there are to tap, top to bottom. What's
+// around them is the first one's too.
+func chosen(out design.Drawing) (keys []string) {
+	for i, g := range out.Targets {
+		if g.Do == design.Choose && !(i == 0 && g.X == 0 && g.Y == 0) {
+			keys = append(keys, g.ID)
+		}
+	}
+	return keys
+}
+
+// Whatever stage an action is in, everything about it is there where there's
+// room for it, and its choices always are.
+func TestEveryDesignDrawsActions(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			for _, h := range []int{10, 24, 34, 60} {
+				for name, make := range map[string]func() *design.Screen{"ask": func() *design.Screen { return asked(sheet()) }, "going": going, "worked": worked, "failed": failed, "typed": typed} {
+					s := make()
+					at := fmt.Sprintf("%s, %s at %dx%d", d.Name(), name, w, h)
+					out := design.Draw(d, w, h, s, design.View{End: true})
+					fits(t, at, out.Text, w, h)
+					var want []string
+					for _, c := range s.Act.Choices {
+						want = append(want, c.Key)
+					}
+					if got := chosen(out); !slices.Equal(got, want) {
+						t.Errorf("%s: the choices are %v, not %v", at, got, want)
+					}
+					if h < 60 || w < 45 {
+						continue
+					}
+					says := []string{s.Act.Title}
+					for _, x := range s.Act.Steps {
+						says = append(says, x.Name, x.Took)
+					}
+					for _, l := range s.Act.Output {
+						says = append(says, l.Say)
+					}
+					for _, l := range s.Act.Next {
+						says = append(says, l.Name)
+					}
+					for _, c := range s.Act.Choices {
+						says = append(says, c.Label)
+					}
+					has(t, at, ansi.Strip(out.Text), says, w)
+				}
+			}
+		}
+	}
+}
+
+// From the question to its end nothing of an action jumps: its title and its
+// steps stay where they are.
+func TestActionsStay(t *testing.T) {
+	alone := func() *design.Screen { // the others have nothing waiting for them
+		s := going()
+		s.Act.Next = nil
+		return s
+	}
+	for _, d := range Designs {
+		for _, w := range []int{45, 80, 130} {
+			for _, h := range []int{24, 40, 60, 90} {
+				var was []int
+				for _, make := range []func() *design.Screen{func() *design.Screen { return asked(sheet()) }, alone, worked} {
+					rows := strings.Split(ansi.Strip(design.Draw(d, w, h, make(), design.View{End: true}).Text), "\n")
+					var at []int
+					for _, say := range []string{"photos", "Back up", "Download"} {
+						at = append(at, slices.IndexFunc(rows, func(l string) bool { return strings.Contains(l, say) }))
+					}
+					// A phone says what each step does only in the question.
+					if design.IsPhone(w) {
+						at = at[:2]
+					}
+					if was != nil && !slices.Equal(at, was) {
+						t.Errorf("%s at %dx%d: the title and the steps went from rows %v to %v", d.Name(), w, h, was, at)
+					}
+					was = at
+				}
+			}
+		}
+	}
+}
+
+// What an action prints is in sight at its end while it runs, and can be
+// scrolled back.
+func TestOutputFollows(t *testing.T) {
+	for _, d := range Designs {
+		for _, size := range [][2]int{{45, 44}, {80, 30}, {130, 50}} {
+			s := going()
+			s.Act.Output = nil
+			for i := range 100 {
+				s.Act.Output = append(s.Act.Output, design.LogLine{Say: fmt.Sprintf("line %d.", i)})
+			}
+			at := fmt.Sprintf("%s at %dx%d", d.Name(), size[0], size[1])
+			out := design.Draw(d, size[0], size[1], s, design.View{End: true})
+			if text := ansi.Strip(out.Text); !strings.Contains(text, "line 99.") || out.Act != out.ActMost || out.ActMost == 0 {
+				t.Errorf("%s: it's at %d of %d, and not at the end", at, out.Act, out.ActMost)
+			}
+			if text := ansi.Strip(design.Draw(d, size[0], size[1], s, design.View{}).Text); !strings.Contains(text, "line 0.") {
+				t.Errorf("%s: its start can't be reached", at)
+			}
+		}
+	}
+}
+
+// The bar is right over the keys, or a phone's pages, on every page. It opens
+// the action, and says what it is whole.
+func TestEveryDesignDrawsTheBar(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths[1:] {
+			for _, h := range []int{24, 44} {
+				for name, act := range map[string]*design.Screen{"going": going(), "worked": worked(), "failed": failed()} {
+					for _, page := range []*design.Screen{sample(), tiles(), logs()} {
+						s := barred(page, act, "updating")
+						at := fmt.Sprintf("%s, %s at %dx%d", d.Name(), name, w, h)
+						out := design.Draw(d, w, h, s, design.View{Follow: true})
+						fits(t, at, out.Text, w, h)
+						i := slices.IndexFunc(out.Targets, func(g design.Target) bool { return g.Do == design.OpenAct })
+						if i < 0 {
+							t.Fatalf("%s: nothing opens it", at)
+						}
+						keys, tall := 1, 3
+						if design.IsPhone(w) {
+							keys = 3
+						}
+						if h < 32 {
+							tall = 1
+						}
+						if g := out.Targets[i]; g.X != 0 || g.W != w || g.H != tall || g.Y+g.H != h-keys {
+							t.Errorf("%s: it's at %+v", at, g)
+						}
+						row := strings.Split(ansi.Strip(out.Text), "\n")[out.Targets[i].Y+tall/2]
+						if !strings.Contains(row, s.Bar.Title) || !strings.Contains(row, s.Bar.Clock) {
+							t.Errorf("%s: it says %q", at, row)
+						}
+						if w >= 100 && !strings.Contains(row, s.Bar.Wait) {
+							t.Errorf("%s: it doesn't say what waits: %q", at, row)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// What's being done to an app is on its tile.
+func TestTilesSayWhatIsDone(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range widths {
+			s := barred(tiles(), going(), "updating")
+			s.Bar = nil
+			text := ansi.Strip(design.Draw(d, w, 80, s, design.View{}).Text)
+			if !strings.Contains(text, "updating") {
+				t.Errorf("%s at %d: it doesn't say so", d.Name(), w)
+			}
+			if w >= 45 && !strings.Contains(text, "3 of 4") {
+				t.Errorf("%s at %d: it doesn't say how far", d.Name(), w)
 			}
 		}
 	}
@@ -444,25 +599,23 @@ func TestEveryScreenFitsEverySize(t *testing.T) {
 					at := fmt.Sprintf("%s, %s at %dx%d", d.Name(), sc.name, w, h)
 					out := design.Draw(d, w, h, s, design.View{Follow: true})
 					fits(t, at, out.Text, w, h)
-					answers, line := 0, false
+					line := false
 					for _, g := range out.Targets {
 						if g.X < 0 || g.Y < 0 || g.X+g.W > w || g.Y+g.H > h {
 							t.Errorf("%s: a tap is off the screen: %+v", at, g)
 						}
 						switch g.Do {
-						case design.Answer:
-							answers++
-						case design.Stay, design.Press, design.Dismiss:
+						case design.Choose, design.Stay, design.Press, design.Dismiss:
 						case design.ReadLine:
 							line = line || g.ID == strconv.Itoa(s.Log.Selected)
 						default:
-							if s.Ask != nil {
+							if s.Act != nil && s.Act.Stage == design.Asking {
 								t.Errorf("%s: %+v can be pressed behind a question", at, g)
 							}
 						}
 					}
-					if s.Ask != nil && answers != 3 {
-						t.Errorf("%s: %d ways to answer", at, answers)
+					if s.Act != nil && len(chosen(out)) != len(s.Act.Choices) {
+						t.Errorf("%s: the choices are %v", at, chosen(out))
 					}
 					if s.Log != nil && !line {
 						t.Errorf("%s: the selected line isn't in sight", at)
@@ -732,4 +885,95 @@ func spaced(text, s string) bool {
 		words[i] = regexp.QuoteMeta(words[i])
 	}
 	return regexp.MustCompile(strings.Join(words, ` +`)).MatchString(text)
+}
+
+// glyph is a character on the screen, as it's drawn.
+type glyph struct {
+	r        rune
+	ink, bed design.RGB
+}
+
+var sgr = regexp.MustCompile("\x1b\\[([0-9;]*)m|([^\x1b])")
+
+// glyphs reads a drawn screen back, a row at a time.
+func glyphs(text string) [][]glyph {
+	var out [][]glyph
+	for _, line := range strings.Split(text, "\n") {
+		var row []glyph
+		var ink, bed design.RGB
+		for _, m := range sgr.FindAllStringSubmatch(line, -1) {
+			if m[2] != "" {
+				r, _ := utf8.DecodeRuneInString(m[2])
+				row = append(row, glyph{r, ink, bed})
+				if ansi.StringWidth(m[2]) > 1 {
+					row = append(row, glyph{' ', ink, bed})
+				}
+				continue
+			}
+			var n []int
+			for _, s := range strings.Split(m[1], ";") {
+				v, _ := strconv.Atoi(s)
+				n = append(n, v)
+			}
+			for i := 0; i+4 < len(n); i++ {
+				if (n[i] == 38 || n[i] == 48) && n[i+1] == 2 {
+					c := design.RGB{uint8(n[i+2]), uint8(n[i+3]), uint8(n[i+4])}
+					if n[i] == 38 {
+						ink = c
+					} else {
+						bed = c
+					}
+					i += 4
+				}
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// Everything an action says can be read on what it's drawn on, wherever its
+// fill ends and whatever a gradient does under it.
+func TestActionsCanBeRead(t *testing.T) {
+	for _, d := range Designs {
+		for name, make := range map[string]func() *design.Screen{"ask": func() *design.Screen { return asked(sheet()) }, "going": going, "worked": worked, "failed": failed, "typed": typed} {
+			for _, part := range []float64{.03, .5, .97} {
+				for _, w := range []int{46, 120} {
+					s := make()
+					s.Act.Part = part
+					text := design.Draw(d, w, 44, s, design.View{End: true}).Text
+					rows := glyphs(text)
+					from, to := 0, w
+					if !design.IsPhone(w) {
+						from, to = 12, w-12 // the page round it is dimmed
+					}
+					top, end := 0, 0
+					for y, l := range strings.Split(ansi.Strip(text), "\n") {
+						if top == 0 && strings.Contains(l, s.Act.Title) {
+							top = y
+						}
+						if strings.Contains(l, s.Act.Choices[len(s.Act.Choices)-1].Label) {
+							end = y + 1
+						}
+					}
+					least, where := 21.0, ""
+					seen := 0
+					for y, row := range rows[top:end] {
+						for _, g := range row[from:to] {
+							if !unicode.IsLetter(g.r) && !unicode.IsDigit(g.r) {
+								continue
+							}
+							seen++
+							if c := design.Contrast(g.ink, g.bed); c < least {
+								least, where = c, fmt.Sprintf("%q in row %d", g.r, y+top)
+							}
+						}
+					}
+					if seen < 20 || least < 4.5 {
+						t.Errorf("%s, %s at %d, %.0f%% done: %d characters, and a contrast of %.1f for %s", d.Name(), name, w, 100*part, seen, least, where)
+					}
+				}
+			}
+		}
+	}
 }

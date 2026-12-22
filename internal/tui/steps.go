@@ -1,15 +1,16 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aloglu/opsie/internal/health"
-	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/priv"
 )
 
@@ -20,61 +21,26 @@ import (
 // own and never reaches the helper.
 const withBackup = "backup-first"
 
-// step is one of the things an action does, for saying so beforehand.
-type step struct{ name, about string }
-
 // isUpdate reports whether an action brings an app up to date.
 func isUpdate(f health.Fix) bool {
 	return f.Op == "compose.update" && (f.Args["mode"] == "pull" || f.Args["mode"] == "build")
 }
 
-// stepsOf is what an action does, when that's more than one thing, and
-// what it means for the app.
-func (m *Model) stepsOf(f health.Fix) (steps []step, after string) {
-	if !isUpdate(f) {
-		return nil, ""
-	}
-	name := f.Args["project"]
-	n := 0
-	for _, c := range m.facts.Containers {
-		if c.Project == name {
-			n++
-		}
-	}
-	backup := f.Args[withBackup] != ""
-	if backup {
-		about := name + " stops while its data is copied"
-		if s := m.appSizes[name]; s.ok {
-			about = name + " stops while its " + human.Bytes(s.bytes) + " is copied"
-		}
-		steps = append(steps, step{"Back up", about})
-	}
-	if f.Args["mode"] == "build" {
-		steps = append(steps, step{"Build", "new images from the app's own files, which can take a while"})
-	} else {
-		about := "the newest images there are"
-		if list := m.newIn(name); len(list) > 0 {
-			about = "new images for " + strings.Join(list, ", ")
-		}
-		steps = append(steps, step{"Download", about})
-	}
-	steps = append(steps,
-		step{"Start again", human.Plural(n, "container", "containers") + ", keeping the volumes"},
-		step{"Check", "every container has to come up, and report healthy if it can"})
-
-	who := name
-	if routes := m.routesTo(name, ""); len(routes) > 0 {
+// updateMeans is what an update means for the app.
+func (m *Model) updateMeans(f health.Fix) string {
+	who := f.Args["project"]
+	if routes := m.routesTo(who, ""); len(routes) > 0 {
 		who = routes[0].Host
 	}
-	after = who + " is offline for a moment when it starts again."
-	if backup {
-		after = who + " is offline while it's copied, and for a moment when it starts again."
+	means := who + " is offline for a moment when it starts again."
+	if f.Args[withBackup] != "" {
+		means = who + " is offline while it's copied, and for a moment when it starts again."
 	}
-	after += " If a step fails, opsie stops there and shows why."
+	means += " If a step fails, opsie stops there and shows why."
 	if f.Confirm != "" {
-		after += " " + f.Confirm
+		means += " " + f.Confirm
 	}
-	return steps, after
+	return means
 }
 
 // byHand is the same thing typed at a prompt, or nil.
@@ -92,7 +58,8 @@ func (m *Model) byHand(f health.Fix) []string {
 	return []string{"cd " + tildePath(dir), "docker compose pull", "docker compose up -d"}
 }
 
-// otherWay is the second way to go ahead with an action, if it has one.
+// otherWay is the second way to go ahead with an action, if it has one: an
+// update without a backup first.
 func (m *Model) otherWay(f health.Fix) (health.Fix, bool) {
 	if f.Args[withBackup] == "" {
 		return f, false
@@ -103,7 +70,7 @@ func (m *Model) otherWay(f health.Fix) (health.Fix, bool) {
 			args[k] = v
 		}
 	}
-	f.Label, f.Args = "Without a backup", args
+	f.Args = args
 	return f, true
 }
 
@@ -116,7 +83,7 @@ func (m *Model) backupArgs(project, stop string) map[string]string {
 
 // waitUp waits for the services that were running to be running again,
 // and healthy when they have a health check.
-func waitUp(ctx context.Context, admin priv.Caller, project string, up map[string]bool) error {
+func waitUp(ctx context.Context, admin priv.Caller, project string, up map[string]bool, say func(string)) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	last := ""
@@ -129,8 +96,14 @@ func waitUp(ctx context.Context, admin priv.Caller, project string, up map[strin
 		} else {
 			last = notUp(list, project, up)
 			if last == "" {
+				for _, c := range list {
+					if c.Project == project && up[c.Service] {
+						say(c.Name + " is " + cmp.Or(c.Health, c.State))
+					}
+				}
 				return nil
 			}
+			say(last)
 		}
 		select {
 		case <-ctx.Done():
@@ -142,7 +115,7 @@ func waitUp(ctx context.Context, admin priv.Caller, project string, up map[strin
 
 // notUp says which of the services that should be up isn't, or "".
 func notUp(list []priv.Container, project string, up map[string]bool) string {
-	for service := range up {
+	for _, service := range slices.Sorted(maps.Keys(up)) {
 		found := false
 		for _, c := range list {
 			if c.Project != project || c.Service != service {

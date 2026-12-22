@@ -478,7 +478,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 					b.text("This key has options in front of it; edit "+set.File+" to change it.", t.subtle)
 				default:
 					fixes = []health.Fix{{
-						Label: "Remove key", Op: "ssh.key-remove", Danger: true,
+						Label: "Remove key", Full: "Remove a key of " + user, Op: "ssh.key-remove", Danger: true,
 						Args:    map[string]string{"user": user, "fingerprint": fp, "session_key": f.SessionKey},
 						Confirm: "Whoever has this key won't be able to log in as " + user + " anymore.",
 						Done:    "Key removed",
@@ -495,14 +495,14 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			b.text("Paste a public key: the line in a .pub file. `cat ~/.ssh/id_ed25519.pub` prints yours.", plain)
 			b.text("Termius: Keychain › your key › Export to host, or copy its public key.", t.subtle)
 			return detail{title: "Add an SSH key", body: b.body, fixes: []health.Fix{{
-				Label: "Add key", Op: "ssh.key-add", Args: map[string]string{"user": rest}, Done: "Key added",
+				Label: "Add key", Full: "Add a key for " + rest, Op: "ssh.key-add", Args: map[string]string{"user": rest}, Done: "Added the key for " + rest,
 				Input: &health.Input{Prompt: "Public key for " + rest, Arg: "key", Placeholder: "ssh-ed25519 AAAA…", Kind: "key"},
 			}}}, true
 		case "fw":
 			if rest == "allow" {
 				b.text("Without a protocol, both tcp and udp.", plain)
 				return detail{title: "Allow a port", body: b.body, fixes: []health.Fix{{
-					Label: "Allow", Op: "ufw.allow", Done: "Allowed",
+					Label: "Allow", Full: "Allow port {port}", Op: "ufw.allow", Done: "Allowed port {port}",
 					Input: &health.Input{Prompt: "Port", Arg: "port", Placeholder: "443/tcp", Kind: "port"},
 				}}}, true
 			}
@@ -511,7 +511,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 				b.kv("You're at", f.Session.IP)
 			}
 			return detail{title: "Block an address", body: b.body, fixes: []health.Fix{{
-				Label: "Block", Op: "ufw.deny", Args: map[string]string{"caller_ip": f.Session.IP}, Done: "Blocked",
+				Label: "Block", Full: "Block {ip}", Op: "ufw.deny", Args: map[string]string{"caller_ip": f.Session.IP}, Done: "Blocked {ip}",
 				Input: &health.Input{Prompt: "Address", Arg: "ip", Placeholder: "203.0.113.7", Kind: "ip"},
 			}}}, true
 		}
@@ -555,7 +555,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 				b.text("This is the session you're using.", t.subtle)
 			} else {
 				fixes = []health.Fix{{
-					Label: "End session", Op: "session.terminate", Danger: true,
+					Label: "End session", Full: "End the session of " + ss.User, Op: "session.terminate", Danger: true,
 					Args:    map[string]string{"session": arg, "caller_session": f.Session.ID},
 					Confirm: "Disconnect " + ss.User + " and stop everything running in that session?",
 					Done:    "Session ended",
@@ -591,7 +591,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 			b.kv("From", rule.From)
 			b.text("opsie won't delete the rule that lets SSH in, so you can't lock yourself out.", t.subtle)
 			return detail{title: "Firewall rule", headline: headline(t, health.Info, strings.ToLower(rule.Action), rule.To), body: b.body, fixes: []health.Fix{{
-				Label: "Delete rule", Op: "ufw.delete", Danger: true, Args: map[string]string{"rule": rule.Text()},
+				Label: "Delete rule", Full: "Delete a firewall rule", Op: "ufw.delete", Danger: true, Args: map[string]string{"rule": rule.Text()},
 				Confirm: "Delete the rule \"" + rule.Text() + "\"?", Done: "Rule deleted",
 			}}}, true
 		}

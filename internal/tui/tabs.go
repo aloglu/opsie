@@ -272,7 +272,36 @@ func (m *Model) entered() tea.Cmd {
 			return m.chooseFix(fixes[0])
 		}
 	}
+	// What's being done to it, or was and nobody has seen how it went, comes
+	// before its details.
+	if j, record := m.jobFirst(m.modal.key); j != nil {
+		m.showJob(j)
+		m.modal.record = record
+	}
 	return m.modalOpened()
+}
+
+// jobFirst is the job that opening something shows, if there's one. record is
+// a run from before this session.
+func (m *Model) jobFirst(key string) (j *job, record bool) {
+	if id, ok := strings.CutPrefix(key, "run:"); ok {
+		if j := m.jobNamed(id); j != nil {
+			return j, false
+		}
+		if r, ok := m.runNamed(id); ok {
+			return jobOf(r), true
+		}
+		return nil, false
+	}
+	if j, _ = m.jobsFor(key); j == nil {
+		return nil, false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.state == runRunning || j.state.over() && !j.seen {
+		return j, false
+	}
+	return nil, false
 }
 
 // origin is where you were before you were taken to another page.

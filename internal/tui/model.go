@@ -45,6 +45,10 @@ type Model struct {
 	hist histState
 	// bar is when the scroll bar is there.
 	bar scrollBar
+	// pressedAt is when a key or the mouse was pressed last, and calm whether
+	// nothing had been right before that: see calmAfter.
+	pressedAt time.Time
+	calm      bool
 	// cron is what the crontabs hold, read with the Services page.
 	cron cronState
 	// bk is what's in the backup folder.
@@ -687,8 +691,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case appSizeMsg:
 		m.appMeasured(msg)
 		return m, nil
-	case moveDoneMsg:
-		return m, m.moveDone(msg)
 	case dockerMsg:
 		return m, m.dockerUpdated(msg)
 

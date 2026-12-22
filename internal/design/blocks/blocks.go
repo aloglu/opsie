@@ -40,6 +40,13 @@ var (
 	mint   = design.Hex("#7ff0d4")
 	pine   = design.Hex("#06302a")
 	black  = design.Hex("#000000")
+
+	// An action is teal while it's under way: what's done of it on what
+	// isn't yet, and the steps behind it.
+	done = design.Hex("#0f6b60")
+	left = design.Hex("#0a403d")
+	ice  = design.Hex("#c9fff0")
+	past = design.Mix(design.Hex("#0c5752"), panel, .55)
 )
 
 // hue is the colors a reading owns: its field, what fills it, and
@@ -122,13 +129,6 @@ func (Design) Nav(p *design.Pen, y int, s *design.Screen) {
 		x += w - apart
 	}
 	room := p.W - x - 4
-	if s.Job.Text != "" {
-		text := design.Fit(s.Job.Text, room)
-		w := design.Width(text)
-		p.Right(p.W-2, y, text, said(s.Job.Level, cream), true)
-		p.Tap(p.W-2-w, y, w, 1, design.OpenJob, "")
-		return
-	}
 	if where := s.Host + "  " + s.Clock; design.Width(where) <= room {
 		p.Right(p.W-2, y, where, idle, false)
 	} else if design.Width(s.Clock) <= room {
@@ -695,7 +695,13 @@ func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field de
 	}
 	n := figureWidth(w)
 	p.Rect(x, y, n, h, label)
-	p.Rect(x+n, y, w-n, h, field)
+	loud := t.Level != design.Calm
+	if t.Now != nil {
+		ink, quiet = Design{}.Act(p, x+n, y, w-n, h, t.Now.Stage, t.Now.Level, t.Now.Part)
+		t.State, t.Facts, loud = t.Now.Title, []design.Fact{{Value: t.Now.Say}}, true
+	} else {
+		p.Rect(x+n, y, w-n, h, field)
+	}
 
 	// The name and how it is start their parts. A longer name goes on over
 	// the other part, as far as how it is leaves it room.
@@ -707,19 +713,19 @@ func appTile(p *design.Pen, x, y, w, h, top, digits int, t design.Tile, field de
 	end := x + w - 1
 	if state != "" {
 		at := max(x+n+1, min(x+2+design.Width(t.Name)+2, x+w-1-design.Width(state)))
-		p.Text(at, y+top, state, ink, t.Level != design.Calm)
+		p.Text(at, y+top, state, ink, loud)
 		end = at - 2
 	}
 	p.Text(x+2, y+top, design.Fit(t.Name, end-x-2), head, true)
 
 	if t.Figure == "" {
 		p.Text(x+2, y+digits+1, design.Fit(t.Say, n-3), head, false)
-		return
-	}
-	end = p.Big(x+2, y+digits, t.Figure, head)
-	p.Text(end, y+digits, design.Fit(t.Unit, x+n-end), head, true)
-	if design.Width(t.Of) < x+n-end {
-		p.Text(end, y+digits+2, t.Of, head, false)
+	} else {
+		end = p.Big(x+2, y+digits, t.Figure, head)
+		p.Text(end, y+digits, design.Fit(t.Unit, x+n-end), head, true)
+		if design.Width(t.Of) < x+n-end {
+			p.Text(end, y+digits+2, t.Of, head, false)
+		}
 	}
 	for j, f := range t.Facts[:min(len(t.Facts), 3)] {
 		end := p.Text(x+n+1, y+digits+j, design.Fit(f.Value, w-n-2), ink, true)
@@ -1195,6 +1201,44 @@ func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
 	}
 	p.Rect(x, y, w, h, back)
 	return ink
+}
+
+// --- actions ---
+
+// Act is a block that fills up while it's under way, and one color once it's
+// over.
+func (Design) Act(p *design.Pen, x, y, w, h int, s design.Stage, l design.Level, part float64) (ink, quiet design.RGB) {
+	switch {
+	case s == design.Asking:
+		p.Rect(x, y, w, h, raised)
+		return white, idle
+	case s == design.Over && l == design.Calm:
+		p.Rect(x, y, w, h, mint)
+		return pine, pine
+	case s == design.Over:
+		ink = Design{}.Strip(p, x, y, w, h, l)
+		return ink, ink
+	}
+	p.Rect(x, y, w, h, left)
+	p.Rect(x, y, filled(part, w), h, done)
+	return white, ice
+}
+
+// Step is a block a step: the one it's on is as bright as what's fine gets.
+func (Design) Step(p *design.Pen, x, y, w, h, label, i int, s design.StepState) (mark, ink, quiet design.RGB) {
+	back, dark := zebra(i), .2
+	mark, ink, quiet = idle, idle, soft
+	switch s {
+	case design.Done:
+		back, dark, mark, ink, quiet = past, .14, mint, white, idle
+	case design.Running:
+		back, dark, mark, ink, quiet = mint, .14, pine, pine, pine
+	case design.Failed:
+		back, dark, mark, ink, quiet = coral, .14, ember, ember, ember
+	}
+	p.Rect(x, y, w, h, back)
+	p.Rect(x, y, label, h, design.Mix(back, black, dark))
+	return mark, ink, quiet
 }
 
 func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.Moment) int {

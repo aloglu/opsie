@@ -12,7 +12,8 @@ import (
 var usual = map[string]string{
 	"logs": "l", "restart": "r", "restart all": "r", "update": "u", "stop": "s", "stop all": "s",
 	"start": "a", "start all": "a", "shell": "e", "remove": "x", "delete": "x",
-	"backups": "b", "back up": "b", "folder": "o", "snooze": "z", "details": "w",
+	"backups": "b", "back up": "b", "folder": "o", "snooze": "z", "details": "w", "without a backup": "w",
+	"roll back": "c", "retry": "t", "continue": "n", "discard": "d", "discard rest": "d", "stop after this step": "s",
 }
 
 // kept are letters only their usual action gets, so they mean the same
@@ -20,8 +21,8 @@ var usual = map[string]string{
 const kept = "wz"
 
 // taken are the letters that do something else in a detail view: moving
-// around, closing it, and h for another stretch of time.
-const taken = "hjkmq"
+// around, closing it, h for another stretch of time, and the bar.
+const taken = "hjkmq" + barKey
 
 // letters gives each action a letter: the usual one, the first of its name
 // that's free, or any that is.

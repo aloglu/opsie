@@ -11,7 +11,6 @@ import (
 	tea "github.com/aloglu/opsie/internal/term"
 
 	"github.com/aloglu/opsie/internal/audit"
-	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/priv"
 )
@@ -21,8 +20,7 @@ func asksToQuit(m *Model) bool { return asks(m) && m.modal.fix.Special == quitSp
 
 // question is what the open question says.
 func question(m *Model) string {
-	a := m.ask()
-	return a.Title + "\n" + strings.Join(a.Say, "\n")
+	return actText(m)
 }
 
 // Quitting with nothing going on asks nothing. While something is being done
@@ -74,7 +72,7 @@ func TestQuitAsksWhileSomethingIsDone(t *testing.T) {
 		if m.handleKey(ctrlC) == nil {
 			t.Error("ctrl+c a second time doesn't quit")
 		}
-		if m.answer(design.Yes) == nil {
+		if m.pressChoice(1, true) == nil {
 			t.Error("answering it doesn't quit")
 		}
 	}
@@ -191,7 +189,7 @@ func TestLeftJobIsPickedUp(t *testing.T) {
 	if j == nil || j.title != "Update worker" || !j.started.Equal(l.Started) {
 		t.Fatalf("%+v", j)
 	}
-	if body := bodyOf(m, "ctr:worker"); !strings.Contains(body, "Update worker") {
+	if body := bodyOf(m, "ctr:worker"); !strings.Contains(body, "Updating worker") {
 		t.Errorf("its details don't show it:\n%s", body)
 	}
 	finishJob(t, m)
@@ -201,7 +199,9 @@ func TestLeftJobIsPickedUp(t *testing.T) {
 	if !j.ended.Equal(l.Ended) || j.steps[1].ended.Sub(j.steps[1].started) != 5*time.Minute {
 		t.Errorf("it says it ended at %v; want %v", j.ended, l.Ended)
 	}
-	for where, body := range map[string]string{"its details": bodyOf(m, "ctr:worker"), "its run": bodyOf(m, runKey(j.id))} {
+	details := bodyOf(m, "ctr:worker")
+	m.openLink(runKey(j.id))
+	for where, body := range map[string]string{"its details": details, "its screen": actText(m)} {
 		if !strings.Contains(body, "as opsie was closed") || strings.Contains(body, "as asked") {
 			t.Errorf("%s don't say why it stopped:\n%s", where, body)
 		}

@@ -13,7 +13,7 @@ package design
 // show, and must show all of it: every item, in order, each marked with
 // Pen.Item so it can be selected and tapped.
 //
-// What has to work the same everywhere, such as popups, questions and
+// What has to work the same everywhere, such as popups, actions and
 // buttons, the frame draws itself, in the design's Palette.
 type Design interface {
 	// Name is what the setting calls it.
@@ -61,6 +61,15 @@ type Design interface {
 	Heading(p *Pen, y int, title string) int
 	Strip(p *Pen, x, y, w, h int, l Level) (ink RGB)
 	Inside(p *Pen, y, rows int, list []Chart, m Moment) int
+
+	// Act is the surface of an action: the head of its screen, the bar on
+	// every page and its place on a tile. part of it is done, and while it's
+	// Going that much of the width is filled. It returns the color of the
+	// text on it, and of the text there that only tells.
+	Act(p *Pen, x, y, w, h int, s Stage, l Level, part float64) (ink, quiet RGB)
+	// Step is what's behind the i-th step of an action. Its first label
+	// columns are for its number or its mark, whose color is mark.
+	Step(p *Pen, x, y, w, h, label, i int, s StepState) (mark, ink, quiet RGB)
 }
 
 // Palette is the colors of what every design has and the frame draws.
@@ -140,8 +149,8 @@ const (
 	Now
 	// OpenMenu opens a phone's menu, or closes it.
 	OpenMenu
-	// OpenJob opens the job in the nav.
-	OpenJob
+	// OpenAct opens the action in the bar.
+	OpenAct
 	// Press presses the key ID, from the hints.
 	Press
 	// Dismiss clears the message.
@@ -156,8 +165,8 @@ const (
 	// Less and More change the item ID to the value before, or the next.
 	Less
 	More
-	// Answer answers the question: ID is "yes", "other" or "no".
-	Answer
+	// Choose is the choice of an action whose key is ID.
+	Choose
 	// Narrow presses the log's chip ID.
 	Narrow
 	// Jump goes to the next item while details are open, or with the ID

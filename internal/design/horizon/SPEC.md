@@ -128,7 +128,15 @@ Time in soft, source in soft, text in ink, from column 22 (28 from 120 columns, 
 
 A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
 
-Buttons on *button*; the lit one is cream with ground. The owner wants buttons and questions coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) `#6fc3dc` with ground. The question's first row is in its tone, flat.
+Buttons on *button*; the lit one is cream with ground. The owner wants buttons coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) `#6fc3dc` with ground.
+
+## An action
+
+What's on its screen, and the bar: [docs/behaviour.md](../../../docs/behaviour.md#actions). An action is the sea in the course of a day (`Design.Act`, `Design.Step`):
+
+- **The head, the bar and an app's row.** A question has the strip of calm details. Under way the sea lights up from the left as far as the action is: `#1d4f6e` to `#2b6f8a` on `#162838` to `#13212d`, in ink, with `#d3ebf0` for what only tells. Over, it's the light of how it went, with ground: `#a5d08d` to `#6fb39a`, `#f4bd5c` to `#d9984a` if only partly, `#f47766` to `#d5604f` for a failure.
+- **A step** is on `mix(panel, button, .3)`. Done: a wash of green from the left, .26. **The one it's on is the brightest: `#7fd0e6` to `#5fb4cf` with ground**, and one that failed has the light of a failure.
+- An app's row has it under its name, in the place of how it is.
 
 ## The phone's menu
 

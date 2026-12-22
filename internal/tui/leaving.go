@@ -27,7 +27,7 @@ func (m *Model) quit() tea.Cmd {
 		return m.leave()
 	}
 	m.find = nil
-	m.modal = &modal{key: "do:quit", direct: true, stage: stageConfirm, answer: m.firstReply(), prev: m.modal,
+	m.modal = &modal{key: "do:quit", direct: true, stage: stageConfirm, pick: m.firstPick(), prev: m.modal,
 		fix: health.Fix{Label: "Quit", Special: quitSpecial, Danger: true}}
 	return nil
 }
@@ -69,15 +69,7 @@ func (m *Model) quitMeans() string {
 		text += "It finishes by itself, and opsie says how it went when you open it again."
 	}
 	j.mu.Unlock()
-	waiting := 0
-	for _, h := range m.jobs {
-		h.mu.Lock()
-		if h.state == runQueued {
-			waiting++
-		}
-		h.mu.Unlock()
-	}
-	switch {
+	switch waiting := len(m.waiting(runQueued)); {
 	case waiting == 1:
 		text += " The action waiting behind it doesn't run."
 	case waiting > 1:
@@ -157,6 +149,7 @@ func (m *Model) leftJob(l priv.Left) *job {
 			s.state = stepDone
 		case i == p.At:
 			s.op, s.started = l.Op, l.Started
+			s.down = l.Op == "compose.update" && l.Args["stage"] == "start"
 			s.do = m.awaitLeft(l.ID, s)
 		}
 		j.steps = append(j.steps, s)

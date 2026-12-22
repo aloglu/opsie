@@ -229,7 +229,7 @@ func TestUpdateSaysItsSteps(t *testing.T) {
 	}
 	m.chooseFix(update)
 	page := ansi.Strip(m.render())
-	for _, want := range []string{"Back up", "Download", "Start again", "Check", "Without a backup", "docker compose pull"} {
+	for _, want := range []string{"Back up", "Download", "Recreate", "See that it works", "Without a backup", "docker compose pull"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %q:\n%s", want, page)
 		}
@@ -1737,7 +1737,7 @@ func TestFirstButtonIsLit(t *testing.T) {
 			if len(m.jobs) > 0 {
 				t.Errorf("%s: enter ran something", at)
 			}
-			if m.modal != nil && m.modal.stage == stageConfirm && m.modal.answer != design.No {
+			if m.modal != nil && m.modal.stage == stageConfirm && m.modal.pick != 0 {
 				t.Errorf("%s: the question doesn't start on Cancel", at)
 			}
 		}
@@ -1818,14 +1818,14 @@ func TestNothingIsLitOnAPhone(t *testing.T) {
 			}
 			asked++
 			m.render()
-			if got := m.ask().Picked; got != design.NoReply {
-				t.Errorf("%s, %s: answer %d is lit", key, f.Label, got)
+			if got := m.act().Picked; got >= 0 {
+				t.Errorf("%s, %s: choice %d is lit", key, f.Label, got)
 			}
 			if press(m, tea.KeyEnter); len(m.jobs) > 0 || m.modal.stage != stageConfirm {
 				t.Errorf("%s, %s: enter answered", key, f.Label)
 			}
-			if press(m, tea.KeyRight); m.modal.answer != design.No {
-				t.Errorf("%s, %s: → lit answer %d, not Cancel", key, f.Label, m.modal.answer)
+			if press(m, tea.KeyRight); m.modal.pick != 0 {
+				t.Errorf("%s, %s: → lit choice %d, not Cancel", key, f.Label, m.modal.pick)
 			}
 		}
 	}
@@ -1960,7 +1960,7 @@ func TestButtonsGoFromHarmless(t *testing.T) {
 	m.width, m.height = 120, 40
 	for op, want := range map[string]design.Tone{"docker.start": design.Usual, "docker.restart": design.Careful, "docker.remove": design.Drastic} {
 		m.modal = &modal{key: "ctr:worker", stage: stageConfirm, fix: health.Fix{Label: "Go", Op: op, Danger: true, Wanted: true, Args: map[string]string{"container": "worker"}}}
-		if got := m.ask().Tone; got != want {
+		if got := m.act().Choices[1].Tone; got != want {
 			t.Errorf("%s asks in tone %d, not %d", op, got, want)
 		}
 	}

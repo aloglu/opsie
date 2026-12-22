@@ -69,6 +69,14 @@ var (
 	// glow is behind what's selected, and night behind the pages' names.
 	glow  = pink.over(ground, .5)
 	night = pink.over(ground, .28)
+
+	// An action runs along the night, the steps behind it are green, and
+	// those to come hardly stand out.
+	run   = pink.over(ground, .46)
+	fresh = through("#1fd6a5", "#7df2d0", "#b6ffe6")
+	past  = through("#1fd6a5", "#2cc79c", "#36b08c").over(panel, .22)
+	next  = pink.over(panel, .1)
+	white = design.Mix(idle, ink, .8)
 )
 
 var ramps = [design.Kinds]*ramp{
@@ -258,13 +266,6 @@ func (Design) Nav(p *design.Pen, y int, s *design.Screen) {
 		x += w - apart
 	}
 	room := p.W - x - 4
-	if s.Job.Text != "" {
-		text := design.Fit(s.Job.Text, room)
-		w := design.Width(text)
-		p.Right(p.W-2, y, text, said(s.Job.Level, ink), true)
-		p.Tap(p.W-2-w, y, w, 1, design.OpenJob, "")
-		return
-	}
 	if where := s.Host + "  " + s.Clock; design.Width(where) <= room {
 		p.Right(p.W-2, y, where, idle, false)
 	} else if design.Width(s.Clock) <= room {
@@ -609,6 +610,53 @@ func (Design) Heading(p *design.Pen, y int, title string) int {
 func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
 	fill(p, x, y, w, h, alarm(l, pink))
 	return ground
+}
+
+// --- actions ---
+
+// Act is a ribbon that runs along the night as far as it is, where its color
+// goes on as hatching.
+func (Design) Act(p *design.Pen, x, y, w, h int, s design.Stage, l design.Level, part float64) (ink_, quiet design.RGB) {
+	if s == design.Over {
+		fill(p, x, y, w, h, alarm(l, fresh))
+		return ground, ground
+	}
+	fill(p, x, y, w, h, night)
+	if s == design.Asking {
+		return ink, idle
+	}
+	n := filled(part, w)
+	at := func(i int) float64 { return float64(i) / float64(w) }
+	for i := range n {
+		p.Rect(x+i, y, 1, h, run.at(at(i)))
+	}
+	const tail = 8
+	for i := n; i < min(n+tail, w); i++ {
+		color := design.Mix(night.at(at(i)), pink.at(at(i)), .6*float64(n+tail-i)/tail)
+		for j := range h {
+			p.Text(x+i, y+j, "╱", color, false)
+		}
+	}
+	return ink, white
+}
+
+// Step is a ribbon a step: the one it's on in full color.
+func (Design) Step(p *design.Pen, x, y, w, h, label, i int, s design.StepState) (mark, ink_, quiet design.RGB) {
+	f, dark := next, .2
+	mark, ink_, quiet = idle, idle, design.Mix(soft, idle, .4)
+	switch s {
+	case design.Done:
+		f, dark, mark, ink_, quiet = past, .14, mint, ink, white
+	case design.Running:
+		f, dark, mark, ink_, quiet = pink, .1, ground, ground, ground
+	case design.Failed:
+		f, dark, mark, ink_, quiet = hot, .1, ground, ground, ground
+	}
+	fill(p, x, y, w, h, f)
+	for i := range label {
+		p.Rect(x+i, y, 1, h, design.Mix(f.at(float64(i)/float64(w)), ground, dark))
+	}
+	return mark, ink_, quiet
 }
 
 // --- the log ---

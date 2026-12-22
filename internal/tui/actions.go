@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,15 +106,15 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		m.modal = nil
 		return tea.Batch(m.setFlash("Copying off the server…", flashOK, 4*time.Second), m.copyOff(strings.TrimPrefix(f.Special, "backupcopy:")))
 	case f.Special == "move:pack":
-		return m.packAll()
+		return m.packAll(f)
 	case f.Special == "move:restore":
-		return m.restoreAll(f.Args["identity"])
+		return m.restoreAll(f)
 	case f.Special == "move:settings":
-		return m.restoreSettings(f.Args["identity"])
+		return m.restoreSettings(f)
 	case f.Special == "move:keepkey":
 		return m.keepKey()
 	case strings.HasPrefix(f.Special, "move:fetch:"):
-		return m.fetchBackups(strings.TrimPrefix(f.Special, "move:fetch:"))
+		return m.fetchBackups(f, strings.TrimPrefix(f.Special, "move:fetch:"))
 	case f.Special == "backupkey:new":
 		return m.newBackupKey()
 	case f.Special == "backupkey:remove":
@@ -142,22 +143,13 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	return m.queueFix(f)
 }
 
-// queueFix runs an action as a job, in the detail view it was asked from,
-// and says when it has to wait for another.
+// queueFix runs an action as a job, or has it wait for the one that's running.
 func (m *Model) queueFix(f health.Fix) tea.Cmd {
 	var keys []string
 	if m.modal != nil {
 		keys = append(keys, m.modal.key)
 	}
-	j := m.jobFor(f, keys)
-	cmd := m.startJob(j)
-	if ahead := m.running(); ahead != nil && ahead != j {
-		ahead.mu.Lock()
-		title := ahead.title
-		ahead.mu.Unlock()
-		return tea.Batch(cmd, m.setFlash(j.title+": after "+title+" is done", flashInfo, 4*time.Second))
-	}
-	return cmd
+	return m.startJob(m.jobFor(f, keys))
 }
 
 // removes reports whether an action does away with what it's done to.
@@ -186,8 +178,8 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 			again = m.loadBackups(true)
 		}
 		if msg.job != nil {
-			// The job says what failed, in its details and the header:
-			// it isn't said again. What it changed on the way is looked
+			// The job says what failed, on its screen and in the bar: it
+			// isn't said again. What it changed on the way is looked
 			// at again.
 			m.gathering = false
 			facts.Invalidate()
@@ -252,14 +244,15 @@ func (m *Model) fixDone(msg fixDoneMsg) tea.Cmd {
 		m.dock.dfAt = time.Time{} // measure again
 	}
 	if msg.job != nil {
-		// The result stays where it was asked, in the job. What was done
-		// away with has no view of its own any more: its run shows instead.
+		// The result stays on the job's screen. What was done away with has no
+		// details to go back to any more.
 		msg.job.mu.Lock()
-		msg.job.done = done
+		msg.job.done = cmp.Or(done, msg.job.done)
 		id, mine := msg.job.id, m.modal != nil && msg.job.belongs(m.modal.key)
 		msg.job.mu.Unlock()
 		if mine && removes(msg.fix.Op, msg.fix.Args) {
-			m.modal.key, m.modal.arrived, m.modal.scroll = runKey(id), false, 0
+			m.modal.key = runKey(id)
+			m.showJob(msg.job)
 		}
 	} else {
 		m.modal = nil

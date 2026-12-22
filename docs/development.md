@@ -57,7 +57,7 @@ opsie has a small dependency footprint and talks to Linux interfaces directly.
 |---|---|
 | `cmd/opsie` | CLI entry point (`opsie`, `daemon`, `helper`, `mcp`, `motd`, `update`, `uninstall`, `preview`, `paths`). |
 | `internal/term` | Zero-ticker Linux terminal runtime: raw `termios`, `SIGWINCH`/`SIGCONT`, pausable `ppoll` input parser (VT/CSI/Kitty/SGR+X10 mouse/bracketed paste/focus/DEC 2026), OSC 52 clipboard, subprocess suspend/resume, inline mode. |
-| `internal/design` | Shared UI engine: 12-byte cell canvas, diffing ANSI `Painter`, content types (`Screen`, `Overview`, `Sheet`, `Detail`, `Ask`, `Log`, `Find`), `Glide` motion interpolation, and layout framing. |
+| `internal/design` | Shared UI engine: 12-byte cell canvas, diffing ANSI `Painter`, content types (`Screen`, `Overview`, `Sheet`, `Detail`, `Act`, `Bar`, `Log`, `Find`), `Glide` motion interpolation, and layout framing. |
 | `internal/design/<name>` | Isolated visual designs (`blocks`, `ribbon`, `horizon`). See [internal/design/README.md](../internal/design/README.md). |
 | `internal/tui` | Dashboard state, keyboard and mouse handling, data polling, time travel, and page content builders. |
 | `internal/metrics` | Direct Linux `/proc`, `/sys`, `/var/run/utmp`, `statfs`, and cgroup v1/v2 collectors (no `gopsutil`). |

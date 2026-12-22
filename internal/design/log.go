@@ -159,7 +159,7 @@ func (f *frame) mark(p *Pen, x, y int, s string, want []string, on bool) {
 // looked for is typed, that.
 func (f *frame) chips(y int, l *Log) {
 	if l.Input != nil {
-		f.input(2, y, f.W-4, l.Input)
+		f.input(f.Pen, 2, y, f.W-4, l.Input)
 		return
 	}
 	x := 2
@@ -201,7 +201,7 @@ func (f *frame) find(top, end int) {
 	}
 	f.Rect(x, y, w, h, ground)
 	f.Tap(x, y, w, h, Stay, "")
-	f.input(x+pad, y+1, w-2*pad, &s.Input)
+	f.input(f.Pen, x+pad, y+1, w-2*pad, &s.Input)
 
 	body := f.scroll(w, ground)
 	body.selected = s.Selected

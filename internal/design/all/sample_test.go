@@ -185,25 +185,102 @@ func detail() *design.Detail {
 	}
 }
 
-func running() *design.Screen {
-	s := sheet()
-	s.Detail.Charts, s.Detail.Log = nil, nil
-	s.Detail.StepsTitle = "Update photos"
-	s.Detail.Steps = []design.Step{{Say: "Pull the new image", Took: "12s", State: design.Done}, {Say: "Start it", Took: "4s", Last: "Container photos Starting", State: design.Running},
-		{Say: "Check that its site answers"}, {Say: "Clean up", State: design.Skipped}, {Say: "Copy it", State: design.Failed}}
-	return s
+// An update at each of its stages, over the page it was started from.
+
+func steps(states ...design.StepState) []design.Step {
+	list := []design.Step{
+		{Name: "Back up", About: "photos stops while its 1.2G is copied"},
+		{Name: "Download", About: "new images for photos-server"},
+		{Name: "Recreate", About: "stop the old containers, start new ones on the new images"},
+		{Name: "See that it works", About: "running, 2 sites answer"}}
+	for i, s := range states {
+		list[i].State = s
+		if s != design.Waiting && s != design.Skipped {
+			list[i].Took = []string{"0:14", "0:21", "0:06", "0:18"}[i]
+		}
+	}
+	return list
+}
+
+func printed(lines ...string) (out []design.LogLine) {
+	for _, l := range lines {
+		a := design.LogLine{Say: l}
+		if strings.Contains(l, "Error") {
+			a.Level = design.Bad
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 func asked(s *design.Screen) *design.Screen {
-	s.Ask = &design.Ask{Title: "photos: raise limit to 1G?", Say: []string{"Restarts photos, allowed 1G of memory. The server has 7G to spare."}, No: "Cancel", Yes: "Raise limit to 1G", Tone: design.Careful}
+	s.Act = &design.Act{ID: "1", Title: "Update photos?", Say: "4 steps", Steps: steps(), Prints: true,
+		About: []string{"While it restarts, it's out of service: photos.example.org won't answer until it's back. Nothing in its folder or its volumes is removed."},
+		Choices: []design.Choice{{Key: "esc", Label: "Cancel", Say: "nothing is changed"}, {Key: "u", Label: "Update", Say: "all four steps", Tone: design.Careful},
+			{Key: "w", Label: "Without a backup", Say: "no copy of its data to go back to", Tone: design.Drastic}}}
+	return s
+}
+
+func going() *design.Screen {
+	s := sheet()
+	s.Act = &design.Act{ID: "1", Title: "Updating photos", Say: "step 3 of 4", Stage: design.Going, Part: .66, Clock: "0:41", Prints: true,
+		Steps:  steps(design.Done, design.Done, design.Running),
+		Next:   []design.Row{{ID: "2", Name: "Restart wiki", Say: "starts when this is done"}},
+		Output: printed("Container photos-server Recreate", "Container photos-server Stopping", "Container photos-server Stopped", "Container photos-server Starting"),
+		Choices: []design.Choice{{Key: "esc", Label: "Close", Say: "it goes on, and every page shows how far it is"},
+			{Key: "s", Label: "Stop after this step", Say: "nothing more is started"}}}
+	return s
+}
+
+func worked() *design.Screen {
+	s := sheet()
+	s.Act = &design.Act{ID: "1", Title: "Updated photos", Say: "running · 2 of 2 sites answer", Stage: design.Over, Part: 1, Clock: "1:02", Prints: true,
+		Steps:  steps(design.Done, design.Done, design.Done, design.Done),
+		About:  []string{"The 2 sites behind it were out for about 14s."},
+		Output: printed("photos-server is starting", "photos-server is healthy", "photos.example.org answers"),
+		Choices: []design.Choice{{Key: "esc", Label: "Close", Say: "back to photos"},
+			{Key: "l", Label: "Logs", Say: "what it writes now"}}}
+	return s
+}
+
+func failed() *design.Screen {
+	s := sheet()
+	list := steps(design.Done, design.Done, design.Failed, design.Skipped)
+	list[2].About = "photos-server stopped again right after it started, and it did that three times in a row: its log usually says why"
+	s.Act = &design.Act{ID: "1", Title: "Couldn't update photos", Say: "failed at step 3 of 4 · photos is off", Stage: design.Over, Level: design.Bad, Part: .7, Clock: "1:12:47", Prints: true,
+		Steps:  list,
+		Next:   []design.Row{{ID: "2", Name: "Restart wiki", Say: "held"}, {ID: "3", Name: "Update chat", Say: "held"}},
+		Output: printed("Container photos-server Started", "[server] Reading the configuration", "[server] Error: DATABASE_URL is not set", "[server] Exiting with code 1", "Container photos-server exited (1)"),
+		Choices: []design.Choice{{Key: "esc", Label: "Close", Say: "photos stays off"},
+			{Key: "l", Label: "Logs", Say: "all of what it wrote"},
+			{Key: "b", Label: "Roll back", Say: "to 2.4.0, which worked", Tag: "suggested", Tone: design.Careful},
+			{Key: "r", Label: "Retry", Say: "from step 3", Tone: design.Careful},
+			{Key: "c", Label: "Continue", Say: "with the 2 that wait"},
+			{Key: "d", Label: "Discard rest", Say: "the 2 that wait aren't done", Tone: design.Drastic}}}
 	return s
 }
 
 func typed() *design.Screen {
-	s := asked(sheet())
-	s.Ask.Input = &design.Input{Value: "512 MB or so", At: 12, Error: "Say a number, like 512M or 1G."}
-	s.Ask.Wait = "Wait 3 seconds."
-	s.Ask.Picked = design.Yes
+	s := sheet()
+	s.Act = &design.Act{ID: "1", Title: "Raise the limit of photos", About: []string{"How much memory may it use?"},
+		Input:   &design.Input{Value: "512 MB or so", At: 12, Error: "Say a number, like 512M or 1G."},
+		Choices: []design.Choice{{Key: "esc", Label: "Cancel", Say: "nothing is changed"}, {Key: "⏎", Label: "Raise the limit", Tone: design.Careful}}, Picked: 1}
+	return s
+}
+
+// barred is a screen with the action in its bar, as it is while act's own
+// screen is closed.
+func barred(s, act *design.Screen, short string) *design.Screen {
+	a := act.Act
+	s.Bar = &design.Bar{ID: a.ID, Title: a.Title, Say: a.Say, Stage: a.Stage, Level: a.Level, Part: a.Part, Clock: a.Clock, Key: "p"}
+	if len(a.Next) > 0 {
+		s.Bar.Wait = fmt.Sprint(len(a.Next), " waiting")
+	}
+	if s.Sheet != nil && len(s.Sheet.Tiles) > 0 {
+		now := *s.Bar
+		now.Title, now.Say = short, "3 of 4"
+		s.Sheet.Tiles[3].Now = &now
+	}
 	return s
 }
 
@@ -252,9 +329,14 @@ var screens = []struct {
 	{"limits", limits},
 	{"past", func() *design.Screen { s := sheet(); s.Sheet.Moment, s.Detail.Moment = then, then; return s }},
 	{"open", func() *design.Screen { return sheet() }},
-	{"running", running},
 	{"ask", func() *design.Screen { return asked(sheet()) }},
+	{"going", going},
+	{"worked", worked},
+	{"failed", failed},
 	{"typed", typed},
+	{"bar", func() *design.Screen { return barred(tiles(), going(), "updating") }},
+	{"bar-worked", func() *design.Screen { return barred(tiles(), worked(), "updated") }},
+	{"bar-failed", func() *design.Screen { return barred(tiles(), failed(), "failed") }},
 	{"logs", logs},
 	{"find", found},
 }

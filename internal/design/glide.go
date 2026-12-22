@@ -49,6 +49,9 @@ const (
 	lkChartPartPart
 	lkTableVal
 	lkTablePart
+	lkActPart
+	lkBarPart
+	lkTileNow
 )
 
 // lane is one thing that moves: the columns of a chart, or the number in a
@@ -455,6 +458,9 @@ func (w *walk) screen(s *Screen) {
 			t := &o.Tiles[i]
 			w.figure(laneKey{scope: page, id: t.ID, kind: lkTileFig}, &t.Figure, &t.Unit)
 			w.num(laneKey{scope: page, id: t.ID, kind: lkTilePart}, &t.Part)
+			if t.Now != nil {
+				w.num(laneKey{scope: t.Now.ID, id: t.ID, kind: lkTileNow}, &t.Now.Part)
+			}
 			for j := range t.Facts {
 				w.text(laneKey{scope: page, id: t.ID, slot: uint16(j), kind: lkTileFactVal}, &t.Facts[j].Value)
 				w.num(laneKey{scope: page, id: t.ID, slot: uint16(j), kind: lkTileFactPart}, &t.Facts[j].Part)
@@ -469,6 +475,12 @@ func (w *walk) screen(s *Screen) {
 		w.charts(o.ID, o.Charts)
 		w.num(laneKey{scope: o.ID, kind: lkAt}, &o.Moment.At)
 		w.tables(o.ID, o.Tables)
+	}
+	if o := s.Act; o != nil {
+		w.num(laneKey{scope: o.ID, kind: lkActPart}, &o.Part)
+	}
+	if o := s.Bar; o != nil {
+		w.num(laneKey{scope: o.ID, kind: lkBarPart}, &o.Part)
 	}
 }
 

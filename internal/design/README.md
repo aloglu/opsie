@@ -40,8 +40,9 @@ No other Go file may reference a design by name. If a user's `config.toml` still
 
 The tests in `internal/design/all/` check every registered design:
 
-- **Draw only.** Content, item order, keys, and tap actions are shared across all designs. If a design needs extra data, add it to `internal/design/content.go` for all designs.
-- **Render all content.** Every design must draw every item once, in order, at every tested screen size (`TestEveryDesignDrawsEverything`).
+- **Draw only.** Content, item order, keys, and tap actions are shared across all designs. So is the layout of details and of an action's screen (`details.go`, `act.go`): a design draws only the surfaces behind them (`Act`, `Step`). If a design needs extra data, add it to `internal/design/content.go` for all designs.
+- **Render all content.** Every design must draw every item once, in order, at every tested screen size (`TestEveryDesignDrawsEverything`, `TestEveryDesignDrawsActions`, `TestEveryDesignDrawsTheBar`).
+- **Readable text.** Every letter and digit on an action's screen needs a contrast of at least 4.5 (`TestActionsCanBeRead`).
 - **Stay isolated.** A design may import `internal/design` and standard/external packages, never another design or another `opsie` package (`TestDesignsKeepToThemselves`).
 - **No external references.** No Go file outside `internal/design/<name>/` and `internal/design/all/all.go` may mention a design's name (`TestDesignsKeepToThemselves`).
 - **Removable cleanly.** opsie must compile and pass `go vet` with any single design removed (`TestEachDesignCanBeRemoved`).

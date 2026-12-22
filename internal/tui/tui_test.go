@@ -1022,7 +1022,7 @@ func TestDangerNeverStartsFocused(t *testing.T) {
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.render()
 	if !asks(m) {
-		t.Fatalf("stage %d, answer %d", m.modal.stage, m.modal.answer)
+		t.Fatalf("stage %d, choice %d", m.modal.stage, m.modal.pick)
 	}
 	press(m, "1")
 	if !asks(m) {
@@ -1400,8 +1400,8 @@ func TestBackups(t *testing.T) {
 	secret, _, _ := backup.NewKey()
 	m.modal.input.SetValue(secret[:20] + " " + secret[20:])
 	m.submitInput()
-	if m.modal.stage != stageConfirm || m.modal.answer != m.firstReply() || m.modal.fix.Args["identity"] == "" {
-		t.Fatalf("after the key: stage %v answer %d", m.modal.stage, m.modal.answer)
+	if m.modal.stage != stageConfirm || m.modal.pick != m.firstPick() || m.modal.fix.Args["identity"] == "" {
+		t.Fatalf("after the key: stage %v choice %d", m.modal.stage, m.modal.pick)
 	}
 	if audit.RedactArgs(m.modal.fix.Args)["identity"] != "(hidden)" {
 		t.Error("the secret key would be logged")
@@ -1520,8 +1520,8 @@ func TestRestartAtATypedTimeConfirmsIt(t *testing.T) {
 	}
 	m.modal.input.SetValue("03:30")
 	m.submitInput()
-	if m.modal.stage != stageConfirm || !strings.Contains(m.modal.fix.Confirm, "03:30") || m.modal.fix.Args["at"] != "03:30" || m.modal.answer != design.No {
-		t.Fatalf("stage %v confirm %q answer %d", m.modal.stage, m.modal.fix.Confirm, m.modal.answer)
+	if m.modal.stage != stageConfirm || !strings.Contains(m.modal.fix.Confirm, "03:30") || m.modal.fix.Args["at"] != "03:30" || m.modal.pick != 0 {
+		t.Fatalf("stage %v confirm %q choice %d", m.modal.stage, m.modal.fix.Confirm, m.modal.pick)
 	}
 }
 

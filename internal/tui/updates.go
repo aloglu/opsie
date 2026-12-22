@@ -157,7 +157,7 @@ func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 				b.text("This one takes full effect after restarting the server.", t.subtle)
 			}
 			return detail{title: p.Name, headline: headline(t, st, word, ""), body: b.body, fixes: []health.Fix{{
-				Label: "Install", Op: "apt.upgrade", Args: map[string]string{"package": p.Name}, Done: "Updated " + p.Name,
+				Label: "Install", Full: "Install " + p.Name, Op: "apt.upgrade", Args: map[string]string{"package": p.Name}, Done: "Installed " + p.Name,
 			}}}, true
 		}
 

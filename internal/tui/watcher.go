@@ -64,7 +64,7 @@ func (m *Model) testAlert(f health.Fix) tea.Cmd {
 	n := m.env.Config.Notify
 	host := m.snap.Host.Hostname
 	f.Done = "Test alert sent"
-	return m.startJob(m.funcJob(f, m.modalKeys(), "Send it", nil, func() (tea.Msg, error) {
+	return m.startJob(m.funcJob(f, m.modalKeys(), nil, func(*job) (tea.Msg, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		err := notify.Send(ctx, n, notify.Message{Title: watch.Title(host), Lines: []string{"✓ Test alert from opsie. Alerts will reach you here."}, Level: notify.LevelOK})
@@ -80,7 +80,7 @@ func (m *Model) sendWeekly(f health.Fix) tea.Cmd {
 	snap, results, now := m.snap, m.results, m.now
 	nightly, runs := m.env.Config.Backup.Nightly, m.watcher.Backups
 	f.Done = "Sent this week's summary"
-	return m.startJob(m.funcJob(f, m.modalKeys(), "Send it", nil, func() (tea.Msg, error) {
+	return m.startJob(m.funcJob(f, m.modalKeys(), nil, func(*job) (tea.Msg, error) {
 		samples, _ := history.Read(dir, now.Add(-7*24*time.Hour))
 		msg := daemon.Weekly(snap.Host.Hostname, now, snap, results, daemon.ReadHistory(dir, 500), samples, nightly, runs)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

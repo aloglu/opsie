@@ -30,8 +30,10 @@ type View struct {
 	// the link that's lit.
 	Inside int
 	Seek   bool
-	// Ask is how far the question is scrolled.
-	Ask int
+	// Act is how far what an action says is scrolled, and End keeps it at
+	// the end of what it prints.
+	Act int
+	End bool
 	// Bar shows where you are in what doesn't all fit. It's only there for
 	// a while after you scrolled.
 	Bar bool
@@ -48,10 +50,10 @@ type Drawing struct {
 	Targets []Target
 	// Scroll is where the page ended up, within what there is of it.
 	Scroll int
-	// Inside is the same for the details, and Most how far they go. Ask and
-	// AskMost are the question's.
+	// Inside is the same for the details, and Most how far they go. Act and
+	// ActMost are the action's.
 	Inside, Most int
-	Ask, AskMost int
+	Act, ActMost int
 
 	// bars are scroll bars that would be drawn if View.Bar were set.
 	bars []scrollBarSpec
@@ -128,8 +130,14 @@ func Compose(d Design, w, h int, s *Screen, v View) Drawing {
 	if f.Phone {
 		top, end = 0, h-navRows
 	}
+	under := end // what's in sight whatever is open: the keys, or the pages
+	if s.Bar != nil {
+		end -= f.barRows()
+	}
 
 	switch {
+	case s.Act != nil && f.Phone:
+		// It's a page of its own.
 	case s.Menu && f.Phone:
 		d.Menu(f.Pen, top, end, s)
 	case f.Phone && s.Find != nil:
@@ -142,22 +150,28 @@ func Compose(d Design, w, h int, s *Screen, v View) Drawing {
 		f.page(top, end)
 	}
 	if f.Phone {
-		d.Nav(f.Pen, end, s)
+		d.Nav(f.Pen, under, s)
 	} else {
 		d.Nav(f.Pen, 0, s)
+	}
+	if s.Bar != nil {
+		f.actBar(end, under-end, s.Bar)
+	}
+	switch {
+	case s.Act != nil:
+		f.act(end, s.Act)
+	case f.Phone:
+	default:
 		if s.Detail != nil {
 			f.detailPopup()
 		}
 		if s.Find != nil {
-			f.find(top, end)
+			f.find(top, under)
 		}
-	}
-	if s.Ask != nil {
-		f.ask(s.Ask)
 	}
 	if !f.Phone {
 		// Over whatever is open: they're the keys that work there.
-		f.hints(end, s.Hints)
+		f.hints(under, s.Hints)
 	}
 	// Right above the keys, or a phone's pages, which stay in sight.
 	f.flash(end-1, s.Flash)
@@ -392,7 +406,7 @@ func (f *frame) hints(y int, list []Hint) {
 		f.Tap(x-1, y, Width(h.Key)+Width(h.Label)+3, 1, Press, h.Key)
 		x = f.Text(x, y, h.Key, f.pal.Ink, true) + 1
 		if h.Input != nil {
-			f.input(x, y, f.typedWidth(), h.Input)
+			f.input(f.Pen, x, y, f.typedWidth(), h.Input)
 			x += f.typedWidth() + 3
 			continue
 		}

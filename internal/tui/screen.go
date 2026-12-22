@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -105,7 +104,7 @@ func (m *Model) compose() *design.Canvas {
 	case m.find != nil:
 		v.Inside = m.find.scroll
 	case m.modal != nil:
-		v.Inside, v.Seek, v.Ask = m.modal.scroll, m.modal.seek, m.modal.askScroll
+		v.Inside, v.Seek, v.Act, v.End = m.modal.scroll, m.modal.seek, m.modal.actScroll, m.modal.follow
 	}
 	v.Bar = m.bar.shown()
 	out := design.Compose(m.design(), m.width, m.height, s, v)
@@ -118,7 +117,7 @@ func (m *Model) compose() *design.Canvas {
 		m.find.scroll = out.Inside
 	case m.modal != nil:
 		m.modal.scroll, m.modal.most, m.modal.seek = out.Inside, out.Most, false
-		m.modal.askScroll, m.modal.askMost = out.Ask, out.AskMost
+		m.modal.actScroll, m.modal.actMost = out.Act, out.ActMost
 	}
 	if m.tab == tabLogs {
 		if list := m.logLines(); l.scroll < len(list) {
@@ -161,10 +160,8 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 		m.travel(m.lastStep())
 	case design.OpenMenu:
 		return m.toggleMenu()
-	case design.OpenJob:
-		if _, open := m.jobBadge(); open != nil {
-			return open(m)
-		}
+	case design.OpenAct:
+		return m.openBar()
 	case design.Range:
 		return m.nextRange()
 	case design.Press:
@@ -193,8 +190,11 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 			return nil
 		}
 		m.closeModal()
-	case design.Answer:
-		return m.answer(map[string]design.Reply{"yes": design.Yes, "other": design.Other}[t.ID])
+	case design.Choose:
+		if m.modal == nil || m.modal.stage == stageView {
+			return nil
+		}
+		return m.pressChoice(slices.IndexFunc(m.choices(), func(c choice) bool { return c.Key == t.ID }), false)
 	case design.Narrow:
 		return m.logsNarrow(t.ID)
 	case design.Jump:
@@ -233,7 +233,6 @@ func (m *Model) screen() *design.Screen {
 		}
 		s.Pages = append(s.Pages, p)
 	}
-	s.Job, _ = m.jobBadge()
 	if f := m.flash; f.text != "" && time.Now().Before(f.until) {
 		s.Flash.Text = f.text
 		switch f.kind {
@@ -252,17 +251,14 @@ func (m *Model) screen() *design.Screen {
 	default:
 		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), TilesTitle: "Apps", Moment: m.pageMoment(), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
 	}
-	if d := m.modal; d != nil {
-		for d != nil && d.direct && d.stage != stageView {
-			d = d.prev // it's only a question, over what it was opened from
-		}
-		if d != nil {
-			s.Detail = m.drawnDetail(d)
-		}
+	switch d := m.modal; {
+	case d == nil:
+	case d.stage == stageView:
+		s.Detail = m.drawnDetail(d)
+	default:
+		s.Act = m.act()
 	}
-	if m.modal != nil && m.modal.stage != stageView {
-		s.Ask = m.ask()
-	}
+	s.Bar = m.jobBar() // once what's open has shown how it went
 	if m.find != nil {
 		s.Find = m.findPage()
 	}
@@ -367,7 +363,7 @@ func (m *Model) drawnDetail(d *modal) *design.Detail {
 		Place: m.place(d),
 		Back:  d.prev != nil || m.from != nil,
 		About: c.body.about, Charts: c.body.charts, Moment: c.body.moment, Facts: c.body.facts,
-		StepsTitle: c.body.stepsTitle, Steps: c.body.steps, Text: c.body.more,
+		Text:   c.body.more,
 		Tables: c.tables, LinksTitle: c.linksTitle, Lit: d.link, LogTitle: c.body.logTitle, Log: c.body.log, Picked: d.focus}
 	if d.err != "" {
 		out.About = append([]string{m.th.dangerText.Render("✗ " + d.err), ""}, out.About...)
@@ -381,66 +377,6 @@ func (m *Model) drawnDetail(d *modal) *design.Detail {
 	return out
 }
 
-// answers are the ones to the question that's open, in their order.
-func (m *Model) answers() []design.Reply {
-	d := m.modal
-	switch d.stage {
-	case stageCountdown:
-		return []design.Reply{design.No}
-	case stageConfirm:
-		if _, ok := m.otherWay(d.fix); ok {
-			return []design.Reply{design.No, design.Other, design.Yes}
-		}
-	}
-	return []design.Reply{design.No, design.Yes}
-}
-
-// ask is the question that's open: what's about to happen and what it
-// means, something to type, or the last seconds before it's done.
-func (m *Model) ask() *design.Ask {
-	d := m.modal
-	t := m.th
-	a := &design.Ask{No: "Cancel", Yes: d.fix.Label, Tone: toneOfDoing(d.fix), Picked: d.answer}
-	if d.fix.Special == "config:set" && a.Yes == "on" {
-		a.Yes = "Turn on" // as an answer "on" says nothing
-	}
-	name, _ := subjectOf(d.fix)
-	if name == "" && !d.direct {
-		name = design.Clean(m.detailFor(d.key).title)
-	}
-	a.Title = titled(d.fix, "")
-	if name != "" && !strings.Contains(strings.ToLower(a.Title), strings.ToLower(name)) {
-		a.Title = name + ": " + strings.ToLower(a.Title[:1]) + a.Title[1:]
-	}
-	switch d.stage {
-	case stageInput:
-		in := d.fix.Input
-		a.Say = []string{in.Prompt}
-		value := d.input.Value()
-		if in.Secret {
-			value = strings.Repeat("•", len([]rune(value)))
-		}
-		a.Input = &design.Input{Value: value, Hint: in.Placeholder, Error: d.err, At: d.input.Position()}
-		if note, _ := checkInput(in.Kind, strings.TrimSpace(d.input.Value())); note != "" {
-			a.Input.Note = note
-		}
-		return a
-	case stageCountdown:
-		a.Say = []string{"Cancel stops it."}
-		a.Wait, a.Yes = fmt.Sprintf("%s in %d…", d.fix.Label, d.count), ""
-		return a
-	}
-	a.Title = strings.TrimSuffix(a.Title, "?") + "?"
-	a.Say = m.confirmText(d.fix, a.Title)
-	if alt, ok := m.otherWay(d.fix); ok {
-		a.Other = alt.Label // it does the same, so its tone is too
-	}
-	if d.err != "" {
-		a.Say = append(a.Say, t.dangerText.Render(d.err))
-	}
-	return a
-}
-
 // confirmText is what an action is about to do, for deciding whether to go
 // ahead.
 func (m *Model) confirmText(f health.Fix, title string) []string {
@@ -448,14 +384,10 @@ func (m *Model) confirmText(f health.Fix, title string) []string {
 	if f.Special == quitSpecial {
 		return []string{m.quitMeans()} // it goes on while the question is open
 	}
-	if steps, after := m.stepsOf(f); len(steps) > 0 {
-		var list []string
-		for i, s := range steps {
-			list = append(list, fmt.Sprintf("%d  %s %s", i+1, t.bold.Render(s.name+"."), capitalize(s.about)+"."))
-		}
-		out := append(list, after)
+	if isUpdate(f) {
+		out := []string{m.updateMeans(f)}
 		if hand := m.byHand(f); len(hand) > 0 {
-			out = append(out, t.subtle.Render("By hand: "+strings.Join(hand, " && ")))
+			out = append(out, "", t.subtle.Render("By hand: "+strings.Join(hand, " && ")))
 		}
 		return out
 	}
@@ -464,13 +396,9 @@ func (m *Model) confirmText(f health.Fix, title string) []string {
 		out = append(out, f.Confirm)
 	}
 	if f.Op != "" {
-		// What goes out of service with it, and what's run.
-		j := m.jobFor(f, nil)
-		if j.meaning != "" {
+		// What goes out of service with it.
+		if j := m.jobFor(f, nil); j.meaning != "" {
 			out = append(out, j.meaning)
-		}
-		if len(out) == 0 && len(j.steps) > 0 && j.steps[0].about != "" && j.steps[0].about != f.Confirm {
-			out = append(out, t.subtle.Render("Runs: ")+j.steps[0].about)
 		}
 	}
 	return out
@@ -550,11 +478,18 @@ func (m *Model) hints() []hint {
 			{key: "esc", label: "close", press: func(m *Model) tea.Cmd { m.find = nil; return nil }},
 		}
 	case m.modal != nil && m.modal.stage != stageView:
-		cancel := hint{key: "esc", label: "cancel", press: func(m *Model) tea.Cmd { return m.answer(design.No) }}
-		if m.modal.stage == stageInput {
-			return []hint{{key: "⏎", label: "go on", press: func(m *Model) tea.Cmd { return m.submitInput() }}, {key: "tab", label: "choose"}, cancel}
+		first := func(m *Model) tea.Cmd { return m.pressChoice(0, true) }
+		out := []hint{{key: "↑↓", label: "choose"}, {key: "⏎", label: "do it"}}
+		if m.modal.actMost > 0 {
+			out = append(out, hint{key: "PgUp PgDn", label: "scroll"})
 		}
-		return []hint{{key: "←→", label: "choose"}, {key: "⏎", label: "answer"}, cancel}
+		if m.modal.asking() {
+			return append(out, hint{key: "esc", label: "cancel", press: first})
+		}
+		if !m.modal.direct && len(m.around(m.modal)) > 1 {
+			out = append(out, hint{key: "[ ]", label: "previous, next"})
+		}
+		return append(out, hint{key: "esc", label: "close", press: first}, find, keys)
 	case m.modal != nil:
 		var out []hint
 		d := m.detailFor(m.modal.key)

@@ -526,7 +526,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	switch key {
 	case "test":
 		b.text("Sends a test message to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+".", plain)
-		return detail{title: "Test alert", body: b.body, fixes: []health.Fix{{Label: "Send test", Special: "notify:test"}}}
+		return detail{title: "Test alert", body: b.body, fixes: []health.Fix{{Label: "Send test", Full: "Send a test alert", Special: "notify:test"}}}
 	case "encryption":
 		return m.encryptionDetail(b)
 	case "packall":
@@ -535,7 +535,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		return m.restoreAllDetail(b)
 	case "weekly-now":
 		b.text("Sends this week's summary to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+" now.", plain)
-		return detail{title: "Weekly summary", body: b.body, fixes: []health.Fix{{Label: "Send", Special: "notify:weekly"}}}
+		return detail{title: "Weekly summary", body: b.body, fixes: []health.Fix{{Label: "Send", Full: "Send the weekly summary", Special: "notify:weekly"}}}
 	case "version":
 		return m.versionDetail(b)
 	case "keys":
@@ -770,6 +770,7 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"tab", "the next page; shift+tab, the one before"},
 		{"/", "find anything, and do it from there"},
 		{"r  F5", "check everything again, then say what changed"},
+		{"p", "the action in the bar: what's being done, or how it went"},
 		{"?", "these keys"},
 		{"q", "quit"},
 	})
@@ -793,10 +794,12 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"PgUp PgDn", "scroll"},
 		{"esc  q", "back to where you opened them"},
 	})
-	group("In a question", [][2]string{
-		{"← →  tab", "choose an answer; letters don't answer"},
-		{"⏎", "give it"},
-		{"esc", "cancel"},
+	group("In an action", [][2]string{
+		{"↑ ↓  tab", "choose what to do"},
+		{"⏎", "do it"},
+		{"a letter", "do what has that letter, after half a second without a key"},
+		{"PgUp PgDn", "scroll what it prints"},
+		{"esc", "cancel, or close it: what runs goes on"},
 	})
 	group("On Logs", [][2]string{
 		{"f", "only lines with what you type"},

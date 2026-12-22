@@ -391,18 +391,18 @@ func (m *Model) procDetail(arg string, b *detailBuilder) detail {
 			note = " It runs in the container " + c + "; stopping the container is usually what you want."
 		}
 		fixes = append(fixes,
-			health.Fix{Label: "Stop", Op: "proc.signal", Args: args("signal", "TERM"), Danger: true,
+			health.Fix{Label: "Stop", Full: "Stop " + p.Name, Op: "proc.signal", Args: args("signal", "TERM"), Danger: true,
 				Confirm: "Ask " + p.Name + " (" + strconv.Itoa(p.PID) + ") to stop? Most programs save what they're doing and exit." + note,
 				Done:    "Asked " + p.Name + " to stop"},
-			health.Fix{Label: "Force stop", Op: "proc.signal", Args: args("signal", "KILL"), Danger: true,
+			health.Fix{Label: "Force stop", Full: "Force stop " + p.Name, Op: "proc.signal", Args: args("signal", "KILL"), Danger: true,
 				Confirm: "End " + p.Name + " (" + strconv.Itoa(p.PID) + ") immediately? It gets no chance to save anything." + note,
 				Done:    "Ended " + p.Name})
 		if p.Nice < 10 {
-			fixes = append(fixes, health.Fix{Label: "Lower priority", Op: "proc.renice", Args: args("nice", "10"),
+			fixes = append(fixes, health.Fix{Label: "Lower priority", Full: "Lower the priority of " + p.Name, Op: "proc.renice", Args: args("nice", "10"),
 				Done: p.Name + " now yields to everything else"})
 		}
 		if p.Nice != 0 {
-			fixes = append(fixes, health.Fix{Label: "Normal priority", Op: "proc.renice", Args: args("nice", "0"), Done: p.Name + " is back to normal priority"})
+			fixes = append(fixes, health.Fix{Label: "Normal priority", Full: "Give " + p.Name + " its normal priority", Op: "proc.renice", Args: args("nice", "0"), Done: p.Name + " is back to normal priority"})
 		}
 	}
 	return detail{title: p.Name, headline: headline(t, health.Info, stateWord(p.State), fmt.Sprintf("%.1f%% CPU · %s", p.CPU, human.Bytes(p.RSS))), body: b.body, fixes: fixes}

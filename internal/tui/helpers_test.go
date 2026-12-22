@@ -1,11 +1,16 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
+	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/design"
+	tea "github.com/aloglu/opsie/internal/term"
 )
 
 // bodyText is everything a detail view says, as plain text: a fact is its
@@ -21,12 +26,6 @@ func bodyText(d detail) string {
 	}
 	for _, f := range c.facts {
 		out = append(out, f.Name+" "+f.Value)
-	}
-	if c.stepsTitle != "" {
-		out = append(out, c.stepsTitle)
-	}
-	for _, s := range c.steps {
-		out = append(out, strings.Join([]string{s.Say, s.Took, s.Last}, " "))
 	}
 	out = append(out, c.more...)
 	if len(d.tables) > 0 {
@@ -119,5 +118,40 @@ func openButtons(m *Model) []button { return m.buttonsOf(m.detailFor(m.modal.key
 // asks reports whether a question is open with Cancel lit, or on a phone
 // nothing.
 func asks(m *Model) bool {
-	return m.modal != nil && m.modal.stage == stageConfirm && m.modal.answer == m.firstReply()
+	return m.modal != nil && m.modal.stage == stageConfirm && m.modal.pick == m.firstPick()
+}
+
+// actText is everything the open action's screen says, as plain text.
+func actText(m *Model) string {
+	a := m.act()
+	out := append([]string{a.Title, a.Say}, a.About...)
+	for i, s := range a.Steps {
+		out = append(out, fmt.Sprintf("%d %s %s", i+1, s.Name, s.About))
+	}
+	for _, r := range a.Next {
+		out = append(out, "next: "+r.Name+" "+r.Say)
+	}
+	for _, l := range a.Output {
+		out = append(out, "> "+l.Say)
+	}
+	for _, c := range a.Choices {
+		out = append(out, strings.TrimRight("["+c.Key+"] "+c.Label+" · "+c.Say+" "+c.Tag, " ·"))
+	}
+	return ansi.Strip(strings.Join(out, "\n"))
+}
+
+// choose presses the choice of the open action that's called label.
+func choose(t *testing.T, m *Model, label string) {
+	t.Helper()
+	list := m.choices()
+	i := slices.IndexFunc(list, func(c choice) bool { return c.Label == label })
+	if i < 0 {
+		t.Fatalf("there's no %q:\n%s", label, actText(m))
+	}
+	if len(list[i].Key) > 1 {
+		m.pressChoice(i, true)
+		return
+	}
+	m.pressedAt = time.Time{}
+	m.handleKey(tea.KeyPressMsg{Code: rune(list[i].Key[0]), Text: list[i].Key})
 }

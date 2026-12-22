@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -50,12 +51,27 @@ type moveState struct {
 
 	mu   sync.Mutex
 	step string
+	part float64
 }
 
 func (s *moveState) say(step string) {
 	s.mu.Lock()
 	s.step = step
 	s.mu.Unlock()
+}
+
+// on is the i-th of n things a run goes through.
+func (s *moveState) on(what string, i, n int) {
+	s.mu.Lock()
+	s.step, s.part = fmt.Sprintf("%s (%d of %d)", what, i+1, n), float64(i)/float64(n)
+	s.mu.Unlock()
+}
+
+// far is how much of the run is done.
+func (s *moveState) far() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.part
 }
 
 // doing is what the run is on right now, or "".
@@ -65,11 +81,12 @@ func (s *moveState) doing() string {
 	return s.step
 }
 
-type moveDoneMsg struct {
-	screen string
-	report []moveLine
-	key    string
-	flash  string
+// moveDone is what came of a run: what it did, in a line, or why nothing came
+// of it.
+type moveDone struct {
+	done string
+	err  error
+	key  string
 	// reload is whether the settings changed on disk.
 	reload bool
 }
@@ -270,14 +287,14 @@ func (m *Model) restoreAllDetail(b *detailBuilder) detail {
 		}
 	}
 	for _, src := range offsite.Sources(cfg) {
-		fixes = append(fixes, health.Fix{Label: "Fetch from " + offsite.SourceName(cfg, src), Special: "move:fetch:" + src})
+		fixes = append(fixes, health.Fix{Label: "Fetch from " + offsite.SourceName(cfg, src), Full: "Fetch the backups from " + offsite.SourceName(cfg, src), Special: "move:fetch:" + src})
 	}
 	if len(offsite.Sources(cfg)) == 0 {
 		b.text("To fetch backups from S3 or over SSH, set up Remote in Settings.", t.subtle)
 	}
 	if file := m.settingsCopy(); file != "" {
 		b.kv("opsie's settings", "a copy from "+settingsWhen(file))
-		back := health.Fix{Label: "Restore settings", Special: "move:settings", Danger: true,
+		back := health.Fix{Label: "Restore settings", Full: "Restore opsie's settings", Special: "move:settings", Danger: true,
 			Confirm: "Replace this server's opsie settings with the copy from " + settingsWhen(file) + "? The settings here now are kept beside them, as config.toml.before-restore."}
 		localKey, _, have := m.keyFile()
 		canOpen := false
@@ -325,49 +342,63 @@ func settingsWhen(file string) string {
 	return at.Format("2 Jan 15:04")
 }
 
-// runMove starts one of the long runs, with the popup showing it work.
-func (m *Model) runMove(label, screen string, work func() moveDoneMsg) tea.Cmd {
-	m.moving().say("")
-	f := health.Fix{Label: label, Done: label + ": done"}
+// runMove starts one of the long runs. work does it, and adds a line for
+// each thing that's done or isn't.
+func (m *Model) runMove(f health.Fix, screen string, work func(add func(health.Status, string)) moveDone) tea.Cmd {
 	mv := m.moving()
-	return m.startJob(m.funcJob(f, m.modalKeys(), label, mv.doing, func() (tea.Msg, error) {
-		msg := work()
-		msg.screen = screen
-		return msg, nil
-	}, func(m *Model, msg tea.Msg) tea.Cmd { return m.moveDone(msg.(moveDoneMsg)) }))
+	mv.say("")
+	mv.part = 0
+	var report []moveLine
+	j := m.funcJob(f, m.modalKeys(), mv.doing, func(j *job) (tea.Msg, error) {
+		out := work(func(s health.Status, text string) {
+			report = append(report, moveLine{s, text})
+			j.print(markOf(s) + text)
+		})
+		if out.err != nil {
+			report = append(report, moveLine{health.Crit, capitalize(out.err.Error())})
+		}
+		return out, out.err
+	}, func(m *Model, j *job, msg tea.Msg) tea.Cmd { return m.moved(j, screen, report, msg.(moveDone)) })
+	j.far = mv.far
+	return m.startJob(j)
 }
 
-func (m *Model) moveDone(msg moveDoneMsg) tea.Cmd {
-	m.moving().say("")
-	m.moving().screen, m.moving().report = msg.screen, msg.report
-	if msg.key != "" {
-		m.moving().key = msg.key
+// markOf is what a line of output starts with, for how that went.
+func markOf(s health.Status) string {
+	switch s {
+	case health.Crit:
+		return "✗ "
+	case health.Warn:
+		return "▲ "
+	case health.OK:
+		return "✓ "
 	}
-	if msg.reload {
+	return ""
+}
+
+func (m *Model) moved(j *job, screen string, report []moveLine, out moveDone) tea.Cmd {
+	m.moving().say("")
+	m.moving().screen, m.moving().report = screen, report
+	if out.key != "" {
+		m.moving().key = out.key
+	}
+	if out.reload {
 		cfg, err := config.Load(m.env.Paths.ConfigFile())
 		m.env.Config, m.env.ConfigErr = cfg, err
 		m.evaluate()
 	}
-	if m.modal != nil {
-		m.modal.stage = stageView
-	}
-	kind := flashOK
-	for _, l := range msg.report {
-		if l.status == health.Crit {
-			kind = flashError
-		}
-	}
-	// Everything is read again, and then the outcome is said, so it isn't
-	// replaced by the word that a check is running.
+	j.mu.Lock()
+	j.done = cmp.Or(out.done, j.done)
+	j.partly = slices.ContainsFunc(report, func(l moveLine) bool { return l.status == health.Crit })
+	j.mu.Unlock()
 	m.gathering = false
 	facts.Invalidate()
-	again := tea.Batch(m.loadBackups(true), m.gather(), m.tabPoll())
-	return tea.Batch(again, m.setFlash(msg.flash, kind, 8*time.Second))
+	return tea.Batch(m.loadBackups(true), m.gather(), m.tabPoll())
 }
 
 // packAll backs up every app, copies each off the server, and sends
 // opsie's settings along.
-func (m *Model) packAll() tea.Cmd {
+func (m *Model) packAll(f health.Fix) tea.Cmd {
 	if m.admin == nil || !m.admin.Alive() {
 		return m.setFlash("Admin access is locked; unlock it first", flashError, 5*time.Second)
 	}
@@ -384,13 +415,12 @@ func (m *Model) packAll() tea.Cmd {
 		stop = "1"
 	}
 	move := m.moving()
-	return m.runMove("Pack everything up", "packall", func() moveDoneMsg {
+	return m.runMove(f, "packall", func(add func(health.Status, string)) moveDone {
 		ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 		defer cancel()
-		var report []moveLine
 		failed := 0
 		for i, app := range apps {
-			move.say(fmt.Sprintf("%s (%d of %d)", app, i+1, len(apps)))
+			move.on(app, i, len(apps))
 			args := map[string]string{"project": app, "dir": dir, "keep": strconv.Itoa(cfg.Keep), "recipient": cfg.EncryptTo, "stop": stop, "version": version}
 			var info priv.BackupInfo
 			err := admin.Call(ctx, "backup.create", args, &info)
@@ -401,45 +431,46 @@ func (m *Model) packAll() tea.Cmd {
 			_ = audit.Log(logPath, entry)
 			if err != nil && info.Path == "" {
 				failed++
-				report = append(report, moveLine{health.Crit, app + ": " + err.Error()})
+				add(health.Crit, app+": "+err.Error())
 				continue
 			}
 			line := moveLine{health.OK, app + ": backed up, " + human.Bytes(info.Size)}
 			if err != nil {
 				// Backed up, but the app didn't start again.
-				failed++
 				line = moveLine{health.Crit, app + ": " + err.Error()}
 			}
 			if offsite.Configured(cfg) {
 				move.say(fmt.Sprintf("%s (%d of %d): copying off the server", app, i+1, len(apps)))
 				if cerr := offsite.CopyWithSidecar(ctx, cfg, info.Path, ""); cerr != nil {
-					failed++
 					line = moveLine{health.Crit, app + ": backed up, but " + cerr.Error()}
 				} else if err == nil {
 					line.text += ", copied off the server"
 				}
 			}
-			report = append(report, line)
-			if len(info.Skipped) > 0 {
-				report = append(report, moveLine{health.Warn, app + ": not in the backup, mounted from outside its folder: " + strings.Join(info.Skipped, ", ")})
+			if line.status == health.Crit {
+				failed++
 			}
+			add(line.status, line.text)
+			if len(info.Skipped) > 0 {
+				add(health.Warn, app+": not in the backup, mounted from outside its folder: "+strings.Join(info.Skipped, ", "))
+			}
+		}
+		done := "Backed up " + human.Plural(len(apps), "app", "apps")
+		if failed > 0 {
+			done = fmt.Sprintf("Backed up %d of %d apps", len(apps)-failed, len(apps))
 		}
 		if cfg.EncryptTo != "" {
 			move.say("opsie's settings")
 			if line, err := packSettings(ctx, cfg, cfgFile, dir); err != nil {
-				failed++
-				report = append(report, moveLine{health.Crit, "opsie's settings: " + err.Error()})
+				done += ", without the settings"
+				add(health.Crit, "opsie's settings: "+err.Error())
 			} else {
-				report = append(report, moveLine{health.OK, line})
+				add(health.OK, line)
 			}
 		} else {
-			report = append(report, moveLine{health.Info, "opsie's settings weren't included: they only go along encrypted."})
+			add(health.Info, "opsie's settings weren't included: they only go along encrypted.")
 		}
-		flash := "Backed up " + human.Plural(len(apps)-failed, "app", "apps")
-		if failed > 0 {
-			flash = human.Plural(failed, "step", "steps") + " failed; see the list"
-		}
-		return moveDoneMsg{report: report, flash: flash}
+		return moveDone{done: done}
 	})
 }
 
@@ -482,30 +513,26 @@ func packSettings(ctx context.Context, cfg config.Backup, cfgFile, dir string) (
 
 // fetchBackups brings the newest backup of each app, and of opsie's
 // settings, from an off-server copy into the backups folder.
-func (m *Model) fetchBackups(source string) tea.Cmd {
+func (m *Model) fetchBackups(f health.Fix, source string) tea.Cmd {
 	cfg, dir := m.env.Config.Backup, m.backupDir()
 	move := m.moving()
-	return m.runMove("Fetch the backups", "restoreall", func() moveDoneMsg {
+	return m.runMove(f, "restoreall", func(add func(health.Status, string)) moveDone {
 		ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 		defer cancel()
 		where := offsite.SourceName(cfg, source)
-		fail := func(err error) moveDoneMsg {
-			return moveDoneMsg{report: []moveLine{{health.Crit, err.Error()}}, flash: "Couldn't fetch the backups"}
-		}
 		move.say("reading what's at " + where)
 		all, err := offsite.List(ctx, cfg, source, "")
 		if err != nil {
-			return fail(err)
+			return moveDone{err: err}
 		}
 		want := offsite.Newest(all)
 		if len(want) == 0 {
-			return moveDoneMsg{report: []moveLine{{health.Warn, "There are no opsie backups at " + where + "."}}, flash: "No backups there"}
+			return moveDone{err: errors.New("there are no opsie backups at " + where)}
 		}
 		// The folder is yours and private, like the backups in it.
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fail(err)
+			return moveDone{err: err}
 		}
-		var report []moveLine
 		got, had, failed := 0, 0, 0
 		for i, r := range want {
 			if st, err := os.Stat(filepath.Join(dir, r.Name)); err == nil && (r.Size < 0 || st.Size() == r.Size) {
@@ -516,34 +543,30 @@ func (m *Model) fetchBackups(source string) tea.Cmd {
 			if r.Size > 0 {
 				size = ", " + human.Bytes(uint64(r.Size))
 			}
-			move.say(fmt.Sprintf("%s (%d of %d%s)", r.Name, i+1, len(want), size))
+			move.on(r.Name+size, i, len(want))
 			if err := offsite.Fetch(ctx, cfg, r, dir, ""); err != nil {
 				failed++
-				report = append(report, moveLine{health.Crit, r.Name + ": " + err.Error()})
+				add(health.Crit, r.Name+": "+err.Error())
 				continue
 			}
+			add(health.OK, r.Name+size)
 			got++
 		}
-		summary := "Fetched " + human.Plural(got, "file", "files") + " from " + where
 		if had > 0 {
-			summary += "; " + human.Plural(had, "was", "were") + " here already"
+			add(health.Info, human.Plural(had, "was", "were")+" here already.")
 		}
-		st := health.OK
+		done := "Fetched " + human.Plural(got, "file", "files")
 		if failed > 0 {
-			st = health.Warn
+			done = fmt.Sprintf("Fetched %d of %d files", got, got+failed)
 		}
-		report = append([]moveLine{{st, summary + "."}}, report...)
-		flash := "Fetched " + human.Plural(got, "file", "files")
-		if failed > 0 {
-			flash = human.Plural(failed, "file", "files") + " couldn't be fetched"
-		}
-		return moveDoneMsg{report: report, flash: flash}
+		return moveDone{done: done}
 	})
 }
 
 // restoreAll restores every app that isn't here from its newest backup.
 // identity is a pasted secret key, for backups the key file doesn't open.
-func (m *Model) restoreAll(identity string) tea.Cmd {
+func (m *Model) restoreAll(f health.Fix) tea.Cmd {
+	identity := f.Args["identity"]
 	if m.admin == nil || !m.admin.Alive() {
 		return m.setFlash("Admin access is locked; unlock it first", flashError, 5*time.Second)
 	}
@@ -568,14 +591,13 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 	}
 	admin, logPath := m.admin, m.env.Paths.AuditLog()
 	move := m.moving()
-	return m.runMove("Restore everything", "restoreall", func() moveDoneMsg {
+	return m.runMove(f, "restoreall", func(add func(health.Status, string)) moveDone {
 		ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 		defer cancel()
-		var report []moveLine
-		done, failed, usedKey := 0, 0, false
+		failed, usedKey := 0, false
 		for i, j := range jobs {
 			app := j.bk.Project
-			move.say(fmt.Sprintf("%s (%d of %d)", app, i+1, len(jobs)))
+			move.on(app, i, len(jobs))
 			var res priv.RestoreResult
 			err := admin.Call(ctx, "backup.restore", j.args, &res)
 			entry := audit.Entry{Action: "backup.restore", Args: j.args, Result: "ok"}
@@ -590,30 +612,29 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 				if errors.Is(err, backup.ErrWrongKey) || strings.Contains(text, backup.ErrWrongKey.Error()) {
 					text = "the secret key doesn't open this backup"
 				}
-				report = append(report, moveLine{health.Crit, app + ": " + text})
+				add(health.Crit, app+": "+text)
 				continue
 			case err != nil:
 				// In place, but it didn't start.
 				failed++
-				report = append(report, moveLine{health.Crit, app + ": " + err.Error()})
+				add(health.Crit, app+": "+err.Error())
 			case res.Held:
-				report = append(report, moveLine{health.Warn, app + ": restored to " + tildePath(res.Folder) + " and not started, because it's the tunnel. Start it from Services once the old server's is stopped."})
+				add(health.Warn, app+": restored to "+tildePath(res.Folder)+" and not started, because it's the tunnel. Start it from Services once the old server's is stopped.")
 			case res.Started:
-				report = append(report, moveLine{health.OK, app + ": restored to " + tildePath(res.Folder) + " and started"})
+				add(health.OK, app+": restored to "+tildePath(res.Folder)+" and started")
 			default:
-				report = append(report, moveLine{health.Warn, app + ": restored to " + tildePath(res.Folder) + ", but there's no compose file in it to start it with"})
+				add(health.Warn, app+": restored to "+tildePath(res.Folder)+", but there's no compose file in it to start it with")
 			}
-			done++
 			if j.args["identity"] != "" {
 				usedKey = true
 			}
 			if len(j.bk.Skipped) > 0 {
-				report = append(report, moveLine{health.Warn, app + ": wasn't in the backup, so isn't here: " + strings.Join(j.bk.Skipped, ", ")})
+				add(health.Warn, app+": wasn't in the backup, so isn't here: "+strings.Join(j.bk.Skipped, ", "))
 			}
 		}
-		out := moveDoneMsg{report: report, flash: "Restored " + human.Plural(done, "app", "apps")}
+		out := moveDone{done: "Restored " + human.Plural(len(jobs), "app", "apps")}
 		if failed > 0 {
-			out.flash = human.Plural(failed, "app", "apps") + " couldn't be restored; see the list"
+			out.done = fmt.Sprintf("Restored %d of %d apps", len(jobs)-failed, len(jobs))
 		}
 		if usedKey {
 			out.key = identity
@@ -624,15 +645,14 @@ func (m *Model) restoreAll(identity string) tea.Cmd {
 
 // restoreSettings puts back the copy of opsie's settings that came with
 // the backups. What was here is kept beside it.
-func (m *Model) restoreSettings(identity string) tea.Cmd {
+func (m *Model) restoreSettings(f health.Fix) tea.Cmd {
+	identity := f.Args["identity"]
 	file, cfgFile := m.settingsCopy(), m.env.Paths.ConfigFile()
 	pasted := identity != ""
 	localKey, _, _ := m.keyFile()
 	savedKey := m.moving().key
-	return m.runMove("Restore the settings", "restoreall", func() moveDoneMsg {
-		fail := func(text string) moveDoneMsg {
-			return moveDoneMsg{report: []moveLine{{health.Crit, "opsie's settings: " + text}}, flash: "Couldn't bring back the settings"}
-		}
+	return m.runMove(f, "restoreall", func(add func(health.Status, string)) moveDone {
+		fail := func(text string) moveDone { return moveDone{err: errors.New(text)} }
 		sealed, err := os.ReadFile(file)
 		if err != nil {
 			return fail(err.Error())
@@ -681,12 +701,12 @@ func (m *Model) restoreSettings(identity string) tea.Cmd {
 		if err := os.Rename(tmp, cfgFile); err != nil {
 			return fail(err.Error())
 		}
-		msg := moveDoneMsg{reload: true, flash: "Brought back opsie's settings",
-			report: []moveLine{{health.OK, "opsie's settings are the ones from " + settingsWhen(file) + ". What was here is in " + tildePath(cfgFile+".before-restore") + "."}}}
+		add(health.OK, "opsie's settings are the ones from "+settingsWhen(file)+". What was here is in "+tildePath(cfgFile+".before-restore")+".")
+		out := moveDone{done: "Restored opsie's settings", reload: true}
 		if pasted {
-			msg.key = identity
+			out.key = identity
 		}
-		return msg
+		return out
 	})
 }
 

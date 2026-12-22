@@ -41,23 +41,26 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 - **Details follow one layout order:** title and status, explanation, charts, facts, extra content, and fixed action buttons at the bottom while content scrolls.
 - **Interactive facts highlight and open** with `↑`/`↓` and `enter`, and `esc` returns (`TestFactsThatOpen`).
 - **Action shortcut letters work only inside details**, never from a page list (`TestLettersOnThePageDontReachItems`). Letters do not conflict with each other or with navigation keys (`TestLettersAreTheirOwn`).
-- **Server changes ask for confirmation.** Confirmation prompts focus **Cancel** by default (nothing on a phone) and ignore shortcut letters, so accidental double-`enter` changes nothing (`TestActionsAskFirst`, `TestDangerNeverStartsFocused`).
+- **Server changes ask first.** **Cancel** is lit when the question opens (nothing is on a phone), so pressing `enter` twice changes nothing. Shortcut letters and taps answer only after half a second without a key or a tap, so holding a key down, or a double click, changes nothing either (`TestActionsAskFirst`, `TestDangerNeverStartsFocused`, `TestLettersNeedCalm`).
 - **Nothing is preselected on a phone:** not on pages, details, confirmations, menus, or Find. Pressing `enter` does nothing until an arrow key or `tab` selects an item (`TestNothingIsLitOnAPhone`). Text inputs still accept `enter` to submit.
 - **Desktop details highlight the first button** (or the first interactive link, or Close) (`TestFirstButtonIsLit`).
-- **Button order and color come from one shared table** (`internal/health/effect.go`). The recommended action comes first, followed by actions ordered from harmless to destructive. Confirmation prompts match the action's severity color (`TestEveryFixHasAnEffect`, `TestArrange`, `TestButtonsGoFromHarmless`, `TestPalettesRead`).
-- **Button labels are short verbs** (at most a few words). Confirmation prompts, Find results, and job records use the full description (`TestButtonsAreShort`).
+- **Button order and color come from one shared table** (`internal/health/effect.go`). The recommended action comes first, followed by actions ordered from harmless to destructive. The choices in a question carry the same severity color at their edge (`TestEveryFixHasAnEffect`, `TestArrange`, `TestButtonsGoFromHarmless`, `TestPalettesRead`).
+- **Button labels are short verbs** (at most a few words). Questions, Find results, and job records use the full description (`TestButtonsAreShort`).
 - **Key help (`?`) is a standard detail popup** that returns to whatever was open (`TestKeysAreDetails`).
 - **Setting names are short nouns** (`TestSettingsHaveShortNames`). Descriptions are rare and concise (`TestDescriptionsAreShort`).
 
 ## Actions
 
 - **Actions report outcomes clearly** in text and status color. Manual refreshes state what changed (`TestCheckSaysWhatItFound`).
-- **Every action runs as a tracked job** inside its detail view (`TestEveryActionIsAJob`):
-  - Shows each step, elapsed time, and the latest output line, plus impact warnings before starting (`TestJobShowsWhatItPrints`).
+- **Every action has one screen**, from the question to the result. Its title, steps, output, and choices stay in place as it goes from one to the next (`TestActionsStay`, `TestEveryDesignDrawsActions`). All text on it has a contrast of at least 4.5 (`TestActionsCanBeRead`).
+- **A bar shows the action on every page** while its screen is closed: what it does, which step it is on, how long it has taken, and how many actions wait. `p` or a tap opens it. It stays until you have seen the result (`TestEveryDesignDrawsTheBar`, `TestActionRunsAsAJob`). An app's tile or row shows the same in place of its state (`TestTileSaysWhatIsDone`, `TestTilesSayWhatIsDone`).
+- **Every action runs as a tracked job** (`TestEveryActionIsAJob`):
+  - Shows each step with its time, and what it prints (`TestJobShowsWhatItPrints`). The output follows its last line until you scroll (`TestOutputFollows`).
+  - Names itself the same way throughout: *Restart photos?*, *Restarting photos*, *Restarted photos*, *Couldn't restart photos* (`TestEveryActionCanBeSaid`).
   - Runs a verification check after the change (container health, tunnel connection, site response, service status) and reports downtime (`TestActionRunsAsAJob`).
-  - Runs in the background if you press `esc`; the top bar displays active and completed job status (`TestActionRunsAsAJob`).
-  - Queues additional actions one at a time, with **Stop after step** available (`TestSecondActionQueues`, `TestStopAfterThisStep`).
-  - Stops on failure, displays the failing step and recent container logs, holds queued jobs until you choose **Continue** or **Discard rest**, and offers **Retry** or **Roll back** (`TestFailureHoldsTheRest`).
+  - Keeps running when you press `esc`. Opening what it is done to shows the action first, until you have seen the result (`TestClosingAnActionGoesBack`, `TestOpeningShowsTheAction`).
+  - Queues additional actions one at a time, with **Stop after this step** available (`TestSecondActionQueues`, `TestStopAfterThisStep`).
+  - Stops on failure, displays the failing step and recent container logs, holds queued jobs until you choose **Continue** or **Discard rest**, and offers **Retry** or **Roll back** (`TestFailureHoldsTheRest`). **Retry** continues from the step that failed, or repeats the change if only the check after it failed (`TestRetryGoesOnFromTheStep`).
   - Asks before quitting while a job runs, and says what happens to it (`TestQuitAsksWhileSomethingIsDone`, `TestQuitSaysWhatHappens`).
   - Finishes the current step if opsie closes or the connection drops, then shows the result the next time opsie opens (`TestChangesAreSeenThrough`, `TestLeftJobIsPickedUp`).
   - Persists every job record to disk so you can inspect past runs later (`TestRunsAreKept`, `TestRemovingShowsItsRun`).
