@@ -1331,8 +1331,13 @@ func TestFactsThatOpen(t *testing.T) {
 
 // All there is to set is one ⏎ away, in its section, and those are on the
 // page in the order of their names, each with the first of what's in it.
+// What only matters with remote access on is there when it is.
 func TestSettingsAreInTheirSections(t *testing.T) {
-	for _, size := range [][2]int{{45, 40}, {80, 24}, {100, 30}, {140, 45}} {
+	was := mcpServiceInstalled
+	t.Cleanup(func() { mcpServiceInstalled = was })
+	for i, size := range [][2]int{{45, 40}, {45, 40}, {80, 24}, {80, 24}, {100, 30}, {100, 30}, {140, 45}, {140, 45}} {
+		remote := i%2 == 0
+		mcpServiceInstalled = func() bool { return remote }
 		m := testModel(t)
 		m.width, m.height = size[0], size[1]
 		m.switchTab(tabSettings)
@@ -1345,8 +1350,12 @@ func TestSettingsAreInTheirSections(t *testing.T) {
 		}
 		for _, g := range settingGroups {
 			for _, s := range g.settings {
-				if !s.hidden && s.key != "mcp.listen" && !seen["set:"+s.key] {
-					t.Errorf("%s is in no section", s.key)
+				want := !s.hidden && (remote || !remoteOnly[s.key])
+				if want && !seen["set:"+s.key] {
+					t.Errorf("%s is in no section, with remote access %v", s.key, remote)
+				}
+				if remoteOnly[s.key] && !remote && seen["set:"+s.key] {
+					t.Errorf("%s is there without remote access", s.key)
 				}
 			}
 		}
