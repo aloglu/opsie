@@ -22,6 +22,7 @@ Use `make preview` with `SCREEN` to inspect any page or popup:
 make preview W=120 H=40 SCREEN=overview
 make preview W=120 H=40 SCREEN=cpu
 make preview W=120 H=40 SCREEN=services:ctr:NAME
+make preview W=120 H=40 SCREEN=services:ctr:NAME:details
 make preview W=120 H=40 SCREEN=settings:set:keys
 make preview W=120 H=40 SCREEN=overview:21:25
 make preview W=45 H=32 SCREEN=menu

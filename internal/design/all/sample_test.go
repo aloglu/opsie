@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,8 +182,33 @@ func detail() *design.Detail {
 		LogTitle: "It last wrote",
 		Log: []design.LogLine{{When: "00:19:05", Who: "docker", Say: "photos exited with 137, starting it again", Level: design.Warn}, {When: "00:19:24", Who: "photos", Say: "server listening on :2283"},
 			{When: "00:52:00", Who: "docker", Say: "health check failed, connect ECONNREFUSED 127.0.0.1:2283", Level: design.Bad, Times: 14}},
-		Buttons: []design.Button{{Key: "l", Label: "Logs"}, {Key: "m", Label: "Raise limit to 1G", Tone: design.Main}, {Key: "r", Label: "Restart", Tone: design.Careful}, {Key: "s", Label: "Stop", Tone: design.Drastic}},
+		Choices: choices()[1:],
 	}
+}
+
+// choices are what can be done about photos, in their groups.
+func choices() []design.Choice {
+	return []design.Choice{{Key: "d", Label: "Details", Say: "charts, site, containers"}, {Key: "l", Label: "Logs", Say: "what it wrote"},
+		{Key: "r", Label: "Restart", Say: "off for a moment", Tone: design.Careful, Group: 1}, {Key: "s", Label: "Stop", Say: "off until you start it", Tone: design.Drastic, Group: 1},
+		{Key: "m", Label: "Raise limit to 1G", Say: "and restarts it", Tag: "suggested", Tone: design.Main, Group: 2}}
+}
+
+// card is the short of the same, and warned one of a warning that asks.
+func card() *design.Screen {
+	s := sheet()
+	d := s.Detail
+	s.Detail = &design.Detail{ID: d.ID, Title: d.Title, State: d.State, Level: d.Level, Place: "2 of 8", Brief: true, Moment: now, Charts: append(slices.Clone(d.Charts),
+		design.Chart{Kind: design.Network, Name: "Network", Figure: "1.2", Unit: "K/s"}), Choices: choices()}
+	return s
+}
+
+func warned() *design.Screen {
+	s := sheet()
+	s.Detail = &design.Detail{ID: "result:a", Title: "photos is open to the internet", State: "warning · 2283/tcp", Level: design.Warn, Brief: true, Moment: now,
+		About: []string{"Anyone can connect to port 2283. The firewall doesn't stop it, as Docker goes past it.", "", "Is it meant to be open?"},
+		Choices: []design.Choice{{Key: "d", Label: "Details", Say: "app, port, image"}, {Key: "y", Label: "Yes, allow it", Say: "opsie stops warning about it", Group: 1},
+			{Key: "v", Label: "No, make it private", Say: "only this server reaches it", Tone: design.Careful, Group: 1}, {Key: "z", Label: "Ask me tomorrow", Say: "snoozes it", Group: 2}}}
+	return s
 }
 
 // An update at each of its stages, over the page it was started from.
@@ -329,6 +355,8 @@ var screens = []struct {
 	{"limits", limits},
 	{"past", func() *design.Screen { s := sheet(); s.Sheet.Moment, s.Detail.Moment = then, then; return s }},
 	{"open", func() *design.Screen { return sheet() }},
+	{"card", card},
+	{"warned", warned},
 	{"ask", func() *design.Screen { return asked(sheet()) }},
 	{"going", going},
 	{"worked", worked},

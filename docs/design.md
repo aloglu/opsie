@@ -10,9 +10,9 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 
 ## Pages
 
-- **A page is a list of items.** Selecting an item and pressing `enter`, or tapping it, opens its details. Pages have no standalone buttons; actions live inside details (`TestPagesHaveNoButtons`).
+- **A page is a list of items.** Selecting an item and pressing `enter`, or tapping it, opens it. Pages have no standalone buttons; actions are on the card that opens (`TestPagesHaveNoButtons`).
 - **Selection does not loop.** `↑` and `↓` move through all items in one order, identical across designs and screen sizes, and stop at the first and last items (`TestArrowsNeverLoop`).
-- **Pages start at the top.** Opening a page highlights the first row of its lists (nothing is preselected on a phone). Tiles are highlighted only after user input (`TestServicesStartsOnItsList`). Closing details returns focus to the item you opened (`TestPagesStartAtTheTop`).
+- **Pages start at the top.** Opening a page highlights the first row of its lists (nothing is preselected on a phone). Tiles are highlighted only after user input (`TestServicesStartsOnItsList`). Closing what you opened returns focus to its item (`TestPagesStartAtTheTop`).
 - **Selection follows its item.** When a list updates, selection stays on the same item (`TestSelectionFollowsItsItem`).
 - **Charts sit at the top with nothing above them** (`TestChartsAreAtTheTop`). Services shows apps at the top according to the active design: tiles in Blocks, a list in Ribbon and Horizon (`TestServicesTiles`, `TestAppsAsAList`). When drawn as tiles, every row has an equal number of tiles at any width; *All apps* and *System* join as summary tiles when needed (`TestTileRows`).
 - **Side-by-side sections have equal width** and fill their rows at every width (`TestSections`, `TestOverviewLinesUp`).
@@ -34,19 +34,31 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 - **Each key has one meaning.** `/` opens Find everywhere, including on Logs where `f` filters lines (`TestSlashFindsEverywhere`). The hint bar ends with `/ find  ? keys` on every page and detail view. The Logs filter is typed in place on the hint row (`TestFilterIsTypedInPlace`).
 - **Find floats over the page.** Pressing `/` searches actions, pages, items, settings sections, and individual settings, grouped by type. Choosing a settings section jumps directly to it with its first row selected (`TestFindHasSettingsSections`, `TestFindGoesToSettingsSections`).
 
-## Details
+## Cards and details
 
-- **Details open uniformly everywhere:** as a popup on desktop and as a full page on a phone. `esc`, `✕`, or **Close** closes them and returns to the item (`TestDetailsOpenTheSameWayEverywhere`, `TestDetailViewsCloseWithTheirX`).
-- **`[` and `]` step between sibling details** without closing the popup, stopping at the list ends (`TestJumpingBetweenDetails`).
-- **Details follow one layout order:** title and status, explanation, charts, facts, extra content, and fixed action buttons at the bottom while content scrolls.
+- **Every item opens as a card.** A card says what the item is, how it is, and what you can do about it. The first choice, **Details**, opens the complete information (`TestWhatOpensIsACard`). There are three exceptions:
+  - A card that has room for everything has no **Details**.
+  - An item with nothing to do about it opens as its details.
+  - A list, such as the backups of an app, opens complete, with the choices below it.
+- **Cards and details open the same way everywhere:** as a popup on desktop and as a full page on a phone (`TestDetailsOpenTheSameWayEverywhere`).
+- **`esc` goes back one step:** from the details to their card, then to where you opened the card. **Close**, **Back**, `✕`, and a tap beside the popup do the same (`TestDetailsAreBehindTheCard`, `TestDetailViewsCloseWithTheirX`).
+- **`[` and `]` step between sibling items** without closing the popup, stopping at the list ends (`TestJumpingBetweenDetails`). A card is followed by a card, and details by details.
+- **Both follow one layout order.** A card has its title and status, live readings, an explanation, and the choices. Details have title and status, explanation, charts, facts, and extra content. All text on a card has a contrast of at least 4.5 (`TestEveryDesignDrawsCards`).
 - **Interactive facts highlight and open** with `↑`/`↓` and `enter`, and `esc` returns (`TestFactsThatOpen`).
-- **Action shortcut letters work only inside details**, never from a page list (`TestLettersOnThePageDontReachItems`). Letters do not conflict with each other or with navigation keys (`TestLettersAreTheirOwn`).
+
+## Choices
+
+- **A choice is always in the same place.** Choices have fixed groups: look, run, change, and snooze. In each group they go from harmless to destructive. The state of the item never moves them (`TestArrange`, `TestChoicesAreWhereTheyAlwaysAre`).
+- **Each choice says what comes of it**, in a few words beside its name (`TestEveryFixSaysWhatComesOfIt`, `TestCardsSayItAll`).
+- **Order, words, and color come from one shared table** (`internal/health/effect.go`, `TestEveryFixHasAnEffect`). The choices in a question carry the same severity color at their edge.
+- **At most one choice is *suggested***, when something calls for it. A choice that ends or destroys something never is (`TestChoicesAreWhereTheyAlwaysAre`).
+- **The first item is lit when something opens:** **Details** on a card, the current option of a setting, or the first row that opens (`TestFirstIsLit`). `enter` on it never changes the server without a question.
+- **Arrows go down through everything there is, and stop at the ends.** `tab` also reaches **Close** or **Back** (`TestArrowsGoDownTheChoices`).
+- **An action has the same letter everywhere** (`TestLettersAreTheSameEverywhere`). Letters work only when an item is open, never from a page list (`TestLettersOnThePageDontReachItems`). They do not conflict with each other or with navigation keys (`TestLettersAreTheirOwn`).
 - **Server changes ask first.** **Cancel** is lit when the question opens (nothing is on a phone), so pressing `enter` twice changes nothing. Shortcut letters and taps answer only after half a second without a key or a tap, so holding a key down, or a double click, changes nothing either (`TestActionsAskFirst`, `TestDangerNeverStartsFocused`, `TestLettersNeedCalm`).
-- **Nothing is preselected on a phone:** not on pages, details, confirmations, menus, or Find. Pressing `enter` does nothing until an arrow key or `tab` selects an item (`TestNothingIsLitOnAPhone`). Text inputs still accept `enter` to submit.
-- **Desktop details highlight the first button** (or the first interactive link, or Close) (`TestFirstButtonIsLit`).
-- **Button order and color come from one shared table** (`internal/health/effect.go`). The recommended action comes first, followed by actions ordered from harmless to destructive. The choices in a question carry the same severity color at their edge (`TestEveryFixHasAnEffect`, `TestArrange`, `TestButtonsGoFromHarmless`, `TestPalettesRead`).
-- **Button labels are short verbs** (at most a few words). Questions, Find results, and job records use the full description (`TestButtonsAreShort`).
-- **Key help (`?`) is a standard detail popup** that returns to whatever was open (`TestKeysAreDetails`).
+- **Nothing is preselected on a phone:** not on pages, cards, confirmations, menus, or Find. Pressing `enter` does nothing until an arrow key or `tab` selects an item (`TestNothingIsLitOnAPhone`). Text inputs still accept `enter` to submit.
+- **Names of choices are short verbs** (at most a few words). Questions, Find results, and job records use the full description (`TestButtonsAreShort`).
+- **Key help (`?`) opens like any other item** and returns to whatever was open (`TestKeysAreDetails`).
 - **Setting names are short nouns** (`TestSettingsHaveShortNames`). Descriptions are rare and concise (`TestDescriptionsAreShort`).
 
 ## Actions

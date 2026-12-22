@@ -93,7 +93,7 @@ func (Design) Palette() design.Palette {
 		Ink: ink, Idle: idle, Soft: soft, Faint: design.Mix(ground, soft, .7),
 		Link: water, Good: design.Hex("#8cc084"),
 		Pick: cream, OnPick: ground, Button: button,
-		Main: design.Hex("#6fc3dc"), OnMain: ground,
+		Main: design.Hex("#6fc3dc"),
 		Warn: warn, Bad: bad, OnLevel: ground, WarnText: warn, BadText: bad,
 	}
 	for k, r := range ramps {
@@ -395,6 +395,30 @@ func (Design) Heading(p *design.Pen, y int, title string) int {
 func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
 	strip(p, x, y, w, h, l)
 	return ink
+}
+
+// Figures are in the light of what they're of, which runs out to the right,
+// and under each is its day as if seen from far away.
+func (Design) Figures(p *design.Pen, x, y, w, h int, list []design.Chart) {
+	in := p.Margin()
+	for i := range list {
+		c := &list[i]
+		at, wide := design.Beside(i, len(list), w)
+		f := alarm(c.Level, ramps[c.Kind])
+		color := f.at(.5)
+		if c.Kind == design.CPU && c.Level == design.Calm {
+			color = f.at(.2) // its middle is of being busy
+		}
+		wash(p, x+at, y, wide, h, panel, color, .5)
+		end := p.Text(x+at+in, y+1, design.Fit(c.Name, wide-in-1), said(c.Level, foam), true) + 2
+		if end+design.Width(c.Note)+in <= x+at+wide {
+			p.Text(end, y+1, c.Note, idle, false)
+		}
+		p.Reading(x+at, y, wide, h, c, said(c.Level, ink))
+		if len(c.Values) > 0 && h > 5 { // below the digits
+			dayline(p, x+at, y+h-1, wide, c.Kind, c.Columns(wide), false)
+		}
+	}
 }
 
 // --- actions ---

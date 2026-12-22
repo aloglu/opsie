@@ -531,7 +531,7 @@ func (m *Model) speedDetail(b *detailBuilder) detail {
 		}
 		b.row(t.subtle.Render(r.At.Local().Format("2 Jan 15:04")) + fmt.Sprintf("  ↓ %s  ↑ %s  %s", bitRate(r.Down), bitRate(r.Up), ms(r.Ping)) + via)
 	}
-	d := detail{title: "Speed test", headline: head}
+	d := detail{title: "Speed test", headline: head, within: "the ones before"}
 	switch {
 	case m.net.test != nil:
 		d.headline = state{status: health.Info, text: m.speedWord()}

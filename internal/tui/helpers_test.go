@@ -17,7 +17,7 @@ import (
 // name and value on a line, and a link its name and what it says.
 func bodyText(d detail) string {
 	c := d.body
-	out := append([]string{}, c.about...)
+	out := append(append([]string{}, c.news...), c.about...)
 	for _, ch := range c.charts {
 		out = append(out, strings.Join([]string{ch.Name, ch.Figure + ch.Unit, ch.Note}, " "))
 		for _, p := range ch.Parts {
@@ -110,10 +110,22 @@ func settingRow(m *Model, id string) (design.Line, bool) {
 	return design.Line{}, false
 }
 
-// litButton is the button that's lit in the open details.
+// litButton is what's lit of what can be done in what's open.
 func litButton(m *Model) button { return openButtons(m)[m.modal.focus] }
 
-func openButtons(m *Model) []button { return m.buttonsOf(m.detailFor(m.modal.key)) }
+func openButtons(m *Model) []button { return m.opened(m.modal).btns }
+
+// openButton is the choice in what's open that's called label.
+func openButton(t *testing.T, m *Model, label string) button {
+	t.Helper()
+	for _, b := range openButtons(m) {
+		if b.label == label {
+			return b
+		}
+	}
+	t.Fatalf("%s has no %q", m.modal.key, label)
+	return button{}
+}
 
 // asks reports whether a question is open with Cancel lit, or on a phone
 // nothing.

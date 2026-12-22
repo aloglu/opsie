@@ -86,7 +86,7 @@ func tunnels(f facts.Facts) []Result {
 
 // TunnelFixes are the actions for a tunnel connector.
 func TunnelFixes(t priv.Tunnel) []Fix {
-	open := Fix{Label: "Open tunnel", Special: "open:network:tunnel:" + t.Name}
+	open := Fix{Label: "Open tunnel", Say: "its connections and its sites", Special: "open:network:tunnel:" + t.Name}
 	if t.Kind == "service" {
 		args := map[string]string{"unit": t.Name}
 		return []Fix{open, {Label: "Logs", Special: "logs", Args: args},
@@ -166,9 +166,9 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 
 func siteFixes(s sites.Result) []Fix {
 	if s.Route {
-		return []Fix{{Label: "Open in Network", Special: "open:network:route:" + strings.TrimPrefix(s.URL, "https://")}}
+		return []Fix{{Label: "Open in Network", Say: "what's behind it", Special: "open:network:route:" + strings.TrimPrefix(s.URL, "https://")}}
 	}
-	return []Fix{{Label: "Open in Network", Special: "open:network:site:" + s.URL}}
+	return []Fix{{Label: "Open in Network", Say: "what's behind it", Special: "open:network:site:" + s.URL}}
 }
 
 // images says which containers have a newer image waiting. It's news, not
@@ -187,5 +187,5 @@ func images(f facts.Facts) []Result {
 	}
 	return []Result{{ID: "images", Status: Info, Title: "New images", Summary: human.Plural(len(newer), "image", "images"),
 		Detail: []string{"Newer versions are out for " + strings.Join(newer, ", ") + ". Update on the app's page installs one; the app restarts for a moment."},
-		Fixes:  []Fix{{Label: "Open Services", Special: "tab:services"}}}}
+		Fixes:  []Fix{{Label: "Open Services", Say: "every app and service", Special: "tab:services"}}}}
 }

@@ -25,7 +25,7 @@ check:
 	go test ./...  # CI also runs -race
 	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:"; gofmt -l .; exit 1)
 
-# preview prints one frame at W×H: make preview W=45 H=32 [SCREEN=cpu|services:ctr:NAME|menu|find:TEXT|logs:NAME|...]
+# preview prints one frame at W×H: make preview W=45 H=32 [SCREEN=cpu|services:ctr:NAME[:details]|menu|find:TEXT|logs:NAME|...]
 preview: build
 	./bin/opsie preview $(W)x$(H) $(SCREEN)
 

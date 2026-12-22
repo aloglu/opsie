@@ -75,7 +75,7 @@ func (Design) Palette() design.Palette {
 		Ink: white, Idle: idle, Soft: soft, Faint: design.Mix(ground, soft, .78),
 		Link: sky, Good: mint,
 		Pick: cream, OnPick: ground, Button: raised,
-		Main: mint, OnMain: pine,
+		Main: mint,
 		Warn: amber, Bad: coral, OnLevel: ember, WarnText: amber, BadText: pale,
 	}
 	for k, u := range hues {
@@ -1258,6 +1258,30 @@ func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.M
 		y += n
 	}
 	return y
+}
+
+// Figures are blocks beside each other, each a field in its own color, like
+// the label of a chart.
+func (Design) Figures(p *design.Pen, x, y, w, h int, list []design.Chart) {
+	for i := range list {
+		c := &list[i]
+		u := hues[c.Kind]
+		field, name, figure := u.field, u.bright, white
+		switch c.Level {
+		case design.Warn:
+			field, name, figure = amber, ember, ember
+		case design.Bad:
+			field, name, figure = coral, ember, ember
+		}
+		at, wide := design.Beside(i, len(list), w)
+		p.Rect(x+at, y, wide, h, field)
+		in := p.Margin()
+		end := p.Text(x+at+in, y+1, design.Fit(c.Name, wide-in-1), name, true) + 2
+		if end+design.Width(c.Note)+in <= x+at+wide {
+			p.Text(end, y+1, c.Note, name, false)
+		}
+		p.Reading(x+at, y, wide, h, c, figure)
+	}
 }
 
 // --- the rest of Overview ---

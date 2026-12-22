@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	tea "github.com/aloglu/opsie/internal/term"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/priv"
@@ -372,6 +374,7 @@ func (m *Model) containerDetail(name string, b *detailBuilder) detail {
 	if c.Project == "" {
 		m.usedCharts(m.hist.apps, c.Name, b)
 	}
+	m.usedNow([]priv.Container{c}, b)
 	m.tail("ctr:"+c.Name, b)
 	lvl, _ := m.containerLook(c)
 	fixes := containerFixes(c)
@@ -387,7 +390,7 @@ func (m *Model) containerInfo(c priv.Container, b *detailBuilder) (word, summary
 		word = health.Ended(c)
 		summary = strings.TrimSpace(strings.TrimPrefix(summary, word))
 	}
-	if c.Health != "" {
+	if c.State == "running" && c.Health != "" {
 		summary += " · " + c.Health
 	}
 
@@ -503,10 +506,6 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 			break
 		}
 	}
-	if first.WorkingDir != "" {
-		b.kv("Directory", tildePath(first.WorkingDir))
-	}
-	m.publicAt(m.routesTo(name, ""), b)
 	if list := m.newIn(name); len(list) > 0 {
 		news, it := "New images are", "them"
 		if len(list) == 1 {
@@ -514,6 +513,10 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 		}
 		b.text(news+" out for "+strings.Join(list, ", ")+". Update installs "+it+".", t.infoText)
 	}
+	if first.WorkingDir != "" {
+		b.kv("Directory", tildePath(first.WorkingDir))
+	}
+	m.publicAt(m.routesTo(name, ""), b)
 	if first.ConfigFiles != "" {
 		var files []string
 		for _, f := range strings.Split(first.ConfigFiles, ",") {
@@ -525,9 +528,11 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 	var links []link
 	if p.single() {
 		word, summary = m.containerInfo(first, b)
+		b.body.facts = slices.DeleteFunc(b.body.facts, func(f design.Fact) bool { return f.ID == "proj:"+name }) // that's here
 		m.tail("proj:"+name, b)
 	}
 	m.usedCharts(m.hist.apps, name, b)
+	m.usedNow(p.containers, b)
 	if !p.single() {
 		links = m.containerLinks(p)
 	}
@@ -546,10 +551,14 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 			}
 		}
 	} else {
-		fixes = []health.Fix{{Label: "Restart all", Op: "docker.project", Args: action("restart"), Done: "Restarted " + name}}
+		if source, ok := strings.CutPrefix(m.sourceOf("proj:"+name), "ctr:"); ok {
+			fixes = append(fixes, health.Fix{Label: "Logs", Say: "what " + source + " wrote", Special: "logs", Args: map[string]string{"container": source}})
+		}
+		fixes = append(fixes, health.Fix{Label: "Restart all", Op: "docker.project", Args: action("restart"), Done: "Restarted " + name})
 	}
 	if up < len(p.containers) && !p.single() {
-		fixes = append(fixes, health.Fix{Label: "Start all", Op: "docker.project", Args: action("start"), Done: "Started " + name})
+		// Those that are off can be meant to be, unless something's wrong.
+		fixes = append(fixes, health.Fix{Label: "Start all", Aside: up > 0 && worst < health.Warn, Op: "docker.project", Args: action("start"), Done: "Started " + name})
 	}
 
 	if first.ConfigFiles == "" {
@@ -567,7 +576,7 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 			buildBlocked, buildWarn := room(pf.p, true)
 			if pullBlocked != "" {
 				b.text(pullBlocked, t.dangerText)
-				fixes = append(fixes, health.Fix{Label: "Clean up", Full: "Free up space", Special: "open:prune"})
+				fixes = append(fixes, health.Fix{Label: "Clean up", Full: "Free up space", Say: "there's no room to update now", Special: "open:prune"})
 			} else {
 				if pullWarn != "" {
 					b.text(pullWarn, t.warnText)
@@ -610,9 +619,18 @@ func (m *Model) updateFixes(name string, args map[string]string, pullWarn, build
 		}
 		return out
 	}
+	say := ""
+	switch n := len(m.newIn(name)); {
+	case n == 1:
+		say = "a new image is out"
+	case n > 1:
+		say = fmt.Sprintf("%d new images are out", n)
+	case m.imagesKnown(name):
+		say = "no newer image is out"
+	}
 	return []health.Fix{
-		{Label: "Update", Op: "compose.update", Args: with("pull"), Danger: true, Wanted: len(m.newIn(name)) > 0, Done: "Updated " + name, Confirm: pullWarn},
-		{Label: "Rebuild", Op: "compose.update", Args: with("build"), Danger: true, Done: "Rebuilt " + name, Confirm: buildWarn},
+		{Label: "Update", Say: say, Op: "compose.update", Args: with("pull"), Danger: true, Wanted: len(m.newIn(name)) > 0, Done: "Updated " + name, Confirm: pullWarn},
+		{Label: "Rebuild", Say: "builds its own images again", Op: "compose.update", Args: with("build"), Danger: true, Done: "Rebuilt " + name, Confirm: buildWarn},
 	}
 }
 
@@ -676,10 +694,10 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 		}
 	}
 
-	b.text("Removes leftover image layers and the build cache, about "+human.Bytes(leftover+cache)+". Always safe.", plain)
-	fixes := []health.Fix{{Label: "Clean up", Full: "Clean up Docker", Op: "docker.prune", Args: map[string]string{"mode": "safe"}, Done: "Cleaned up"}}
+	b.text("Clean up removes leftover image layers and the build cache, about "+human.Bytes(leftover+cache)+". Always safe.", plain)
+	fixes := []health.Fix{{Label: "Clean up", Full: "Clean up Docker", Say: "about " + human.Bytes(leftover+cache) + ", always safe", Op: "docker.prune", Args: map[string]string{"mode": "safe"}, Done: "Cleaned up"}}
 	if len(named) > 0 {
-		b.text(fmt.Sprintf("%s no container uses take about %s: old versions, and things no longer set up.", human.Plural(len(named), "image", "images"), human.Bytes(unused)), plain)
+		b.text(fmt.Sprintf("Remove images removes the %s no container uses, about %s: old versions, and things no longer set up.", human.Plural(len(named), "image", "images"), human.Bytes(unused)), plain)
 		for _, img := range m.dock.unused {
 			if img.Ref == "" {
 				continue
@@ -688,7 +706,7 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 		}
 		b.text("One that's needed again is downloaded or built again.", t.subtle)
 		confirm := fmt.Sprintf("Remove these %s? ", human.Plural(len(named), "image", "images")) + strings.Join(named, ", ") + ". One that's needed later is downloaded again; one that was built on this server has to be built again."
-		fixes = append(fixes, health.Fix{Label: "Remove images", Full: "Remove unused images", Op: "docker.prune", Args: map[string]string{"mode": "unused"}, Danger: true, Confirm: confirm, Done: "Cleaned up"})
+		fixes = append(fixes, health.Fix{Label: "Remove images", Full: "Remove unused images", Say: "about " + human.Bytes(unused) + " that nothing uses", Op: "docker.prune", Args: map[string]string{"mode": "unused"}, Danger: true, Confirm: confirm, Done: "Cleaned up"})
 	}
 	deep := "Deep clean also removes stopped containers, unused networks and every unused image."
 	deepConfirm := "Remove every unused image, the whole build cache, unused networks and every stopped container?"
@@ -698,7 +716,7 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 	}
 	b.text(deep+" Volumes are never touched.", plain)
 	fixes = append(fixes, health.Fix{Label: "Deep clean", Full: "Deep clean Docker", Op: "docker.prune", Args: map[string]string{"mode": "all"}, Danger: true, Confirm: deepConfirm, Done: "Cleaned up"})
-	return detail{title: "Docker disk space", body: b.body, fixes: fixes}
+	return detail{title: "Docker disk space", body: b.body, fixes: fixes, within: "the images, and what each removes"}
 }
 
 // publicAt lists the public hostnames that lead to something.
@@ -710,6 +728,77 @@ func (m *Model) publicAt(routes []priv.Route, b *detailBuilder) {
 		}
 		b.opens(label, r.Host+r.Path, routeID(r))
 	}
+}
+
+// imagesKnown reports whether the registries were asked about all of an
+// app's images.
+func (m *Model) imagesKnown(project string) bool {
+	known := false
+	for _, c := range m.facts.Containers {
+		if c.Project != project {
+			continue
+		}
+		i := slices.IndexFunc(m.facts.ImageChecks, func(k registry.Check) bool { return k.Container == c.Name && k.Err == "" })
+		if i < 0 {
+			return false
+		}
+		known = true
+	}
+	return known
+}
+
+// usedNow are the readings on the card of what runs in containers: what they
+// use now, with the day of its charts if there's a record. While they're all
+// off there's nothing to read.
+func (m *Model) usedNow(list []priv.Container, b *detailBuilder) {
+	if countUp(list) == 0 {
+		b.body.off = true
+		return
+	}
+	u := m.useOf(list)
+	if !u.have {
+		return
+	}
+	add := func(ms measure, value float64, level design.Level) {
+		c := design.Chart{Kind: ms.kind, Name: ms.name}
+		for _, day := range b.body.charts {
+			if day.Name == ms.name {
+				c = day
+			}
+		}
+		c.Note, c.Level = "", level
+		c.Figure, c.Unit = figure(ms.show(value))
+		b.body.now = append(b.body.now, c)
+	}
+	th := m.env.Config.Thresholds
+	full := 0.0 // how near one of them is to its limit
+	for _, c := range list {
+		if st := m.dock.stats[c.Name]; st.MemLimit > 0 {
+			full = max(full, st.MemPct)
+		}
+	}
+	add(measures[cpuMeasure], u.cpu, levelAt(u.cpu/float64(max(m.snap.Cores, 1)), 80, 95))
+	add(measures[memMeasure], float64(u.mem), levelAt(full, th.MemoryWarn, th.MemoryCrit))
+	if u.haveNet {
+		add(measures[netMeasure], u.rx+u.tx, design.Calm)
+	}
+}
+
+// portFacts are what's behind a port that anyone can connect to.
+func (m *Model) portFacts(name string, r health.Result, b *detailBuilder) {
+	c, ok := m.container(name)
+	if !ok {
+		return
+	}
+	b.kv("Port", r.Summary)
+	b.kv("Open to", "anyone")
+	app, key := c.Name, "ctr:"+c.Name
+	if c.Project != "" {
+		app, key = c.Project, "proj:"+c.Project
+	}
+	b.opens("App", app, key)
+	b.kv("Image", c.Image)
+	b.kv("Up", human.Duration(m.now.Sub(c.Started)))
 }
 
 // newImage reports whether a registry has a newer image for a container.

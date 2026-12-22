@@ -14,11 +14,11 @@ Issues that need your attention appear first on **Overview** and at the top of t
 | `↑` `↓` or `k` `j` | Move selection up or down |
 | `PgUp` `PgDn` | Scroll 15 rows (`space` also scrolls down) |
 | `g` `G` or `home` `end` | Jump to the first or last item |
-| `enter` | Open details for the selected item |
+| `enter` | Open the selected item |
 | `←` `→` | Move through time on chart pages; change the selected value on Settings |
 | `h` | Switch chart range: `live`, `12h`, or `24h` |
-| `[` `]` | Jump to the previous or next event; with details open, switch to the previous or next item |
-| `esc` | Close details, clear a filter, or return to the current time |
+| `[` `]` | Jump to the previous or next event; with an item open, switch to the previous or next item |
+| `esc` | Go back one step, clear a filter, or return to the current time |
 | `l` | Open logs for the selected container or service |
 | `r` or `F5` | Refresh all checks immediately and report changes |
 | `?` | Show all keyboard shortcuts |
@@ -26,9 +26,9 @@ Issues that need your attention appear first on **Overview** and at the top of t
 
 The bottom bar displays the active keys for your current view. Mouse and touch work everywhere:
 
-- Click or tap a row to open it (on **Logs**, the first tap selects and expands the line; the second opens its details).
+- Click or tap a row to open it (on **Logs**, the first tap selects and expands the line; the second opens what wrote it).
 - Click or drag along any chart to inspect a past time.
-- Click buttons, range labels, and bottom hints.
+- Click actions, range labels, and bottom hints.
 - Use the scroll wheel to scroll lists and details.
 
 ## Charts and time travel
@@ -59,27 +59,38 @@ Press `/` on any page and type part of a name or action, such as `restart blog`,
 
 ## Details and actions
 
-Pressing `enter` on any item opens its details—as a popup on desktop terminals and as a full screen on phones.
+Press `enter` on any item to open its card. The card is a popup on desktop terminals and a full screen on phones. It shows:
 
-Details always follow the same order:
+1. The title and current status
+2. Live readings, such as CPU and memory
+3. A short explanation
+4. What you can do, with what comes of each action beside its name
 
-1. Title and current status
-2. Plain-language explanation
-3. History charts (press `h` inside details to cycle through live, 1h, 12h, 24h, and 7d)
-4. Key facts (highlighted links can be opened with `enter`)
-5. Recent log lines (where applicable)
-6. Action buttons pinned to the bottom
+The first choice is **Details** (`d`). It shows all information about the item: history charts, facts, links, and the last log lines. In the details:
 
-### Button colors and safety
+- Press `h` to change the range of the charts: live, 1h, 12h, 24h, or 7d.
+- Press `enter` on a highlighted fact or row to open it.
+- Press `esc` to go back to the card.
 
-Buttons appear in order of impact:
+If there is nothing to do about an item, or if the item is a list, it opens with all its information.
 
-- **Recommended action** (when one applies): highlighted in the design's accent color (mint in Blocks and Ribbon, sky-blue in Horizon).
-- **Normal actions** (view logs, open shell, inspect): neutral button color.
-- **Interrupting actions** (restart, reload): amber.
-- **Destructive actions** (stop, remove, delete, reboot): red.
+### Order and colors
 
-Each button shows a single-letter shortcut that works only while the detail view is open. Use `←`/`→` or `tab` to select a button and `enter` to run it.
+An action is always in the same place, in one of these groups:
+
+1. **Look:** details, logs, shell, folder, backups
+2. **Run:** start, restart, stop
+3. **Change:** update, rebuild, remove
+4. **Later:** snooze
+
+A color at the left edge shows the effect of an action:
+
+- **No color:** the action interrupts nothing.
+- **Amber:** the action interrupts something for a short time, such as a restart.
+- **Red:** the action stops or deletes something.
+- **Accent color and *suggested*:** opsie recommends the action (mint in Blocks and Ribbon, sky-blue in Horizon).
+
+Each action has a letter. The letter works only while the item is open, and it is the same everywhere: `l` is always logs, and `r` is always restart. You can also select an action with `↑`/`↓` and press `enter`.
 
 Every action that changes the server asks first and shows its steps. **Cancel** is selected by default. Select another choice with `↑`/`↓` and press `enter`, or press its letter. Letters and taps work only after a half-second pause, which prevents accidental changes.
 
@@ -111,7 +122,7 @@ The **Logs** page merges the systemd journal, all Docker container logs, and ops
 | `e` / `E` | Jump to the next or previous error (`]` and `[` also work) |
 | `s` | Choose a single log source (`esc` returns to all logs) |
 | `o` | Show opsie's own action log and audit log |
-| `enter` | Open details for the service or container that wrote the line |
+| `enter` | Open the service or container that wrote the line |
 
 ## Startup, performance, and focus
 
@@ -128,7 +139,7 @@ Below 76 columns, opsie switches to phone layout:
 - Content stacks into a single scrollable column.
 - **Overview**, **CPU**, **Services**, and **Logs** appear in a bottom bar.
 - **Other** (or `m`) opens the remaining pages with a summary reading for each.
-- Details and confirmations fill the full screen with large bottom buttons.
+- Cards, details, and confirmations fill the full screen, with rows large enough to tap.
 - Nothing is preselected until you tap or press an arrow key.
 
 Rotate the phone horizontally to switch back to the top navigation bar.

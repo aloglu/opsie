@@ -66,12 +66,19 @@ func (m *Model) jump(later bool) tea.Cmd {
 	if i < 0 || i >= len(ids) {
 		return nil
 	}
+	// From the details of one it's the details of the next.
+	deep := d.deep
+	var cmd tea.Cmd
 	if d.prev != nil {
 		m.modal = d.prev
-		return m.openLink(ids[i])
+		cmd = m.openLink(ids[i])
+	} else {
+		from := m.from
+		cmd = m.openItem(m.tab, ids[i])
+		m.from = from
 	}
-	from := m.from
-	cmd := m.openItem(m.tab, ids[i])
-	m.from = from
+	if m.modal != nil {
+		m.modal.deep = deep
+	}
 	return cmd
 }

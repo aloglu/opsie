@@ -118,7 +118,7 @@ func (m *Model) rowWith(tab tabID, key string) string {
 // own details, and putting them all off at once.
 func (m *Model) alikeDetail(id string, list []health.Result, b *detailBuilder) detail {
 	kind, _, _ := strings.Cut(list[0].Alike, " ")
-	d := detail{title: asRow(list).name(), headline: headline(m.th, health.Warn, statusWord(health.Warn), ""), linksTitle: capitalize(kind)}
+	d := detail{list: true, title: asRow(list).name(), headline: headline(m.th, health.Warn, statusWord(health.Warn), ""), linksTitle: capitalize(kind)}
 	off := 0
 	for _, r := range list {
 		l := link{key: "result:" + r.ID, name: r.Of, say: r.Summary, status: r.Status}
@@ -129,11 +129,10 @@ func (m *Model) alikeDetail(id string, list []health.Result, b *detailBuilder) d
 		d.links = append(d.links, l)
 	}
 	if off < len(list) {
-		b.text("Snooze puts these off for a day, unless one turns into a problem.", m.th.subtle)
-		d.fixes = append(d.fixes, health.Fix{Label: "Snooze", Special: "snooze:" + id})
+		d.fixes = append(d.fixes, health.Fix{Label: "Snooze", Say: "all, until tomorrow or one is worse", Special: "snooze:" + id})
 	}
 	if off > 0 {
-		d.fixes = append(d.fixes, health.Fix{Label: "Unsnooze", Special: "unsnooze:" + id})
+		d.fixes = append(d.fixes, health.Fix{Label: "Unsnooze", Say: "shows them again now", Special: "unsnooze:" + id})
 	}
 	d.body = b.body
 	return d

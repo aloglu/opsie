@@ -19,8 +19,10 @@ const (
 	// many rows of text: as they come and go, the rest stays where it is.
 	actChoices = 4
 	actSay     = 3
-	// choiceSay is where what comes of a choice starts.
-	choiceSay = 32
+	// choiceSay is where what comes of a choice starts, and choiceSayCard
+	// where it does on a card.
+	choiceSay     = 32
+	choiceSayCard = 25
 )
 
 // actSize is how tall the head and each step of an action are.
@@ -48,7 +50,7 @@ func (f *frame) act(end int, a *Act) {
 	if !f.Phone || a.Stage == Asking {
 		f.dim(Choose, a.Choices[0].Key)
 	}
-	each, foot := f.choiceRows(len(a.Choices), end-y)
+	each, foot := f.actChoiceRows(len(a.Choices), end-y)
 	most := foot
 	if spare := actChoices - len(a.Choices); spare > 0 && !f.Phone {
 		most += spare
@@ -384,9 +386,9 @@ func (f *frame) outputInto(p *Pen, y, w, rows int, list []outRow) {
 	p.grow(y + rows)
 }
 
-// choiceRows is how tall each of n choices is, and all of them with the empty
-// rows round them. A phone's are big where there's room.
-func (f *frame) choiceRows(n, most int) (each, all int) {
+// actChoiceRows is how tall each of n choices is, and all of them with the
+// empty rows round them. A phone's are big where there's room.
+func (f *frame) actChoiceRows(n, most int) (each, all int) {
 	if f.Phone {
 		each = min(max(most/2/n, 1), 3)
 		return each, n * each
@@ -399,70 +401,82 @@ func (f *frame) choiceRows(n, most int) (each, all int) {
 
 // choices are what can be done, under each other, each with what comes of it.
 func (f *frame) choices(x, y, w, h, each, side int, a *Act) {
-	const gap = 2
 	if !f.Phone {
 		f.Rect(x, y, w, h, f.pal.Foot)
 	}
 	x, w = x+side, w-2*side
 	y += (h - len(a.Choices)*each) / 2
-	keys, names := 0, 0
+	keys, names := 4, 0
 	for _, c := range a.Choices {
 		keys, names = max(keys, Width(c.Key)), max(names, Width(c.Label))
 	}
 	for i, c := range a.Choices {
 		f.Tap(x, y, w, each, Choose, c.Key)
-		on := i == a.Picked
-		if f.Phone {
-			f.bigChoice(y, each, i, c, on)
-			y += each
-			continue
-		}
-		key, ink, quiet := f.pal.Soft, f.pal.Ink, f.pal.Soft
-		tag := f.pal.Good
-		if on {
-			f.Rect(x, y, w, 1, f.pal.Pick)
-			key, ink, tag = f.pal.OnPick, f.pal.OnPick, f.pal.OnPick
-			quiet = Mix(f.pal.OnPick, f.pal.Pick, .15)
-			key = quiet
-		}
-		if edge, ok := f.pal.edge(c.Tone); ok {
-			f.Rect(x, y, 1, each, edge)
-		}
-		name := x + gap + max(keys, 4) + gap
-		say := max(x+choiceSay, name+names+gap+1)
-		f.Text(x+gap, y, c.Key, key, true)
-		f.Text(name, y, Fit(c.Label, x+w-name-gap), ink, true)
-		end := x + w - gap
-		at := f.Text(say, y, Fit(c.Say, end-say), quiet, false)
-		if c.Tag != "" && at+3+Width(c.Tag) <= end {
-			f.Text(at+3, y, c.Tag, tag, true)
+		if on := i == a.Picked; f.Phone {
+			f.bigChoice(f.Pen, y, each, i, c, on)
+		} else {
+			f.choiceRow(f.Pen, x, y, w, c, on, keys, max(choiceSay, keys+names+7))
 		}
 		y += each
 	}
 }
 
+// choiceRow is a choice in a row: its key, its name, and from column say on
+// what comes of it. keys is how wide the keys are.
+func (f *frame) choiceRow(p *Pen, x, y, w int, c Choice, on bool, keys, say int) {
+	const gap = 2
+	key, ink, quiet, tag := f.pal.Soft, f.pal.Ink, f.pal.Soft, f.pal.Good
+	if on {
+		p.Rect(x, y, w, 1, f.pal.Pick)
+		ink, tag = f.pal.OnPick, f.pal.OnPick
+		quiet = Mix(f.pal.OnPick, f.pal.Pick, .15)
+		key = quiet
+	}
+	if edge, ok := f.pal.edge(c.Tone); ok {
+		p.Rect(x, y, 1, 1, edge)
+	}
+	name, end := x+gap+keys+gap, x+w-gap
+	p.Text(x+gap, y, c.Key, key, true)
+	p.Text(name, y, Fit(c.Label, end-name), ink, true)
+	at := p.Text(x+say, y, Fit(c.Say, end-x-say), quiet, false)
+	if left := end - at - Width(c.Tag); c.Tag != "" && left >= 2 {
+		p.Text(at+min(left, 3), y, c.Tag, tag, true)
+	}
+}
+
 // bigChoice is one on a phone, big enough for a thumb.
-func (f *frame) bigChoice(y, h, i int, c Choice, on bool) {
+func (f *frame) bigChoice(p *Pen, y, h, i int, c Choice, on bool) {
 	const pad = 3
 	back := f.pal.Button
 	if i%2 == 0 {
 		back = Mix(back, f.pal.Panel, .35) // so that each stands apart
 	}
-	ink, quiet := f.pal.Ink, Mix(f.pal.Idle, f.pal.Ink, .7)
+	ink, quiet, tag := f.pal.Ink, Mix(f.pal.Idle, f.pal.Ink, .7), f.pal.Good
 	if on {
 		back, ink, quiet = f.pal.Pick, f.pal.OnPick, Mix(f.pal.OnPick, f.pal.Pick, .1)
+		tag = ink
 	}
-	f.Rect(0, y, f.W, h, back)
+	p.Rect(0, y, p.W, h, back)
 	if edge, ok := f.pal.edge(c.Tone); ok {
-		f.Rect(0, y, 1, h, edge)
+		p.Rect(0, y, 1, h, edge)
 	}
 	row := y + (h-1)/2
-	at := f.Text(pad, row, Fit(c.Label, f.W-2*pad), ink, true) + 2
-	if Width(c.Say) <= f.W-2-at {
-		f.Right(f.W-2, row, c.Say, quiet, false)
-	} else if h >= 3 {
-		f.Text(pad, row+1, Fit(c.Say, f.W-2*pad), quiet, false)
+	at := p.Text(pad, row, Fit(c.Label, p.W-2*pad), ink, true) + 2
+	say := c.Say
+	if c.Tag != "" && say != "" {
+		say = " · " + say
 	}
+	long := Width(c.Tag) + Width(say)
+	switch {
+	case long <= p.W-2-at:
+		at = p.W - 2 - long
+	case h >= 2:
+		at, row = pad, row+1
+	default:
+		return
+	}
+	at = p.Text(at, row, c.Tag, tag, true)
+	p.Text(at, row, Fit(say, p.W-pad-at+1), quiet, false)
 }
 
 // edge is the color at the edge of a choice that calls for care, if it does.

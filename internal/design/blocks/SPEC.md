@@ -17,8 +17,8 @@ Read [docs/behaviour.md](../../../docs/behaviour.md) first; this is only what th
 | cream | `#f6e7c8` | what's selected; titles |
 | tan | `#5c5344` | quiet text on cream |
 | panel | `#2a2634` | the nav, the popup |
-| foot | `mix(panel, ground, .6)` | the band behind a popup's buttons |
-| raised | `#453e54` | buttons, the head of details when all is calm, the row of the moment |
+| foot | `mix(panel, ground, .6)` | the rows of what can be done |
+| raised | `#453e54` | a phone's choices, the head of a popup when all is calm, the row of the moment |
 | even, odd | `#24212d` `#1f1c27` | rows, taking turns |
 | coral | `#f0563f` | a problem, as a surface |
 | amber | `#f0b54a` | a warning, as a surface and as text |
@@ -151,19 +151,20 @@ The times are in a **gutter**, 12 columns wide (phone 9), and that's where a lin
 
 `×7` at the right end, in the text's colour, bold. What's filtered by is a cream block in the line (on the selected line the other way round). A day's name is a title. The fields after a message are *soft*. A phone's buttons over the lines are *raised*, the one that's on cream.
 
-## Details
+## Cards and details
 
-**The popup** is on *panel*, over the page mixed .72 with ground. From the top:
+What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.md#what-opens).
+
+**The popup** is on *panel*, over the page mixed .72 with ground; a card is 66 columns wide, details 100. From the top:
 
 - The **head**: 3 rows (1 when short) in *raised*, amber or coral by its level. In its middle row, 4 columns in, the title in white, bold (ember on amber and coral), how it is after two spaces, not bold, and at the right end `esc` **Close**, or **Back**. When that's lit it's a cream block.
+- On a card, its **readings** (`Design.Figures`): blocks that touch, in equal parts of the width, each the *field* of its kind, amber or coral by its level. The name in the second row in *bright*, bold, its note after it if there's room, and the figure in big digits in white, one row further down where it's 7 tall; ember on amber and coral.
 - An empty row, then what there is to say, 4 columns from both sides. Tables and links reach out 2 columns further on both sides with their bands, so that their names are under everything else's.
-- An empty row, then the **foot**: the buttons with a row over and under them (none when short), on *foot*. None when there are no buttons.
+- An empty row, then the **choices**, as far out as those bands, a row each, taking turns between *foot* and `mix(panel, foot, .55)`, with an empty row between two groups and one under them. The letter in *soft*, bold; the name in white, bold; what comes of it in *soft*, from column 25; and *suggested* or *now* after it in mint, bold. The first column is a solid edge: mint for what's called for, amber for careful, coral for drastic. The one that's lit is cream with ground, and keeps its edge.
 
 Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from 70 columns they're in two columns of the same width, and what's too long for one has the whole row. The log's title is cream, its lines on *ground*. The scrollbar is in the popup's last column.
 
-**On a phone** the head is 4 rows (2 under 20 rows), with the title and the state on rows of their own and `✕` at the right, and the buttons are on ground at the bottom.
-
-**Buttons**: *raised*, with the letter in *soft*, bold, and the name in white, bold; the one that's lit is cream with ground. One with a tone has a colour: Main is mint `#7ff0d4` with `#06302a`, Careful amber and Drastic coral, both with ember. Solid when it's lit; otherwise ground mixed with the colour, up to .6 and as much as leaves the white name a contrast of 5, and the letter in `mix(colour, white, .65)` (`Palette.Tone`). One row, 1 column apart; a phone 3 rows, centred. An empty row between two rows of them.
+**On a phone** the head is 4 rows (2 under 20 rows), with the title and the state on rows of their own and `✕` at the right. All of it is on ground. Choices run from edge to edge, 3 rows tall or 2, on *raised* and `mix(raised, panel, .35)` in turns, without letters, what comes of it at the right end or, if it's too long for that, under the name. The way out is a block of *raised*, 3 rows (1 when under 20), over the tabs; the lit one is cream.
 
 ## An action
 
@@ -187,7 +188,7 @@ Found while building Overview with real data. These hold, not the reference:
 - A phone's menu is plain rows; the reference had a chart behind each.
 - A phone's menu is a tab like the others, with no sign, and no wider than it needs.
 - Details are never beside the list: the owner didn't want them there. Lists have the whole width, with a column for more about each row.
-- The head of calm details is *raised*, not cream: cream is what's selected, and under a cream head a lit row or button was lost.
+- The head of calm details is *raised*, not cream: cream is what's selected, and under a cream head a lit row was lost.
 - There's a title on Overview, under its charts ("One problem and two warnings."), and *Worth knowing* at its end.
 - The label turns amber or coral when its reading is bad.
 - In a tile of bars, a part that's at its warning or problem line is amber or coral.

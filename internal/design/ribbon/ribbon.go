@@ -101,7 +101,7 @@ func (Design) Palette() design.Palette {
 		Ink: ink, Idle: idle, Soft: soft, Faint: design.Mix(dim, soft, .3),
 		Link: design.Mix(design.Hex("#6f8cff"), ink, .3), Good: green,
 		Pick: ink, OnPick: ground, Button: button,
-		Main: mint, OnMain: ground,
+		Main: mint,
 		Warn: orange, Bad: coral, OnLevel: ground, WarnText: orange, BadText: pale,
 	}
 	for k, r := range ramps {
@@ -598,6 +598,32 @@ func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.M
 		y = chart(p, 0, y, p.W, h-1, c, m, i == last)
 	}
 	return y
+}
+
+// Figures start with a ribbon each, like everything else. One's hatching goes
+// on to where the next one starts.
+func (Design) Figures(p *design.Pen, x, y, w, h int, list []design.Chart) {
+	in := p.Margin()
+	for i := range list {
+		c := &list[i]
+		at, wide := design.Beside(i, len(list), w)
+		// The name in the ribbon is over the figure, so the ribbon starts a
+		// column before it.
+		from, long := x+at+in-1, wide-1
+		if i == len(list)-1 {
+			long = wide - 2*in + 2
+		}
+		note := word{}
+		if len(list) == 1 {
+			note = ending(from, long, c.Name, c.Note)
+		}
+		head(p, from, y+1, long, c.Name, alarm(c.Level, ramps[c.Kind]), note)
+		top := y
+		if h == 6 {
+			top++ // apart from the ribbon: here nothing is filled under it
+		}
+		p.Reading(x+at, top, wide, h, c, said(c.Level, ink))
+	}
 }
 
 // --- details ---

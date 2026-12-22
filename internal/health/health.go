@@ -67,6 +67,9 @@ type Result struct {
 	// dashboard has those in one row. Of is what this one is about.
 	Alike string `json:"-"`
 	Of    string `json:"-"`
+	// Ask is a question that only you can answer, if that's what this is
+	// about: its fixes are the answers.
+	Ask string `json:"-"`
 }
 
 // Fix is an action that addresses a result.
@@ -77,6 +80,13 @@ type Fix struct {
 	// done to in it. Only set where the label and that aren't enough.
 	Label string `json:"label"`
 	Full  string `json:"full,omitempty"`
+	// Say is what comes of it here, in a few words, if that's more than
+	// what's always true of it: see Saying. Answer is what it's called as an
+	// answer to the question of its result.
+	Say    string `json:"say,omitempty"`
+	Answer string `json:"-"`
+	// Current is set on the option a setting has now.
+	Current bool `json:"-"`
 	// Op and Args are sent to the admin helper. Special fixes ("unlock",
 	// "update") are handled by the dashboard itself instead.
 	Op      string            `json:"op,omitempty"`
@@ -91,9 +101,11 @@ type Fix struct {
 	Done string `json:"done,omitempty"`
 	// Input, when set, asks for a value first, which goes into Args.
 	Input *Input `json:"input,omitempty"`
-	// Wanted is set on what's called for now, such as an update that's out.
-	// It leads what else can be done: see Arrange.
+	// Wanted is set on what's called for now, such as an update that's out,
+	// and Aside on what never is, though it starts or changes something: see
+	// Arrange.
 	Wanted bool `json:"wanted,omitempty"`
+	Aside  bool `json:"-"`
 }
 
 // Input is a value a fix asks for before running.
@@ -440,7 +452,7 @@ func containers(f facts.Facts) []Result {
 	}
 	out = append(out, Result{ID: "docker", Status: status, Title: "Containers", Summary: summary,
 		Detail: []string{fmt.Sprintf("%s in total. Ones that were stopped, or were done, like one-off setup jobs, aren't problems. Services has the details.", human.Plural(len(f.Containers), "container", "containers"))},
-		Fixes:  []Fix{{Label: "Open Services", Special: "tab:services"}}})
+		Fixes:  []Fix{{Label: "Open Services", Say: "every app and service", Special: "tab:services"}}})
 	return out
 }
 

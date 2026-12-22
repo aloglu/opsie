@@ -104,3 +104,15 @@ func fit(s string, w int) string {
 	}
 	return s
 }
+
+// levelAt is how bad a reading is that's a warning from warn and a problem
+// from crit.
+func levelAt(v, warn, crit float64) design.Level {
+	switch {
+	case v >= crit:
+		return design.Bad
+	case v >= warn:
+		return design.Warn
+	}
+	return design.Calm
+}

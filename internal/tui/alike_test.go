@@ -74,7 +74,7 @@ func TestAlikeWarningsShareARow(t *testing.T) {
 		hasAll(t, shown(m), "3 containers are open to the internet", "Containers", "chat", "game", "voice", "3478/udp")
 		// One of them opens as itself, and esc is back to the row.
 		m.openLink("result:ports:game")
-		hasAll(t, shown(m), "game is open to the internet", "Allow")
+		hasAll(t, shown(m), "game is open to the internet", "Is it meant to be open?", "Yes, allow it")
 		m.modalKey("esc")
 		if m.modal == nil || m.modal.key != "result:"+openRow {
 			t.Fatalf("esc went to %+v", m.modal)
@@ -161,7 +161,7 @@ func TestAlikeWarningsGoAway(t *testing.T) {
 	withOpenPorts(m, "chat", "game")
 	m.openItem(tabSecurity, "result:"+openRow)
 	withOpenPorts(m, "game")
-	hasAll(t, shown(m), "game is open to the internet", "Allow")
+	hasAll(t, shown(m), "game is open to the internet", "Is it meant to be open?", "Yes, allow it")
 	withOpenPorts(m)
 	hasAll(t, shown(m), "Fine now.")
 }

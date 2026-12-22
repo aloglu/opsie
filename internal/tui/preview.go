@@ -117,6 +117,8 @@ func Preview(env *app.Env, width, height int, screen string) string {
 			}
 			runAll(m.storagePoll())
 		}
+		// services:proj:site:details are the details behind its card.
+		arg, deep := strings.CutSuffix(arg, ":details")
 		if at, err := time.ParseInLocation("15:04", arg, m.now.Location()); err == nil {
 			// overview:21:45 is the page at that time.
 			y, mo, d := m.now.Date()
@@ -126,6 +128,9 @@ func Preview(env *app.Env, width, height int, screen string) string {
 			m.travelTo(at)
 		} else if arg != "" {
 			runAll(m.openItem(tab, arg))
+			if m.modal != nil {
+				m.modal.deep = deep
+			}
 		}
 	}
 	return m.render()

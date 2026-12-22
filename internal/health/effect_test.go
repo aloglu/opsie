@@ -72,42 +72,81 @@ func TestEveryFixHasAnEffect(t *testing.T) {
 	}
 }
 
+// Each is where it always is, by what it's for and then by its effect. What's
+// called for is marked, and doesn't move.
 func TestArrange(t *testing.T) {
 	logs, restart, start := Fix{Label: "logs", Special: "logs"}, Fix{Label: "restart", Op: "unit.restart"}, Fix{Label: "start", Op: "unit.start"}
 	stop, remove := Fix{Label: "stop", Op: "unit.stop"}, Fix{Label: "remove", Op: "docker.remove"}
 	update := Fix{Label: "update", Op: "compose.update", Wanted: true}
+	later, retry := Fix{Label: "later", Special: "snooze:x"}, Fix{Label: "retry", Special: "job:retry:1"}
+	first := Fix{Label: "first", Special: "config:set", Danger: true}
+	second := Fix{Label: "second", Special: "config:set"}
 	for _, c := range []struct {
 		name  string
 		list  []Fix
 		wrong bool
 		want  string
-		led   bool
+		led   string // the one that's called for
 	}{
-		{"fine", []Fix{remove, restart, stop, logs}, false, "logs restart stop remove", false},
-		{"wrong", []Fix{remove, restart, stop, logs}, true, "restart logs stop remove", true},
-		{"off", []Fix{remove, logs, start}, false, "start logs remove", true},
-		{"called for", []Fix{logs, restart, update, stop}, true, "update logs restart stop", true},
-		{"nothing to put right", []Fix{logs, stop}, true, "logs stop", true},
-		{"only to lose", []Fix{remove, stop}, true, "stop remove", false},
-		{"nothing", nil, true, "", false},
+		{"fine", []Fix{remove, restart, stop, logs}, false, "logs restart stop remove", ""},
+		{"wrong", []Fix{remove, restart, stop, logs}, true, "logs restart stop remove", "restart"},
+		{"off", []Fix{remove, logs, start}, false, "logs start remove", "start"},
+		{"called for", []Fix{later, logs, restart, update, stop}, true, "logs restart stop update later", "update"},
+		{"all kinds", []Fix{later, remove, update, stop, retry, logs}, true, "logs retry stop update remove later", "update"},
+		{"options keep their order", []Fix{first, second}, false, "first second", ""},
+		{"nothing to put right", []Fix{stop, logs}, true, "logs stop", ""},
+		{"only to look", []Fix{logs, stop}, true, "logs stop", "logs"},
+		{"only to lose", []Fix{remove, stop}, true, "stop remove", ""},
+		{"nothing", nil, true, "", ""},
 	} {
 		was := slices.Clone(c.list)
 		got := Arrange(c.list, c.wrong)
-		var names []string
+		var names, led []string
 		for _, f := range got {
 			names = append(names, f.Label)
+			if f.Wanted {
+				led = append(led, f.Label)
+			}
 		}
 		if s := strings.Join(names, " "); s != c.want {
 			t.Errorf("%s: %s, not %s", c.name, s, c.want)
 		}
-		if led := len(got) > 0 && got[0].Wanted; led != c.led {
-			t.Errorf("%s: the first is called for: %v", c.name, led)
+		if s := strings.Join(led, " "); s != c.led {
+			t.Errorf("%s: %q is called for, not %q", c.name, s, c.led)
 		}
 		for i := range was {
 			if c.list[i].Label != was[i].Label || c.list[i].Wanted != was[i].Wanted {
 				t.Errorf("%s: it changed what it was given", c.name)
 			}
 		}
+	}
+}
+
+// Beside the name of everything that can be done stands what comes of it,
+// in words that fit on a card and read on from the name.
+func TestEveryFixSaysWhatComesOfIt(t *testing.T) {
+	for name, d := range all {
+		switch {
+		case d.say == "" && name != "quit":
+			t.Errorf("%s doesn't say what comes of it", name)
+		case len([]rune(d.say)) > MostSay:
+			t.Errorf("%s says %q, which is longer than %d", name, d.say, MostSay)
+		case d.effect == Starts && len([]rune(d.say)) > MostWanted:
+			t.Errorf("%s says %q, which leaves no room to suggest it", name, d.say)
+		case strings.HasSuffix(d.say, "."):
+			t.Errorf("%s says %q as a sentence", name, d.say)
+		case d.effect == Opens && d.group != Look:
+			t.Errorf("%s only shows something, and isn't with those that do", name)
+		case d.effect.Acts() && (d.group == Look || d.group == Later):
+			t.Errorf("%s does something, and is among those that don't", name)
+		}
+	}
+	own := Fix{Special: "config:set", Say: "10 GB a day"}
+	if Saying(own) != own.Say || Saying(Fix{Op: "unit.stop", Say: "its own"}) != "its own" {
+		t.Error("what a fix says itself isn't used")
+	}
+	if s := Saying(Fix{Special: "config:set"}); s != "" {
+		t.Errorf("an option of a setting says %q", s)
 	}
 }
 

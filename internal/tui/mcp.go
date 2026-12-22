@@ -115,7 +115,7 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 			body:  b.body,
 			fixes: []health.Fix{
 				{Label: "Generate", Special: "mcp:newsecret"},
-				{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Input: customInput},
+				{Label: "Set custom", Say: "one you type yourself", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Input: customInput},
 			},
 		}
 	}
@@ -128,7 +128,7 @@ func (m *Model) mcpSecretDetail(b *detailBuilder) detail {
 			{Label: "Copy", Special: "mcp:copysecret"},
 			{Label: "Rotate", Special: "mcp:newsecret", Danger: true,
 				Confirm: "Replaces the passphrase and immediately revokes all connected clients."},
-			{Label: "Set custom", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Danger: true, Input: customInput,
+			{Label: "Set custom", Say: "one you type yourself", Special: "config:set", Args: map[string]string{"key": "mcp.secret", "reopen": "set:mcp-secret"}, Danger: true, Input: customInput,
 				Confirm: "Replaces the passphrase and immediately revokes all connected clients."},
 		},
 	}
@@ -170,6 +170,7 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 			if tun.Project != "" && tun.Service != "" && strings.HasPrefix(dir, "/run/") && dir != "/run" {
 				fixes = append(fixes, health.Fix{
 					Label:   "Connect tunnel",
+					Wanted:  true,
 					Full:    "Connect the tunnel to opsie",
 					Op:      "compose.mount",
 					Args:    map[string]string{"project": tun.Project, "service": tun.Service, "dir": dir},
@@ -198,7 +199,7 @@ func (m *Model) mcpServiceDetail(b *detailBuilder) detail {
 	return detail{
 		title: "Remote access",
 		body:  b.body,
-		fixes: []health.Fix{{Label: "Turn on", Special: "mcp:turnon"}},
+		fixes: []health.Fix{{Label: "Turn on", Aside: true, Special: "mcp:turnon"}},
 	}
 }
 

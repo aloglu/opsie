@@ -220,7 +220,7 @@ func TestSecondActionQueues(t *testing.T) {
 	if len(m.jobs) != 2 || m.jobs[1].state != runQueued {
 		t.Fatalf("the second isn't waiting: %d jobs", len(m.jobs))
 	}
-	if text := actText(m); m.shownJob() != m.jobs[1] || !strings.Contains(text, "starts when this is done: restart worker") || !strings.Contains(text, "[d] Discard") {
+	if text := actText(m); m.shownJob() != m.jobs[1] || !strings.Contains(text, "starts when this is done: restart worker") || !strings.Contains(text, "[x] Discard") {
 		t.Errorf("its screen doesn't say it waits:\n%s", text)
 	}
 	if b := m.jobBar(); b == nil || b.Title != "Restarting worker" || b.Wait != "1 waiting" {
@@ -278,7 +278,7 @@ func TestFailureHoldsTheRest(t *testing.T) {
 	press(m, barKey)
 	text := actText(m)
 	for _, want := range []string{"Couldn't restart worker", "1 Restart Error response from daemon: boom", "next: Restart web held back",
-		"[c] Roll back · to 1.36, which ran before suggested", "[t] Retry · from the start", "[n] Continue · with the one that waits", "[d] Discard rest"} {
+		"[c] Roll back · to 1.36, which ran before suggested", "[t] Retry · from the start", "[n] Continue · with the one that waits", "[x] Discard rest"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the screen doesn't say %q:\n%s", want, text)
 		}

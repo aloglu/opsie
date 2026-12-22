@@ -390,7 +390,8 @@ type Amount struct {
 	Off bool
 }
 
-// Detail is everything about one thing.
+// Detail is what's open: a card, which has the short of something and what
+// can be done about it, or all there is to say about it.
 type Detail struct {
 	ID string
 	// State is how it is in a word or two.
@@ -399,19 +400,23 @@ type Detail struct {
 	// Place is where it is in the list it was opened from, like "3 of 13",
 	// when there are others to go to; or "".
 	Place string
-	// Back is set when closing it goes back to another page.
+	// Back is set when closing it goes back to something else.
 	Back bool
+	// Brief is a card. Its charts are only their readings.
+	Brief bool
 
 	// What there is to say, in the order it's shown. Text may have roles,
 	// and "" is an empty row.
 	About  []string
 	Charts []Chart
 	Moment Moment
-	Facts  []Fact
-	Text   []string
+	// Span is what the charts show next, if that can be chosen.
+	Span  string
+	Facts []Fact
+	Text  []string
 	// Tables are lists of things that open, as on a page. Links open other
 	// things too, a row each. Lit is the ID of the row or the fact that's
-	// lit, or "" while a button is.
+	// lit, or "" while a choice is.
 	Tables     []Table
 	LinksTitle string
 	Links      []Row
@@ -420,9 +425,11 @@ type Detail struct {
 	LogTitle string
 	Log      []LogLine
 
-	Buttons []Button
-	// Picked is the button that's lit, while no link is.
-	Picked int
+	// Choices are what can be done, in their groups. Picked is the one
+	// that's lit while no link is, or after the last of them the way out, or
+	// -1 for none.
+	Choices []Choice
+	Picked  int
 }
 
 // Fact is a name and what it is. With an ID it's a link, and opens. On a
@@ -432,17 +439,11 @@ type Fact struct {
 	Part            float64
 }
 
-// Button is something to press, with the letter that presses it.
-type Button struct {
-	Key, Label string
-	Tone       Tone
-}
-
-// Tone is what the color of a button says about what it does.
+// Tone is what the color at the edge of a choice says about what it does.
 type Tone int
 
 const (
-	// Usual is a button like any other.
+	// Usual is a choice like any other, which has none.
 	Usual Tone = iota
 	// Main is what's called for now.
 	Main
@@ -517,10 +518,12 @@ const (
 )
 
 // Choice is something to choose, with the key that does and a few words on
-// what comes of it. Tag says why to choose it, if there's a reason.
+// what comes of it. Tag says why to choose it, if there's a reason. Those of
+// another Group than the one before stand apart from it.
 type Choice struct {
 	Key, Label, Say, Tag string
 	Tone                 Tone
+	Group                int
 }
 
 // Bar is an action in a line or a few words, wherever its own screen isn't

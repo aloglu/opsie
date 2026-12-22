@@ -231,7 +231,7 @@ func (m *Model) withJobs(key string, d detail) detail {
 	if len(about) > 0 && len(d.body.about) > 0 {
 		about = append(about, "")
 	}
-	d.body.about = append(about, d.body.about...)
+	d.body.news = append(about, d.body.news...)
 	d.body.facts = append([]design.Fact{fact}, d.body.facts...)
 	if len(b.body.more) > 0 && len(d.body.more) > 0 {
 		b.body.more = append(b.body.more, "")

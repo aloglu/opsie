@@ -573,21 +573,21 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 				host = k.Host
 			}
 		}
-		name := health.Fix{Label: "Rename", Special: "config:name", Args: map[string]string{"key": "agents." + id + "_key", "entry": keys[s.N]}, Done: "Named the key {value}",
+		name := health.Fix{Label: "Rename", Say: "what the key is called here", Special: "config:name", Args: map[string]string{"key": "agents." + id + "_key", "entry": keys[s.N]}, Done: "Named the key {value}",
 			Input: &health.Input{Prompt: "A name for this key", Arg: "value", Placeholder: "work", Kind: "text", Value: s.KeyName}}
 		if s.KeyName != "" {
 			name.Label = "Rename"
 		}
 		manage := []health.Fix{
 			name,
-			{Label: "Add key", Special: "link:set:agents." + id + "_key"},
-			{Label: "Remove", Special: "config:remove", Args: map[string]string{"key": "agents." + id + "_key", "value": keys[s.N]},
+			{Label: "Add key", Say: "another one to show", Special: "link:set:agents." + id + "_key"},
+			{Label: "Remove", Say: "the key itself keeps working", Special: "config:remove", Args: map[string]string{"key": "agents." + id + "_key", "value": keys[s.N]},
 				Danger: true, Confirm: "Stop showing this " + s.Name + " key? opsie forgets it; the key itself keeps working.", Done: "Removed the key"},
 		}
 		if s.Err != "" {
 			b.text(s.Name+" couldn't be asked about this key: "+s.Err+".", t.warnText)
 			return detail{title: s.Name, headline: headline(t, health.Warn, "not answering", m.keyName(s)), body: b.body,
-				fixes: append([]health.Fix{{Label: "Refresh", Special: "agents:refresh"}}, manage...)}
+				fixes: append([]health.Fix{{Label: "Refresh", Say: "asks for the figures once more", Special: "agents:refresh"}}, manage...)}
 		}
 		word := "in use"
 		st := health.Info
@@ -628,7 +628,7 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 		}
 		b.text("Asked of "+host+" "+human.Duration(m.now.Sub(m.agents.servicesAt))+" ago.", t.dim)
 		return detail{title: s.Name, headline: headline(t, st, word, m.keyName(s)), body: b.body,
-			fixes: append([]health.Fix{{Label: "Refresh", Special: "agents:refresh"}}, manage...)}
+			fixes: append([]health.Fix{{Label: "Refresh", Say: "asks for the figures once more", Special: "agents:refresh"}}, manage...)}
 	}
 	b.text("This service has no key anymore.", t.subtle)
 	return detail{title: "Service", body: b.body}
@@ -669,7 +669,7 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	}
 	if id == "claude" && !m.env.Config.Agents.ClaudeLimits {
 		b.text("Turned on, opsie reads Claude Code's login in ~/.claude to ask Anthropic, every five minutes while this page is open. The login is only read.", tea.NewStyle())
-		fixes = append(fixes, health.Fix{Label: "Show limits", Special: "link:set:agents.claude_limits"})
+		fixes = append(fixes, health.Fix{Label: "Show limits", Say: "opsie asks Anthropic for them", Special: "link:set:agents.claude_limits"})
 	}
 
 	split := func(label string, tok agents.Tokens, sessions int) {
@@ -683,7 +683,10 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	split("Today", a.Today, a.SessionsToday)
 	split("7 days", a.Week, a.SessionsWeek)
 	if a.Week.Total() > 0 {
-		b.chart(m.dailyChart(a))
+		c := m.dailyChart(a)
+		b.chart(c)
+		c.Name, c.Note = "Tokens", "in 7 days" // the card is about nobody else
+		b.body.now = []design.Chart{c}
 	}
 	if len(a.Models) > 0 {
 		names := make([]string, 0, len(a.Models))
@@ -710,6 +713,6 @@ func (m *Model) agentDetail(id string, b *detailBuilder) detail {
 	if a.Today.Total() > 0 {
 		word = tokens(a.Today.Total()) + " tokens today"
 	}
-	fixes = append(fixes, health.Fix{Label: "Refresh", Special: "agents:refresh"})
-	return detail{title: a.Name, headline: headline(t, health.Info, word, a.Plan), body: b.body, fixes: fixes}
+	fixes = append(fixes, health.Fix{Label: "Refresh", Say: "reads the logs once more", Special: "agents:refresh"})
+	return detail{title: a.Name, headline: headline(t, health.Info, word, a.Plan), body: b.body, fixes: fixes, within: "limits, models, tokens by day"}
 }

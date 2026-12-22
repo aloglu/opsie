@@ -381,7 +381,11 @@ type measure struct {
 // measures are all of them, in the order they're shown. Docker counts CPU
 // so that 100% is one core, as the rest of Services does. The network is
 // what came in and went out together, as in Overview's chart.
-const netMeasure = 2 // its place in measures
+const (
+	cpuMeasure = iota // their places in measures
+	memMeasure
+	netMeasure
+)
 
 var measures = []measure{
 	{kind: design.CPU, name: "CPU", item: "app", floor: cpuFloor, show: cpuPct,

@@ -140,8 +140,8 @@ func TestNoDayNoTimeMachine(t *testing.T) {
 		if also := m.also(); also[0].ID != "also:watcher" {
 			t.Errorf("they're offered under %v", also[0])
 		}
-		if f := m.detailFor("result:watcher").fixes; len(f) == 0 || f[0].Op != "service.install" {
-			t.Errorf("there they can't be turned on: %+v", f)
+		if f := fixCalled(t, m, "result:watcher", "Turn on"); f.Op != "service.install" || !f.Wanted {
+			t.Errorf("there they're turned on with %+v", f)
 		}
 		// Once they're on, or while they're being asked, the lists are back.
 		m.watcher = health.Watcher{Installed: true, HaveStatus: true, Checked: m.now, Every: 60}

@@ -47,7 +47,7 @@ func spending(in Spending) []Result {
 	fine, unasked := 0, 0
 	for _, s := range in.Services {
 		r := Result{ID: "spend:" + s.ID + ":" + s.Tail, Title: KeyTitle(s, in.Services),
-			Fixes: []Fix{{Label: "Open in Agents", Special: "open:agents:service:" + s.Ref()}}}
+			Fixes: []Fix{{Label: "Open in Agents", Say: "what this key has spent", Special: "open:agents:service:" + s.Ref()}}}
 		low := func(left, whole float64) bool {
 			return in.LowPercent > 0 && whole > 0 && left/whole*100 < in.LowPercent
 		}
@@ -83,7 +83,7 @@ func spending(in Spending) []Result {
 	if len(out) == 0 && fine > 0 {
 		r := Result{ID: "spend", Status: OK, Title: "AI spending", Summary: human.Plural(fine, "key", "keys") + " with enough left",
 			Detail: []string{"No key of a service paid by use has run out or is about to. Agents has what each has spent."},
-			Fixes:  []Fix{{Label: "Open Agents", Special: "open:agents:"}}}
+			Fixes:  []Fix{{Label: "Open Agents", Say: "what each key has spent", Special: "open:agents:"}}}
 		if unasked > 0 {
 			r.Summary += " · " + human.Plural(unasked, "wasn't", "weren't") + " reached"
 		}

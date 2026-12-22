@@ -133,9 +133,9 @@ func (m *Model) forgetDisk() {
 func duNote(path string) (string, *health.Fix) {
 	switch {
 	case path == "/var/lib/docker" || strings.HasPrefix(path, "/var/lib/docker/"):
-		return "Docker's images, containers and volumes. Don't delete files here; Docker's own clean-up is safe.", &health.Fix{Label: "Clean Docker", Special: "open:prune"}
+		return "Docker's images, containers and volumes. Don't delete files here; Docker's own clean-up is safe.", &health.Fix{Label: "Clean Docker", Say: "what Docker can do without", Special: "open:prune"}
 	case path == "/var/lib/containerd" || strings.HasPrefix(path, "/var/lib/containerd/"):
-		return "Container images that containerd keeps for Docker. Docker's own clean-up frees them.", &health.Fix{Label: "Clean Docker", Special: "open:prune"}
+		return "Container images that containerd keeps for Docker. Docker's own clean-up frees them.", &health.Fix{Label: "Clean Docker", Say: "what Docker can do without", Special: "open:prune"}
 	case strings.HasPrefix(path, "/var/log/journal"), path == "/var/log":
 		return "Logs. The system log can be trimmed safely.", &health.Fix{Label: "Clean up", Special: "clean"}
 	case strings.HasPrefix(path, "/var/cache/apt"):
@@ -160,10 +160,10 @@ func (m *Model) duDetail(path string, b *detailBuilder) detail {
 	switch {
 	case !ok || e.waiting():
 		b.text("Measuring every folder… this can take a minute.", t.dim)
-		return detail{title: title, headline: headline(t, health.Info, "measuring", ""), body: b.body, fixes: append(fixes, m.upFix(path)...)}
+		return detail{title: title, headline: headline(t, health.Info, "measuring", ""), body: b.body, fixes: append(fixes, m.upFix(path)...), list: true}
 	case e.err != "":
 		b.text(e.err, t.dangerText)
-		return detail{title: title, body: b.body, fixes: append(fixes, m.upFix(path)...)}
+		return detail{title: title, body: b.body, fixes: append(fixes, m.upFix(path)...), list: true}
 	}
 	u := e.u
 	// Folders under a megabyte only make the list longer.
@@ -198,7 +198,7 @@ func (m *Model) duDetail(path string, b *detailBuilder) detail {
 	b.text("Measured "+human.Duration(m.now.Sub(e.at))+" ago. Disks mounted inside this one aren't counted.", t.dim)
 	fixes = append(fixes, m.upFix(path)...)
 	fixes = append(fixes, health.Fix{Label: "Measure again", Special: "explore!:" + path})
-	return detail{title: title, headline: headline(t, health.Info, human.Bytes(u.Size), ""), body: b.body, fixes: fixes, links: links, linksTitle: "Folders in it"}
+	return detail{title: title, headline: headline(t, health.Info, human.Bytes(u.Size), ""), body: b.body, fixes: fixes, links: links, linksTitle: "Folders in it", list: true}
 }
 
 func (m *Model) upFix(path string) []health.Fix {
@@ -206,7 +206,7 @@ func (m *Model) upFix(path string) []health.Fix {
 		return nil
 	}
 	parent := filepath.Dir(path)
-	return []health.Fix{{Label: "Up to " + tildePath(parent), Special: "explore:" + parent}}
+	return []health.Fix{{Label: "Up to " + tildePath(parent), Say: "the folder this one is in", Special: "explore:" + parent}}
 }
 
 func (m *Model) cleanDetail(b *detailBuilder) detail {
@@ -229,19 +229,19 @@ func (m *Model) cleanDetail(b *detailBuilder) detail {
 	b.kv("System log", journal)
 	if c.c.Journal > 600<<20 {
 		total += c.c.Journal - 500<<20
-		fixes = append(fixes, health.Fix{Label: "Trim logs", Full: "Trim the system log", Op: "journal.vacuum", Done: "Trimmed the system log",
+		fixes = append(fixes, health.Fix{Label: "Trim logs", Say: "the oldest go, 500 MB stay", Full: "Trim the system log", Op: "journal.vacuum", Done: "Trimmed the system log",
 			Danger: true, Confirm: "Delete the oldest system log entries until the log is 500 MB? Older history from journalctl is gone after this."})
 	}
 	b.kv("Downloads", human.Bytes(c.c.AptCache)+t.dim.Render(" · packages apt already installed"))
 	if c.c.AptCache > 10<<20 {
 		total += c.c.AptCache
-		fixes = append(fixes, health.Fix{Label: "Clear cache", Full: "Clear downloaded packages", Op: "apt.clean", Done: "Cleared downloaded packages"})
+		fixes = append(fixes, health.Fix{Label: "Clear cache", Say: "frees " + human.Bytes(c.c.AptCache) + " of old downloads", Full: "Clear downloaded packages", Op: "apt.clean", Done: "Cleared downloaded packages"})
 	}
 	if n := len(c.c.Autoremove); n > 0 {
 		b.kv("Unneeded", human.Plural(n, "package", "packages")+t.dim.Render(" · "+human.Bytes(c.c.AutoremoveSize)))
 		b.text(strings.Join(c.c.Autoremove, ", "), t.subtle)
 		total += c.c.AutoremoveSize
-		fixes = append(fixes, health.Fix{Label: "Remove unused", Full: "Remove " + human.Plural(n, "unneeded package", "unneeded packages"), Op: "apt.autoremove",
+		fixes = append(fixes, health.Fix{Label: "Remove unused", Say: human.Plural(n, "package", "packages") + " nothing needs", Full: "Remove " + human.Plural(n, "unneeded package", "unneeded packages"), Op: "apt.autoremove",
 			Args: map[string]string{"expect": strings.Join(c.c.Autoremove, " ")}, Danger: true, Done: "Removed unneeded packages",
 			Confirm: "Remove these packages, which were installed only for something that's gone now: " + strings.Join(c.c.Autoremove, ", ") + "? Old kernels are among them when there are any; the one running now is never removed."})
 	} else {
@@ -255,7 +255,7 @@ func (m *Model) cleanDetail(b *detailBuilder) detail {
 	}
 	if docker > 0 {
 		b.kv("Docker", human.Bytes(docker)+t.dim.Render(" in unused images and build cache"))
-		fixes = append(fixes, health.Fix{Label: "Clean Docker", Special: "open:prune"})
+		fixes = append(fixes, health.Fix{Label: "Clean Docker", Say: "what Docker can do without", Special: "open:prune"})
 	}
 	if len(fixes) == 0 {
 		b.text("Nothing worth removing now.", t.subtle)

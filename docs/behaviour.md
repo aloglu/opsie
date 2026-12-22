@@ -269,9 +269,9 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 | `↑` `↓` `k` `j` | Select. Through everything on the page in one order; stops at the ends |
 | `pgup` `pgdn` | 15 rows; `space` goes down too |
 | `g` `G` | First, last |
-| `←` `→`, `[` `]` | Time, events (on Logs: errors). On Settings `←` `→` change what's selected. **With details open, `[` `]` go to those of the item before and after**, in the list they were opened from |
+| `←` `→`, `[` `]` | Time, events (on Logs: errors). On Settings `←` `→` change what's selected. **With something open, `[` `]` go to the item before and after**, in the list it was opened from |
 | `enter` | Open what's selected |
-| `esc` | One step back: closes the question, then the item, then goes back to where you came from, then clears the filter, then goes to now. Never quits |
+| `esc` | One step back: closes the question, then the details, then the card, then goes back to where you came from, then clears the filter, then goes to now. Never quits |
 | `/` | Find: pages, things, actions and settings everywhere, in a popup 20 rows tall at most, as tall whatever is found. The same on every page, and nothing else opens it |
 | `tab`, `shift+tab` | The next page, the one before |
 | `l` | The log of what's selected, on Logs |
@@ -283,53 +283,93 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 
 `h` and `l` aren't left and right on a page: `l` is the log. There are no letters that belong to one page but Logs' (1.2.1 had `s`, `c`, `t` and `a`): what they did is an item, or in Find.
 
-**Letters of actions** work once the item is open, never from the list: on a page `r`, `l` and `o` already mean something. (The reference lets letters through from the list. The app doesn't.)
+**Letters of actions** work once the item is open, never from the list: on a page `r`, `l` and `h` already mean something. (The reference lets letters through from the list. The app doesn't.)
 
-Taps: a tap on a row opens it. On Logs the first selects and the second opens, as the line that's selected is the one shown whole. A tap on a button presses it. A tap beside a popup closes it. The wheel scrolls.
+Taps: a tap on a row opens it. On Logs the first selects and the second opens, as the line that's selected is the one shown whole. A tap on a choice does it. A tap beside a popup is `esc`. The wheel scrolls.
 
 ## What opens
 
-Opening an item shows its **details**. What they hold is the same wherever they're shown, in this order:
+Opening an item shows its **card**: what it is, how it is, and what can be done about it. The first thing there is **Details**, which opens all there is to say. `internal/tui/card.go` decides what opens how, `internal/design/details.go` draws it (`TestWhatOpensIsACard`):
 
-1. The **head**: the title and how it is, on the colour of its level, `‹ 12 of 51 ›` when there are others to go to, and the way out: `esc Close` or `esc Back` (on a phone `✕`).
-2. What it means, in a sentence or two, if there's something to say.
-3. **Charts** of it, at the page's moment. Where there's history, the button `h` goes from live to the last hour, 12 hours, 24 hours and 7 days. Its note has the average and the highest.
-4. **Facts**: name and value. One that opens something is in the link's colour, and `↑` `↓` reach it like a row. One a row where there are under 70 columns, beside each other otherwise.
+| | When | What's in it | Lit first |
+|---|---|---|---|
+| **Card** | There's something to do about it | The short of it, and what can be done | *Details* |
+| Card without *Details* | All there is to say fits: 8 rows of text, with no charts, log, rows or links | All of it, and what can be done | The first choice, or the option a setting has now |
+| **Details** | *Details* was chosen (`d`) | All there is to say, and nothing to do | The first thing that opens, or *Back* |
+| Whole | There's nothing to do about it | All there is to say | The first thing that opens, or *Close* |
+| List | It's opened for its rows: a folder's contents, backups, updates to install, services to restart, warnings that are alike | All of it, and what can be done under it | Its first row |
+
+### The card
+
+From the top:
+
+1. The **head**: the title and how it is, on the colour of its level, `‹ 12 of 51 ›` when there are others to go to and there's room, and the way out: `esc Close` or `esc Back` (on a phone `✕`).
+2. How the last thing that was done to it went, until that's old, and that it was put off.
+3. Its **readings** now, in big digits beside each other: an app's CPU, Memory and Network, a disk's use, an agent's tokens. 7 rows, 6 on a phone, 5 when short. Where there's no room for them, or under 14 columns for each, they're facts.
+4. The first paragraph of what it means. Without that and without readings, its first four facts that don't open anything.
+5. The question it asks, if it does: *Is it meant to be open?* What can be done is then the answers to it: *Yes, allow it*, *No, make it private*, *Ask me tomorrow* (`Result.Ask`, `Fix.Answer`).
+6. The **choices**, a row each: a letter, a name, and what comes of it.
+
+A card is 66 columns wide, and as tall as it needs to be. The choices are always in sight; if there's too much over them, that scrolls. On a phone all of it scrolls but the head and the way out, and a choice is 3 rows tall, or 2 if they don't fit otherwise.
+
+### The details
+
+The same popup, 100 columns wide, with *details* after the title. In this order:
+
+1. The head.
+2. What it means.
+3. **Charts** of it, at the page's moment. Where there's history, `h` goes from live to the last hour, 12 hours, 24 hours and 7 days; on a phone there's a button for it beside *Back*. Their note has the average and the highest.
+4. **Facts**: name and value. One that opens something is in the link's colour. One a row where there are under 70 columns, beside each other otherwise.
 5. The rest of its text, then tables as on a page whose rows open, and links to other things.
 6. **It last wrote**: its last lines of log, up to 8, newest first as on Logs. `It wrote by 18:45` away from now.
-7. **Buttons**, at the bottom on a band of their own, always in sight; what's between scrolls. With no buttons there's no band.
+
+`esc` goes back to the card, with *Details* lit, and from there to where it was opened. What's opened from the details goes back to them (`TestDetailsAreBehindTheCard`).
+
+### Where they are
 
 | | Where |
 |---|---|
-| Desktop | A popup over the dimmed page, the same on every page: 100 columns wide, or what there is less 12 (less 4 under 100 columns), as tall as it needs to be up to all but two rows at each end (short: one), and a third of what's left over it. The hints stay bright: they're the keys that work in it |
+| Desktop | A popup over the dimmed page, the same on every page: as wide as above, or what there is less 12 (less 4 under 100 columns), as tall as it needs to be up to all but two rows at each end (short: one), and a third of what's left over it. The hints stay bright: they're the keys that work in it |
 | Phone | A full page, with the tabs along the bottom |
 
-An item of Overview opens **right there**, over Overview, and never takes you to another page by itself (the owner's rule). If it belongs on another page there's a button to that, `Open Memory`, which goes there with the item lit (`homeFix`, `TestOverviewListsWhatNeedsYou`, `TestOpenPage`). What Find finds goes to its own page with it open; `esc` comes back to where you were, at the same time of day. A link in details to something of the same page opens in their place, and `esc` goes back a step.
+An item of Overview opens **right there**, over Overview, and never takes you to another page by itself (the owner's rule). If it belongs on another page there's a choice for that, `Open Memory`, which goes there with the item lit (`homeFix`, `TestOverviewListsWhatNeedsYou`, `TestOpenPage`). What Find finds goes to its own page with it open; `esc` comes back to where you were, at the same time of day. A link to something of the same page opens in their place, and `esc` goes back a step.
 
-**The next one**: `[` and `]`, or a tap on `‹` and `›` round `12 of 51` in the head, go straight to the details of the item before or after: of the page under them, or of the details they were opened from. They stop at the ends, and leave out what only does something ("+ Add key") or only moves the page (an event). Closing lands on the last one shown. In `jump.go`.
+**The next one**: `[` and `]`, or a tap on `‹` and `›` round `12 of 51` in the head, go straight to the item before or after: of the page under it, or of the details it was opened from. After a card it's a card, after details it's details. They stop at the ends, and leave out what only does something ("+ Add key") or only moves the page (an event). Closing lands on the last one shown. In `jump.go`.
 
-**Buttons**: a letter and a name, which is a verb, or two or three words at most (the owner's rule; the names were approved as a list 2026-12-20), as the title says of what. `Fix.Label` is that, and `Fix.Full` the whole of it, with what it's done to, for its question, Find and the jobs (`Name()`). `←` `→` choose, also `↑` `↓` from row to row, `enter` presses, the letter presses at once. On a phone they're 3 rows tall, two beside each other, the last one over the whole width if it's alone, no letters, and the last is always `Close` (or `Back`). In a popup that one is in the head, where `tab`, `→` and `↑` from the buttons reach it.
+### What can be done
 
-**Their order and colour** come from what they do, and from nothing else. `internal/health/effect.go` has one table that says for everything opsie can do how much it does to the server (its *effect*); no button, view or design says it for itself, and `TestEveryFixHasAnEffect` fails for an action that isn't in it. `health.Arrange` puts them in order and `toneOf` (`detail.go`) gives the colour:
+**A choice** is a verb, or two or three words at most (the owner's rule; the names were approved as a list 2026-12-20), as the title says of what. `Fix.Label` is that, and `Fix.Full` the whole of it, with what it's done to, for its question, Find and the jobs (`Name()`).
 
-| | What | Tone |
+**Beside it is what comes of it**, in a few words that don't repeat the name: *Stop · off until you start it*. `internal/health/effect.go` has them for everything opsie can do; a view says it itself (`Fix.Say`) only where it knows more: *Update · a new image is out*. 34 characters at most, 24 for what's suggested (`TestEveryFixSaysWhatComesOfIt`, `TestCardsSayItAll`). Beside *Details* is what's in there that the card doesn't have.
+
+**Their order and colour** come from what they do, and from nothing else. The same table says for each what it's for (its *group*) and how much it does to the server (its *effect*); no view or design says it for itself, and `TestEveryFixHasAnEffect` fails for an action that isn't in it. `health.Arrange` puts them in order: by group, with an empty row between, and there by effect. **So each is where it was the last time, whatever state the thing is in** (the owner's complaint: "the hierarchy doesn't make sense").
+
+| Group | What |
+|---|---|
+| Look | *Details*, then its log, a shell, a folder, backups, check again; what goes to another page is last |
+| Job | About an action that failed or waits: retry, roll back, continue, discard |
+| Run | Start, restart, stop, back up |
+| Change | Update, rebuild, allow, block, turn on or off, remove |
+| Later | Snooze |
+
+| Effect | What | Colour at its edge |
 |---|---|---|
-| 1 | **What's called for now**, if anything is | Main |
-| 2 | Opens something else: logs, a shell, a folder, backups | Usual |
-| 3 | Only checks: check again, measure | Usual |
-| 4 | Starts what's off | Usual |
-| 5 | Changes something, nothing is interrupted: back up without stopping, lower priority | Usual |
-| 6 | Interrupts, or could shut you out: restart, update, rebuild, the firewall on | Careful |
-| 7 | Ends something: stop, turn off, remove a rule | Drastic |
-| 8 | Can't be undone: force stop, delete, trim, restore | Drastic |
+| Opens, Checks | Shows something else, or reads it again | None |
+| Starts | Starts what's off | None |
+| Changes | Changes something, nothing is interrupted: back up without stopping, lower priority | None |
+| Interrupts | Stops it for a while, or could shut you out: restart, update, rebuild, the firewall on | Careful, amber |
+| Ends | Stop, turn off, remove a rule | Drastic, red |
+| Destroys | Can't be undone: force stop, delete, trim, restore | Drastic, red |
 
-What's alike stays in the order the view gives it. *What's called for* is one thing at most: what the view itself marks (`Fix.Wanted`: an update that's out, updates to install, backing up on the page for that); or else what starts something that's off; or, when something's wrong with it, the first that does something without ending or destroying anything. So a container that's down starts with `Start`, one that's unhealthy with `Restart`, and one that's fine with `Logs`. What ends or destroys never gets the colour of what's called for. `TestArrange`, `TestButtonsGoFromHarmless`.
+**What's called for** says *suggested* and has a colour of its own (Main), and doesn't move for it. It's one thing at most: what the view itself marks (`Fix.Wanted`: an update that's out, updates to install, a first backup); or else what starts something that's off; or, when something's wrong with it, the first that does something without ending or destroying anything. So on a container that's down it's `Start`, on one that's unhealthy `Restart`, and on one that's fine nothing. What ends or destroys never is, nor what a view leaves to you (`Fix.Aside`: running a timer's job now, remote access, starting the rest of an app that's fine). `TestArrange`, `TestChoicesAreWhereTheyAlwaysAre`.
 
-**On a phone nothing is lit until you choose it**: on no page, in no details, question or Find, nor in the menu (`TestNothingIsLitOnAPhone`). `enter` and `space` do nothing then, and the first arrow or `tab` lights what's first. Where you type, `enter` ends it all the same: it goes to the first result in Find, and on from a field. What you opened is lit when you come back to it, as you chose it. A design has nothing to do for this: no ID is selected, `Detail.Picked` is -1, and so is `Act.Picked`.
+**Letters**: the same thing has the same letter wherever it is (`TestLettersAreTheSameEverywhere`): `d` is always *Details*, `l` the log, `r` restart, `s` stop, `a` start, `u` update, `b` backups, `x` remove, `z` snooze, `g` go to the page. No other thing gets one of these, except the options of a setting. `letters.go` has the rest. A phone doesn't show them.
 
-**What's lit when it opens**, on anything wider, is always the first button (`TestFirstButtonIsLit`). With nothing to do but close it, it's the first fact, row or link that opens, as in the list of logs, and with none of those Close. Find starts on its first row. While what it shows is still coming in and no key was pressed, what's first then is lit. It may be an action: that's safe, as what changes the server asks first, with Cancel lit.
+**Keys**: `↑` `↓` go through what opens and then the choices, from the top down, and so do `←` `→`. Past the first and the last they scroll. `tab` goes on to the way out, and round. `enter` does what's lit, a letter does its choice at once, and what changes the server asks first (`TestArrowsGoDownTheChoices`). `pgup` `pgdn` scroll; where there's a list they move 15 rows along it.
 
-**Scrolling** inside details: `↑` `↓` scroll when there's more to see, and reach the buttons at the end; `pgup` `pgdn` too, and where there's a list they move 15 rows along it. Coming back to a list, the row that was opened is lit. The buttons stay in sight.
+**On a phone nothing is lit until you choose it**: on no page, on no card, in no question or Find, nor in the menu (`TestNothingIsLitOnAPhone`). `enter` and `space` do nothing then, and the first arrow or `tab` lights what's first. Where you type, `enter` ends it all the same: it goes to the first result in Find, and on from a field. What you opened is lit when you come back to it, as you chose it. A design has nothing to do for this: no ID is selected, `Detail.Picked` is -1, and so is `Act.Picked`.
+
+**What's lit when it opens**, on anything wider, is what the table at the top says (`TestFirstIsLit`). On a card that never does anything to the server by itself: it's *Details*, or something that asks first, with Cancel lit. Find starts on its first row. While what it shows is still coming in and no key was pressed, what's first then is lit. Coming back to a list, the row that was opened is lit.
 
 ## Actions
 

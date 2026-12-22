@@ -6,23 +6,33 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Details and the buttons under them. They're a popup, or on a phone a page.
-// What's in them, and its order, is the same.
+// What's open is a popup, or on a phone a page. First it's a card: the short
+// of something, its readings in big figures, and what can be done about it, a
+// row each. All there is to say is in its details, which are the same popup,
+// only wider and with nothing to do in them.
 
 const (
 	popupWidth = 100
+	// cardWidth is how wide a card is.
+	cardWidth = 66
 	// factName is how wide the names of facts are at most, and factsApart
 	// the width from which they're in two columns.
 	factName   = 16
 	factsApart = 70
 )
 
-// detailPage is them as a phone's page.
+// CardText is how wide the text on a card is.
+const CardText = cardWidth - 2*popupPad
+
+// popupPad is what's free at both sides of what a popup says.
+const popupPad = 4
+
+// detailPage is it as a phone's page.
 func (f *frame) detailPage(bottom int) {
 	t := f.s.Detail
-	high := 4
+	high, way := 4, 3
 	if f.H < 20 {
-		high = 2
+		high, way = 2, 1
 	}
 	ink := f.d.Strip(f.Pen, 0, 0, f.W, high, t.Level)
 	row := (high - 1) / 2
@@ -33,11 +43,29 @@ func (f *frame) detailPage(bottom int) {
 		end = f.W - Width(t.Place) - 12
 		f.jumps(f.W-Width(t.Place)-10, row+1, 1, t, ink)
 	}
-	f.Text(2, row+1, Fit(t.State, end-2), ink, false)
+	f.Text(2, row+1, inParts(t.State, end-2), ink, false)
 	f.Right(f.W-2, row, "✕", ink, true)
 	f.Tap(f.W-7, 0, 7, row+1, Close, "")
-	_, rows := f.plan(t, f.W-4)
-	f.detail(0, high+1, f.W, bottom-high-1, 2, rows+1, f.pal.Ground, t)
+
+	room := bottom - high - way
+	figs := f.figureRows(t, f.W, room)
+	if figs > 0 {
+		f.d.Figures(f.Pen, 0, high, f.W, figs, t.Charts)
+	}
+	f.detail(0, high+figs, f.W, room-figs, 2, figs, f.pal.Ground, t)
+
+	// The way out is always in the same place, and always as big. What the
+	// charts show is beside it: a phone has no line of keys for that.
+	x, w := 1, f.W-2
+	if t.Span != "" {
+		w = (w - 1) / 2
+		f.button(x, bottom-way, w, way, t.Span, false)
+		f.Tap(x, bottom-way, w, way, PressButton, SpanKey)
+		x, w = x+w+1, f.W-2-w-1
+	}
+	_, label := t.way()
+	f.button(x, bottom-way, w, way, label, t.wayLit())
+	f.Tap(x, bottom-way, w, way, PressButton, CloseKey)
 }
 
 // popupW is how wide a popup is.
@@ -48,25 +76,52 @@ func (f *frame) popupW() int {
 	return f.W - 4
 }
 
-// detailPopup is them over the page: a head on the color of how it is, what
-// there is to say, and the buttons on a foot of their own.
+// figureLeast is how wide the field of a reading is at least: big digits
+// don't fit in less.
+const figureLeast = 14
+
+// figureRows is how tall the readings of a card are that's w wide, if there's
+// room for them: if there isn't, they're facts, among what it says.
+func (f *frame) figureRows(t *Detail, w, room int) int {
+	if !t.Brief || len(t.Charts) == 0 || w/len(t.Charts) < figureLeast {
+		return 0
+	}
+	rows := 7
+	switch {
+	case f.Phone:
+		rows = 6
+	case f.Short:
+		rows = 5
+	}
+	if room-rows < 8 {
+		return 0
+	}
+	return rows
+}
+
+// detailPopup is it over the page: a head on the color of how it is, what
+// there is to say, and under that what can be done.
 func (f *frame) detailPopup() {
 	t := f.s.Detail
 	w := f.popupW()
-	const pad = 4
-	body := f.body(w-2*pad, f.pal.Panel, t, 0)
-	_, rows := f.plan(t, w-2*pad)
-	high, foot, top := 3, rows, 2
-	switch {
-	case f.Short:
-		high, top = 1, 1
-	case rows > 0:
-		foot += 2
+	if t.Brief {
+		w = min(w, cardWidth)
 	}
-	// Charts would like a few more rows than they have to have.
-	say := body.H + 5*len(t.Charts)
+	const pad = popupPad
+	high, top, air := 3, 2, 1
+	if f.Short {
+		high, top = 1, 1
+	}
 	most := f.H - 2*top
-	h := min(most, high+1+say+1+foot)
+	figs := f.figureRows(t, w, most-high)
+	need := f.body(w-2*pad, f.pal.Panel, t, 0, figs, 1).H
+	if !t.Brief {
+		need += 5 * len(t.Charts) // they'd like a few more rows than they have to have
+	}
+	if f.Short && high+figs+1+need >= most {
+		air = 0
+	}
+	h := min(most, high+figs+1+need+air)
 	x, y := (f.W-w)/2, top+(most-h)/3
 	f.dim(Close, "")
 	f.Rect(x, y, w, h, f.pal.Panel)
@@ -74,30 +129,50 @@ func (f *frame) detailPopup() {
 
 	ink := f.d.Strip(f.Pen, x, y, w, high, t.Level)
 	row := y + high/2
-	// The way out is in the head, lit like any other button.
-	list := Shown(t)
-	way := list[len(list)-1]
-	long := Width(way.Key) + Width(way.Label) + 3
+	// The way out is in the head, lit like anything else that's chosen.
+	key, label := t.way()
+	long := Width(key) + Width(label) + 3
 	end := x + w - pad - long + 1
-	if t.Lit == "" && t.Picked == len(list)-1 {
+	if t.wayLit() {
 		f.Rect(end, row, long, 1, f.pal.Pick)
-		f.Text(f.Text(end+1, row, way.Key, f.pal.OnPick, true)+1, row, way.Label, f.pal.OnPick, true)
+		f.Text(f.Text(end+1, row, key, f.pal.OnPick, true)+1, row, label, f.pal.OnPick, true)
 	} else {
-		f.Text(f.Text(end+1, row, way.Key, ink, false)+1, row, way.Label, ink, true)
+		f.Text(f.Text(end+1, row, key, ink, false)+1, row, label, ink, true)
 	}
 	end -= 2
 	if t.Place != "" {
-		if from := end - Width(t.Place) - 9; from > x+pad+20 {
+		// A card has it if what it is and how it is still fit beside it.
+		least := x + pad + 20
+		if t.Brief {
+			least = x + pad + Width(t.Title) + 2 + Width(t.State)
+		}
+		if from := end - Width(t.Place) - 9; from > least {
 			end = from
 			f.jumps(from, row, 0, t, ink)
 			end -= 2
 		}
 	}
 	at := f.Text(x+pad, row, Fit(t.Title, end-x-pad), ink, true) + 2
-	f.Text(at, row, Fit(t.State, end-at), ink, false)
+	f.Text(at, row, inParts(t.State, end-at), ink, false)
 
-	f.detail(x, y+high+1, w, h-high-1, pad, foot, f.pal.Panel, t)
-	f.Tap(x+w-pad-long-1, y, pad+long+1, high, PressButton, way.Key)
+	if figs > 0 {
+		f.d.Figures(f.Pen, x, y+high, w, figs, t.Charts)
+	}
+	f.detail(x, y+high+figs, w, h-high-figs-air, pad, figs, f.pal.Panel, t)
+	f.Tap(x+w-pad-long-1, y, pad+long+1, high, PressButton, CloseKey)
+}
+
+// inParts is as many of the parts of a state, such as "warning · 2283/tcp",
+// as fit in w columns, or what fits of the first.
+func inParts(s string, w int) string {
+	for Width(s) > w {
+		i := strings.LastIndex(s, " · ")
+		if i < 0 {
+			break
+		}
+		s = s[:i]
+	}
+	return Fit(s, w)
 }
 
 // jumps are the ways to the items before and after, with where this one is
@@ -111,34 +186,58 @@ func (f *frame) jumps(x, y, more int, t *Detail, ink RGB) {
 	f.Tap(x+3+w/2, y, w-w/2+5, 1+more, Jump, "next")
 }
 
-// detail is what's under the strip: what there is to say, which scrolls if
-// it has to, and the buttons, which are always in sight.
-// foot is how many rows those have, with an empty one over them.
-func (f *frame) detail(x, y, w, h, pad, foot int, ground RGB, t *Detail) {
+// detail is what's under the head, h rows of it and the first of them empty:
+// what there is to say, and what can be done. That's always in sight and the
+// rest scrolls, unless there's so little room, or so much to do, that all of
+// it has to scroll. On a phone it always does. figs is how tall the readings
+// over it are.
+func (f *frame) detail(x, y, w, h, pad, figs int, ground RGB, t *Detail) {
 	iw := w - 2*pad
-	_, rows := f.plan(t, iw)
-	room := h - foot - 1
-	if room < 1 && rows > 0 {
-		// So little room that the buttons have to go with the rest.
-		room, rows = max(h, 0), 0
+	y, h = y+1, h-1
+	each, foot := 1, 0
+	if len(t.Choices) > 0 {
+		foot = choiceRows(t.Choices, 1)
+		if f.Phone {
+			// As big as there's room for, and at least so big that a thumb
+			// finds it.
+			bare := *t
+			bare.Choices = nil
+			each = 3
+			if left := h - f.body(iw, ground, &bare, 0, figs, 1).H - 1; choiceRows(t.Choices, 3) > left {
+				each = 2
+			}
+		}
 	}
-	body := f.body(iw, ground, t, room)
+	fixed := foot > 0 && !f.Phone
+	if fixed {
+		bare := *t
+		bare.Choices = nil
+		say := f.body(iw, ground, &bare, 0, figs, 1).H
+		if fixed = h-foot-1 >= min(say, 4); fixed {
+			p := f.scroll(iw+2*bleed, ground)
+			f.choiceList(p, 0, 1, t)
+			f.paste(p.Canvas, 0, x+pad-bleed, y+h-foot, foot)
+			f.keep(p.targets, 0, x+pad-bleed, y+h-foot, foot)
+			if h -= foot + 1; say == 0 {
+				h = 0
+			}
+			t = &bare
+		}
+	}
+	room := max(h, 0)
+	body := f.body(iw, ground, t, room, figs, each)
 	f.out.Most = max(body.H-room, 0)
 	at := f.v.Inside
-	if f.v.Seek && t.Lit != "" {
+	if f.v.Seek && body.picked[1] > 0 {
 		at = min(max(at, body.picked[1]-room), body.picked[0])
+		if body.picked[1] <= room {
+			at = 0 // with what's over it
+		}
 	}
 	f.out.Inside = min(max(at, 0), f.out.Most)
 	f.paste(body.Canvas, f.out.Inside, x+pad-bleed, y, min(room, body.H-f.out.Inside))
 	f.keep(body.targets, f.out.Inside, x+pad-bleed, y, room)
 	f.bar(x+w-1, y, room, body.H, f.out.Inside)
-	if rows == 0 {
-		return
-	}
-	if !f.Phone && foot > rows {
-		f.Rect(x, y+h-foot, w, foot, f.pal.Foot)
-	}
-	f.buttons(x+pad, y+h-foot+(foot-rows)/2, iw, t)
 }
 
 // bleed is how far the bands of lists reach out on both sides of what's in
@@ -146,9 +245,23 @@ func (f *frame) detail(x, y, w, h, pad, foot int, ground RGB, t *Detail) {
 const bleed = 2
 
 // body is everything there is to say about something, w wide with a bleed
-// on both sides. Charts get what room there is, and at least what they
-// need.
-func (f *frame) body(w int, ground RGB, t *Detail, room int) *Pen {
+// on both sides, and under it what can be done, each a row as tall as each.
+// Charts get what room there is, and at least what they need. On a card
+// they're only readings, over all of this, or if there's no room for that
+// (figs is 0) facts.
+func (f *frame) body(w int, ground RGB, t *Detail, room, figs, each int) *Pen {
+	if t.Brief && len(t.Charts) > 0 {
+		short := *t
+		short.Charts = nil
+		if figs == 0 {
+			short.Facts = nil
+			for _, c := range t.Charts {
+				short.Facts = append(short.Facts, Fact{Name: c.Name, Value: strings.TrimSpace(c.Figure + c.Unit)})
+			}
+			short.Facts = append(short.Facts, t.Facts...)
+		}
+		t = &short
+	}
 	out, p := f.scroll(w+2*bleed, ground), f.scroll(w, ground)
 	// add puts what's drawn on p on it so far, and what's on a canvas of
 	// the full width under that.
@@ -169,7 +282,7 @@ func (f *frame) body(w int, ground RGB, t *Detail, room int) *Pen {
 		// How much the rest takes is known once it's drawn.
 		bare := *t
 		bare.Charts = nil
-		charts = max(room-f.body(w, ground, &bare, 0).H-1, 0)
+		charts = max(room-f.body(w, ground, &bare, 0, figs, each).H-1, 0)
 	}
 	y := 0
 	gap := func() {
@@ -254,6 +367,13 @@ func (f *frame) body(w int, ground RGB, t *Detail, room int) *Pen {
 		}
 	}
 	add(y)
+	if len(t.Choices) > 0 {
+		if y > 0 {
+			y++
+		}
+		out.grow(y)
+		f.choiceList(out, y, each, t)
+	}
 	return out
 }
 
@@ -342,94 +462,76 @@ func (f *frame) value(p *Pen, x, y int, s string, a Fact, lit string) int {
 	return p.Text(x, y, ansi.Strip(s), f.pal.OnPick, true)
 }
 
-// place is where a button goes.
-type place struct {
-	Button
-	x, y, w int
-}
+const (
+	// CloseKey is the key that closes what's open, and SpanKey the one that
+	// has its charts show another stretch of time.
+	CloseKey = "esc"
+	SpanKey  = "h"
+)
 
-// plan puts the buttons in as many rows as they need. A phone's are big,
-// two beside each other, and the last of them closes the details; a popup
-// has that in its head.
-func (f *frame) plan(t *Detail, w int) ([]place, int) {
-	list := Shown(t)
-	var out []place
-	if !f.Phone {
-		if list = t.Buttons; len(list) == 0 {
-			return nil, 0
-		}
-	}
-	if f.Phone {
-		half := (w - 1) / 2
-		for i, b := range list {
-			a := place{b, i % 2 * (half + 1), i / 2 * 4, half}
-			if i%2 == 1 {
-				a.w = w - half - 1
-			}
-			if i == len(list)-1 && i%2 == 0 {
-				a.w = w
-			}
-			out = append(out, a)
-		}
-		rows := (len(list)+1)/2*4 - 1
-		if rows > f.H/2 {
-			// Too many to all be big.
-			for i := range out {
-				out[i].y /= 4
-			}
-			rows = (len(list) + 1) / 2
-		}
-		return out, rows
-	}
-	x, y := 0, 0
-	for _, b := range list {
-		n := min(Width(b.Key)+Width(b.Label)+3, w)
-		if x > 0 && x+n > w {
-			x, y = 0, y+2
-		}
-		out = append(out, place{b, x, y, n})
-		x += n + 1
-	}
-	return out, y + 1
-}
-
-// CloseKey is the key of the button that closes details.
-const CloseKey = "esc"
-
-// Shown are the buttons of details, in order, with the one that closes them.
-func Shown(t *Detail) []Button {
-	name := "Close"
+// way is the way out: its key, and what it's called.
+func (t *Detail) way() (key, label string) {
 	if t.Back {
-		name = "Back"
+		return CloseKey, "Back"
 	}
-	return append(t.Buttons[:len(t.Buttons):len(t.Buttons)], Button{Key: CloseKey, Label: name})
+	return CloseKey, "Close"
 }
 
-func (f *frame) buttons(x, y, w int, t *Detail) {
-	list, rows := f.plan(t, w)
-	high := 1
-	if f.Phone && rows == (len(list)+1)/2*4-1 {
-		high = 3
-	}
-	for i, b := range list {
-		f.button(x+b.x, y+b.y, b.w, high, b.Button, t.Lit == "" && i == t.Picked)
-		f.Tap(x+b.x, y+b.y, b.w, high, PressButton, b.Key)
-	}
-}
+// wayLit reports whether the way out is what's lit: it comes after all that
+// can be chosen.
+func (t *Detail) wayLit() bool { return t.Lit == "" && t.Picked == len(t.Choices) }
 
-func (f *frame) button(x, y, w, h int, b Button, on bool) {
-	back, key, ink := f.pal.Tone(b.Tone, on)
+// button is one with its name in the middle, as a phone has them.
+func (f *frame) button(x, y, w, h int, label string, on bool) {
+	back, ink := f.pal.Button, f.pal.Ink
+	if on {
+		back, ink = f.pal.Pick, f.pal.OnPick
+	}
 	f.Rect(x, y, w, h, back)
-	if f.Phone {
-		name := Fit(b.Label, w-2)
-		f.Text(x+(w-Width(name))/2, y+h/2, name, ink, true)
-		return
+	name := Fit(label, w-2)
+	f.Text(x+(w-Width(name))/2, y+h/2, name, ink, true)
+}
+
+// choiceRows is how many rows choices take, each of them each rows tall, with
+// an empty one between two groups.
+func choiceRows(list []Choice, each int) int {
+	n := len(list) * each
+	for i := 1; i < len(list); i++ {
+		if list[i].Group != list[i-1].Group {
+			n++
+		}
 	}
-	at := x + 1
-	if b.Key != "" {
-		at = f.Text(at, y, b.Key, key, true) + 1
+	return n
+}
+
+// choiceList is what can be done, in its groups, over the whole width of p.
+func (f *frame) choiceList(p *Pen, y, each int, t *Detail) {
+	p.grow(y + choiceRows(t.Choices, each))
+	names := 0
+	for _, c := range t.Choices {
+		names = max(names, Width(c.Label))
 	}
-	f.Text(at, y, Fit(b.Label, x+w-at), ink, true)
+	for i, c := range t.Choices {
+		if i > 0 && c.Group != t.Choices[i-1].Group {
+			y++
+		}
+		on := t.Lit == "" && i == t.Picked
+		if f.Phone {
+			f.bigChoice(p, y, each, i, c, on)
+		} else {
+			back := f.pal.Foot
+			if i%2 == 0 {
+				back = Mix(f.pal.Panel, f.pal.Foot, .55) // so that each row stands apart
+			}
+			p.Rect(0, y, p.W, each, back)
+			f.choiceRow(p, 0, y, p.W, c, on, 1, max(choiceSayCard, names+8))
+		}
+		p.Tap(0, y, p.W, each, PressButton, c.Key)
+		if on {
+			p.picked = [2]int{y, y + each}
+		}
+		y += each
+	}
 }
 
 // input is a line to type in, with what's wrong with it under it.

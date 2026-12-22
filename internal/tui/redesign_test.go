@@ -167,7 +167,7 @@ func TestActionsAskFirst(t *testing.T) {
 				}
 				asked++
 				m := open()
-				b := openButtons(m)[i]
+				b := openButton(t, m, m.buttonsOf(m.detailFor(id))[i].label)
 				press(m, b.key)
 				if !asks(m) {
 					t.Fatalf("width %d, %s: %q didn't ask, with Cancel lit", width, id, f.Label)
@@ -202,7 +202,7 @@ func TestLettersAreTheirOwn(t *testing.T) {
 			fixes := m.detailFor(itemKey(id)).fixes
 			for i, k := range letters(fixes) {
 				if k == "" || fixes[i].Special == "span" {
-					continue // the hour, day or week button is always h
+					continue // what the charts show is always h
 				}
 				if other, ok := used[k]; ok || strings.Contains(taken, k) {
 					t.Errorf("%s: %q is %q, which is taken %s", id, fixes[i].Label, k, other)
@@ -463,8 +463,8 @@ func TestDetailViewsCloseWithTheirX(t *testing.T) {
 }
 
 // Details open the same way whatever they're about, whichever page it's
-// on: as a phone's page, or in a popup that's as tall as it needs to be
-// everywhere else. Closing them goes back to the item they were opened
+// on: as a phone's page, or everywhere else in a popup that's as tall as it
+// needs to be, and as wide as a card or as details are. Closing them goes back to the item they were opened
 // from. Inconsistency is the enemy: see docs/design.md.
 func TestDetailsOpenTheSameWayEverywhere(t *testing.T) {
 	for _, size := range [][2]int{{45, 34}, {100, 30}, {140, 45}} {
@@ -490,8 +490,11 @@ func TestDetailsOpenTheSameWayEverywhere(t *testing.T) {
 				}
 				title := []rune(m.detailFor(m.modal.key).title)
 				find(t, frame, string(title[:min(len(title), 12)]))
-				// The same way for the same kind of page.
-				const kind = "page"
+				// The same way for the same kind: a card, or what's opened whole.
+				kind := "whole"
+				if m.opened(m.modal).brief {
+					kind = "card"
+				}
 				// Its end, as Back is a letter shorter than Close.
 				cx, cy := closeAt(m)
 				at := ""
@@ -544,18 +547,19 @@ func TestOverviewListsWhatNeedsYou(t *testing.T) {
 			if m.modal == nil || m.modal.key != "result:"+id || m.tab != tabNow {
 				t.Fatalf("%s opened %v on page %d", id, m.modal, m.tab)
 			}
-			button := ""
+			// One goes to the page it's about, and no more than one.
+			var goes []string
 			for _, f := range m.detailFor(m.modal.key).fixes {
-				if strings.HasPrefix(f.Special, "page:") {
-					button = f.Label
+				if page := f.Page(); page != "" {
+					goes = append(goes, page)
 				}
 			}
-			want := ""
+			var want []string
 			if tab := resultTab(id); tab != tabNow {
-				want = "Open " + tabs[tab].name
+				want = []string{strings.ToLower(tabs[tab].name)}
 			}
-			if button != want {
-				t.Errorf("%s has %q, not %q", id, button, want)
+			if !slices.Equal(goes, want) {
+				t.Errorf("%s goes to %v, not %v", id, goes, want)
 			}
 			m.modalKey("esc")
 			if m.modal != nil || m.tab != tabNow || m.selectedID() != n.ID || !m.moment.Equal(when) {
@@ -1287,8 +1291,8 @@ func TestTheSelectedSettingShowsItsArrows(t *testing.T) {
 	}
 }
 
-// A fact that's a link lights up with the arrows like the rows do, and ⏎
-// opens it; esc comes back.
+// A fact that's a link is lit like the rows are, and ⏎ opens it; esc comes
+// back to the details it's in, and from there to their card.
 func TestFactsThatOpen(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 100, 40
@@ -1298,20 +1302,22 @@ func TestFactsThatOpen(t *testing.T) {
 		t.Fatalf("web's app should open: %v", opens)
 	}
 	m.render()
-	for n := 0; m.modal.link != "proj:site"; n++ {
-		if n == 20 {
-			t.Fatal("↑ never reached the fact")
-		}
-		m.modalKey("up")
-		m.render()
+	m.modalKey(detailsKey)
+	m.render()
+	if m.modal.link != "proj:site" {
+		t.Fatalf("%q is lit first", m.modal.link)
 	}
 	m.modalKey("enter")
 	if m.modal.key != "proj:site" {
 		t.Fatalf("⏎ opened %q", m.modal.key)
 	}
 	m.modalKey("esc")
-	if m.modal == nil || m.modal.key != "ctr:web" {
-		t.Error("esc should go back to web")
+	if m.modal == nil || m.modal.key != "ctr:web" || !m.modal.deep {
+		t.Error("esc should go back to the details of web")
+	}
+	m.modalKey("esc")
+	if m.modal == nil || m.modal.key != "ctr:web" || m.modal.deep {
+		t.Error("esc should go back to the card of web")
 	}
 }
 
@@ -1703,10 +1709,19 @@ func everything(t *testing.T) []string {
 	return keys
 }
 
-// Whatever opens, its first button is lit, and in sight. Only where there's
-// nothing to do is it the first row that opens, or Close. Enter on it
+// first is what's lit when something opens: the first choice of a card, or
+// the first row that opens in a list or in what's opened whole.
+func first(m *Model, key string) (link string, focus int) {
+	s := m.opened(&modal{key: key})
+	if opens := s.opens(); !s.brief && len(opens) > 0 {
+		return opens[0], 0
+	}
+	return "", max(slices.IndexFunc(s.fixes, func(f health.Fix) bool { return f.Current }), 0)
+}
+
+// Whatever opens, the first thing in it is lit, and in sight. Enter on it
 // starts nothing that changes the server: that asks first, with Cancel lit.
-func TestFirstButtonIsLit(t *testing.T) {
+func TestFirstIsLit(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {120, 40}} {
 		for _, key := range everything(t) {
 			m := testModel(t)
@@ -1714,19 +1729,15 @@ func TestFirstButtonIsLit(t *testing.T) {
 			m.width, m.height = size[0], size[1]
 			m.modal = &modal{key: key}
 			m.render()
-			c := m.detailFor(key)
 			at := fmt.Sprintf("%s at %v", key, size)
-			want := ""
-			if opens := c.opens(); len(c.fixes) == 0 && len(opens) > 0 {
-				want = opens[0]
-			}
-			if m.modal.link != want || m.modal.focus != 0 {
-				t.Errorf("%s: %q and button %d are lit, not %q", at, m.modal.link, m.modal.focus, want)
+			want, focus := first(m, key)
+			if m.modal.link != want || m.modal.focus != focus {
+				t.Errorf("%s: %q and choice %d are lit, not %q and %d", at, m.modal.link, m.modal.focus, want, focus)
 				continue
 			}
 			lit := want
 			if want == "" {
-				lit = m.buttonsOf(c)[0].key
+				lit = litButton(m).key
 			}
 			if !slices.ContainsFunc(m.targets, func(g design.Target) bool {
 				return g.ID == lit && (g.Do == design.FollowLink || g.Do == design.PressButton)
@@ -1744,13 +1755,13 @@ func TestFirstButtonIsLit(t *testing.T) {
 	}
 
 	// What comes in while nothing was pressed yet is lit as well.
-	d, btns := &modal{}, []button{{key: "a"}, {key: design.CloseKey}}
+	d := &modal{}
 	links := detail{links: []link{{key: "one"}, {key: "two"}}}
-	if d.arrive(links, btns[1:], false); d.link != "one" {
+	if d.arrive(opened{detail: links, btns: []button{{key: design.CloseKey}}}, false); d.link != "one" {
 		t.Errorf("%q is lit", d.link)
 	}
-	if d.arrive(links, btns, false); d.focus != 0 || d.link != "" {
-		t.Errorf("button %d, %q", d.focus, d.link)
+	if d.arrive(opened{detail: links, brief: true, btns: []button{{key: "a"}, {key: design.CloseKey}}}, false); d.focus != 0 || d.link != "" {
+		t.Errorf("choice %d, %q", d.focus, d.link)
 	}
 }
 
@@ -1801,15 +1812,11 @@ func TestNothingIsLitOnAPhone(t *testing.T) {
 			t.Errorf("%s: enter did something", key)
 			continue
 		}
-		c := m.detailFor(key)
-		want := ""
-		if opens := c.opens(); len(c.fixes) == 0 && len(opens) > 0 {
-			want = opens[0]
+		want, focus := first(m, key)
+		if press(m, tea.KeyDown); m.modal.link != want || m.modal.focus != focus {
+			t.Errorf("%s: ↓ lit %q and choice %d, not the first", key, m.modal.link, m.modal.focus)
 		}
-		if press(m, tea.KeyDown); m.modal.link != want || m.modal.focus != 0 {
-			t.Errorf("%s: ↓ lit %q and button %d, not the first", key, m.modal.link, m.modal.focus)
-		}
-		for _, f := range c.fixes {
+		for _, f := range m.detailFor(key).fixes {
 			m := phone()
 			m.modal = &modal{key: key}
 			m.chooseFix(f)
@@ -1837,7 +1844,7 @@ func TestNothingIsLitOnAPhone(t *testing.T) {
 	// beside it is still in reach.
 	m := phone()
 	for _, key := range everything(t) {
-		opens := m.detailFor(key).opens()
+		opens := m.opened(&modal{key: key}).opens()
 		if len(opens) == 0 {
 			continue
 		}
@@ -1913,10 +1920,10 @@ func TestButtonsAreShort(t *testing.T) {
 	}
 }
 
-// Every button says what it does by where it is and by its color, and
-// neither is written down for any of them: what's called for is first, and
-// then they go from harmless to what can't be undone.
-func TestButtonsGoFromHarmless(t *testing.T) {
+// What can be done is always in the same order: by what it's for, and there
+// from harmless to what can't be undone. What's called for is marked where it
+// is. Neither is written down for any of them, nor is the color.
+func TestChoicesAreWhereTheyAlwaysAre(t *testing.T) {
 	toned := map[design.Tone]bool{}
 	for _, key := range everything(t) {
 		m := testModel(t)
@@ -1924,34 +1931,37 @@ func TestButtonsGoFromHarmless(t *testing.T) {
 		m.width, m.height = 120, 40
 		fixes := m.detailFor(key).fixes
 		btns := m.buttonsOf(m.detailFor(key))
-		last := health.Opens
+		wanted := 0
 		for i, f := range fixes {
 			e, known := health.EffectOf(f)
 			if !known {
-				t.Errorf("%s: what does %q do? Add it to effects", key, f.Label)
+				t.Errorf("%s: what does %q do? Add it to all, in health/effect.go", key, f.Label)
 			}
 			toned[btns[i].tone] = true
-			if f.Wanted {
-				if i > 0 && !fixes[i-1].Wanted {
-					t.Errorf("%s: %q is called for, and after %q", key, f.Label, fixes[i-1].Label)
+			if i > 0 {
+				was, _ := health.EffectOf(fixes[i-1])
+				from, to := health.GroupOf(fixes[i-1]), health.GroupOf(f)
+				if to < from || to == from && e < was && f.Special != "config:set" && !f.Leaves() && !fixes[i-1].Leaves() {
+					t.Errorf("%s: %q comes after %q", key, f.Label, fixes[i-1].Label)
 				}
-				if btns[i].tone != design.Main || e >= health.Ends {
-					t.Errorf("%s: %q is called for, with effect %d and tone %d", key, f.Label, e, btns[i].tone)
+			}
+			if f.Wanted {
+				if wanted++; btns[i].tone != design.Main || btns[i].tag != "suggested" || e >= health.Ends {
+					t.Errorf("%s: %q is called for, with effect %d, tone %d and %q", key, f.Label, e, btns[i].tone, btns[i].tag)
 				}
 				continue
 			}
-			if e < last {
-				t.Errorf("%s: %q does less than the one before it", key, f.Label)
-			}
-			last = e
 			if (e >= health.Ends) != (btns[i].tone == design.Drastic) || (e == health.Interrupts) != (btns[i].tone == design.Careful) {
 				t.Errorf("%s: %q has effect %d and tone %d", key, f.Label, e, btns[i].tone)
 			}
 		}
+		if wanted > 1 {
+			t.Errorf("%s: %d are called for", key, wanted)
+		}
 	}
 	for _, tone := range []design.Tone{design.Usual, design.Main, design.Careful, design.Drastic} {
 		if !toned[tone] {
-			t.Errorf("no button has tone %d", tone)
+			t.Errorf("nothing has tone %d", tone)
 		}
 	}
 
@@ -1988,7 +1998,7 @@ func TestLettingAgentsActAsksFirst(t *testing.T) {
 			choose := func(option string) {
 				t.Helper()
 				for _, f := range m.detailFor("set:" + s.key).fixes {
-					if strings.TrimPrefix(f.Label, "✓ ") == option {
+					if f.Label == option {
 						m.chooseFix(f)
 						return
 					}

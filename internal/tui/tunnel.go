@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "github.com/aloglu/opsie/internal/term"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/health"
@@ -214,7 +215,7 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 		}
 		b.text("cloudflared couldn't reach it: "+o.Error+".", style)
 	}
-	fixes = append(fixes, health.Fix{Label: "Tunnel logs", Special: "logs", Args: tunnelLogArgs(tn)})
+	fixes = append(fixes, health.Fix{Label: "Tunnel logs", Say: "what cloudflared wrote", Special: "logs", Args: tunnelLogArgs(tn)})
 	return detail{title: r.Host, headline: headline(t, st, word, ""), body: b.body, fixes: fixes}
 }
 
@@ -330,7 +331,11 @@ func (m *Model) appDetail(dir string, b *detailBuilder) detail {
 }
 
 func folderFix(dir string) health.Fix {
-	return health.Fix{Label: "Open folder", Special: "folder", Args: map[string]string{"dir": dir}}
+	say := "a shell in " + tildePath(dir)
+	if ansi.StringWidth(say) > health.MostSay {
+		say = "" // it's said as of any folder
+	}
+	return health.Fix{Label: "Open folder", Say: say, Special: "folder", Args: map[string]string{"dir": dir}}
 }
 
 // folderShell opens your own shell in a folder, handing over the terminal

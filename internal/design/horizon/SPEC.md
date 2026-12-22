@@ -124,11 +124,15 @@ Sections beside each other, as many as fit at 35 columns each, 4 apart (`design.
 
 Time in soft, source in soft, text in ink, from column 22 (28 from 120 columns, phone 16). The source is bold where it has a level. A warning: source in *warn*. A problem: source and text in *pale*, on a wash of `mix(ground, bad, .13 × (1 − i/w)²)`. Selected: lit. No picture behind lines, ever.
 
-## Details
+## Cards and details
+
+What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.md#what-opens).
 
 A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
 
-Buttons on *button*; the lit one is cream with ground. The owner wants buttons coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) `#6fc3dc` with ground.
+**A card's readings** (`Design.Figures`) are each in the light of its kind, which falls in from the left over *panel* and runs out: the middle of its ramp, .5, but for a calm CPU the green at .2, as its middle is of being busy; amber or red by its level. The name in foam, bold, its note in *idle*, the figure in big digits in ink. The last row is its day as if seen from far away, the line that rows of a list have, but not where there are only 5 rows: it would be over the digits.
+
+The frame draws what can be done ([blocks/SPEC.md](../blocks/SPEC.md#cards-and-details) has the measures), a phone's on *button*, and the lit one is cream with ground. The colours at the edge are *warn* for careful, *bad* for drastic, and `#6fc3dc` for what's called for (`Main`).
 
 ## An action
 

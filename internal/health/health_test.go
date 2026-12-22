@@ -2,6 +2,7 @@ package health
 
 import (
 	"github.com/aloglu/opsie/internal/sites"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -230,8 +231,11 @@ func TestDockerPortsBypassFirewall(t *testing.T) {
 	}
 	rs := eval(f, metrics.Snapshot{Cores: 1})
 	game, ok := find(rs, "ports:game-server")
-	if !ok || game.Status != Warn || game.Summary != "27015/udp" || !strings.Contains(strings.Join(game.Detail, " "), "ufw") {
+	if !ok || game.Status != Warn || game.Summary != "27015/udp" || !strings.Contains(game.Detail[0], "firewall doesn't stop it") {
 		t.Fatalf("game %+v", game)
+	}
+	if game.Ask == "" || slices.ContainsFunc(game.Fixes, func(f Fix) bool { return f.Answer == "" }) {
+		t.Errorf("it asks %q, and not every fix answers: %+v", game.Ask, game.Fixes)
 	}
 	if db, _ := find(rs, "ports:db"); db.Status != Crit || db.Summary != "5432/tcp" {
 		t.Errorf("database %+v", db)

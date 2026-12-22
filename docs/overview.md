@@ -27,7 +27,7 @@ Overview shows the top five rows. If more exist, a sixth row opens the full list
 
 Warnings of the same kind share one row, such as `3 containers are open to the internet`. Open it to see each one. Problems always have their own row, and background alerts are still sent one by one.
 
-Press `enter` on any item to see what it means and run a fix directly (such as **Restart** or **Install all**). Every detail view also has a button to jump to the item's full page. Resolved items disappear on the next check.
+Press `enter` on any item to see what it means and run a fix directly (such as **Restart** or **Install all**). The card also has a choice that goes to the item on its own page. Resolved items disappear on the next check.
 
 ### Snoozing warnings
 

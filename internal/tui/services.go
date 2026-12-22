@@ -476,7 +476,7 @@ func (m *Model) timerDetail(name string, b *detailBuilder) detail {
 		if priv.ValidUnit(tm.Activates) {
 			short := strings.TrimSuffix(tm.Activates, ".service")
 			fixes = []health.Fix{
-				{Label: "Run now", Op: "unit.start", Args: map[string]string{"unit": tm.Activates}, Done: "Started " + short},
+				{Label: "Run now", Say: "without waiting for its time", Aside: true, Op: "unit.start", Args: map[string]string{"unit": tm.Activates}, Done: "Started " + short},
 				{Label: "Logs", Special: "logs", Args: map[string]string{"unit": tm.Activates}},
 			}
 		}

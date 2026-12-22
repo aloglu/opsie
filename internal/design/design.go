@@ -57,10 +57,12 @@ type Design interface {
 
 	// Heading is a title within details. Strip is the bar over them, and
 	// returns the color of the text on it. Inside is their charts, in about
-	// as many rows as there are to spare.
+	// as many rows as there are to spare. Figures are only their readings, in
+	// big digits beside each other: what a card has under its strip.
 	Heading(p *Pen, y int, title string) int
 	Strip(p *Pen, x, y, w, h int, l Level) (ink RGB)
 	Inside(p *Pen, y, rows int, list []Chart, m Moment) int
+	Figures(p *Pen, x, y, w, h int, list []Chart)
 
 	// Act is the surface of an action: the head of its screen, the bar on
 	// every page and its place on a tile. part of it is done, and while it's
@@ -89,9 +91,8 @@ type Palette struct {
 	// them, and WarnText and BadText are the levels as text.
 	Warn, Bad, OnLevel RGB
 	WarnText, BadText  RGB
-	// Main is the surface of what's called for now, and OnMain the text on
-	// it.
-	Main, OnMain RGB
+	// Main is the edge of what's called for now.
+	Main RGB
 	// Kinds are the kinds of readings as text.
 	Kinds [Kinds]RGB
 }
@@ -105,32 +106,6 @@ func (p Palette) Level(l Level, calm RGB) RGB {
 		return p.Bad
 	}
 	return calm
-}
-
-// Tone is a button of some tone: lit it's the color itself, and otherwise
-// a dark one of it. key is the color of its letter.
-func (p Palette) Tone(t Tone, lit bool) (back, key, ink RGB) {
-	color, on := p.Pick, p.OnPick
-	switch t {
-	case Main:
-		color, on = p.Main, p.OnMain
-	case Careful:
-		color, on = p.Warn, p.OnLevel
-	case Drastic:
-		color, on = p.Bad, p.OnLevel
-	}
-	switch {
-	case lit:
-		return color, on, on
-	case t == Usual:
-		return p.Button, p.Soft, p.Ink
-	}
-	// A dark one of the same hue, with as much of it as the text allows.
-	share := .6
-	for share > 0 && Contrast(p.Ink, Mix(p.Ground, color, share)) < 5 {
-		share -= .02
-	}
-	return Mix(p.Ground, color, share), Mix(color, p.Ink, .65), p.Ink
 }
 
 // Do is what a tap does.
@@ -155,8 +130,8 @@ const (
 	Press
 	// Dismiss clears the message.
 	Dismiss
-	// PressButton presses the button ID of the details, and FollowLink opens
-	// the link ID in them.
+	// PressButton does what the key ID does in what's open, and FollowLink
+	// opens the link ID in it.
 	PressButton
 	FollowLink
 	// Close closes what's open. Stay does nothing: it's the rest of a popup.

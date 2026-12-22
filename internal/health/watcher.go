@@ -109,14 +109,14 @@ func watcher(w Watcher, now time.Time) Result {
 		r.Detail = append([]string{"The last alert couldn't be sent: " + w.SendError + ". It's tried again on the next check."}, r.Detail...)
 	}
 	if len(targets) > 0 {
-		r.Fixes = append(r.Fixes, Fix{Label: "Send test", Full: "Send a test alert", Special: "notify:test"})
+		r.Fixes = append(r.Fixes, Fix{Label: "Send test", Full: "Send a test alert", Say: "to where your alerts go", Special: "notify:test"})
 	} else {
-		r.Fixes = append(r.Fixes, Fix{Label: "Set up alerts", Special: "tab:settings"})
+		r.Fixes = append(r.Fixes, Fix{Label: "Set up alerts", Say: "where to send them, in Settings", Special: "tab:settings"})
 	}
 	if !w.Dev {
 		if w.Version != "" && w.Version != w.Mine {
 			r.Detail = append(r.Detail, "They run opsie "+w.Version+"; this is "+w.Mine+".")
-			r.Fixes = append(r.Fixes, Fix{Label: "Update", Full: "Update the background checks", Op: "service.install", Args: map[string]string{"config": w.ConfigPath}, Done: "Background checks updated"})
+			r.Fixes = append(r.Fixes, Fix{Label: "Update", Full: "Update the background checks", Say: "to this version of opsie", Op: "service.install", Args: map[string]string{"config": w.ConfigPath}, Done: "Background checks updated"})
 		}
 		if w.Motd {
 			r.Detail = append(r.Detail, "A short summary of what they found shows each time you log in.")

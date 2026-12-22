@@ -30,6 +30,9 @@ func (m *Model) powerDetail(b *detailBuilder) detail {
 		b.text("The server "+what+" at "+at.Local().Format("15:04 on Mon 2 Jan")+", in "+human.Duration(max(at.Sub(m.now), 0))+". New logins are refused for the five minutes before.", plain)
 		return detail{title: "Power", headline: headline(t, health.Info, word, at.Local().Format("15:04")), body: b.body, fixes: health.PowerFixes(f)}
 	}
+	if f.RebootRequired {
+		b.text("Updates were installed that only take effect after a restart.", plain)
+	}
 	if m.haveSnap {
 		b.kv("Up", human.Duration(m.snap.Host.Uptime)+t.dim.Render(" · since "+m.snap.Host.Boot.Format("2 Jan 15:04")))
 		if h := m.snap.Host; h.OS != "" {
@@ -38,11 +41,8 @@ func (m *Model) powerDetail(b *detailBuilder) detail {
 		}
 		b.kv("Hardware", human.Plural(m.snap.Cores, "core", "cores")+", "+human.Bytes(m.snap.Mem.Total)+" of memory")
 	}
-	if f.RebootRequired {
-		b.text("Updates were installed that only take effect after a restart.", plain)
-		if len(f.RebootPackages) > 0 {
-			b.kv("Waiting", strings.Join(f.RebootPackages, ", "))
-		}
+	if f.RebootRequired && len(f.RebootPackages) > 0 {
+		b.kv("Waiting", strings.Join(f.RebootPackages, ", "))
 	}
 	b.text("Restarting or shutting down disconnects everyone, including this session. Containers set to restart come back with the server.", t.subtle)
 	st, word, why := health.OK, "running", ""
@@ -55,10 +55,6 @@ func (m *Model) powerDetail(b *detailBuilder) detail {
 // clockDetail is the server's time: its zone and whether it's kept right.
 func (m *Model) clockDetail(b *detailBuilder) detail {
 	t, tm := m.th, m.facts.Time
-	b.kv("Now", m.now.Format("Mon 2 Jan 15:04:05"))
-	if tm.Timezone != "" {
-		b.kv("Time zone", tm.Timezone)
-	}
 	st, word := health.OK, "synced"
 	var fixes []health.Fix
 	switch {
@@ -73,9 +69,13 @@ func (m *Model) clockDetail(b *detailBuilder) detail {
 		st, word = health.Warn, "not synced"
 		b.text("Time sync hasn't reached a time server yet. If this lasts, check outgoing NTP (UDP 123) isn't blocked.", tea.NewStyle())
 	}
+	b.kv("Now", m.now.Format("Mon 2 Jan 15:04:05"))
+	if tm.Timezone != "" {
+		b.kv("Time zone", tm.Timezone)
+	}
 	if tm.Known {
 		b.text("Cron jobs, the nightly backups and set restarts follow the time zone.", t.subtle)
-		fixes = append(fixes, health.Fix{Label: "Set time zone", Op: "time.zone", Danger: true,
+		fixes = append(fixes, health.Fix{Label: "Set time zone", Aside: true, Op: "time.zone", Danger: true,
 			Confirm: "Change the time zone to {zone}? Cron jobs, the nightly backups and set restarts follow the new time. Logs keep the times they were written with.",
 			Done:    "The time zone is {zone}",
 			Input:   &health.Input{Prompt: "Time zone", Arg: "zone", Placeholder: "a city, like Istanbul", Kind: "timezone"}})
@@ -116,7 +116,7 @@ func (m *Model) restartAllDetail(b *detailBuilder) detail {
 	for _, st := range m.facts.Stale {
 		links = append(links, link{key: "stale:" + st.Unit, name: strings.TrimSuffix(st.Unit, ".service"), say: human.Plural(len(st.Libs), "library", "libraries")})
 	}
-	return detail{title: "Restart services", body: b.body, fixes: health.RestartAllFix(m.facts), links: links, linksTitle: "One at a time"}
+	return detail{list: true, title: "Restart services", body: b.body, fixes: health.RestartAllFix(m.facts), links: links, linksTitle: "One at a time"}
 }
 
 // zones are the time zones the system knows. They're kept once they've

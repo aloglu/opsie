@@ -63,7 +63,7 @@ func RootFixes(f facts.Facts) []Fix {
 	v := f.SSHD["permitrootlogin"]
 	var out []Fix
 	if v != "prohibit-password" && v != "without-password" {
-		out = append(out, Fix{Label: "Keys only", Full: "Allow root only with a key", Op: "ssh.rootlogin", Args: map[string]string{"value": "prohibit-password"},
+		out = append(out, Fix{Label: "Keys only", Full: "Allow root only with a key", Say: "root gets in with a key", Op: "ssh.rootlogin", Args: map[string]string{"value": "prohibit-password"},
 			Done: "Root can only log in with a key"})
 	}
 	if v != "no" && f.User != "root" {
@@ -204,7 +204,7 @@ func PowerFixes(f facts.Facts) []Fix {
 	later := "Restart at " + RestartAt
 	return []Fix{
 		RebootFix(),
-		{Label: "At " + RestartAt, Full: later, Op: "system.reboot-at", Args: map[string]string{"at": RestartAt}, Danger: true, Done: "The server restarts at " + RestartAt,
+		{Label: "At " + RestartAt, Full: later, Say: "once, when it's quiet", Op: "system.reboot-at", Args: map[string]string{"at": RestartAt}, Danger: true, Done: "The server restarts at " + RestartAt,
 			Confirm: "Restart the server at " + RestartAt + "? New logins are refused for the five minutes before, and everyone connected then gets disconnected. You can cancel it until then."},
 		{Label: "Schedule restart", Op: "system.reboot-at", Done: "The server restarts at {at}", Danger: true,
 			Confirm: "Restart the server at {at}? New logins are refused for the five minutes before, and everyone connected then gets disconnected. You can cancel it until then.",
@@ -296,7 +296,7 @@ func updates(f facts.Facts, now time.Time) []Result {
 			sec++
 		}
 	}
-	tab := Fix{Label: "See them", Special: "open:settings:apt:all"}
+	tab := Fix{Label: "See them", Say: "each update, on Settings", Special: "open:settings:apt:all"}
 	switch {
 	case sec > 0:
 		out = append(out, Result{ID: "updates", Status: Warn, Title: "Security updates", Summary: fmt.Sprintf("%d waiting", sec),
@@ -312,9 +312,11 @@ func updates(f facts.Facts, now time.Time) []Result {
 			Detail: []string{"Every installed package is the newest version apt knows about."}, Fixes: []Fix{CheckFix()}})
 	}
 	if !a.ListsAt.IsZero() && now.Sub(a.ListsAt) > 7*24*time.Hour {
+		check := CheckFix()
+		check.Wanted = true
 		out = append(out, Result{ID: "updates:lists", Status: Warn, Title: "Package lists", Summary: human.Duration(now.Sub(a.ListsAt)) + " old",
 			Detail: []string{"apt hasn't checked for updates in " + human.Duration(now.Sub(a.ListsAt)) + ", so new security fixes won't show up."},
-			Fixes:  []Fix{CheckFix()}})
+			Fixes:  []Fix{check}})
 	}
 	if !a.AutoOn {
 		out = append(out, Result{ID: "updates:auto", Status: Warn, Title: "Automatic updates", Summary: "off",
@@ -328,8 +330,8 @@ func updates(f facts.Facts, now time.Time) []Result {
 		}
 		out = append(out, Result{ID: "updates:stale", Status: Info, Title: "Services to restart", Summary: strconv.Itoa(n),
 			Detail: []string{"These still run code from before an update replaced it, so they don't have its fixes yet: " + strings.Join(units, ", ") + ".",
-				"Restart them on the Security page, or restart the server."},
-			Fixes: []Fix{tab}})
+				"Restart them on the Settings page, or restart the server."},
+			Fixes: []Fix{{Label: "See them", Say: "and restart them, on Settings", Special: "open:settings:stale:all"}}})
 	}
 	return out
 }
@@ -342,7 +344,7 @@ func logins(f facts.Facts) []Result {
 		return []Result{{ID: "logins", Status: Unknown, Title: "Failed logins", Summary: "unknown", Detail: []string{"SSH's log couldn't be read: " + f.FailuresErr + "."}}}
 	}
 	n := f.Failures.Total
-	tab := Fix{Label: "Open Security", Special: "tab:security"}
+	tab := Fix{Label: "Open Security", Say: "who tries, and what stops them", Special: "tab:security"}
 	r := Result{ID: "logins", Status: OK, Title: "Failed logins", Summary: "none today",
 		Detail: []string{"Nobody has failed to log in over SSH in the last day."}}
 	if n > 0 {
@@ -445,24 +447,32 @@ func dockerPorts(f facts.Facts, ok []string) []Result {
 				risky = what
 			}
 		}
+		// The first paragraph is all there is on its card.
 		r := Result{ID: "ports:" + c.Name, Status: Warn, Title: c.Name + " is open to the internet", Summary: strings.Join(names, ", ")}
-		r.Detail = append(r.Detail, c.Name+" publishes "+strings.Join(names, ", ")+" so anyone on the internet can connect.")
-		if f.Rules.Active {
-			r.Detail = append(r.Detail, "The firewall doesn't stop it: ufw doesn't filter the ports Docker publishes.")
+		which := "port " + open[0].HostPort
+		if len(open) > 1 {
+			which = "ports " + strings.Join(names, ", ")
 		}
-		r.Alike, r.Of = "containers are open to the internet", c.Name
+		say := "Anyone can connect to " + which + "."
 		if risky != "" {
 			r.Status = Crit
-			r.Detail = append(r.Detail, "That's "+risky+", which should only be reached from this server. Exposed databases are found and attacked within hours.")
+			say += " That's " + risky + ", which should only be reached from this server: exposed ones are found and attacked within hours."
 		}
-		r.Detail = append(r.Detail, "If only this server or the tunnel needs it, publish it on 127.0.0.1. If it's meant to be public, add it to Allowed ports in Settings.")
+		if f.Rules.Active {
+			say += " The firewall doesn't stop it, as Docker goes past it."
+		}
+		r.Detail = append(r.Detail, say, "Allow it if that's meant to be, as for a game server: it's then in Allowed ports in Settings. Make it private if only this server or the tunnel needs it: it's then published on 127.0.0.1.")
+		r.Alike, r.Of = "containers are open to the internet", c.Name
+		if len(open) == 1 {
+			r.Ask = "Is it meant to be open?"
+		}
 		for _, p := range open {
 			label := "Make private"
 			if len(open) > 1 {
 				label += " " + p.HostPort + "/" + p.Proto
 			}
 			if c.Project != "" && c.ConfigFiles != "" {
-				r.Fixes = append(r.Fixes, Fix{Label: label, Full: "Make port " + p.HostPort + " of " + c.Name + " private", Op: "compose.bindlocal",
+				r.Fixes = append(r.Fixes, Fix{Label: label, Answer: "No, make it private", Full: "Make port " + p.HostPort + " of " + c.Name + " private", Op: "compose.bindlocal",
 					Args: map[string]string{"project": c.Project, "service": c.Service, "port": p.HostPort, "proto": p.Proto}, Danger: true,
 					Done:    "Port " + p.HostPort + " is only open to this server now",
 					Confirm: "Change port " + p.HostPort + " in " + c.Project + "'s compose file to 127.0.0.1, then recreate " + c.Name + "? It's down for a few seconds, and from then on only this server and the tunnel reach it. The old file is kept next to it."})
@@ -473,7 +483,7 @@ func dockerPorts(f facts.Facts, ok []string) []Result {
 			if len(open) > 1 {
 				label += " " + p.HostPort + "/" + p.Proto
 			}
-			r.Fixes = append(r.Fixes, Fix{Label: label, Special: "config:add", Args: map[string]string{"key": "docker.public_ports", "value": p.Key(c.Name)},
+			r.Fixes = append(r.Fixes, Fix{Label: label, Answer: "Yes, allow it", Say: "opsie stops warning about it", Special: "config:add", Args: map[string]string{"key": "docker.public_ports", "value": p.Key(c.Name)},
 				Done: "opsie won't warn about " + p.HostPort + "/" + p.Proto + " anymore"})
 		}
 		if c.WorkingDir != "" {
@@ -561,7 +571,7 @@ func dockerLogs(f facts.Facts) []Result {
 				continue
 			}
 			seen[c.Project] = true
-			r.Fixes = append(r.Fixes, Fix{Label: "Recreate " + c.Project, Op: "compose.update", Args: map[string]string{"project": c.Project, "mode": "recreate"}, Danger: true,
+			r.Fixes = append(r.Fixes, Fix{Label: "Recreate " + c.Project, Say: "off for a few seconds", Op: "compose.update", Args: map[string]string{"project": c.Project, "mode": "recreate"}, Danger: true,
 				Confirm: "Recreate " + c.Project + "'s containers? It's down for a few seconds. Its volumes and files stay as they are.",
 				Done:    c.Project + "'s logs are limited now"})
 		}
@@ -574,6 +584,6 @@ func dockerLogs(f facts.Facts) []Result {
 			Args: map[string]string{"container": c.Name}, Danger: true, Done: "Emptied " + c.Name + "'s log",
 			Confirm: "Delete everything in " + c.Name + "'s log? `docker logs` and the log viewer start from now on. It keeps running."})
 	}
-	r.Fixes = append(r.Fixes, Fix{Label: "Docker service", Special: "open:services:unit:docker.service"})
+	r.Fixes = append(r.Fixes, Fix{Label: "Docker service", Say: "what runs the containers", Special: "open:services:unit:docker.service"})
 	return []Result{r}
 }

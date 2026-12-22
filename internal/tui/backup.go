@@ -215,7 +215,7 @@ func (m *Model) encryptionDetail(b *detailBuilder) detail {
 		b.text("With age. Make a key here, or use your own public key.", t.subtle)
 		return detail{title: "Backup encryption", headline: headline(t, health.Info, "off", "backups aren't encrypted"), body: b.body, fixes: []health.Fix{
 			{Label: "Generate key", Special: "backupkey:new"},
-			{Label: "Use own key", Special: "config:set", Args: map[string]string{"key": "backup.encrypt_to"},
+			{Label: "Use own key", Say: "the public half of one you have", Special: "config:set", Args: map[string]string{"key": "backup.encrypt_to"},
 				Input: &health.Input{Prompt: "Public key", Arg: "value", Kind: "agepub", Placeholder: "age1…"}},
 		}}
 	}
@@ -375,7 +375,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		b.kv("Copies to", "only this server"+t.dim.Render(" · set up copies in Settings"))
 	}
 	nightlyOn := slices.Contains(cfg.Nightly, project)
-	nightly := health.Fix{Label: "Schedule", Special: "config:add", Args: map[string]string{"key": "backup.nightly", "value": project},
+	nightly := health.Fix{Label: "Schedule", Say: schedule(cfg) + " at " + cfg.At, Special: "config:add", Args: map[string]string{"key": "backup.nightly", "value": project},
 		Done: project + " is backed up " + schedule(cfg) + " at " + cfg.At}
 	if nightlyOn {
 		word := schedule(cfg) + " · " + cfg.At
@@ -393,11 +393,12 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		if !m.watcher.Running(m.now) {
 			b.text("The background checks aren't running, so scheduled backups don't either.", t.warnText)
 		}
-		nightly = health.Fix{Label: "Unschedule", Special: "config:remove", Args: map[string]string{"key": "backup.nightly", "value": project},
+		nightly = health.Fix{Label: "Unschedule", Say: "the ones there are stay", Special: "config:remove", Args: map[string]string{"key": "backup.nightly", "value": project},
 			Done: project + " isn't backed up on a schedule anymore"}
 	}
 
-	// This view is there to back up, so that's what it starts with.
+	// Without any backup, making one is what's called for.
+	none := !m.bk.at.IsZero() && m.bk.err == "" && count == 0
 	var fixes []health.Fix
 	if folder != "" {
 		args := func(stop string) map[string]string {
@@ -406,13 +407,13 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		}
 		if running > 0 {
 			fixes = append(fixes,
-				health.Fix{Label: "Back up", Op: "backup.create", Args: args("1"), Danger: true, Wanted: true, Done: "Backed up " + project,
+				health.Fix{Label: "Back up", Op: "backup.create", Args: args("1"), Danger: true, Wanted: none, Done: "Backed up " + project,
 					Confirm: "Stop " + project + " while it's copied, then start it again? Stopping first means databases are saved whole. It's usually down for under a minute; a big app takes longer."},
 				health.Fix{Label: "Live backup", Full: "Back up " + project + " without stopping", Op: "backup.create", Args: args(""), Done: "Backed up " + project,
 					Confirm: "Back up " + project + " while it keeps running? Its databases may not be saved whole, and need repair after a restore."})
 			b.text("In a live backup the app keeps running: a busy database may need repair after a restore.", t.dim)
 		} else {
-			fixes = append(fixes, health.Fix{Label: "Back up", Op: "backup.create", Args: args(""), Wanted: true, Done: "Backed up " + project})
+			fixes = append(fixes, health.Fix{Label: "Back up", Op: "backup.create", Args: args(""), Wanted: none, Done: "Backed up " + project})
 		}
 	}
 
@@ -420,7 +421,7 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 		fixes = append(fixes, nightly)
 	}
 	s := m.bk
-	b.heading("Backups")
+	var links []link
 	switch {
 	case s.err != "":
 		b.text(s.err, t.dangerText)
@@ -432,14 +433,14 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 	default:
 		list := m.projectBackups(project)
 		if len(list) == 0 {
-			b.text("None yet.", t.subtle)
+			b.text("There's no backup of it yet.", t.subtle)
 		}
 		for _, bk := range list {
-			label := m.backupWhen(bk.Created) + "  " + human.Bytes(bk.Size)
+			l := link{key: "bfile:" + bk.Path, name: m.backupWhen(bk.Created), say: human.Bytes(bk.Size)}
 			if bk.Encrypted() {
-				label += "  encrypted"
+				l.say += " · encrypted"
 			}
-			fixes = append(fixes, health.Fix{Label: label, Special: "backupfile:" + bk.Path})
+			links = append(links, l)
 		}
 		if s.b.Free > 0 {
 			b.text(human.Bytes(s.b.Free)+" free where backups go.", t.dim)
@@ -457,7 +458,13 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 				Confirm: "Delete " + project + "'s data from before the restore (" + human.Bytes(a.Size) + ")? This can't be undone."})
 		}
 	}
-	return detail{title: title, headline: headline(t, health.Info, "backups", ""), body: b.body, fixes: fixes}
+	word := ""
+	if len(links) > 0 {
+		word = "last " + links[0].name
+	} else if none {
+		word = "none yet"
+	}
+	return detail{title: title, headline: headline(t, health.Info, word, ""), body: b.body, fixes: fixes, links: links, linksTitle: "Backups", list: true}
 }
 
 func (m *Model) backupFileDetail(path string, b *detailBuilder) detail {
@@ -517,11 +524,8 @@ func (m *Model) backupFileDetail(path string, b *detailBuilder) detail {
 	if offsite.Configured(m.env.Config.Backup) {
 		fixes = append(fixes, health.Fix{Label: "Upload", Special: "backupcopy:" + bk.Path})
 	}
-	fixes = append(fixes, []health.Fix{
-		{Label: "Delete", Full: "Delete the backup of " + bk.Project, Op: "backup.delete", Args: map[string]string{"file": bk.Path, "dir": m.backupDir()}, Danger: true,
-			Done: "Deleted the backup", Confirm: "Delete the backup of " + bk.Project + " from " + m.backupWhen(bk.Created) + "? This can't be undone."},
-		{Label: "‹ Backups of " + bk.Project, Special: "backup:" + bk.Project},
-	}...)
+	fixes = append(fixes, health.Fix{Label: "Delete", Full: "Delete the backup of " + bk.Project, Op: "backup.delete", Args: map[string]string{"file": bk.Path, "dir": m.backupDir()}, Danger: true,
+		Done: "Deleted the backup", Confirm: "Delete the backup of " + bk.Project + " from " + m.backupWhen(bk.Created) + "? This can't be undone."})
 	return detail{title: "Backup of " + bk.Project, headline: headline(t, health.Info, m.backupWhen(bk.Created), ""), body: b.body, fixes: fixes}
 }
 

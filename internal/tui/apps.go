@@ -372,7 +372,7 @@ func (m *Model) appRow(id, name string, list []priv.Container) design.Line {
 			worst = lvl
 			row.Tag.Text = health.ContainerStatus(c, m.now)
 			switch {
-			case c.Health == "unhealthy":
+			case c.State == "running" && c.Health == "unhealthy":
 				row.Tag.Text = "unhealthy"
 			case c.Crashed():
 				row.Tag.Text = "crashed"
@@ -491,7 +491,7 @@ func (m *Model) containerLinks(p project) []link {
 	for _, c := range p.containers {
 		lvl, _ := m.containerLook(c)
 		say := health.ContainerStatus(c, m.now)
-		if c.Health == "unhealthy" {
+		if c.State == "running" && c.Health == "unhealthy" { // it stays that once it's stopped
 			say = c.Health
 		}
 		if _, ok := m.newImage(c.Name); ok {

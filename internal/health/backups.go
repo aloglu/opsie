@@ -49,7 +49,7 @@ func nightlyBackups(n Nightly, now time.Time) []Result {
 		return nil
 	}
 	r := Result{ID: "backups", Title: "Scheduled backups", Status: OK}
-	fix := Fix{Label: "Background checks", Special: "open:settings:result:watcher"}
+	fix := Fix{Label: "Background checks", Say: "what makes the backups", Special: "open:settings:result:watcher"}
 	if !n.Running {
 		r.Status, r.Summary = Warn, "not running"
 		r.Detail = []string{"Scheduled backups of " + strings.Join(n.Apps, ", ") + " are run by the background checks, which aren't running, so none are being made."}

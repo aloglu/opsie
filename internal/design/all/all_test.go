@@ -320,8 +320,8 @@ func TestEveryDesignDrawsDetails(t *testing.T) {
 					links = append(links, g.ID)
 				}
 			}
-			if want := []string{"l", "m", "r", "s", design.CloseKey}; !slices.Equal(keys, want) {
-				t.Errorf("%s: the buttons are %v, not %v", at, keys, want)
+			if want := []string{"l", "r", "s", "m", design.CloseKey}; !slices.Equal(keys, want) {
+				t.Errorf("%s: the choices are %v, not %v", at, keys, want)
 			}
 			if links = slices.Compact(links); !slices.Equal(links, []string{"site:photos", "in:a", "in:b", "ctr:a", "ctr:b"}) {
 				t.Errorf("%s: the links are %v", at, links)
@@ -666,20 +666,6 @@ func TestPalettesRead(t *testing.T) {
 			}
 		}
 		reads("what's selected", p.OnPick, p.Pick, 7)
-		// Each tone of button is one of its own, lit or not.
-		seen := map[design.RGB]string{}
-		for _, tone := range []design.Tone{design.Usual, design.Main, design.Careful, design.Drastic} {
-			for _, lit := range []bool{false, true} {
-				back, key, ink := p.Tone(tone, lit)
-				at := fmt.Sprintf("a button of tone %d, lit: %v", tone, lit)
-				reads(at, ink, back, 4.5)
-				reads("the letter of "+at, key, back, 3)
-				if other := seen[back]; other != "" {
-					t.Errorf("%s: %s is like %s", d.Name(), at, other)
-				}
-				seen[back] = at
-			}
-		}
 		reads("text on a warning", p.OnLevel, p.Warn, 4.5)
 		reads("text on a problem", p.OnLevel, p.Bad, 4.5)
 	}
@@ -932,6 +918,25 @@ func glyphs(text string) [][]glyph {
 	return out
 }
 
+// legible is how well the letters and digits of rows top to end can be read,
+// from column from to column to: the least contrast there is, where that is,
+// and how many there are.
+func legible(rows [][]glyph, from, to, top, end int) (least float64, where string, seen int) {
+	least = 21
+	for y, row := range rows[top:end] {
+		for _, g := range row[from:to] {
+			if !unicode.IsLetter(g.r) && !unicode.IsDigit(g.r) {
+				continue
+			}
+			seen++
+			if c := design.Contrast(g.ink, g.bed); c < least {
+				least, where = c, fmt.Sprintf("%q in row %d", g.r, y+top)
+			}
+		}
+	}
+	return least, where, seen
+}
+
 // Everything an action says can be read on what it's drawn on, wherever its
 // fill ends and whatever a gradient does under it.
 func TestActionsCanBeRead(t *testing.T) {
@@ -942,7 +947,6 @@ func TestActionsCanBeRead(t *testing.T) {
 					s := make()
 					s.Act.Part = part
 					text := design.Draw(d, w, 44, s, design.View{End: true}).Text
-					rows := glyphs(text)
 					from, to := 0, w
 					if !design.IsPhone(w) {
 						from, to = 12, w-12 // the page round it is dimmed
@@ -956,24 +960,85 @@ func TestActionsCanBeRead(t *testing.T) {
 							end = y + 1
 						}
 					}
-					least, where := 21.0, ""
-					seen := 0
-					for y, row := range rows[top:end] {
-						for _, g := range row[from:to] {
-							if !unicode.IsLetter(g.r) && !unicode.IsDigit(g.r) {
-								continue
-							}
-							seen++
-							if c := design.Contrast(g.ink, g.bed); c < least {
-								least, where = c, fmt.Sprintf("%q in row %d", g.r, y+top)
-							}
-						}
-					}
-					if seen < 20 || least < 4.5 {
+					if least, where, seen := legible(glyphs(text), from, to, top, end); seen < 20 || least < 4.5 {
 						t.Errorf("%s, %s at %d, %.0f%% done: %d characters, and a contrast of %.1f for %s", d.Name(), name, w, 100*part, seen, least, where)
 					}
 				}
 			}
 		}
+	}
+}
+
+// A card has its readings, what it says and all that can be done, in the
+// order it's given, at every size. What's lit is, and all of it can be read,
+// whichever that is.
+func TestEveryDesignDrawsCards(t *testing.T) {
+	for _, d := range Designs {
+		pick := d.Palette().Pick
+		for _, size := range [][2]int{{30, 40}, {46, 44}, {76, 32}, {80, 24}, {104, 28}, {120, 40}, {180, 50}} {
+			w, h := size[0], size[1]
+			for name, make := range map[string]func() *design.Screen{"card": card, "warned": warned} {
+				list := make().Detail.Choices
+				for lit := range len(list) + 1 {
+					s := make()
+					s.Detail.Picked = lit
+					at := fmt.Sprintf("%s, %s at %v with choice %d lit", d.Name(), name, size, lit)
+					out := design.Draw(d, w, h, s, design.View{Seek: true})
+					fits(t, at, out.Text, w, h)
+					rows := glyphs(out.Text)
+					box := design.Target{W: w, H: h}
+					var keys []string
+					for _, g := range out.Targets {
+						switch g.Do {
+						case design.Stay:
+							box = g
+						case design.FollowLink:
+							t.Errorf("%s: %s is a link", at, g.ID)
+						case design.PressButton:
+							keys = append(keys, g.ID)
+							on := rows[g.Y+g.H/2][g.X+g.W/2].bed == pick
+							if g.ID != design.CloseKey && on != (g.ID == s.Detail.Choices[min(lit, len(list)-1)].Key && lit < len(list)) {
+								t.Errorf("%s: that %s is lit is %v", at, g.ID, on)
+							}
+						}
+					}
+					var want []string
+					for _, c := range list {
+						want = append(want, c.Key)
+					}
+					if want = append(want, design.CloseKey); out.Most == 0 && !slices.Equal(keys, want) {
+						t.Errorf("%s: the choices are %v, not %v", at, keys, want)
+					}
+					if out.Most > 0 && !design.IsPhone(w) {
+						t.Errorf("%s: %d rows of it are out of sight", at, out.Most)
+					}
+					if least, where, seen := legible(rows, box.X, box.X+box.W, box.Y, box.Y+box.H); seen < 60 || least < 4.5 {
+						t.Errorf("%s: %d characters, and a contrast of %.1f for %s", at, seen, least, where)
+					}
+					if out.Most > 0 {
+						continue
+					}
+					text := ansi.Strip(out.Text)
+					says := []string{s.Detail.Title}
+					for _, c := range s.Detail.Charts {
+						says = append(says, c.Name)
+					}
+					for _, a := range s.Detail.About {
+						says = append(says, strings.Fields(a)...)
+					}
+					for _, c := range list {
+						says = append(says, c.Label, c.Tag)
+						if !design.IsPhone(w) {
+							says = append(says, c.Say)
+						}
+					}
+					has(t, at, text, says, w)
+				}
+			}
+		}
+
+		// Where there's no room for big figures, the readings are said.
+		out := design.Draw(d, 100, 15, card(), design.View{})
+		has(t, d.Name()+" at 100x15", ansi.Strip(out.Text), []string{"CPU", "1.9%", "Memory", "96M", "Network", "1.2K/s", "Details", "Raise limit to 1G"}, 100)
 	}
 }

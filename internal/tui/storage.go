@@ -378,10 +378,10 @@ func (m *Model) volumeDetail(mount string, b *detailBuilder) detail {
 		case d.Percent >= th.DiskWarn:
 			st, word = health.Warn, "filling up"
 		}
-		b.text(fmt.Sprintf("A warning from %.0f%%, a problem from %.0f%%.", th.DiskWarn, th.DiskCrit), t.subtle)
 		if left, ok := m.diskDays(d.Mount, d.Free, d.Total); ok {
 			b.text(capitalize(daysLeft(left))+" until it's full at this pace.", t.levelText(diskSoon-left, 0.01, 0))
 		}
+		b.text(fmt.Sprintf("A warning from %.0f%%, a problem from %.0f%%.", th.DiskWarn, th.DiskCrit), t.subtle)
 		b.share("Used", d.Percent, th.DiskWarn, th.DiskCrit, human.Bytes(d.Used)+" of "+human.Bytes(d.Total))
 		b.kv("Free", human.Bytes(d.Free))
 		if d.FSType != "" {

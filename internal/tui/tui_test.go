@@ -550,10 +550,10 @@ func TestContainerActionsFitState(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := labels("ctr:web"); got != "Restart,Logs,Shell,Stop" {
+	if got := labels("ctr:web"); got != "Logs,Shell,Restart,Stop" {
 		t.Errorf("running container: %s", got)
 	}
-	if got := labels("ctr:worker"); got != "Start,Logs,Remove" {
+	if got := labels("ctr:worker"); got != "Logs,Start,Remove" {
 		t.Errorf("stopped container: %s", got)
 	}
 	for _, f := range m.detailFor("ctr:web").fixes {
@@ -869,7 +869,7 @@ func TestVitalServicesCantBeStopped(t *testing.T) {
 	if got := labels("unit:ssh.service"); got != "Logs,Reload,Restart" {
 		t.Fatalf("ssh: %s", got)
 	}
-	if got := labels("unit:cron.service"); got != "Start,Logs,Disable" {
+	if got := labels("unit:cron.service"); got != "Logs,Start,Disable" {
 		t.Fatalf("cron: %s", got)
 	}
 	if f := fixCalled(t, m, "unit:docker.service", "Restart"); !f.Danger {
@@ -930,7 +930,7 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	for _, f := range m.detailFor("proj:blog").fixes {
 		labels = append(labels, f.Label)
 	}
-	if got := strings.Join(labels, ","); got != "Logs,Shell,Open folder,Backups,Restart,Update,Rebuild,Stop" {
+	if got := strings.Join(labels, ","); got != "Logs,Shell,Open folder,Backups,Restart,Stop,Update,Rebuild" {
 		t.Fatalf("actions %s", got)
 	}
 	// The container's row opens the project too.
@@ -950,48 +950,42 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	}
 }
 
-// Arrows go through the buttons of details as they're laid out: along a
-// row, and to the row above or below.
-func TestButtonArrowsFollowLayout(t *testing.T) {
-	m := testModel(t)
-	rows := func() []design.Target {
-		var out []design.Target
-		for _, t := range m.targets {
-			if t.Do == design.PressButton {
-				out = append(out, t)
+// Arrows go down through what opens and then what can be done, and back up,
+// whether they're ↑↓ or ←→. Past the ends they scroll. Only tab goes to the
+// way out, and round.
+func TestArrowsGoDownTheChoices(t *testing.T) {
+	for _, width := range []int{46, 120} {
+		m := testModel(t)
+		m.width, m.height = width, 40
+		m.openItem(tabCPU, "pid:5000")
+		m.render()
+		d, n := m.modal, len(openButtons(m))
+		if n < 4 || !m.opened(d).brief {
+			t.Fatalf("not much of a card, with %d choices", n)
+		}
+		d.focus, d.link, d.arrived = 0, "", true
+		for _, keys := range [][2]string{{"down", "up"}, {"right", "left"}, {"j", "k"}} {
+			for i := 1; i < n+2; i++ {
+				m.modalKey(keys[0])
+				if want := min(i, n-2); d.focus != want {
+					t.Fatalf("%d wide, %s: choice %d is lit, not %d", width, keys[0], d.focus, want)
+				}
+			}
+			for i := n - 3; i >= -2; i-- {
+				m.modalKey(keys[1])
+				if want := max(i, 0); d.focus != want {
+					t.Fatalf("%d wide, %s: choice %d is lit, not %d", width, keys[1], d.focus, want)
+				}
 			}
 		}
-		return out
-	}
-	m.openItem(tabCPU, "pid:5000")
-	m.width, m.height = 40, 40
-	m.render()
-	spots := rows()
-	d := m.modal
-	if len(spots) < 3 || spots[0].Y == spots[len(spots)-1].Y {
-		t.Fatalf("expected a few rows of buttons: %+v", spots)
-	}
-	// → runs on along the buttons, across rows.
-	d.focus, d.link, d.arrived = 0, "", true
-	for i := 1; i < len(spots); i++ {
-		m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-		if d.focus != i {
-			t.Fatalf("→ should reach button %d, focus %d", i, d.focus)
+		for i := 1; i <= n; i++ {
+			m.modalKey("tab")
+			if d.focus != i%n {
+				t.Fatalf("%d wide, tab: choice %d is lit, not %d", width, d.focus, i%n)
+			}
 		}
-	}
-	d.focus, d.scroll = 0, d.most
-	m.render()
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if spots[d.focus].Y <= spots[0].Y {
-		t.Fatalf("↓ should move to the second row, focus %d", d.focus)
-	}
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
-	if spots[d.focus].Y != spots[0].Y {
-		t.Fatal("↑ should go back to the first row")
-	}
-	for i, sp := range spots {
-		if sp.X+sp.W > 40 {
-			t.Fatalf("button %d runs off the screen: %+v", i, sp)
+		if m.modalKey("shift+tab"); d.focus != n-1 {
+			t.Errorf("%d wide, shift+tab lit %d, not the way out", width, d.focus)
 		}
 	}
 }
@@ -1018,7 +1012,7 @@ func TestDangerNeverStartsFocused(t *testing.T) {
 	}
 	// Choose Stop on purpose: the question still starts on Cancel, and
 	// digits can't skip past it.
-	m.modal.focus = slices.IndexFunc(openButtons(m), func(b button) bool { return b.label == "Stop" })
+	m.modal.focus, m.modal.arrived = slices.IndexFunc(openButtons(m), func(b button) bool { return b.label == "Stop" }), true
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.render()
 	if !asks(m) {
@@ -1098,10 +1092,12 @@ func TestTunnelLinksAppsAndWarns(t *testing.T) {
 
 func TestIdleAppStarts(t *testing.T) {
 	m := testModel(t)
-	d := m.detailFor("app:/home/debian/apps/a-sleeping-app-with-a-long-name")
-	if len(d.fixes) < 2 || d.fixes[0].Op != "compose.up" || d.fixes[0].Args["dir"] != "/home/debian/apps/a-sleeping-app-with-a-long-name" || d.fixes[1].Special != "folder" {
-		t.Fatalf("fixes %+v", d.fixes)
+	const app = "app:/home/debian/apps/a-sleeping-app-with-a-long-name"
+	start := fixCalled(t, m, app, "Start")
+	if "app:"+start.Args["dir"] != app || start.Op != "compose.up" || !start.Wanted {
+		t.Fatalf("starting it is %+v", start)
 	}
+	fixCalled(t, m, app, "Open folder")
 }
 
 func TestMotdFitsAndNamesIssues(t *testing.T) {
@@ -1377,10 +1373,10 @@ func TestBackups(t *testing.T) {
 	for _, f := range d.fixes {
 		labels = append(labels, f.Label)
 	}
-	if !strings.HasPrefix(strings.Join(labels, ","), "Back up,") || !strings.Contains(strings.Join(labels, ","), "encrypted") {
+	if got := strings.Join(labels, ","); !strings.HasPrefix(got, "Live backup,Back up,") {
 		t.Fatalf("fixes %v", labels)
 	}
-	if !d.fixes[0].Danger || d.fixes[0].Args["stop"] != "1" || fixCalled(t, m, "backup:site", "Live backup").Args["stop"] != "" {
+	if stops := fixCalled(t, m, "backup:site", "Back up"); !stops.Danger || stops.Args["stop"] != "1" || fixCalled(t, m, "backup:site", "Live backup").Args["stop"] != "" {
 		t.Error("stopping the app has to be confirmed")
 	}
 	for _, f := range d.fixes {
@@ -1769,15 +1765,15 @@ func TestVersionInSettings(t *testing.T) {
 		t.Fatalf("after the check: %+v, update %q", m.modal, m.updateVersion)
 	}
 	d = m.detailFor(m.modal.key)
-	if len(d.fixes) != 2 || d.fixes[0].Special != "update" || !strings.Contains(d.headline.text, "v1.1.0 is out") {
-		t.Errorf("a newer version should lead with the update: %q %+v", d.headline.text, d.fixes)
+	if len(d.fixes) != 2 || d.fixes[1].Special != "update" || !d.fixes[1].Wanted || !strings.Contains(d.headline.text, "v1.1.0 is out") {
+		t.Errorf("a newer version should suggest the update: %q %+v", d.headline.text, d.fixes)
 	}
 	if page := ansi.Strip(m.render()); !strings.Contains(page, "v1.1.0 is out") {
 		t.Errorf("the list should say a newer one is out:\n%s", page)
 	}
 	// A check that fails says so in the popup.
 	srv.Close()
-	m.Update(answer(m.chooseFix(d.fixes[1])))
+	m.Update(answer(m.chooseFix(d.fixes[0])))
 	if m.modal == nil || !strings.Contains(m.modal.err, "Couldn't check") {
 		t.Errorf("a failed check: %+v", m.modal)
 	}
@@ -1923,7 +1919,7 @@ func TestMCPSettingsTab(t *testing.T) {
 		t.Fatalf("mcpServiceWord=%q, want %q", got, "on · mount needed")
 	}
 	d = m.detailFor("set:mcp-service")
-	if len(d.fixes) != 3 || d.fixes[0].Op != "compose.mount" || d.fixes[0].Args["dir"] != "/run/opsie-mcp" {
+	if mount := fixCalled(t, m, "set:mcp-service", "Connect tunnel"); len(d.fixes) != 3 || !mount.Wanted || mount.Op != "compose.mount" || mount.Args["dir"] != "/run/opsie-mcp" {
 		t.Fatalf("expected compose.mount fix when mount is missing, got %+v", d.fixes)
 	}
 

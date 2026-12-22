@@ -176,7 +176,11 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 		if m.modal == nil {
 			return nil
 		}
-		for i, b := range m.buttonsOf(m.detailFor(m.modal.key)) {
+		s := m.opened(m.modal)
+		if t.ID == design.SpanKey && s.span != nil {
+			return m.chooseFix(*s.span)
+		}
+		for i, b := range s.btns {
 			if b.key == t.ID {
 				m.modal.arrived, m.modal.focus, m.modal.link = true, i, ""
 				return b.press(m)
@@ -189,7 +193,7 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 			m.find = nil
 			return nil
 		}
-		m.closeModal()
+		m.stepBack()
 	case design.Choose:
 		if m.modal == nil || m.modal.stage == stageView {
 			return nil
@@ -356,20 +360,26 @@ func (m *Model) pageSay(tab tabID) (say, figure string) {
 
 // drawnDetail is a detail view as a design draws it.
 func (m *Model) drawnDetail(d *modal) *design.Detail {
-	c := m.detailFor(d.key)
-	btns := m.buttonsOf(c)
-	d.arrive(c, btns, m.phone())
+	c := m.opened(d)
+	d.arrive(c, m.phone())
 	out := &design.Detail{ID: d.key, Title: design.Clean(c.title), State: design.Clean(c.headline.text), Level: levelOf(c.headline.status),
 		Place: m.place(d),
-		Back:  d.prev != nil || m.from != nil,
-		About: c.body.about, Charts: c.body.charts, Moment: c.body.moment, Facts: c.body.facts,
+		Back:  c.deep || d.prev != nil || m.from != nil,
+		Brief: c.brief,
+		About: slices.Concat(c.body.news, c.body.about), Charts: c.body.charts, Moment: c.body.moment, Facts: c.body.facts,
 		Text:   c.body.more,
 		Tables: c.tables, LinksTitle: c.linksTitle, Lit: d.link, LogTitle: c.body.logTitle, Log: c.body.log, Picked: d.focus}
 	if d.err != "" {
 		out.About = append([]string{m.th.dangerText.Render("✗ " + d.err), ""}, out.About...)
 	}
-	for _, b := range btns[:len(btns)-1] {
-		out.Buttons = append(out.Buttons, design.Button{Key: b.key, Label: b.label, Tone: b.tone})
+	if c.ask != "" {
+		out.About = append(out.About, "", m.th.bold.Render(c.ask))
+	}
+	if c.span != nil {
+		out.Span = c.span.Label
+	}
+	for _, b := range c.btns[:len(c.btns)-1] {
+		out.Choices = append(out.Choices, design.Choice{Key: b.key, Label: b.label, Say: b.say, Tag: b.tag, Tone: b.tone, Group: int(b.group)})
 	}
 	for _, l := range c.links {
 		out.Links = append(out.Links, design.Row{ID: l.key, Name: l.name, Say: design.Clean(l.say), Level: levelOf(l.status)})
@@ -492,28 +502,32 @@ func (m *Model) hints() []hint {
 		return append(out, hint{key: "esc", label: "close", press: first}, find, keys)
 	case m.modal != nil:
 		var out []hint
-		d := m.detailFor(m.modal.key)
-		if len(d.fixes) > 0 {
-			out = append(out, hint{key: "←→", label: "choose"})
-		}
-		if len(d.opens()) > 0 {
-			out = append(out, hint{key: "↑↓", label: "select"})
-		} else if m.modal.most > 0 {
+		c := m.opened(m.modal)
+		switch {
+		case len(c.fixes) > 0:
+			out = append(out, hint{key: "↑↓", label: "choose"}, hint{key: "⏎", label: "do it"})
+		case len(c.opens()) > 0:
+			out = append(out, hint{key: "↑↓", label: "choose"}, hint{key: "⏎", label: "open"})
+		case m.modal.most > 0:
 			out = append(out, hint{key: "↑↓", label: "scroll"})
 		}
-		enter := hint{key: "⏎", label: "press"}
-		if m.modal.link != "" {
-			enter.label = "open"
+		if m.modal.link != "" && len(out) > 1 {
+			out[1].label = "open"
 		}
-		out = append(out, enter)
+		if m.modal.most > 0 && len(out) > 1 {
+			out = append(out, hint{key: "PgUp PgDn", label: "scroll"})
+		}
+		if c.span != nil {
+			out = append(out, hint{key: design.SpanKey, label: "range", press: func(m *Model) tea.Cmd { return m.chooseFix(*c.span) }})
+		}
 		if len(m.around(m.modal)) > 1 {
 			out = append(out, hint{key: "[ ]", label: "previous, next"})
 		}
 		label := "close"
-		if m.modal.prev != nil || m.from != nil {
+		if c.deep || m.modal.prev != nil || m.from != nil {
 			label = "back"
 		}
-		return append(out, hint{key: "esc", label: label, press: func(m *Model) tea.Cmd { m.closeModal(); return nil }}, find, keys)
+		return append(out, hint{key: "esc", label: label, press: func(m *Model) tea.Cmd { m.stepBack(); return nil }}, find, keys)
 	case m.tab == tabLogs && m.logs.typing:
 		return m.logsHints() // there they're only characters
 	case m.tab == tabLogs:

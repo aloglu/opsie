@@ -119,11 +119,15 @@ Sections beside each other, as many as fit at 38 columns each, 3 apart (`design.
 
 On the ground, quiet. Time in *dim*, source in *soft*, text in ink. A warning or a problem has its **source as a filled label** (ground, bold, on warn or bad), and a problem's text is `#ffc1b8`. Nothing else is coloured, so a screen of lines stays readable. Selected: the glow. The time starts at column 2, the source at 12 (phone 8), the text at 23 (29 from 120 columns, phone 16).
 
-## Details
+## Cards and details
+
+What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.md#what-opens).
 
 A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
 
-Buttons are on *button*; the lit one is ink with ground. The owner wants buttons coloured by what they do ([docs/behaviour.md](../../../docs/behaviour.md), Buttons): the frame does that from the palette (`Palette.Tone`), with *warn* for Careful, *bad* for Drastic, and for Main (`Main`, `OnMain`) mint with ground.
+**A card's readings** (`Design.Figures`) are on *panel*, with nothing filled behind them. Each has a ribbon over it as a heading has: its name filled with its kind's ramp, amber or hot by its level, and then the hatching. The note is at the end of it only if there's one reading; beside each other they'd be taken for the next one's. The figure is in big digits, in ink or its level's colour, under the name, and a row apart from it where there's room.
+
+The frame draws what can be done ([blocks/SPEC.md](../blocks/SPEC.md#cards-and-details) has the measures), a phone's on *button*, and the lit one is ink with ground. The colours at the edge are *warn* for careful, *bad* for drastic, and mint for what's called for (`Main`).
 
 ## An action
 

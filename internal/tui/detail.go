@@ -40,7 +40,9 @@ const (
 type modal struct {
 	key   string
 	stage stage
-	// focus is the button that's lit, or link the link that is.
+	// deep are the details behind its card: see card.go.
+	deep bool
+	// focus is the choice that's lit, or link the link that is.
 	focus int
 	link  string
 	// arrived is set once a key was pressed in it, or what's lit was chosen
@@ -84,6 +86,12 @@ type detail struct {
 	headline state
 	body     content
 	fixes    []health.Fix
+	// ask is the question its fixes are the answers to, if there's one.
+	ask string
+	// list is set on what's opened for its rows: see card.go. within is what
+	// there is in its details, where their names don't say it well.
+	list   bool
+	within string
 	// links are rows that open something else, under the heading
 	// linksTitle.
 	links      []link
@@ -121,8 +129,13 @@ type state struct {
 // content is the body of a detail, in the order it's drawn: what it's
 // about, charts, facts, the rest of its text, and the last lines of a log.
 type content struct {
-	about    []string
-	charts   []design.Chart
+	news   []string // how what was done to it went, over everything else
+	about  []string
+	charts []design.Chart
+	// now are its readings at this moment, for the card. Without them they're
+	// those of the charts.
+	now      []design.Chart
+	off      bool // there's nothing to read now, whatever was recorded
 	moment   design.Moment
 	span     span // what the charts are of
 	facts    []design.Fact
@@ -132,7 +145,18 @@ type content struct {
 }
 
 func (c content) empty() bool {
-	return len(c.about)+len(c.charts)+len(c.facts)+len(c.more)+len(c.log) == 0
+	return len(c.news)+len(c.about)+len(c.charts)+len(c.facts)+len(c.more)+len(c.log) == 0
+}
+
+// readings are what a card has of its charts.
+func (c content) readings() []design.Chart {
+	switch {
+	case c.off:
+		return nil
+	case len(c.now) > 0:
+		return c.now
+	}
+	return c.charts
 }
 
 // link is a row of a detail view that opens another one.
@@ -225,7 +249,7 @@ func statusWord(s health.Status) string {
 // top.
 func (m *Model) detailFor(key string) detail {
 	d := m.withJobs(key, m.detailOf(key))
-	if f, ok := m.homeFix(key); ok {
+	if f, ok := m.homeFix(key); ok && !slices.ContainsFunc(d.fixes, func(g health.Fix) bool { return g.Page() == f.Page() }) {
 		d.fixes = append(d.fixes[:len(d.fixes):len(d.fixes)], f)
 	}
 	d.fixes = health.Arrange(d.fixes, d.headline.status >= health.Warn)
@@ -356,8 +380,6 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 			if m.snoozed(r) {
 				d.fixes = append(d.fixes, health.Fix{Label: "Unsnooze", Special: "unsnooze:" + r.ID})
 			} else if r.Status == health.Warn {
-				b.text("Snooze puts this off for a day, unless it turns into a problem.", m.th.subtle)
-				d.body = b.body
 				d.fixes = append(d.fixes, health.Fix{Label: "Snooze", Special: "snooze:" + r.ID})
 			}
 			return d
@@ -365,8 +387,13 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 		for _, p := range r.Detail {
 			b.text(p, tea.NewStyle())
 		}
+		within := ""
 		if r.ID == "watcher" {
 			m.historyLines(b)
+			within = "alerts, and what happened lately"
+		}
+		if name, ok := strings.CutPrefix(r.ID, "ports:"); ok {
+			m.portFacts(name, r, b)
 		}
 		if r.ID == "memory" {
 			m.memDetail(b)
@@ -376,13 +403,16 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 			fixes = append(fixes[:len(fixes):len(fixes)], m.historyCharts(kind, b)...)
 		}
 		if m.snoozed(r) {
-			b.text("You put this off "+m.offUntil(r)+". It comes back sooner if it turns into a problem.", m.th.subtle)
+			b.body.news = []string{m.th.subtle.Render("You put this off " + m.offUntil(r) + ". It comes back sooner if it turns into a problem."), ""}
 			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Unsnooze", Special: "unsnooze:" + r.ID})
 		} else if r.Status == health.Warn {
-			b.text("Snooze puts this off for a day, unless it turns into a problem.", m.th.subtle)
-			fixes = append(fixes[:len(fixes):len(fixes)], health.Fix{Label: "Snooze", Special: "snooze:" + r.ID})
+			off := health.Fix{Label: "Snooze", Special: "snooze:" + r.ID}
+			if r.Ask != "" {
+				off.Answer, off.Say = "Ask me tomorrow", "snoozes it"
+			}
+			fixes = append(fixes[:len(fixes):len(fixes)], off)
 		}
-		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: fixes}
+		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: fixes, ask: r.Ask, within: within}
 	}
 	b.text("Fine now.", m.th.subtle)
 	return detail{title: "All clear", headline: headline(m.th, health.OK, "ok", ""), body: b.body}
@@ -431,9 +461,12 @@ func (m *Model) loadFor(k string) tea.Cmd {
 
 type button struct {
 	label string
+	// say is what comes of it, and tag why to choose it, if there's a reason.
+	say, tag string
 	// key is the letter that presses it.
 	key    string
 	tone   design.Tone
+	group  health.Group
 	danger bool
 	press  func(m *Model) tea.Cmd
 }
@@ -473,9 +506,20 @@ func (m *Model) buttonsOf(content detail) []button {
 	for i, f := range content.fixes {
 		// An action that changes the server asks first, however it's chosen.
 		asked := askFirst(f, content.title)
-		out = append(out, button{label: f.Label, key: keys[i], tone: toneOf(f), danger: asked.Danger, press: func(m *Model) tea.Cmd { return m.chooseFix(asked) }})
+		b := button{label: f.Label, say: health.Saying(f), key: keys[i], tone: toneOf(f), group: health.GroupOf(f), danger: asked.Danger,
+			press: func(m *Model) tea.Cmd { return m.chooseFix(asked) }}
+		if content.ask != "" && f.Answer != "" {
+			b.label = f.Answer
+		}
+		if f.Wanted {
+			b.tag = "suggested"
+		}
+		if f.Current {
+			b.tag = "now"
+		}
+		out = append(out, b)
 	}
-	return append(out, button{key: design.CloseKey, press: func(m *Model) tea.Cmd { m.closeModal(); return nil }})
+	return append(out, button{key: design.CloseKey, press: func(m *Model) tea.Cmd { m.stepBack(); return nil }})
 }
 
 // leaveStage backs out of a question: to the detail view, or to the page
@@ -514,34 +558,37 @@ func toneOfDoing(f health.Fix) design.Tone {
 	return design.Usual
 }
 
-// arrive lights the first button of a detail view, as long as no key was
-// pressed in it, or with nothing to do there, the first row or link that
-// opens. What it shows may still be coming in, so what's first may change.
-// Buttons come from what's called for and what's harmless to what can't be
-// undone, and what changes the server asks first, with Cancel lit.
+// arrive lights the first thing in a detail view, as long as no key was
+// pressed in it: the first choice of a card, which only shows something, or
+// the first row of a list and of details. What it shows may still be coming
+// in, so what's first may change.
 //
-// On a phone (bare) nothing is lit, which is button -1, until you choose.
-func (d *modal) arrive(content detail, btns []button, bare bool) {
-	opens := content.opens()
+// On a phone (bare) nothing is lit, which is choice -1, until you choose.
+func (d *modal) arrive(s opened, bare bool) {
+	opens := s.opens()
 	switch {
 	case d.arrived:
 	case bare:
 		d.focus, d.link = -1, ""
 	default:
-		d.lightFirst(opens, btns)
+		d.lightFirst(s, opens)
 	}
-	d.focus = min(max(d.focus, -1), len(btns)-1)
+	d.focus = min(max(d.focus, -1), len(s.btns)-1)
 	if d.link != "" && !slices.Contains(opens, d.link) {
 		d.link = ""
 	}
 }
 
-// lightFirst lights the first button, or with only the way out the first
-// thing that opens.
-func (d *modal) lightFirst(opens []string, btns []button) {
+// lightFirst lights the first thing there. Of a setting's options that's the
+// one it has now.
+func (d *modal) lightFirst(s opened, opens []string) {
 	d.focus, d.link = 0, ""
-	if len(btns) == 1 && len(opens) > 0 {
+	if !s.brief && len(opens) > 0 {
 		d.link = opens[0]
+		return
+	}
+	if i := slices.IndexFunc(s.fixes, func(f health.Fix) bool { return f.Current }); i >= 0 {
+		d.focus = i
 	}
 }
 
@@ -748,82 +795,72 @@ func (m *Model) countdownTick(id int) tea.Cmd {
 // modalKey handles the keys of an open detail view.
 func (m *Model) modalKey(key string) tea.Cmd {
 	d := m.modal
-	content := m.detailFor(d.key)
-	btns := m.buttonsOf(content)
-	d.arrive(content, btns, m.phone())
+	s := m.opened(d)
+	d.arrive(s, m.phone())
 	d.arrived = true
 	if len(key) == 1 {
-		for i, b := range btns {
+		for i, b := range s.btns {
 			if b.key == key {
 				d.focus, d.link = i, ""
 				return b.press(m)
 			}
 		}
+		if key == design.SpanKey && s.span != nil {
+			return m.chooseFix(*s.span)
+		}
 	}
-	opens := content.opens()
+	opens := s.opens()
+	// Everything there is to light, from the top down: what opens, what can
+	// be done, and the way out.
 	at := slices.Index(opens, d.link)
-	light := func(i int) { d.link, d.seek = opens[i], true }
-	if d.focus < 0 && d.link == "" {
+	if at < 0 {
+		at = -1
+		if d.focus >= 0 {
+			at = len(opens) + d.focus
+		}
+	}
+	all := len(opens) + len(s.btns)
+	light := func(i int) {
+		d.link, d.focus, d.seek = "", i-len(opens), true
+		if i < len(opens) {
+			d.link, d.focus = opens[i], 0
+		}
+	}
+	if at < 0 {
 		// Nothing is lit yet: the first key that moves lights the first.
 		switch key {
-		case "tab", "shift+tab", "up", "down", "left", "right", "h", "j", "k", "l":
-			d.lightFirst(opens, btns)
+		case "tab", "shift+tab", "up", "down", "left", "right", "j", "k":
+			d.lightFirst(s, opens)
 			d.seek = true
 			return nil
 		case "enter", "space":
 			return nil
 		}
-	} else {
-		d.focus = max(d.focus, 0)
 	}
 	switch key {
 	case "esc", "q", "backspace":
-		m.closeModal()
+		m.stepBack()
 	case "tab":
-		d.link = ""
-		d.focus = (d.focus + 1) % len(btns)
+		light((at + 1) % all)
 	case "shift+tab":
-		d.link = ""
-		d.focus = (d.focus + len(btns) - 1) % len(btns)
-	case "left", "h":
-		if d.link == "" && d.focus > 0 {
-			d.focus--
-		}
-	case "right", "l":
-		if d.link == "" && d.focus < len(btns)-1 {
-			d.focus++
-		}
-	// Up and down go through what opens and the rows of buttons, and
-	// scroll where there's nothing to go to.
-	case "up", "k":
-		switch i, ok := m.buttonRow(-1); {
-		case at > 0:
+		light((at + all - 1) % all)
+	// The arrows go through what opens and what can be done, and scroll past
+	// the first and the last. Only tab goes to the way out: it has its key.
+	case "up", "k", "left":
+		if at > 0 {
 			light(at - 1)
-		case at == 0:
-			d.scroll = max(d.scroll-1, 0)
-		case ok:
-			d.focus = i
-		case len(opens) > 0:
-			light(len(opens) - 1)
-		default:
+		} else {
 			d.scroll = max(d.scroll-1, 0)
 		}
-	case "down", "j":
-		switch i, ok := m.buttonRow(1); {
-		case at >= 0 && at < len(opens)-1:
+	case "down", "j", "right":
+		if at < all-2 {
 			light(at + 1)
-		case at >= 0:
-			if len(btns) > 1 || m.phone() {
-				d.link = ""
-			}
-		case d.scroll < d.most:
-			d.scroll++
-		case ok:
-			d.focus = i
+		} else {
+			d.scroll = min(d.scroll+1, d.most)
 		}
 	// In a list they move along it, as on a page.
 	case "pgup":
-		if at > 0 {
+		if at > 0 && at < len(opens) {
 			light(max(at-15, 0))
 			break
 		}
@@ -844,43 +881,9 @@ func (m *Model) modalKey(key string) tea.Cmd {
 		if d.link != "" {
 			return m.openLink(d.link)
 		}
-		return btns[d.focus].press(m)
+		return s.btns[d.focus].press(m)
 	default:
 		return m.anywhere(key)
 	}
 	return nil
-}
-
-// buttonRow is the button on the row above (dir -1) or below (dir 1) the
-// lit one, as last drawn: the one nearest it across.
-func (m *Model) buttonRow(dir int) (int, bool) {
-	var spots []design.Target
-	for _, t := range m.targets {
-		if t.Do == design.PressButton {
-			spots = append(spots, t)
-		}
-	}
-	if m.modal.focus >= len(spots) {
-		return 0, false
-	}
-	cur := spots[m.modal.focus]
-	best, far := -1, 0
-	for i, t := range spots {
-		if (t.Y-cur.Y)*dir <= 0 {
-			continue
-		}
-		// The nearest row first, and in it the nearest button.
-		d := abs(t.Y-cur.Y)*1000 + abs(t.X+t.W/2-cur.X-cur.W/2)
-		if best < 0 || d < far {
-			best, far = i, d
-		}
-	}
-	return best, best >= 0
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }

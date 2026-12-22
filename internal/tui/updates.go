@@ -139,7 +139,7 @@ func (m *Model) updatesDetail(key string, b *detailBuilder) (detail, bool) {
 		if f.Apt.Free > 0 {
 			b.kv("Free", human.Bytes(f.Apt.Free)+" for downloads")
 		}
-		return detail{title: "Install updates", body: b.body, fixes: health.InstallAllFix(f), links: links, linksTitle: "What's new"}, true
+		return detail{list: true, title: "Install updates", body: b.body, fixes: health.InstallAllFix(f), links: links, linksTitle: "What's new"}, true
 
 	case "pkg":
 		for _, p := range f.Apt.Packages {

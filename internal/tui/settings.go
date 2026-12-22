@@ -48,6 +48,8 @@ type setting struct {
 	// else change the server: it's answered knowing what that means, and the
 	// arrows leave it alone.
 	asks string
+	// says is what comes of each of its options, where their names don't.
+	says map[string]string
 	// hidden settings are changed from another screen.
 	hidden bool
 }
@@ -63,12 +65,15 @@ type settingGroup struct {
 var settingGroups = []settingGroup{
 	{"Customize", []setting{
 		{key: "design", label: "Design", kind: "choice", options: all.Names(), help: "How everything is drawn. What's on a page, and the keys, are the same in all of them."},
-		{key: "motion", label: "Animations", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Figures and charts glide to each new reading. Off, they jump: that takes less of the CPU, and of a phone's data."},
-		{key: "graphs", label: "Graph range", kind: "choice", options: graphRanges, help: "What the graphs show: the latest readings, or what was recorded in the last 12 or 24 hours. h changes it on a page."},
+		{key: "motion", label: "Animations", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "How figures and charts go to each new reading.",
+			says: map[string]string{"on": "they glide", "off": "they jump: less CPU and less data"}},
+		{key: "graphs", label: "Graph range", kind: "choice", options: graphRanges, help: "What the graphs show. h changes it on a page.",
+			says: map[string]string{"live": "the latest readings", "12h": "the last 12 hours", "24h": "the last 24 hours"}},
 		{key: "refresh_seconds", label: "Refresh interval", kind: "number:0.5:60", unit: "second", help: "Seconds, for CPU, memory and network."},
 	}},
 	{"Updates", []setting{
-		{key: "images.check", label: "Image checks", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Every six hours, asks the registries whether your images have newer versions. Never downloads."},
+		{key: "images.check", label: "Image checks", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Asks the registries whether your images have newer versions. Never downloads.",
+			says: map[string]string{"on": "every six hours", "off": "they aren't asked"}},
 	}},
 	{thresholdsTitle, []setting{
 		{key: "thresholds.disk_warn", label: "Disk warning", kind: "number:1:100", help: "Percent used."},
@@ -80,8 +85,10 @@ var settingGroups = []settingGroup{
 		{key: "thresholds.load_crit", label: "Load problem", kind: "number:0.1:100", help: "Load per core."},
 	}},
 	{"Rules", []setting{
-		{key: "notify.level", label: "Minimum level", full: "Minimum alert level", kind: "choice", options: []string{"warn", "crit"}, help: "warn: warnings and problems. crit: problems only."},
-		{key: "notify.logins", label: "SSH logins", kind: "choice", options: []string{"new", "all", "off"}, help: "new: from an address not seen in three months. all: every login. off: none."},
+		{key: "notify.level", label: "Minimum level", full: "Minimum alert level", kind: "choice", options: []string{"warn", "crit"}, help: "What's sent.",
+			says: map[string]string{"warn": "warnings and problems", "crit": "problems only"}},
+		{key: "notify.logins", label: "SSH logins", kind: "choice", options: []string{"new", "all", "off"}, help: "Which logins are sent. An address is new if it wasn't seen in three months.",
+			says: map[string]string{"new": "from a new address", "all": "every login", "off": "none"}},
 		{key: "notify.quiet_hours", label: "Quiet hours", kind: "hours", optional: true, placeholder: "23:00-08:00", help: "Only problems are sent in these hours, server time."},
 		{key: "notify.repeat_hours", label: "Reminder interval", kind: "number:0:720", zero: "never", unit: "hour", help: "Hours before a problem that's still there is sent again. 0 never."},
 		{key: "notify.weekly", label: "Weekly summary", kind: "weekly", optional: true, placeholder: "sun 18:00", help: "When to send the week's summary, like sun 18:00. Clear it to stop."},
@@ -97,7 +104,8 @@ var settingGroups = []settingGroup{
 		{key: "check_seconds", label: "Check interval", kind: "number:5:3600", unit: "second", integer: true, help: "Seconds. The background checks use it too."},
 	}},
 	{"Sites", []setting{
-		{key: "sites.check", label: "Site checks", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Visits every tunnel hostname and extra site, and warns when one is down or slow."},
+		{key: "sites.check", label: "Site checks", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Visits every tunnel hostname and extra site, and warns when one is down or slow.",
+			says: map[string]string{"on": "they're visited", "off": "they aren't"}},
 		{key: "sites.extra", label: "Extra sites", kind: "urls", optional: true, placeholder: "https://example.com, https://status.example.com", help: "More addresses to check, separated by commas."},
 		{key: "sites.visit_minutes", label: "Check interval", full: "Site check interval", kind: "number:1:60", unit: "minute", integer: true, help: "Minutes, while a site is fine. A failing one is visited every minute."},
 		{key: "sites.slow_seconds", label: "Slow threshold", full: "Site slow threshold", kind: "number:0.5:60", unit: "second", help: "Seconds to answer before it's a warning."},
@@ -107,7 +115,8 @@ var settingGroups = []settingGroup{
 		{key: "backup.nightly", label: "Apps", full: "Scheduled backups", kind: "list", optional: true, placeholder: "sync, wiki", help: "Apps backed up on schedule, by project name."},
 		{key: "backup.every_days", label: "Interval", full: "Backup interval", kind: "number:1:30", unit: "day", integer: true, help: "1 is nightly, 7 weekly."},
 		{key: "backup.at", label: "Time", full: "Backup time", kind: "clock", help: "Server time. If the server was off, they run when it's back within two hours."},
-		{key: "backup.stop", label: "Stop apps", full: "Stop apps for backups", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "So databases are saved whole. Off only for apps that can't stop."},
+		{key: "backup.stop", label: "Stop apps", full: "Stop apps for backups", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Whether an app is stopped while it's copied.",
+			says: map[string]string{"on": "databases are saved whole", "off": "only for apps that can't stop"}},
 		{key: "backup.dir", label: "Backup folder", kind: "text", optional: true, placeholder: "~/opsie-backups", help: "In your home, or under /mnt, /media, /srv or /var/backups."},
 		{key: "backup.keep", label: "Retention", full: "Backup retention", kind: "number:1:100", unit: "backup", typed: true, integer: true, help: "Per app. A new one deletes the oldest."},
 		{key: "backup.encrypt_to", label: "Encryption key", kind: "agepub", optional: true, hidden: true},
@@ -130,16 +139,20 @@ var settingGroups = []settingGroup{
 		{key: "docker.public_ports", label: "Allowed ports", kind: "list", optional: true, placeholder: "game-server:27015/udp", help: "Ports opsie won't warn about, as container:port/protocol."},
 	}},
 	{"Agents", []setting{
-		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Reads Claude Code's login in ~/.claude to ask Anthropic for the plan's limits, at most every five minutes. The login is never changed, stored or sent elsewhere."},
+		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true, says: map[string]string{"on": "opsie asks for them", "off": "they aren't shown"},
+			help: "Reads Claude Code's login in ~/.claude to ask Anthropic for the plan's limits, at most every five minutes. The login is never changed, stored or sent elsewhere."},
 		{key: "agents.openrouter_key", label: "OpenRouter keys", kind: "list", secret: true, optional: true, placeholder: "sk-or-v1-…", help: "Shows each key's spending and limit; a management key also shows credits. Name one as name=key. Sent only to openrouter.ai."},
-		{key: "agents.check", label: "Spending alerts", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Checks every fifteen minutes in the background and alerts when spending runs low. Off, only while Agents is open."},
+		{key: "agents.check", label: "Spending alerts", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Alerts when what a key can spend runs low.",
+			says: map[string]string{"on": "checks every fifteen minutes", "off": "only while Agents is open"}},
 		{key: "agents.low_percent", label: "Low balance", kind: "number:0:100", unit: "%", help: "Percent of a limit or of credits left before a warning."},
 	}},
 	{"MCP", []setting{
 		{key: "mcp.listen", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337", help: "Loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, best for cloudflared in Docker), or a private IP:port."},
 		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents restart containers and services, run backups, install updates and block addresses.",
+			says: map[string]string{"on": "agents can do them", "off": "agents only look"},
 			asks: "Any AI agent that's signed in to opsie can then restart and stop apps and services, install updates, run backups and block addresses, without asking you first. What they do is in Logs."},
 		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents reboot, change SSH, sudo and firewall settings, remove containers, and restore or delete backups.",
+			says: map[string]string{"on": "agents can do them", "off": "agents can't"},
 			asks: "This is for what can't be undone. Any AI agent that's signed in to opsie can then shut the server down, delete containers and backups, and change who can log in, which can lock you out, without asking you first. What they do is in Logs."},
 		{key: "mcp.secret", label: "OAuth passphrase", kind: "text", secret: true, optional: true, hidden: true},
 	}},
@@ -520,13 +533,21 @@ func (m *Model) turn(id string, step int) tea.Cmd {
 	return m.saveSetting(health.Fix{Special: "config:set", Args: map[string]string{"key": s.key, "value": value}, Done: s.name() + ": " + s.say(value)})
 }
 
+// backTo says what a setting goes back to, unless that's too long to say.
+func backTo(value string) string {
+	if design.Width(value) > health.MostSay-len("back to ") {
+		value = "how it comes"
+	}
+	return "back to " + value
+}
+
 func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	t := m.th
 	plain := tea.NewStyle()
 	switch key {
 	case "test":
 		b.text("Sends a test message to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+".", plain)
-		return detail{title: "Test alert", body: b.body, fixes: []health.Fix{{Label: "Send test", Full: "Send a test alert", Special: "notify:test"}}}
+		return detail{title: "Test alert", body: b.body, fixes: []health.Fix{{Label: "Send test", Full: "Send a test alert", Say: "one message, now", Special: "notify:test"}}}
 	case "encryption":
 		return m.encryptionDetail(b)
 	case "packall":
@@ -535,7 +556,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		return m.restoreAllDetail(b)
 	case "weekly-now":
 		b.text("Sends this week's summary to "+strings.Join(health.Targets(m.env.Config.Notify), " and ")+" now.", plain)
-		return detail{title: "Weekly summary", body: b.body, fixes: []health.Fix{{Label: "Send", Full: "Send the weekly summary", Special: "notify:weekly"}}}
+		return detail{title: "Weekly summary", body: b.body, fixes: []health.Fix{{Label: "Send", Full: "Send the weekly summary", Say: "this week's, now", Special: "notify:weekly"}}}
 	case "version":
 		return m.versionDetail(b)
 	case "keys":
@@ -548,11 +569,11 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		if m.watcher.Motd {
 			b.text("A short summary of the server shows each time you log in over SSH.", plain)
 			return detail{title: "Login summary", headline: headline(t, health.OK, "on", ""), body: b.body,
-				fixes: []health.Fix{{Label: "Hide at login", Special: "motd:off"}}}
+				fixes: []health.Fix{{Label: "Hide at login", Say: "nothing shows any more", Special: "motd:off"}}}
 		}
 		b.text("A short summary of the server each time you log in over SSH.", plain)
 		return detail{title: "Login summary", headline: headline(t, health.Info, "off", ""), body: b.body,
-			fixes: []health.Fix{{Label: "Show at login", Special: "motd:on"}}}
+			fixes: []health.Fix{{Label: "Show at login", Say: "each time you log in", Special: "motd:on"}}}
 	}
 	s, ok := settingFor(key)
 	if !ok {
@@ -599,11 +620,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 			cur = m.design().Name()
 		}
 		for _, o := range s.options {
-			label := o
-			if o == cur {
-				label = "✓ " + o
-			}
-			f := health.Fix{Label: label, Special: "config:set", Args: args("value", o)}
+			f := health.Fix{Label: o, Say: s.says[o], Current: o == cur, Special: "config:set", Args: args("value", o)}
 			if s.asks != "" && o == "on" && cur != "on" {
 				f.Full, f.Confirm, f.Danger = "Turn on "+strings.ToLower(s.name()), s.asks, true
 			}
@@ -615,12 +632,12 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		// Secrets can't be shown to be edited, so they're added and
 		// removed one at a time.
 		const label = "Add key"
-		fixes = append(fixes, health.Fix{Label: label, Special: "config:add", Args: args(), Done: "Added the key",
+		fixes = append(fixes, health.Fix{Label: label, Say: "paste one, or several", Special: "config:add", Args: args(), Done: "Added the key",
 			Input: &health.Input{Prompt: s.name(), Arg: "value", Placeholder: s.placeholder, Kind: s.kind, Secret: true}})
 		if list, ok := eff[s.key].([]any); ok {
 			for _, x := range list {
 				k := fmt.Sprint(x)
-				fixes = append(fixes, health.Fix{Label: "Remove " + maskKey(k), Special: "config:remove", Args: args("value", k), Done: "Removed the key",
+				fixes = append(fixes, health.Fix{Label: "Remove " + maskKey(k), Say: "the key itself keeps working", Special: "config:remove", Args: args("value", k), Done: "Removed the key",
 					Danger: true, Confirm: "Stop showing the key " + maskKey(k) + "? opsie forgets it; the key itself keeps working."})
 			}
 		}
@@ -630,21 +647,28 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	if cur == "" {
 		label = "Set"
 	}
+	was := "not set yet"
+	switch {
+	case cur != "" && s.secret:
+		was = "now " + maskSecret(cur)
+	case cur != "":
+		was = "now " + s.say(cur)
+	}
 	in := &health.Input{Prompt: s.name(), Arg: "value", Placeholder: s.placeholder, Kind: s.kind, Secret: s.secret}
 	if !s.secret {
 		in.Value = cur
 	}
-	fixes = append(fixes, health.Fix{Label: label, Special: "config:set", Args: args(), Input: in})
+	fixes = append(fixes, health.Fix{Label: label, Say: was, Special: "config:set", Args: args(), Input: in})
 	if s.key == "mcp.listen" {
 		if def := mcpDefaultListen(m.facts.Tunnels); cur != def {
-			fixes = append(fixes, health.Fix{Label: "Reset", Special: "config:set", Args: args("value", def)})
+			fixes = append(fixes, health.Fix{Label: "Reset", Say: backTo(def), Special: "config:set", Args: args("value", def)})
 		}
 	} else if set && (s.optional || cur != "") {
-		clear := "Reset"
+		clear, to := "Reset", backTo(s.say(formatValue(config.Default().Values()[s.key])))
 		if s.optional {
-			clear = "Clear"
+			clear, to = "Clear", "as if it was never set"
 		}
-		fixes = append(fixes, health.Fix{Label: clear, Special: "config:unset", Args: args()})
+		fixes = append(fixes, health.Fix{Label: clear, Say: to, Special: "config:unset", Args: args()})
 	}
 	return detail{title: s.name(), body: b.body, fixes: fixes}
 }
@@ -786,13 +810,15 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"l", "the log of what's selected"},
 		{"m", "on a phone, the menu"},
 	})
-	group("In details", [][2]string{
-		{"[  ]", "the same of the item before, or the one after"},
-		{"a letter", "the button with that letter; what changes the server asks first"},
-		{"← →  ↑ ↓", "choose a button, or something that opens"},
-		{"⏎  space", "press it, or open it"},
+	group("In what you opened", [][2]string{
+		{"↑ ↓  tab", "choose what to do, or something that opens"},
+		{"⏎  space", "do it, or open it"},
+		{"a letter", "do what has that letter; what changes the server asks first"},
+		{"d", "its details"},
+		{"h", "in details, what the charts show"},
+		{"[  ]", "the item before, or the one after"},
 		{"PgUp PgDn", "scroll"},
-		{"esc  q", "back to where you opened them"},
+		{"esc  q", "back: from details to its card, and then to where you opened it"},
 	})
 	group("In an action", [][2]string{
 		{"↑ ↓  tab", "choose what to do"},

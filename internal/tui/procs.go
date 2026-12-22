@@ -347,14 +347,14 @@ func (m *Model) procDetail(arg string, b *detailBuilder) detail {
 		b.text("This process has exited.", t.subtle)
 		return detail{title: "Process " + arg, headline: headline(t, health.OK, "exited", ""), body: b.body}
 	}
-	b.kv("PID", strconv.Itoa(p.PID)+t.dim.Render(" · parent "+strconv.Itoa(p.PPID)))
-	b.kv("User", p.User)
-	b.kv("State", stateWord(p.State))
 	b.kv("CPU", fmt.Sprintf("%.1f%% of a core", p.CPU))
 	b.kv("Memory", human.Bytes(p.RSS))
+	b.kv("User", p.User)
+	b.kv("Started", p.Started.Local().Format("Mon 2 Jan 15:04")+" · "+human.Duration(m.now.Sub(p.Started))+" ago")
+	b.kv("PID", strconv.Itoa(p.PID)+t.dim.Render(" · parent "+strconv.Itoa(p.PPID)))
+	b.kv("State", stateWord(p.State))
 	b.kv("Threads", strconv.Itoa(p.Threads))
 	b.kv("Priority", niceWord(p.Nice))
-	b.kv("Started", p.Started.Local().Format("Mon 2 Jan 15:04")+" · "+human.Duration(m.now.Sub(p.Started))+" ago")
 	if w := m.where(p); w != "" {
 		switch c := m.containerFor(p); {
 		case p.Unit != "":
@@ -391,7 +391,7 @@ func (m *Model) procDetail(arg string, b *detailBuilder) detail {
 			note = " It runs in the container " + c + "; stopping the container is usually what you want."
 		}
 		fixes = append(fixes,
-			health.Fix{Label: "Stop", Full: "Stop " + p.Name, Op: "proc.signal", Args: args("signal", "TERM"), Danger: true,
+			health.Fix{Label: "Stop", Full: "Stop " + p.Name, Say: "asks it to finish and exit", Op: "proc.signal", Args: args("signal", "TERM"), Danger: true,
 				Confirm: "Ask " + p.Name + " (" + strconv.Itoa(p.PID) + ") to stop? Most programs save what they're doing and exit." + note,
 				Done:    "Asked " + p.Name + " to stop"},
 			health.Fix{Label: "Force stop", Full: "Force stop " + p.Name, Op: "proc.signal", Args: args("signal", "KILL"), Danger: true,
@@ -402,7 +402,7 @@ func (m *Model) procDetail(arg string, b *detailBuilder) detail {
 				Done: p.Name + " now yields to everything else"})
 		}
 		if p.Nice != 0 {
-			fixes = append(fixes, health.Fix{Label: "Normal priority", Full: "Give " + p.Name + " its normal priority", Op: "proc.renice", Args: args("nice", "0"), Done: p.Name + " is back to normal priority"})
+			fixes = append(fixes, health.Fix{Label: "Normal priority", Full: "Give " + p.Name + " its normal priority", Say: "its turn, like the others", Op: "proc.renice", Args: args("nice", "0"), Done: p.Name + " is back to normal priority"})
 		}
 	}
 	return detail{title: p.Name, headline: headline(t, health.Info, stateWord(p.State), fmt.Sprintf("%.1f%% CPU · %s", p.CPU, human.Bytes(p.RSS))), body: b.body, fixes: fixes}

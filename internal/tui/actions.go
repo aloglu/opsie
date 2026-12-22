@@ -100,8 +100,6 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.refresh()
 	case strings.HasPrefix(f.Special, "backup:"):
 		return m.openLink(f.Special)
-	case strings.HasPrefix(f.Special, "backupfile:"):
-		return m.openLink("bfile:" + strings.TrimPrefix(f.Special, "backupfile:"))
 	case strings.HasPrefix(f.Special, "backupcopy:"):
 		m.modal = nil
 		return tea.Batch(m.setFlash("Copying off the server…", flashOK, 4*time.Second), m.copyOff(strings.TrimPrefix(f.Special, "backupcopy:")))
