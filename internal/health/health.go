@@ -54,6 +54,14 @@ type Result struct {
 	// Detail explains the result in a few sentences.
 	Detail []string `json:"detail,omitempty"`
 	Fixes  []Fix    `json:"fixes,omitempty"`
+	// Held is set on what can't be judged for now, like a site whose app is
+	// stopped for its backup: alerts leave it as it was.
+	Held bool `json:"held,omitempty"`
+	// Covers are the results that aren't there because of this one, by ID, or
+	// by what their ID starts with when it ends in a colon: when Docker
+	// doesn't answer, nothing is known of its containers. That they're gone
+	// doesn't mean they're fine.
+	Covers []string `json:"-"`
 }
 
 // Fix is an action that addresses a result.
@@ -140,6 +148,7 @@ func Evaluate(in Readings) []Result {
 		f := in.Facts
 		add(services(f)...)
 		add(containers(f)...)
+		add(paused(f)...)
 		add(reboot(f))
 		add(sshLogin(f)...)
 		add(sshKeys(f))
@@ -257,6 +266,13 @@ func swap(s metrics.Snapshot, t config.Thresholds) []Result {
 
 func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 	var out []Result
+	for _, d := range s.Stuck {
+		out = append(out, Result{
+			ID: "disk:" + d.Mount, Status: Crit, Title: "Disk " + d.Mount, Summary: d.Err,
+			Detail: []string{fmt.Sprintf("%s (%s) is mounted on %s, but %s.", d.Device, d.FSType, d.Mount, d.Err),
+				"That's usually a network drive whose server is gone, or a disk that's failing. Whatever uses it waits or fails until it's back or unmounted."},
+		})
+	}
 	for _, d := range s.Disks {
 		r := Result{
 			ID: "disk:" + d.Mount, Status: OK, Title: "Disk " + d.Mount,
@@ -284,7 +300,7 @@ func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 
 func services(f facts.Facts) []Result {
 	if f.FailedUnitsErr != "" {
-		return []Result{{ID: "units", Status: Unknown, Title: "Services", Summary: "unknown", Detail: []string{f.FailedUnitsErr}}}
+		return []Result{{ID: "units", Status: Unknown, Title: "Services", Summary: "unknown", Detail: []string{f.FailedUnitsErr}, Covers: []string{"unit:"}}}
 	}
 	if len(f.FailedUnits) == 0 {
 		return []Result{{ID: "units", Status: OK, Title: "Services", Summary: "none failed",
@@ -335,7 +351,19 @@ func containers(f facts.Facts) []Result {
 		return nil
 	}
 	if f.DockerErr != "" {
-		return []Result{{ID: "docker", Status: Unknown, Title: "Containers", Summary: f.DockerErr, Detail: []string{"Docker couldn't be checked: " + f.DockerErr + "."}}}
+		// Nothing is known of what's told from the containers, either.
+		covers := []string{"docker", "ctr:", "ports:", "docker-logs", "tunnel:", "site:"}
+		if f.DockerDown {
+			args := map[string]string{"unit": "docker.service"}
+			return []Result{{ID: "docker:down", Status: Crit, Title: "Docker", Summary: "isn't answering", Covers: covers,
+				Detail: []string{"Docker is set to run here but doesn't answer, so its apps can't be checked, and may be down: " + f.DockerErr + "."},
+				Fixes: []Fix{
+					{Label: "Restart", Full: "Restart Docker", Op: "unit.restart", Args: args, Danger: true, Done: "Restarted Docker",
+						Confirm: "Restart Docker now? Every container stops for a moment; ones set to restart come back on their own."},
+					{Label: "Logs", Special: "logs", Args: args},
+				}}}
+		}
+		return []Result{{ID: "docker", Status: Unknown, Title: "Containers", Summary: f.DockerErr, Detail: []string{"Docker couldn't be checked: " + f.DockerErr + "."}, Covers: covers}}
 	}
 	now := time.Now()
 	var out []Result
@@ -347,6 +375,9 @@ func containers(f facts.Facts) []Result {
 		if c.State == "running" {
 			running++
 		}
+		if _, ok := pausedNow(f, c.Project); ok {
+			continue // it's stopped on purpose, or only just back
+		}
 		switch {
 		case c.State == "running" && c.Health == "unhealthy":
 			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "unhealthy",
@@ -356,7 +387,7 @@ func containers(f facts.Facts) []Result {
 			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "restart loop",
 				Detail: append([]string{fmt.Sprintf("The container keeps crashing and Docker keeps restarting it (%d times so far). Its logs usually say why.", c.Restarts)}, about...),
 				Fixes:  []Fix{logs, restart}})
-		case c.State == "exited" && c.Exit != 0:
+		case c.Crashed():
 			why := fmt.Sprintf("The container stopped with exit code %d, which usually means an error.", c.Exit)
 			if c.OOM {
 				why = "The container was killed for using too much memory."
@@ -382,7 +413,7 @@ func containers(f facts.Facts) []Result {
 		status = Info
 	}
 	out = append(out, Result{ID: "docker", Status: status, Title: "Containers", Summary: summary,
-		Detail: []string{fmt.Sprintf("%s in total. Containers that exited cleanly, like one-off setup jobs, aren't problems. Apps has the details.", human.Plural(len(f.Containers), "container", "containers"))},
+		Detail: []string{fmt.Sprintf("%s in total. Containers that exited cleanly, like one-off setup jobs, or that were stopped, aren't problems. Apps has the details.", human.Plural(len(f.Containers), "container", "containers"))},
 		Fixes:  []Fix{{Label: "Open Services", Special: "tab:services"}}})
 	return out
 }
@@ -423,7 +454,7 @@ func reboot(f facts.Facts) Result {
 
 func sshLogin(f facts.Facts) []Result {
 	if f.SSHDErr != "" {
-		return []Result{{ID: "ssh", Status: Unknown, Title: "SSH login", Summary: f.SSHDErr, Detail: []string{"SSH settings couldn't be read: " + f.SSHDErr + "."}}}
+		return []Result{{ID: "ssh", Status: Unknown, Title: "SSH login", Summary: f.SSHDErr, Detail: []string{"SSH settings couldn't be read: " + f.SSHDErr + "."}, Covers: []string{"ssh:"}}}
 	}
 	cfg := f.SSHD
 	passwords := cfg["passwordauthentication"] == "yes" || cfg["kbdinteractiveauthentication"] == "yes"

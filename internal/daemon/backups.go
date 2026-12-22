@@ -95,11 +95,14 @@ type nightly struct {
 	opt  Options
 	call func(ctx context.Context, op string, args map[string]string, out any) error
 	logf func(string, ...any)
+	// resumeErr is why an app couldn't be started again, as last said.
+	resumeErr string
 }
 
 func (n *nightly) loop(ctx context.Context) {
 	path := filepath.Join(n.opt.StateDir, backupsFile)
 	for {
+		n.resume(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -139,6 +142,25 @@ func (n *nightly) loop(ctx context.Context) {
 			saveJSON(path, s, 0o644)
 		}
 	}
+}
+
+// resume starts the apps that a backup which was cut short left stopped, as
+// when the server restarted during one, whoever made it.
+func (n *nightly) resume(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	started, err := priv.ResumePaused(ctx)
+	for _, app := range started {
+		n.logf("started %s again: its backup was cut short", app)
+	}
+	said := ""
+	if err != nil {
+		said = err.Error()
+	}
+	if said != n.resumeErr && said != "" {
+		n.logf("%s", said) // once, not every time it's tried
+	}
+	n.resumeErr = said
 }
 
 func (n *nightly) backup(ctx context.Context, cfg config.Config, app string) health.BackupRun {

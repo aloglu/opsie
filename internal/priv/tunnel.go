@@ -3,12 +3,12 @@ package priv
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
@@ -378,17 +378,22 @@ func containerTunnel(ctx context.Context, name, id string) Tunnel {
 		}
 		sort.Strings(ips)
 	}
-	logs := func(args ...string) io.Reader {
+	logs := func(which, value string) io.Reader {
+		// Docker itself is asked first here too.
+		if body, err := dockerGet(ctx, "/containers/"+url.PathEscape(id)+"/logs?"+url.Values{"stdout": {"1"}, "stderr": {"1"}, which: {value}}.Encode()); err == nil {
+			defer body.Close()
+			return strings.NewReader(plainLog(body))
+		}
 		path, err := lookPath("docker")
 		if err != nil {
 			return strings.NewReader("")
 		}
-		raw, _ := execCombined(ctx, path, append([]string{"logs"}, append(args, "--", id)...)...)
+		raw, _ := execCombined(ctx, path, "logs", "--"+which, value, "--", id)
 		return strings.NewReader(raw)
 	}
 	l := tunnelLog(id+t.Since.String(),
-		func() io.Reader { return logs("--tail", "20000") },
-		func() io.Reader { return logs("--since", "24h") })
+		func() io.Reader { return logs("tail", "20000") },
+		func() io.Reader { return logs("since", strconv.FormatInt(time.Now().Add(-24*time.Hour).Unix(), 10)) })
 	fillTunnel(&t, l)
 	if t.Running {
 		addrs := metricsAddrs(l.Metrics, ips, host)
@@ -425,8 +430,29 @@ func unitTunnel(ctx context.Context, unit string) Tunnel {
 	return t
 }
 
+// plainLog is what a container wrote, from what Docker sends of its log: as
+// it is for one with a terminal, and else in pieces, each with a head of
+// eight bytes that ends in its length.
+func plainLog(in io.Reader) string {
+	r := bufio.NewReaderSize(in, 64<<10)
+	var out strings.Builder
+	if first, err := r.Peek(1); err != nil || first[0] > 2 {
+		_, _ = io.Copy(&out, r)
+		return out.String()
+	}
+	var head [8]byte
+	for {
+		if _, err := io.ReadFull(r, head[:]); err != nil {
+			return out.String()
+		}
+		if _, err := io.CopyN(&out, r, int64(binary.BigEndian.Uint32(head[4:]))); err != nil {
+			return out.String()
+		}
+	}
+}
+
 func execCombined(ctx context.Context, path string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := command(ctx, path, args...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

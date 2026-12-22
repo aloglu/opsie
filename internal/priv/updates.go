@@ -92,7 +92,7 @@ func modTime(path string) time.Time {
 }
 
 func opApt(ctx context.Context, _ map[string]string) (any, error) {
-	out, err := upgradable.get(append(globs("/etc/apt/*", "/etc/apt/*/*"), "/var/lib/dpkg/status", "/var/lib/apt/lists", "/var/lib/apt/lists/partial", "/var/lib/apt/extended_states"),
+	out, err := upgradable.Get(append(globs("/etc/apt/*", "/etc/apt/*/*"), "/var/lib/dpkg/status", "/var/lib/apt/lists", "/var/lib/apt/lists/partial", "/var/lib/apt/extended_states"),
 		func() (string, error) { return output(ctx, "apt", "list", "--upgradable") })
 	if err != nil {
 		return nil, err

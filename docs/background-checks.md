@@ -22,7 +22,12 @@ To avoid noisy notifications:
 - An issue must fail on **two consecutive checks** before alerting, and pass on two consecutive checks before sending a recovery notice.
 - On service startup, existing issues are grouped into one summary message.
 - Escalations (a warning becoming a problem) alert immediately. Ongoing issues remind you every `repeat_hours` (default: 12 hours; `0` disables reminders).
+- A problem that improves to a warning for 10 checks (5 minutes) and then gets worse again alerts again.
 - During `quiet_hours`, only **problems** are sent; warnings wait until quiet hours end.
+- Each notification channel is tracked on its own. If one channel fails, opsie retries that channel only. Login alerts and weekly summaries wait up to 24 hours for a channel that is down.
+- If a check cannot run, opsie does not report its earlier issues as recovered.
+- If Docker is enabled but does not respond, opsie sends one alert for Docker instead of one for each app.
+- While a backup has an app stopped, opsie does not alert about that app, its sites, or its tunnel. If they are still down 2 minutes after the backup, opsie alerts as usual.
 
 ## Notification channels
 

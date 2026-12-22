@@ -460,6 +460,10 @@ func (m *Model) buttonsOf(content detail) []button {
 // when the action was chosen there.
 func (m *Model) leaveStage() {
 	m.modal.err = ""
+	if m.modal.fix.Special == quitSpecial {
+		m.modal = m.modal.prev // back to what was open, on the same page
+		return
+	}
 	if m.modal.direct {
 		m.closeModal()
 		return

@@ -30,8 +30,13 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		m.modal = nil
 		cmd := exec.Command("sudo", "-v", "-p", "\n  opsie needs your sudo password for admin access: ")
 		return tea.ExecProcess(cmd, func(err error) tea.Msg { return unlockDoneMsg{err: err} })
+	case f.Special == quitSpecial:
+		return m.leave()
 	case f.Special == "update":
 		m.modal = nil
+		if j := m.running(); j != nil {
+			return m.setFlash("Update opsie once this is done: "+j.title, flashWarn, 5*time.Second)
+		}
 		exe, err := update.Executable()
 		if err != nil {
 			return m.setFlash(err.Error(), flashError, 5*time.Second)

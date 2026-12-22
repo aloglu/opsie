@@ -253,7 +253,7 @@ func (m *Model) screen() *design.Screen {
 		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), TilesTitle: "Apps", Moment: m.pageMoment(), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
 	}
 	if d := m.modal; d != nil {
-		if d.direct && d.stage != stageView {
+		for d != nil && d.direct && d.stage != stageView {
 			d = d.prev // it's only a question, over what it was opened from
 		}
 		if d != nil {
@@ -448,6 +448,9 @@ func (m *Model) ask() *design.Ask {
 // ahead.
 func (m *Model) confirmText(f health.Fix, title string) []string {
 	t := m.th
+	if f.Special == quitSpecial {
+		return []string{m.quitMeans()} // it goes on while the question is open
+	}
 	if steps, after := m.stepsOf(f); len(steps) > 0 {
 		var list []string
 		for i, s := range steps {

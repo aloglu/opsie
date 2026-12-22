@@ -2,6 +2,7 @@ package priv
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +49,7 @@ var ops = map[string]func(ctx context.Context, args map[string]string) (any, err
 	"apt.status":        opApt,
 	"restart.needed":    opStale,
 	"unit.logs":         opUnitLogs,
+	"actions.left":      opLeft,
 
 	// Changing
 	"unit.restart":         unitChange("restart"),
@@ -142,7 +144,7 @@ func output(ctx context.Context, name string, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := command(ctx, path, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -173,7 +175,7 @@ func run(ctx context.Context, name string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := command(ctx, path, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
 	var stderr strings.Builder
 	lw := &lineWriter{say: say}
@@ -200,11 +202,11 @@ func opSSHDConfig(ctx context.Context, _ map[string]string) (any, error) {
 
 func opFirewall(ctx context.Context, _ map[string]string) (any, error) {
 	if _, err := lookPath("ufw"); err == nil {
-		out, err := output(ctx, "ufw", "status", "verbose")
+		fw, err := ufwStatus(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return ParseUFW(out), nil
+		return fw, nil
 	}
 	if _, err := lookPath("nft"); err == nil {
 		out, err := output(ctx, "nft", "list", "ruleset")
@@ -270,9 +272,29 @@ func containersIn(inspected []byte) ([]Container, error) {
 		list = []Container{}
 	}
 	for i := range list {
-		list[i].LogSize = logSize(list[i].LogPath)
+		c := &list[i]
+		c.LogSize = logSize(c.LogPath)
+		if c.State == "exited" && c.Exit != 0 {
+			c.Stopped = stoppedByHand(*c)
+		}
 	}
 	return list, nil
+}
+
+// stoppedByHand reports whether a container that ended was told to, rather
+// than ending by itself. Docker keeps that in the container's folder, and
+// doesn't say it otherwise. Where it can't be read, it goes by the exit code:
+// 143 is only ever from being told to stop, and one that was killed and that
+// Docker should have started again but didn't, was stopped as well.
+func stoppedByHand(c Container) bool {
+	if c.hosts != "" {
+		var conf struct{ HasBeenManuallyStopped *bool }
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(c.hosts), "config.v2.json"))
+		if err == nil && json.Unmarshal(data, &conf) == nil && conf.HasBeenManuallyStopped != nil {
+			return *conf.HasBeenManuallyStopped
+		}
+	}
+	return c.Exit == 143 || c.Exit == 137 && !c.OOM && c.Policy != "" && c.Policy != "no"
 }
 
 // logSize adds up a container's log and the older files rotated from it.
@@ -345,7 +367,7 @@ func opDockerLogs(ctx context.Context, args map[string]string) (any, error) {
 		return nil, ErrNoDocker
 	}
 	// Containers log to both streams; show them interleaved as written.
-	out, err := exec.CommandContext(ctx, path, "logs", "--timestamps", "--tail", strconv.Itoa(tail), "--", name).CombinedOutput()
+	out, err := command(ctx, path, "logs", "--timestamps", "--tail", strconv.Itoa(tail), "--", name).CombinedOutput()
 	if err != nil && len(out) == 0 {
 		return nil, err
 	}
@@ -444,7 +466,7 @@ func opComposeUpdate(ctx context.Context, args map[string]string) (any, error) {
 		lw = io.MultiWriter(&log, live)
 	}
 	for _, step := range steps {
-		cmd := exec.CommandContext(ctx, path, append(append([]string{}, base...), step...)...)
+		cmd := command(ctx, path, append(append([]string{}, base...), step...)...)
 		cmd.Stdout, cmd.Stderr = lw, lw
 		err := cmd.Run()
 		if err != nil {

@@ -109,6 +109,7 @@ func Run(ctx context.Context, opt Options) error {
 	}()
 	defer wg.Wait()
 	sp := &spendWatch{}
+	out := newSender(opt.StateDir, logf)
 	var lastStateRaw []byte
 
 	for {
@@ -141,64 +142,32 @@ func Run(ctx context.Context, opt Options) error {
 			logf("couldn't record how the sites answered: %v", err)
 		}
 
-		prev := state.Clone()
-		msg, events := state.Step(results, now, cfg.Notify)
+		msg, alerts, events := state.Step(results, now, cfg.Notify)
 		st.Targets = cfg.Notify.Targets()
 		if msg != nil {
-			msg.Title = watch.Title(snap.Host.Hostname)
 			logf("%s", strings.ReplaceAll(msg.Text(), "\n", " · "))
-			if st.Targets {
-				sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				err := notify.Send(sendCtx, cfg.Notify, *msg)
-				cancel()
-				if err != nil {
-					// Forget this round so it's tried again next time.
-					state, events = prev, nil
-					st.SendError = err.Error()
-					logf("couldn't send: %v", err)
-				} else {
-					st.SendError, st.LastSent = "", now
-				}
-			}
 		}
+		for i := range alerts {
+			alerts[i].Message.Title = watch.Title(snap.Host.Hostname)
+		}
+		out.flush(ctx, cfg.Notify, now)
+		out.alerts(ctx, cfg.Notify, alerts)
 		if f.FailuresErr == "" {
 			msgs, saveLogins := loginAlerts(opt.StateDir, f, cfg.Notify, snap.Host.Hostname, now)
-			sendOK := true
 			for _, m := range msgs {
 				logf("%s", strings.ReplaceAll(m.Text(), "\n", " · "))
-				if st.Targets {
-					sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-					if err := notify.Send(sendCtx, cfg.Notify, m); err != nil {
-						sendOK = false
-						st.SendError = err.Error()
-						logf("couldn't send: %v", err)
-					} else {
-						st.SendError, st.LastSent = "", now
-					}
-					cancel()
-				}
+				out.tell(ctx, cfg.Notify, m, now)
 			}
-			if sendOK {
-				saveLogins()
-			}
+			saveLogins()
 		}
 		appendHistory(filepath.Join(opt.StateDir, historyFile), events)
 		if st.Targets && cfg.Notify.Weekly != "" {
-			sent, err := weeklyStep(opt.StateDir, cfg.Notify.Weekly, now, func() notify.Message {
+			weeklyStep(opt.StateDir, cfg.Notify.Weekly, now, func() notify.Message {
 				samples, _ := history.Read(opt.StateDir, now.Add(-7*24*time.Hour))
 				return Weekly(snap.Host.Hostname, now, snap, results, ReadHistory(opt.StateDir, 500), samples, cfg.Backup.Nightly, ReadBackups(opt.StateDir))
-			}, func(m notify.Message) error {
-				sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				defer cancel()
-				return notify.Send(sendCtx, cfg.Notify, m)
-			})
-			if err != nil {
-				st.SendError = err.Error()
-				logf("couldn't send weekly summary: %v", err)
-			} else if sent {
-				st.SendError, st.LastSent = "", now
-			}
+			}, func(m notify.Message) { out.tell(ctx, cfg.Notify, m, now) })
 		}
+		out.round(&st, now)
 		if raw, err := json.MarshalIndent(state, "", "  "); err == nil && !bytes.Equal(raw, lastStateRaw) {
 			writeAtomic(filepath.Join(opt.StateDir, stateFile), raw, 0o600)
 			lastStateRaw = raw
@@ -266,8 +235,8 @@ func serviceUse(list map[string]metrics.ServiceUse) map[string]history.Use {
 	return out
 }
 
-func loadState(path string) *watch.State {
-	s := &watch.State{}
+func loadState(path string) *watch.Watch {
+	s := &watch.Watch{}
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, s)
 	}

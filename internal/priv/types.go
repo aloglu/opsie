@@ -49,7 +49,18 @@ type Container struct {
 	LogMaxSize string `json:"log_max_size,omitempty"`
 	LogPath    string `json:"log_path,omitempty"`
 	LogSize    uint64 `json:"log_size,omitempty"`
+
+	// Stopped is whether one that ended with an error code was told to
+	// stop. A program that's stopped, or killed for not stopping, ends with
+	// one as well.
+	Stopped bool `json:"stopped,omitempty"`
+
+	// hosts is a file in the folder Docker keeps the container in.
+	hosts string
 }
+
+// Crashed reports whether the container ended by itself, with an error.
+func (c Container) Crashed() bool { return c.State == "exited" && c.Exit != 0 && !c.Stopped }
 
 // LogUnlimited reports whether the container's log grows without limit.
 func (c Container) LogUnlimited() bool {
@@ -113,6 +124,8 @@ type request struct {
 	ID   uint64            `json:"id"`
 	Op   string            `json:"op"`
 	Args map[string]string `json:"args,omitempty"`
+	// Job is what it's part of.
+	Job *Job `json:"job,omitempty"`
 }
 
 type response struct {
@@ -153,6 +166,7 @@ func ParseInspect(out []byte) ([]Container, error) {
 			}
 		}
 		LogPath         string
+		HostsPath       string
 		NetworkSettings struct {
 			Ports map[string][]struct{ HostIp, HostPort string }
 		}
@@ -174,6 +188,7 @@ func ParseInspect(out []byte) ([]Container, error) {
 			Service:     r.Config.Labels["com.docker.compose.service"],
 			WorkingDir:  r.Config.Labels["com.docker.compose.project.working_dir"],
 			ConfigFiles: r.Config.Labels["com.docker.compose.project.config_files"],
+			hosts:       r.HostsPath,
 		}
 		for _, mt := range r.Mounts {
 			c.Mounts = append(c.Mounts, Mount{Type: mt.Type, Name: mt.Name, Source: mt.Source, Destination: mt.Destination, Driver: mt.Driver})

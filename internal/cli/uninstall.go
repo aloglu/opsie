@@ -31,6 +31,7 @@ type uninstaller struct {
 	keepSettings bool
 
 	serviceInstalled    func() bool
+	serviceState        func() bool
 	removeService       func(ctx context.Context) error
 	mcpServiceInstalled func() bool
 	removeMCPService    func(ctx context.Context) error
@@ -95,6 +96,9 @@ func (u *uninstaller) plan() (steps []step, kept []string) {
 	}
 	if u.serviceInstalled != nil && u.serviceInstalled() {
 		steps = append(steps, step{"the background checks service and its history (needs sudo)", u.removeService})
+	} else if u.serviceState != nil && u.serviceState() {
+		// Backups note there which app to start again, service or not.
+		steps = append(steps, step{"what its backups kept in " + priv.ServiceDir + " (needs sudo)", u.removeService})
 	}
 	if u.mcpServiceInstalled != nil && u.mcpServiceInstalled() {
 		steps = append(steps, step{"the MCP background service (needs sudo)", u.removeMCPService})
@@ -237,6 +241,7 @@ func runUninstall(env *app.Env, args []string) error {
 	u := &uninstaller{
 		say: v.Say, look: l, home: home, shell: os.Getenv("SHELL"), exe: exe, paths: env.Paths, keepSettings: *keep,
 		serviceInstalled: priv.ServiceInstalled, removeService: callAsRoot(env.IsTerminal, "service.remove", map[string]string{"purge": "1"}),
+		serviceState:        func() bool { return exists(priv.ServiceDir) },
 		mcpServiceInstalled: priv.MCPServiceInstalled, removeMCPService: callAsRoot(env.IsTerminal, "mcp.service-remove", nil),
 		leftovers: serverLeftovers(),
 	}

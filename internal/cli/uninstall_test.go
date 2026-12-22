@@ -107,3 +107,29 @@ func TestUninstallKeepsItselfWhenAStepFails(t *testing.T) {
 		t.Errorf("the reason isn't shown:\n%s", out)
 	}
 }
+
+// Backups keep a note in the service's folder though the service was never
+// installed. That goes too.
+func TestUninstallRemovesWhatBackupsKept(t *testing.T) {
+	u, _, removed := fakeInstall(t)
+	u.serviceInstalled = func() bool { return false }
+	u.serviceState = func() bool { return true }
+	steps, _ := u.plan()
+	said := false
+	for _, s := range steps {
+		said = said || strings.Contains(s.what, "what its backups kept")
+	}
+	if err := u.run(context.Background(), steps); err != nil {
+		t.Fatal(err)
+	}
+	if !said || *removed != 2 {
+		t.Errorf("said %v, removed %d; want it said, and gone with the MCP service", said, *removed)
+	}
+	u.serviceState = func() bool { return false }
+	steps, _ = u.plan()
+	for _, s := range steps {
+		if strings.Contains(s.what, "sudo") && !strings.Contains(s.what, "MCP") {
+			t.Errorf("asks for sudo with nothing to remove: %s", s.what)
+		}
+	}
+}

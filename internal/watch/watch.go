@@ -5,6 +5,7 @@ package watch
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,11 @@ import (
 // settle is how many checks in a row a change must hold before it counts,
 // so a moment's spike doesn't send anything.
 const settle = 2
+
+// ease is how many checks in a row a problem must be less bad than the last
+// alert said before getting worse again is news. It's longer than settle, so
+// that something hovering around a line isn't told each time it crosses it.
+const ease = 10
 
 // State is what the watcher remembers between checks, and across
 // restarts.
@@ -35,6 +41,8 @@ type Track struct {
 	// Told is the status the last alert reported; SentAt when.
 	Told   health.Status `json:"told"`
 	SentAt time.Time     `json:"sent_at"`
+	// Eased counts checks in a row it's been less bad than Told.
+	Eased int `json:"eased,omitempty"`
 	// Missing counts checks it wasn't in the results at all.
 	Missing int `json:"missing,omitempty"`
 }
@@ -79,7 +87,7 @@ func icon(s health.Status) string {
 var skip = map[string]bool{"admin": true, "update": true}
 
 // Step takes one round of results and returns what to send, if anything,
-// and what happened. The caller saves the state only once the message is
+// and what happened. The caller keeps the state only once the message is
 // delivered, so a failed send is tried again next time.
 func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (msg *notify.Message, events []Event) {
 	if s.Tracks == nil {
@@ -94,7 +102,9 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 	repeat := time.Duration(n.RepeatHours * float64(time.Hour))
 
 	seen := map[string]bool{}
+	var covers []string
 	for _, r := range results {
+		covers = append(covers, r.Covers...)
 		if skip[r.ID] {
 			continue
 		}
@@ -104,7 +114,8 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			t = &Track{Status: r.Status}
 			s.Tracks[r.ID] = t
 		}
-		if r.Status == health.Unknown {
+		if r.Status == health.Unknown || r.Held {
+			t.Missing = 0
 			continue // no news either way
 		}
 		t.Missing = 0
@@ -127,6 +138,13 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			}
 			continue
 		}
+		if r.Status < t.Told && r.Status >= min {
+			if t.Eased++; t.Eased >= ease {
+				t.Told, t.Eased = r.Status, 0
+			}
+		} else {
+			t.Eased = 0
+		}
 		switch bad := r.Status >= min; {
 		case bad && t.Streak >= settle && r.Status > t.Told && allowed(r.Status):
 			t.Told, t.SentAt = r.Status, now
@@ -142,9 +160,10 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			events = append(events, ev)
 		}
 	}
-	// A result that's gone, like a removed container, is fine now.
+	// A result that's gone, like a removed container's, is fine now, unless
+	// it's gone because it couldn't be looked at.
 	for id, t := range s.Tracks {
-		if seen[id] {
+		if seen[id] || covered(id, covers) {
 			continue
 		}
 		t.Missing++
@@ -182,6 +201,13 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 		}
 	}
 	return m, events
+}
+
+// covered reports whether one of the results stands in for id.
+func covered(id string, covers []string) bool {
+	return slices.ContainsFunc(covers, func(c string) bool {
+		return id == c || strings.HasSuffix(c, ":") && strings.HasPrefix(id, c)
+	})
 }
 
 // Clone copies the state, to put back if sending fails.

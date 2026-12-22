@@ -42,33 +42,13 @@ func (m *Model) route(id string) (priv.Tunnel, priv.Route, bool) {
 	return priv.Tunnel{}, priv.Route{}, false
 }
 
-// routeContainer finds the container a route leads to, by the name
-// cloudflared uses to reach it.
-func (m *Model) routeContainer(r priv.Route) (priv.Container, bool) {
-	target := r.Target()
-	if target == "" {
-		return priv.Container{}, false
-	}
-	for _, c := range m.facts.Containers {
-		if c.Name == target {
-			return c, true
-		}
-	}
-	for _, c := range m.facts.Containers {
-		if c.Service == target {
-			return c, true
-		}
-	}
-	return priv.Container{}, false
-}
-
 // routesTo lists the public hostnames that lead into a project, or to a
 // container when the project is "".
 func (m *Model) routesTo(project, container string) []priv.Route {
 	var out []priv.Route
 	for _, t := range m.facts.Tunnels {
 		for _, r := range t.Routes {
-			c, ok := m.routeContainer(r)
+			c, ok := m.facts.RouteContainer(r)
 			if ok && ((project != "" && c.Project == project) || (container != "" && c.Name == container)) {
 				out = append(out, r)
 			}
@@ -195,7 +175,7 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 	b.kv("Address", "https://"+r.Host+r.Path)
 	b.kv("Leads to", r.Service)
 	var fixes []health.Fix
-	c, found := m.routeContainer(r)
+	c, found := m.facts.RouteContainer(r)
 	if found {
 		app := c.Name
 		if c.Project != "" {

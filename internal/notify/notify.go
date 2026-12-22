@@ -41,24 +41,46 @@ var TelegramBase = "https://api.telegram.org"
 
 var client = &http.Client{Timeout: 15 * time.Second}
 
+// Targets are the names of the places the settings send alerts to.
+func Targets(n config.Notify) []string {
+	var out []string
+	if n.NtfyURL != "" {
+		out = append(out, "ntfy")
+	}
+	if n.TelegramToken != "" && n.TelegramChat != "" {
+		out = append(out, "telegram")
+	}
+	if n.WebhookURL != "" {
+		out = append(out, "webhook")
+	}
+	return out
+}
+
+// SendTo delivers m to one target.
+func SendTo(ctx context.Context, target string, n config.Notify, m Message) error {
+	var err error
+	switch target {
+	case "ntfy":
+		err = ntfy(ctx, n, m)
+	case "telegram":
+		err = telegram(ctx, n, m)
+	case "webhook":
+		err = webhook(ctx, n, m)
+	default:
+		err = errors.New("there's no such target")
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", target, err)
+	}
+	return nil
+}
+
 // Send delivers m to every target that's set, and reports the ones that
 // failed.
 func Send(ctx context.Context, n config.Notify, m Message) error {
 	var errs []error
-	if n.NtfyURL != "" {
-		if err := ntfy(ctx, n, m); err != nil {
-			errs = append(errs, fmt.Errorf("ntfy: %w", err))
-		}
-	}
-	if n.TelegramToken != "" && n.TelegramChat != "" {
-		if err := telegram(ctx, n, m); err != nil {
-			errs = append(errs, fmt.Errorf("telegram: %w", err))
-		}
-	}
-	if n.WebhookURL != "" {
-		if err := webhook(ctx, n, m); err != nil {
-			errs = append(errs, fmt.Errorf("webhook: %w", err))
-		}
+	for _, target := range Targets(n) {
+		errs = append(errs, SendTo(ctx, target, n, m))
 	}
 	return errors.Join(errs...)
 }

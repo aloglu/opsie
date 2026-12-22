@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -101,13 +100,13 @@ func opBindLocal(ctx context.Context, args map[string]string) (any, error) {
 	if err != nil {
 		return nil, ErrNoDocker
 	}
-	if out, err := exec.CommandContext(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
+	if out, err := command(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
 		// Put the file back the way it was, and the app with it.
 		// Use a fresh context so rollback still runs if ctx was cancelled/timed out.
 		_ = writeLike(file, old, info)
 		_ = os.Remove(keep)
 		recCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		_ = exec.CommandContext(recCtx, docker, append(base, "up", "--detach")...).Run()
+		_ = command(recCtx, docker, append(base, "up", "--detach")...).Run()
 		cancel()
 		return nil, fmt.Errorf("compose up failed, so the file is back as it was: %s", lastLines(string(out), 2))
 	}
@@ -328,7 +327,7 @@ func opComposeMount(ctx context.Context, args map[string]string) (any, error) {
 	}
 	if !changed {
 		// Already in compose.yaml; still recreate so the running container picks it up.
-		if out, err := exec.CommandContext(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
+		if out, err := command(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("compose up failed: %s", lastLines(string(out), 2))
 		}
 		return "recreated", nil
@@ -348,11 +347,11 @@ func opComposeMount(ctx context.Context, args map[string]string) (any, error) {
 	if err := writeLike(file, []byte(text), info); err != nil {
 		return nil, err
 	}
-	if out, err := exec.CommandContext(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
+	if out, err := command(ctx, docker, append(base, "up", "--detach")...).CombinedOutput(); err != nil {
 		_ = writeLike(file, old, info)
 		_ = os.Remove(keep)
 		recCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		_ = exec.CommandContext(recCtx, docker, append(base, "up", "--detach")...).Run()
+		_ = command(recCtx, docker, append(base, "up", "--detach")...).Run()
 		cancel()
 		return nil, fmt.Errorf("compose up failed, so the file is back as it was: %s", lastLines(string(out), 2))
 	}

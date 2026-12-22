@@ -162,7 +162,7 @@ func (c *Client) Call(ctx context.Context, op string, args map[string]string, ou
 		c.pmu.Unlock()
 	}
 
-	line, err := json.Marshal(request{ID: id, Op: op, Args: args})
+	line, err := json.Marshal(request{ID: id, Op: op, Args: args, Job: jobOf(ctx)})
 	if err != nil {
 		forget()
 		return err

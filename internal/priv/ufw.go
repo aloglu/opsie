@@ -149,20 +149,33 @@ func sshPorts(ctx context.Context) []string {
 	return ports
 }
 
+// ufwFiles are what ufw goes by.
+func ufwFiles() []string {
+	return append(globs("/etc/ufw/*", "/etc/ufw/applications.d/*"), "/etc/default/ufw")
+}
+
+// ufwStatus is whether ufw is on, and what it does with what no rule is about.
+func ufwStatus(ctx context.Context) (Firewall, error) {
+	out, err := verbose.Get(ufwFiles(), func() (string, error) { return output(ctx, "ufw", "status", "verbose") })
+	if err != nil {
+		return Firewall{}, err
+	}
+	return ParseUFW(out), nil
+}
+
 func opRules(ctx context.Context, _ map[string]string) (any, error) {
 	rs := RuleSet{Rules: []Rule{}}
 	if _, err := lookPath("ufw"); err != nil {
 		return rs, nil
 	}
 	rs.Installed = true
-	verbose, err := output(ctx, "ufw", "status", "verbose")
+	fw, err := ufwStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
-	fw := ParseUFW(verbose)
 	rs.Active, rs.Default = fw.Active, fw.Default
 	if rs.Active {
-		out, err := numbered.get(globs("/etc/ufw/*", "/etc/ufw/applications.d/*"), func() (string, error) { return output(ctx, "ufw", "status", "numbered") })
+		out, err := numbered.Get(ufwFiles(), func() (string, error) { return output(ctx, "ufw", "status", "numbered") })
 		if err != nil {
 			return nil, err
 		}

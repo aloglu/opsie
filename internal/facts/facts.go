@@ -55,6 +55,10 @@ type Facts struct {
 	Containers []priv.Container
 	DockerErr  string
 	NoDocker   bool
+	// DockerDown is whether Docker should be running and doesn't answer.
+	DockerDown bool
+	// Paused are the apps that are stopped for a backup, or were lately.
+	Paused []priv.Paused
 
 	Keys    []priv.KeySet
 	KeysErr string
@@ -98,12 +102,33 @@ type Facts struct {
 	ImageChecks []registry.Check
 
 	// Tunnels are the Cloudflare Tunnel connectors running here.
-	Tunnels []priv.Tunnel
+	Tunnels    []priv.Tunnel
+	TunnelsErr string
 
 	// User is who's running opsie, and Session where they're connected
 	// from, for refusing actions that would cut them off.
 	User    string
 	Session Session
+}
+
+// RouteContainer finds the container a tunnel's route leads to, by the name
+// cloudflared uses to reach it.
+func (f Facts) RouteContainer(r priv.Route) (priv.Container, bool) {
+	target := r.Target()
+	if target == "" {
+		return priv.Container{}, false
+	}
+	for _, c := range f.Containers {
+		if c.Name == target {
+			return c, true
+		}
+	}
+	for _, c := range f.Containers {
+		if c.Service == target {
+			return c, true
+		}
+	}
+	return priv.Container{}, false
 }
 
 // Session is how this opsie got here.
@@ -140,6 +165,8 @@ type Gatherer struct {
 	skMu   sync.Mutex
 	skDone bool
 	skFP   string
+
+	sudo priv.SameFiles
 }
 
 // NewGatherer creates a Gatherer with fresh caches.
@@ -290,7 +317,7 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 		do(func() { f.Time = timeSync(ctx) })
 	}
 	if want(DomainSecurity) && account == "" {
-		do(func() { f.PasswordlessSudo = passwordlessSudo(ctx) })
+		do(func() { f.PasswordlessSudo = g.passwordlessSudo(ctx) })
 	}
 
 	if f.Admin.Available {
@@ -325,7 +352,9 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 				if f.DockerErr == priv.ErrNoDocker.Error() {
 					f.DockerErr, f.NoDocker = "", true
 				}
+				f.DockerDown = f.DockerErr != "" && dockerWanted(ctx)
 			})
+			do(func() { f.Paused = priv.ReadPaused() })
 			do(func() { f.HaveLogDefault = call("docker.logdefault", &f.LogDefault) == "" })
 		}
 		if want(DomainImages) {
@@ -337,7 +366,7 @@ func (g *Gatherer) GatherDomains(ctx context.Context, admin priv.Caller, adminEr
 			do(func() { call("reboot.scheduled", &f.Scheduled) })
 		}
 		if want(DomainTunnel) {
-			do(func() { call("tunnel.status", &f.Tunnels) })
+			do(func() { f.TunnelsErr = call("tunnel.status", &f.Tunnels) })
 		}
 	} else {
 		if want(DomainSecurity) {
@@ -485,16 +514,41 @@ func localZone() string {
 }
 
 // passwordlessSudo asks sudo to run `true` without a password, ignoring any
-// cached credentials (-k), so a recent `sudo` doesn't count.
-func passwordlessSudo(ctx context.Context) bool {
+// cached credentials (-k), so a recent `sudo` doesn't count. sudo writes each
+// time down in the system's log, so it's asked again only when its rules, or
+// who's in which group, have changed.
+func (g *Gatherer) passwordlessSudo(ctx context.Context) bool {
 	if _, err := exec.LookPath("sudo"); err != nil {
 		return false
 	}
+	said, _ := g.sudo.Get([]string{"/etc/sudoers", "/etc/sudoers.d", "/etc/group"}, func() (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "sudo", "-k", "-n", "true")
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+		switch err := cmd.Run(); {
+		case err == nil:
+			return "yes", nil
+		case ctx.Err() != nil:
+			return "", ctx.Err()
+		}
+		return "no", nil
+	})
+	return said == "yes"
+}
+
+// dockerWanted reports whether Docker is set to run on this server, for
+// telling one that's broken from one that's off on purpose.
+func dockerWanted(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sudo", "-k", "-n", "true")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	return cmd.Run() == nil
+	out, _ := exec.CommandContext(ctx, "systemctl", "is-enabled", "docker.service", "docker.socket").Output()
+	for _, said := range strings.Fields(string(out)) {
+		if said == "enabled" {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckOnline does the checks that reach outside the server, when the

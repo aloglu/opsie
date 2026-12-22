@@ -58,6 +58,10 @@ const (
 type jobStep struct {
 	name, about string
 	do          func(ctx context.Context, j *job) error
+	// op is the helper's operation it runs, which the helper sees through
+	// though opsie is closed; check is a step that only looks.
+	op    string
+	check bool
 	// down is the step that takes the thing out of service, and up the
 	// one that sees it back, for saying how long it was out.
 	down, up bool
@@ -103,6 +107,10 @@ type job struct {
 	// answer is a job asked for from a failed one (try again, go back):
 	// it runs though the rest are held.
 	answer bool
+	// left is a job the last opsie left to finish by itself, told one that
+	// another dashboard has written down already, and once one that can't be
+	// tried again from here.
+	left, told, once bool
 	// partly is a job that did only some of what it was asked, like
 	// restarting services when one of them wouldn't.
 	partly bool
@@ -202,7 +210,8 @@ func (m *Model) startJob(j *job) tea.Cmd {
 		}
 		m.jobs = kept
 	}
-	if m.modal != nil && m.modal.stage != stageView {
+	// The question it was the answer to is closed.
+	if m.modal != nil && m.modal.stage != stageView && !j.left {
 		m.modal.stage, m.modal.err, m.modal.arrived, m.modal.scroll = stageView, "", false, 0
 		if m.modal.direct {
 			m.closeModal()
@@ -225,7 +234,10 @@ func (m *Model) runNext() tea.Cmd {
 			j.mu.Unlock()
 			continue
 		}
-		j.state, j.started = runRunning, time.Now()
+		j.state = runRunning
+		if j.started.IsZero() {
+			j.started = time.Now()
+		}
 		j.mu.Unlock()
 		return tea.Batch(m.work(j), jobTick())
 	}
@@ -249,9 +261,14 @@ func (m *Model) tickJobs() tea.Cmd {
 func (m *Model) work(j *job) tea.Cmd {
 	return func() tea.Msg {
 		ctx := priv.WithProgress(context.Background(), j.print)
+		ran := false
 		for i, s := range j.steps {
 			j.mu.Lock()
-			if i > 0 && j.stopAfter {
+			if s.state == stepDone {
+				j.mu.Unlock()
+				continue // a job that was left to finish starts where it was
+			}
+			if ran && j.stopAfter {
 				for _, r := range j.steps[i:] {
 					r.state = stepSkipped
 				}
@@ -259,12 +276,19 @@ func (m *Model) work(j *job) tea.Cmd {
 				j.mu.Unlock()
 				return jobDoneMsg{j}
 			}
-			s.state, s.started = stepNow, time.Now()
+			ran = true
+			s.state = stepNow
+			if s.started.IsZero() {
+				s.started = time.Now()
+			}
 			j.last = ""
+			part := j.partOf(i)
 			j.mu.Unlock()
-			err := s.do(ctx, j)
+			err := s.do(priv.WithJob(ctx, part), j)
 			j.mu.Lock()
-			s.ended = time.Now()
+			if s.ended.IsZero() {
+				s.ended = time.Now()
+			}
 			if err != nil {
 				s.state = stepFailed
 				j.err = err.Error()
@@ -293,6 +317,11 @@ func (m *Model) work(j *job) tea.Cmd {
 func (m *Model) jobDone(j *job) tea.Cmd {
 	j.mu.Lock()
 	j.ended = time.Now()
+	for _, s := range j.steps {
+		if j.left && !s.ended.IsZero() {
+			j.ended = s.ended
+		}
+	}
 	state := j.state
 	// How long it was out, from the step that took it down to the check
 	// that saw it back.
@@ -425,7 +454,7 @@ func (m *Model) caller() priv.Caller {
 // opStep is a step that runs one helper operation.
 func (m *Model) opStep(name, about, op string, args map[string]string) *jobStep {
 	runner := m.runner()
-	return &jobStep{name: name, about: about, do: func(ctx context.Context, j *job) error {
+	return &jobStep{name: name, about: about, op: op, do: func(ctx context.Context, j *job) error {
 		var out json.RawMessage
 		err := runner.Run(ctx, op, args, &out)
 		j.mu.Lock()
@@ -517,7 +546,13 @@ func (m *Model) jobFor(f health.Fix, keys []string) *job {
 			}
 		}
 	}
-	j.after = func(m *Model, j *job) tea.Cmd {
+	j.after = afterFix(f)
+	return j
+}
+
+// afterFix is what follows an action: what it changed is looked at again.
+func afterFix(f health.Fix) func(*Model, *job) tea.Cmd {
+	return func(m *Model, j *job) tea.Cmd {
 		j.mu.Lock()
 		raw, failed := j.raw, j.state == runFailed
 		var err error
@@ -527,7 +562,6 @@ func (m *Model) jobFor(f health.Fix, keys []string) *job {
 		j.mu.Unlock()
 		return m.fixDone(fixDoneMsg{fix: f, out: raw, err: err, job: j})
 	}
-	return j
 }
 
 // funcJob is a job of one step that does its work in this process, like
@@ -738,7 +772,7 @@ func (m *Model) checkStep(project, container string) *jobStep {
 	if len(urls) > 0 {
 		about += ", " + human.Plural(len(urls), "site answers", "sites answer")
 	}
-	return &jobStep{name: "See that it works", about: about, up: true, do: func(ctx context.Context, j *job) error {
+	return &jobStep{name: "See that it works", about: about, up: true, check: true, do: func(ctx context.Context, j *job) error {
 		var found []string
 		// Running, and healthy if it has a check.
 		if project != "" && len(up) > 0 {
@@ -787,7 +821,7 @@ func (m *Model) checkStep(project, container string) *jobStep {
 // stoppedStep sees that what was stopped did stop.
 func (m *Model) stoppedStep(project, container string) *jobStep {
 	admin := m.caller()
-	return &jobStep{name: "See that it stopped", do: func(ctx context.Context, j *job) error {
+	return &jobStep{name: "See that it stopped", check: true, do: func(ctx context.Context, j *job) error {
 		var list []priv.Container
 		if err := admin.Call(ctx, "docker.list", nil, &list); err != nil {
 			return err
@@ -806,7 +840,7 @@ func (m *Model) stoppedStep(project, container string) *jobStep {
 
 // unitStep sees that a service runs after it's started.
 func unitStep(unit string) *jobStep {
-	return &jobStep{name: "See that it runs", about: "systemctl is-active " + unit, up: true, do: func(ctx context.Context, j *job) error {
+	return &jobStep{name: "See that it runs", about: "systemctl is-active " + unit, up: true, check: true, do: func(ctx context.Context, j *job) error {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		state := ""

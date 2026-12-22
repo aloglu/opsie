@@ -85,6 +85,11 @@ func (s *Server) callAction(ctx context.Context, op string, args map[string]stri
 		}
 		return nil, nil, errors.New("admin access unavailable")
 	}
+	if access, ok := priv.OpAccess(op); ok && access != priv.AccessRead {
+		// What changes the server is seen through, though whoever asked for
+		// it may lose their connection meanwhile.
+		ctx = context.WithoutCancel(ctx)
+	}
 	var raw json.RawMessage
 	err := s.runner.Run(ctx, op, args, &raw)
 	if err != nil {

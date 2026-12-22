@@ -39,6 +39,8 @@ type runRecord struct {
 	Last    []string  `json:"last_words,omitempty"`
 	// Partly is a job that did only some of what it was asked.
 	Partly bool `json:"partly,omitempty"`
+	// Left is a job that went on after opsie was closed.
+	Left bool `json:"left,omitempty"`
 }
 
 func (r runRecord) failed() bool { return r.State == "failed" }
@@ -50,7 +52,7 @@ func recordOf(j *job) runRecord {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	r := runRecord{ID: j.id, Title: j.title, Done: j.done, Keys: j.keys, Started: j.started, Ended: j.ended,
-		Err: j.err, Result: j.result, Meant: j.meant, Out: append([]string{}, j.out...), Last: append([]string{}, j.lastWords...), Partly: j.partly}
+		Err: j.err, Result: j.result, Meant: j.meant, Out: append([]string{}, j.out...), Last: append([]string{}, j.lastWords...), Partly: j.partly, Left: j.left}
 	switch j.state {
 	case runFailed:
 		r.State = "failed"
@@ -86,7 +88,7 @@ func (m *Model) saveRun(j *job) {
 		m.runs = m.runs[len(m.runs)-maxRuns:]
 	}
 	path := m.runsFile()
-	if path == "" || m.env.Paths.State == "" {
+	if path == "" || m.env.Paths.State == "" || j.told {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)

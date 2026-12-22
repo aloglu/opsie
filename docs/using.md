@@ -22,7 +22,7 @@ Issues that need your attention appear first on **Overview** and at the top of t
 | `l` | Open logs for the selected container or service |
 | `r` or `F5` | Refresh all checks immediately and report changes |
 | `?` | Show all keyboard shortcuts |
-| `q` | Quit opsie |
+| `q` | Quit opsie (asks first while an action is running) |
 
 The bottom bar displays the active keys for your current view. Mouse and touch work everywhere:
 
@@ -90,6 +90,8 @@ When you run an action (such as updating or restarting an app), opsie shows each
 - Press `esc` to leave the job running in the background. The top bar shows progress and completion status.
 - Starting a second action queues it automatically.
 - If a step fails, opsie stops, shows the error and recent container logs, pauses queued jobs, and offers **Retry** or **Roll back** (for failed updates).
+- If you quit while a job is running, opsie asks first. The current step finishes in the background. Later steps and queued jobs do not run.
+- If your connection drops, the current step also finishes. The next time you open opsie, it shows how that step ended.
 - Past job records are saved in `~/.local/state/opsie/runs.jsonl` and can be viewed in **Logs → opsie's own** or **Overview → Everything that happened**.
 
 ## Logs

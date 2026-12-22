@@ -10,7 +10,7 @@ Checks and actions that require root privileges (reading SSH config, inspecting 
 sudo -n opsie helper
 ```
 
-The helper accepts only a fixed set of built-in requests and rejects arbitrary commands. It exits automatically when you close opsie.
+The helper accepts only a fixed set of built-in requests and rejects arbitrary commands. It exits when you close opsie, after it finishes any change in progress. It saves the result in `/var/lib/opsie/left` (readable only by `root`) so opsie can show it the next time you open it.
 
 ### If your sudo requires a password
 

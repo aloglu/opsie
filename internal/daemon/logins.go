@@ -44,8 +44,8 @@ func KeyName(f facts.Facts, l priv.Login) string {
 	return ""
 }
 
-// loginAlerts works out which new logins to tell about and returns a commit
-// function that records them once delivery succeeds.
+// loginAlerts works out which new logins to tell about, and returns what
+// records that they have been.
 func loginAlerts(dir string, f facts.Facts, n config.Notify, host string, now time.Time) ([]notify.Message, func()) {
 	l, _ := ReadLogins(dir)
 	fresh, first := l.Step(f.Failures.Accepted, now)

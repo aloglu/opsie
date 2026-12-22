@@ -75,7 +75,7 @@ opsie uninstall
 opsie lists everything it will remove and asks for confirmation:
 
 - The login summary hook (`opsie motd`).
-- The background checks service (`opsie.service`) and its history (requires `sudo`).
+- The background checks service (`opsie.service`) and its history (requires `sudo`). Without the service, any backup state in `/var/lib/opsie` (requires `sudo`).
 - The MCP service (`opsie-mcp.service`) (requires `sudo`).
 - Configuration files, audit log, and the `opsie` binary.
 

@@ -52,9 +52,9 @@ opsie runs the following checks every 30 seconds (configurable via `check_second
 | Check | What it verifies |
 |---|---|
 | CPU load, memory, swap | Load per CPU core, available memory, and swap usage against configured thresholds |
-| Disks | Used space and inode usage on all real filesystems |
+| Disks | Used space and inode usage on all real filesystems, and drives that do not respond |
 | Services | Systemd units in the `failed` state |
-| Containers | Unhealthy Docker containers, restart loops, and containers that exited with errors |
+| Containers | Unhealthy Docker containers, restart loops, containers that exited with errors, and Docker not responding. Containers you stopped are not issues |
 | Restart required | Whether an installed package update (such as a kernel) requires a reboot |
 | SSH login | Whether SSH password authentication or root password login is enabled |
 | SSH keys | Number of authorized SSH keys per user |

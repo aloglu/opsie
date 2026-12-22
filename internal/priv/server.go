@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -20,7 +22,10 @@ func Timeout(op string) time.Duration {
 	switch op {
 	case "backup.create", "backup.restore", "backup.verify":
 		return 12 * time.Hour
-	case "compose.update", "compose.rollback", "compose.up", "backup.size", "apt.autoremove", "disk.usage", "apt.update", "apt.upgrade", "apt.auto-on", "fail2ban.install", "ufw.install":
+	case "apt.upgrade", "apt.autoremove":
+		// Stopped halfway, these leave packages that don't work.
+		return 3 * time.Hour
+	case "compose.update", "compose.rollback", "compose.up", "backup.size", "disk.usage", "apt.update", "apt.auto-on", "fail2ban.install", "ufw.install":
 		return 30 * time.Minute
 	}
 	return 3 * time.Minute
@@ -28,44 +33,131 @@ func Timeout(op string) time.Duration {
 
 // Serve answers requests from in until it closes, which happens when the
 // dashboard exits. Requests run concurrently.
+//
+// What's being read then is dropped, but what changes the server is always
+// seen through, whether opsie was quit or the connection broke: an update
+// that's killed halfway can leave an app, or the packages, in pieces. How it
+// went is left for the next dashboard (see Left).
 func Serve(in io.Reader, out io.Writer) error {
 	if os.Geteuid() != 0 {
 		return errors.New("the helper runs as root; opsie starts it with sudo")
 	}
-	serveCtx, cancelServe := context.WithCancel(context.Background())
-	defer cancelServe()
-	dec := json.NewDecoder(bufio.NewReaderSize(in, 64<<10))
-	enc := json.NewEncoder(out)
+	// A broken connection hangs up on the helper, and its output has nowhere
+	// to go. Go ends a process for each of these unless they're asked for.
+	signals := make(chan os.Signal, 8)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGPIPE, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	stop := make(chan struct{})
+	go func() {
+		for s := range signals {
+			if s == syscall.SIGTERM {
+				close(stop)
+				return
+			}
+		}
+	}()
+	go func() { _, _ = ResumePaused(context.Background()) }()
+	return serve(in, out, stop)
+}
+
+// readsEnd is how long what's only being read gets to stop.
+const readsEnd = 5 * time.Second
+
+func serve(in io.Reader, out io.Writer, stop <-chan struct{}) error {
+	readCtx, dropReads := context.WithCancel(context.Background())
+	defer dropReads()
 	var (
 		wmu sync.Mutex
-		wg  sync.WaitGroup
+		enc = json.NewEncoder(out)
+
+		reading, changing sync.WaitGroup
+
+		mu    sync.Mutex
+		doing = map[uint64]*Left{} // the changes being made
+		alone bool                 // nobody waits for them any more
 	)
-	for {
-		var req request
-		if err := dec.Decode(&req); err != nil {
-			cancelServe()
-			wg.Wait()
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
+	answer := func(r response) {
+		wmu.Lock()
+		_ = enc.Encode(r)
+		wmu.Unlock()
+	}
+	run := func(ctx context.Context, req request) response {
+		// What the operation prints on the way goes back as it prints it,
+		// ahead of the answer.
+		return handle(WithProgress(ctx, func(line string) {
+			answer(response{ID: req.ID, Progress: line})
+		}), req)
+	}
+	start := func(req request) {
+		if access, ok := OpAccess(req.Op); !ok || access == AccessRead {
+			reading.Add(1)
+			go func() {
+				defer reading.Done()
+				answer(run(readCtx, req))
+			}()
+			return
 		}
-		wg.Add(1)
+		l := newLeft(req)
+		mu.Lock()
+		doing[req.ID] = l
+		mu.Unlock()
+		changing.Add(1)
 		go func() {
-			defer wg.Done()
-			// What the operation prints on the way goes back as it
-			// prints it, ahead of the answer.
-			ctx := WithProgress(serveCtx, func(line string) {
-				wmu.Lock()
-				_ = enc.Encode(response{ID: req.ID, Progress: line})
-				wmu.Unlock()
-			})
-			resp := handle(ctx, req)
-			wmu.Lock()
-			_ = enc.Encode(resp)
-			wmu.Unlock()
+			defer changing.Done()
+			resp := run(context.Background(), req)
+			mu.Lock()
+			delete(doing, req.ID)
+			left := alone
+			mu.Unlock()
+			if left {
+				l.finish(resp)
+				return
+			}
+			answer(resp)
 		}()
 	}
+
+	requests, ended := make(chan request), make(chan error, 1)
+	go func() {
+		dec := json.NewDecoder(bufio.NewReaderSize(in, 64<<10))
+		for {
+			var req request
+			if err := dec.Decode(&req); err != nil {
+				ended <- err
+				return
+			}
+			requests <- req
+		}
+	}()
+	var err error
+	for open := true; open; {
+		select {
+		case req := <-requests:
+			start(req)
+		case err = <-ended:
+			open = false
+		case <-stop:
+			open = false
+		}
+	}
+	dropReads()
+	mu.Lock()
+	alone = true
+	for _, l := range doing {
+		l.leave()
+	}
+	mu.Unlock()
+	changing.Wait()
+	done := make(chan struct{})
+	go func() { reading.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(readsEnd):
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
 }
 
 func handle(parent context.Context, req request) (resp response) {

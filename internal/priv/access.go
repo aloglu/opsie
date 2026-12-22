@@ -51,6 +51,7 @@ var opAccess = map[string]Access{
 	"unit.logs":         AccessRead,
 	"memory.kills":      AccessRead,
 	"logs.read":         AccessRead,
+	"actions.left":      AccessRead,
 
 	// Routine mutations
 	"unit.restart":         AccessMutate,

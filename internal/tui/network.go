@@ -294,7 +294,7 @@ func (m *Model) sitesTable() design.Table {
 		for _, r := range tn.Routes {
 			n++
 			row := design.Line{ID: routeID(r), Name: r.Host + r.Path, Text: "public"}
-			c, found := m.routeContainer(r)
+			c, found := m.facts.RouteContainer(r)
 			if found {
 				row.Side = appOf(c)
 			} else {

@@ -13,6 +13,10 @@ Open any Docker app and select **Backups**:
 - **Live backup:** Copies files without stopping the app (asks for confirmation because active databases may need recovery after restore).
 - **Verify:** Checks an archive end-to-end against its checksum and confirms it decrypts and unpacks completely without modifying the running app.
 
+opsie makes one backup at a time, even if the dashboard, the background service, and an AI agent all ask for one. The others wait.
+
+If a backup is interrupted (for example, the server restarts), opsie starts the app again and deletes the unfinished archive. The [background service](background-checks.md) does this within a minute. Without the service, opsie does it the next time you open it.
+
 Backups are saved to `~/opsie-backups` (configurable to any path under your home directory, `/mnt`, `/media`, `/srv`, or `/var/backups`), owned by your user, keeping the newest 5 backups per app by default.
 
 ### Scheduled backups

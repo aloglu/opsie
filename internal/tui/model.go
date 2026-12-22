@@ -96,6 +96,9 @@ type Model struct {
 	admin *priv.Client
 	// fakeAdmin stands in for the helper in tests.
 	fakeAdmin priv.Caller
+	// leftAsked is whether the helper was asked what the last opsie left to
+	// finish.
+	leftAsked bool
 	adminErr  error
 
 	results []health.Result
@@ -572,11 +575,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.clean = cleanState{}
 			}
 		}
-		var disk tea.Cmd
+		var disk, left tea.Cmd
 		if _, ok := m.du["/"]; !ok && msg.err == nil {
 			disk = m.loadDu("/") // never measured: it takes a while
 		}
-		return m, tea.Batch(m.gather(), m.tabPoll(), m.pollDocker(), m.loadCron(), m.loadBackups(false), m.fetchLogs(), disk)
+		if msg.err == nil {
+			left = m.loadLeft()
+		}
+		return m, tea.Batch(left, m.gather(), m.tabPoll(), m.pollDocker(), m.loadCron(), m.loadBackups(false), m.fetchLogs(), disk)
 
 	case factsDueMsg:
 		if time.Time(msg).Equal(m.nextFacts) {
@@ -782,6 +788,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case jobTickMsg:
 		return m, m.tickJobs()
 
+	case leftMsg:
+		return m, m.takeLeft(msg)
+
 	case unlockDoneMsg:
 		if msg.err != nil {
 			return m, m.setFlash("Not unlocked: "+msg.err.Error(), flashError, 5*time.Second)
@@ -793,7 +802,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.setFlash("Update didn't finish: "+msg.err.Error(), flashError, 8*time.Second)
 		}
 		m.Reexec = true
-		return m, m.quit()
+		return m, m.leave()
 
 	case countdownMsg:
 		return m, m.countdownTick(int(msg))
@@ -856,11 +865,4 @@ func (m *Model) setFlash(text string, kind flashKind, d time.Duration) tea.Cmd {
 	id := m.flash.id + 1
 	m.flash = flash{text: text, kind: kind, id: id, until: time.Now().Add(d)}
 	return tea.Tick(d, func(time.Time) tea.Msg { return flashExpiredMsg(id) })
-}
-
-func (m *Model) quit() tea.Cmd {
-	if m.admin != nil {
-		m.admin.Close()
-	}
-	return tea.Sequence(m.saveLastSeen(), tea.Quit)
 }

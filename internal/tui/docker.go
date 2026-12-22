@@ -206,8 +206,9 @@ func (m *Model) statsLater(every time.Duration) tea.Cmd {
 func (m *Model) dfUpdated(msg dfMsg) {
 	d := &m.dock
 	d.dfBusy = false
+	d.dfAt = time.Now() // one that failed waits its turn as well
 	if msg.err == nil {
-		d.df, d.dfAt, d.unused = msg.df, time.Now(), msg.unused
+		d.df, d.unused = msg.df, msg.unused
 		m.evaluate()
 	}
 }
@@ -300,7 +301,7 @@ func (m *Model) containerLook(c priv.Container) (health.Status, string) {
 	switch {
 	case c.State == "running" && c.Health == "unhealthy", c.State == "restarting", c.State == "dead":
 		return health.Crit, t.dangerText.Bold(true).Render("✗")
-	case c.State == "exited" && c.Exit != 0:
+	case c.Crashed():
 		return health.Warn, t.warnText.Bold(true).Render("▲")
 	case c.State == "running" && c.Restarts >= 3:
 		return health.Warn, t.warnText.Render("●")

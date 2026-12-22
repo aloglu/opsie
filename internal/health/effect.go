@@ -43,7 +43,7 @@ var effects = map[string]Effect{
 	"unlock": Starts, "mcp:turnon": Starts, "job:retry": Starts, "job:resume": Starts,
 	"config:set": Changes, "config:add": Changes, "config:name": Changes, "config:unset": Changes, "motd": Changes,
 	"mcp:newsecret": Changes, "backupkey:new": Changes, "backupcopy": Changes, "move": Changes,
-	"update": Interrupts, "move:pack": Interrupts, "job:stop": Interrupts, "job:back": Interrupts,
+	"quit": Interrupts, "update": Interrupts, "move:pack": Interrupts, "job:stop": Interrupts, "job:back": Interrupts,
 	"config:remove": Ends, "job:drop": Ends, "job:dropheld": Ends,
 	"backupkey:remove": Destroys,
 

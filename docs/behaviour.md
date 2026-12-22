@@ -275,7 +275,7 @@ Overview and the pages with a time have a moment, shared by all day pages; the w
 | `m` | On a phone, the menu |
 | `r` | Check everything again |
 | `?` | All the keys |
-| `q` | Closes what's open; on a page, quits |
+| `q` | Closes what's open; on a page, quits. While something is being done it asks first, as `ctrl+c` does everywhere |
 | Logs | `f` filter the lines, `v` only errors, `e` `E` the next error down the list and up it, `[` `]` the one before and after in time, `s` another log, `o` opsie's own, `g` follow the newest |
 
 `h` and `l` aren't left and right on a page: `l` is the log. There are no letters that belong to one page but Logs' (1.2.1 had `s`, `c`, `t` and `a`): what they did is an item, or in Find.
@@ -357,6 +357,8 @@ Every action is a job with steps and a check at the end ([design.md](design.md),
 - While it runs, the details it was asked from show its steps in the place of the facts, and leave out what it means and the charts: what it does, how long it has taken, the last line it printed.
 - The pages' row says what runs (right end; on a phone, the row above the tabs), and what came of it until it's been seen.
 - `esc` leaves it running.
+- Quitting while one runs asks, like every question: *Quit?*, with Cancel lit. It says what becomes of the step it's on (it finishes by itself, or stops where it is when opsie itself does the work, or only the check is left), which steps don't run any more, and how many actions wait behind it. It keeps up with the job while it's open. Cancel goes back to what was open, a question included. `ctrl+c` again quits.
+- What was left to finish shows as the job it was the next time opsie opens, with its own times. It doesn't close what's open. Steps that didn't run say "Stopped before the next step, as opsie was closed."
 - Logs keeps what it did, under opsie's own.
 
 The owner finds the way 1.2.1 shows jobs "a usability nightmare" (issue 2 of the project) without saying yet what hurt. Carry over how jobs *work*, keep how they're *shown* simple, and ask before building more than this.

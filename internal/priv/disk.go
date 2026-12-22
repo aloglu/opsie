@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -99,7 +98,7 @@ func opDiskUsage(ctx context.Context, args map[string]string) (any, error) {
 	}
 	// du exits with an error for folders it can't read (like /proc's), but
 	// still measures the rest.
-	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+	out, err := command(ctx, argv[0], argv[1:]...).Output()
 	if len(out) == 0 && err != nil {
 		return nil, err
 	}
@@ -195,7 +194,7 @@ func simulateAutoremove(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, path, "-s", "-o", "Debug::NoLocking=1", "autoremove", "--purge")
+	cmd := command(ctx, path, "-s", "-o", "Debug::NoLocking=1", "autoremove", "--purge")
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	return string(out), err

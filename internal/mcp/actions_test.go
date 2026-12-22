@@ -110,3 +110,29 @@ func TestDestructiveActionsAllowedWhenEnabled(t *testing.T) {
 		t.Fatalf("unexpected audit entries: %+v", entries)
 	}
 }
+
+// ctxCaller notes whether what it was asked for was cancelled.
+type ctxCaller struct {
+	fakeCaller
+	cancelled map[string]bool
+}
+
+func (c *ctxCaller) Call(ctx context.Context, op string, args map[string]string, out any) error {
+	c.cancelled[op] = ctx.Err() != nil
+	return c.fakeCaller.Call(ctx, op, args, out)
+}
+
+// An action goes on when whoever asked for it loses their connection.
+func TestActionOutlivesItsRequest(t *testing.T) {
+	c := &ctxCaller{fakeCaller: fakeCaller{alive: true}, cancelled: map[string]bool{}}
+	s := New(context.Background(), Options{Env: testEnv(t), Caller: c, Policy: ops.AllowAll})
+	defer s.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := s.callAction(ctx, "docker.restart", map[string]string{"container": "web"}); err != nil {
+		t.Fatal(err)
+	}
+	if was, asked := c.cancelled["docker.restart"]; !asked || was {
+		t.Errorf("asked %v, cancelled %v", asked, was)
+	}
+}

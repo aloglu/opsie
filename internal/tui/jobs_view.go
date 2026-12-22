@@ -62,8 +62,8 @@ func (m *Model) jobContent(j *job) content {
 		say(t.dangerText.Render("✗ " + j.err))
 		c.logTitle, c.log = lastWords(j.lastWords)
 	case runStopped:
-		word = "stopped, as asked"
-		say(t.warnText.Render("▲ Stopped before the next step, as asked."))
+		word = "stopped"
+		say(t.warnText.Render(stoppedWhy(j.left)))
 	}
 	if !j.state.over() && j.meaning != "" {
 		say(j.meaning)
@@ -73,6 +73,14 @@ func (m *Model) jobContent(j *job) content {
 		c.steps = append(c.steps, m.drawnStep(s, j))
 	}
 	return c
+}
+
+// stoppedWhy is why a job didn't go on to its next step.
+func stoppedWhy(left bool) string {
+	if left {
+		return "▲ Stopped before the next step, as opsie was closed."
+	}
+	return "▲ Stopped before the next step, as asked."
 }
 
 // outcome is what came of an action that worked, or partly did.
@@ -212,7 +220,7 @@ func (m *Model) withJobs(key string, d detail) detail {
 	if state.over() {
 		lead.seen = true
 	}
-	stopAsked, back, backTo, steps := lead.stopAfter, lead.back, lead.backTo, len(lead.steps)
+	stopAsked, back, backTo, steps, once := lead.stopAfter, lead.back, lead.backTo, len(lead.steps), lead.once
 	lead.mu.Unlock()
 
 	b := &detailBuilder{t: t}
@@ -272,7 +280,9 @@ func (m *Model) withJobs(key string, d detail) detail {
 			}
 			fixes = append(fixes, health.Fix{Label: "Roll back", Special: "job:back:" + sid})
 		}
-		fixes = append(fixes, health.Fix{Label: "Retry", Special: "job:retry:" + sid})
+		if !once {
+			fixes = append(fixes, health.Fix{Label: "Retry", Special: "job:retry:" + sid})
+		}
 	}
 	if m.anyHeld() {
 		fixes = append(fixes, health.Fix{Label: "Continue", Special: "job:resume"},
@@ -410,7 +420,7 @@ func (m *Model) runDetail(id string, b *detailBuilder) detail {
 		b.text("✗ "+r.Err, t.dangerText)
 	case "stopped":
 		status, word = health.Warn, "stopped"
-		b.text("▲ Stopped before the next step, as asked.", t.warnText)
+		b.text(stoppedWhy(r.Left), t.warnText)
 	default:
 		result := ""
 		if r.Result != "" {

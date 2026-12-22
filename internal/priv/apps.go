@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -75,7 +74,7 @@ func opComposeUp(ctx context.Context, args map[string]string) (any, error) {
 			return nil, fmt.Errorf("less than 1 GB is free for Docker, which may not be enough to download or build this app's images; free up space first")
 		}
 	}
-	cmd := exec.CommandContext(ctx, path, "compose", "--project-directory", dir, "up", "--detach")
+	cmd := command(ctx, path, "compose", "--project-directory", dir, "up", "--detach")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

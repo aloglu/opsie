@@ -2,6 +2,7 @@ package health
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,21 +32,29 @@ func OriginDown(o priv.OriginError, visits []sites.Result) bool {
 // tunnels checks each Cloudflare Tunnel connector: that it runs, that it's
 // connected, and that the apps behind its hostnames answer.
 func tunnels(f facts.Facts) []Result {
+	if f.TunnelsErr != "" {
+		return []Result{{ID: "tunnels", Status: Unknown, Title: "Tunnel", Summary: "unknown", Detail: []string{"cloudflared couldn't be looked for: " + f.TunnelsErr + "."}, Covers: []string{"tunnel:", "site:"}}}
+	}
 	var out []Result
 	for _, t := range f.Tunnels {
+		_, backup := pausedNow(f, t.Project)
 		r := Result{ID: "tunnel:" + t.Name, Title: "Tunnel", Fixes: TunnelFixes(t)}
 		if len(f.Tunnels) > 1 {
 			r.Title = "Tunnel " + t.Name
 		}
 		var down []string
 		for _, o := range t.Origins {
-			if OriginDown(o, f.Sites) {
+			if OriginDown(o, f.Sites) && !wasPaused(f, t, o.Host, o.Last) {
 				down = append(down, o.Host)
 			}
 		}
 		switch {
+		case backup && (!t.Running || t.HaveReady && t.Ready == 0):
+			r.Status, r.Summary, r.Held = Info, "stopped for its backup", true
+			r.Detail = []string{"The sites behind it are unreachable until its backup is done and it's connected again."}
 		case !t.Running:
 			r.Status, r.Summary = Crit, "stopped"
+			r.Covers = []string{"site:"} // they aren't visited while it is
 			r.Detail = []string{"cloudflared isn't running, so every site behind the tunnel is unreachable from the internet."}
 		case t.HaveReady && t.Ready == 0:
 			r.Status, r.Summary = Crit, "not connected"
@@ -57,7 +66,7 @@ func tunnels(f facts.Facts) []Result {
 				r.Summary = human.Plural(len(down), "site", "sites") + " down"
 			}
 			for _, o := range t.Origins {
-				if OriginDown(o, f.Sites) {
+				if slices.Contains(down, o.Host) {
 					r.Detail = append(r.Detail, fmt.Sprintf("%s: %s (%s in the last hour).", o.Host, o.Error, human.Plural(o.Recent, "failed request", "failed requests")))
 				}
 			}
@@ -109,7 +118,14 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 		if !s.CertExpires.IsZero() {
 			days = int(time.Until(s.CertExpires).Hours() / 24)
 		}
+		app, backup := "", false
+		if s.Bad() {
+			app, backup = pausedBehind(f, s)
+		}
 		switch {
+		case backup:
+			r.Status, r.Summary, r.Held = Info, "waiting for a backup", true
+			r.Detail = []string{s.URL + " doesn't answer as it should while " + app + " is backed up. It counts as a problem if it's still so once that's done."}
 		case s.Bad() && s.BadFor() < after:
 			// A bad visit is usually a blip, so it's visited again soon
 			// and only counts once the trouble has lasted. It's timed

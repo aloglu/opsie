@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	osuser "os/user"
 	"path/filepath"
 	"regexp"
@@ -418,7 +417,7 @@ func opSessionKey(ctx context.Context, args map[string]string) (any, error) {
 	if err != nil {
 		return "", nil
 	}
-	cmd := exec.CommandContext(ctx, jpath, "--since", "-30d", "--no-pager", "--quiet",
+	cmd := command(ctx, jpath, "--since", "-30d", "--no-pager", "--quiet",
 		"-o", "short-unix", "-u", "ssh.service", "-u", "sshd.service", "--grep", "Accepted publickey")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -890,7 +889,7 @@ func aptGet(ctx context.Context, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, path, append([]string{"-y", "-q",
+	cmd := command(ctx, path, append([]string{"-y", "-q",
 		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}, args...)...)
 	// needrestart, if installed, only lists what needs restarting; opsie
 	// shows that in Settings.

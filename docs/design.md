@@ -56,6 +56,8 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
   - Runs in the background if you press `esc`; the top bar displays active and completed job status (`TestActionRunsAsAJob`).
   - Queues additional actions one at a time, with **Stop after step** available (`TestSecondActionQueues`, `TestStopAfterThisStep`).
   - Stops on failure, displays the failing step and recent container logs, holds queued jobs until you choose **Continue** or **Discard rest**, and offers **Retry** or **Roll back** (`TestFailureHoldsTheRest`).
+  - Asks before quitting while a job runs, and says what happens to it (`TestQuitAsksWhileSomethingIsDone`, `TestQuitSaysWhatHappens`).
+  - Finishes the current step if opsie closes or the connection drops, then shows the result the next time opsie opens (`TestChangesAreSeenThrough`, `TestLeftJobIsPickedUp`).
   - Persists every job record to disk so you can inspect past runs later (`TestRunsAreKept`, `TestRemovingShowsItsRun`).
 - **Cached data states its age.** On launch, opsie immediately fills every page with last-seen data and shows how old it is until fresh checks finish (`TestLaunchShowsLastSeen`, `TestEveryPageIsRemembered`, `TestMeasuringKeepsTheLast`).
 

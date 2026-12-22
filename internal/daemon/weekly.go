@@ -145,19 +145,15 @@ type weeklyState struct {
 	Last time.Time `json:"last"`
 }
 
-// weeklyStep sends the summary when it's due. It reports whether a summary
-// was sent and any delivery error.
-func weeklyStep(dir, when string, now time.Time, build func() notify.Message, send func(notify.Message) error) (bool, error) {
+// weeklyStep sends the summary when it's due.
+func weeklyStep(dir, when string, now time.Time, build func() notify.Message, send func(notify.Message)) {
 	path := filepath.Join(dir, weeklyFile)
 	var s weeklyState
 	readJSON(path, &s)
 	if !weeklyDue(now, when, s.Last) {
-		return false, nil
+		return
 	}
-	if err := send(build()); err != nil {
-		return false, err
-	}
+	send(build())
 	s.Last = now
 	saveJSON(path, s, 0o644)
-	return true, nil
 }

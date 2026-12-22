@@ -274,9 +274,18 @@ func StaleFixes(unit string) []Fix {
 
 // --- checks ---
 
+// unread reports whether something that's there couldn't be read, rather than
+// it not being there, or being read only with admin access.
+func unread(f facts.Facts, err string) bool {
+	return f.Admin.Available && !strings.HasSuffix(err, "isn't installed")
+}
+
 func updates(f facts.Facts, now time.Time) []Result {
 	if f.AptErr != "" {
-		return nil
+		if !unread(f, f.AptErr) {
+			return nil
+		}
+		return []Result{{ID: "updates", Status: Unknown, Title: "Updates", Summary: "unknown", Detail: []string{"apt couldn't be asked: " + f.AptErr + "."}, Covers: []string{"updates:"}}}
 	}
 	a := f.Apt
 	var out []Result
@@ -326,7 +335,10 @@ func updates(f facts.Facts, now time.Time) []Result {
 
 func logins(f facts.Facts) []Result {
 	if f.FailuresErr != "" {
-		return nil
+		if !unread(f, f.FailuresErr) {
+			return nil
+		}
+		return []Result{{ID: "logins", Status: Unknown, Title: "Failed logins", Summary: "unknown", Detail: []string{"SSH's log couldn't be read: " + f.FailuresErr + "."}}}
 	}
 	n := f.Failures.Total
 	tab := Fix{Label: "Open Security", Special: "tab:security"}

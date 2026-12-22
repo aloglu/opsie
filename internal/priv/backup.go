@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -18,7 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -104,7 +102,6 @@ func isTunnel(folder string) bool {
 }
 
 var (
-	backupMu     sync.Mutex // one backup or restore at a time
 	backupNameRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*)-(\d{8}-\d{6})\.tar\.gz(\.age)?$`)
 	asideNameRe  = regexp.MustCompile(`(^opsie-before-restore-|\.before-restore-)\d{8}-\d{6}$`)
 )
@@ -303,8 +300,11 @@ func startAgain(ids []string) error {
 }
 
 func opBackupCreate(ctx context.Context, args map[string]string) (any, error) {
-	backupMu.Lock()
-	defer backupMu.Unlock()
+	unlock, err := lockBackups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	account := caller(args)
 	// Check everything before making the backup folder.
 	dir, err := backupDir(args["dir"], account, false)
@@ -356,17 +356,20 @@ func opBackupCreate(ctx context.Context, args map[string]string) (any, error) {
 	tmp := filepath.Join(dir, "."+name+".partial")
 	uid, gid := owner(account)
 
+	startUp := func() error { return nil }
 	if m.Stopped && len(p.running) > 0 {
+		paused := Paused{Project: m.Project, Containers: p.running, Since: now, Partial: tmp}
+		if err := paused.save(); err != nil {
+			return nil, fmt.Errorf("the app wasn't stopped, as opsie couldn't note down to start it again: %w", err)
+		}
+		startUp = func() error { return paused.resume(startAgain) }
 		if err := run(ctx, "docker", append([]string{"stop"}, p.running...)...); err != nil {
-			_ = startAgain(p.running)
+			_ = startUp()
 			return nil, fmt.Errorf("couldn't stop the app to back it up: %w", err)
 		}
 	}
-	sum, werr := writeFile(tmp, m, trees, recipient)
-	var serr error
-	if m.Stopped {
-		serr = startAgain(p.running)
-	}
+	sum, werr := writeFile(ctx, tmp, m, trees, recipient)
+	serr := startUp()
 	if werr != nil {
 		os.Remove(tmp)
 		if serr != nil {
@@ -417,14 +420,29 @@ func opBackupSize(ctx context.Context, args map[string]string) (any, error) {
 	return BackupSize{Bytes: backup.Size(trees)}, nil
 }
 
-// writeFile writes a backup and returns its checksum.
-func writeFile(path string, m backup.Manifest, trees []backup.Tree, recipient string) (string, error) {
+// untilDone is a writer that fails once ctx is done, which ends what's being
+// copied into it.
+type untilDone struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (u untilDone) Write(p []byte) (int, error) {
+	if err := u.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return u.w.Write(p)
+}
+
+// writeFile writes a backup and returns its checksum. It stops when ctx is
+// done: the app it's of waits to be started again.
+func writeFile(ctx context.Context, path string, m backup.Manifest, trees []backup.Tree, recipient string) (string, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	err = backup.Write(io.MultiWriter(f, h), m, trees, recipient)
+	err = backup.Write(untilDone{ctx, io.MultiWriter(f, h)}, m, trees, recipient)
 	if serr := f.Sync(); err == nil {
 		err = serr
 	}
@@ -612,9 +630,12 @@ func backupFile(args map[string]string) (dir, file string, err error) {
 	return dir, file, nil
 }
 
-func opBackupDelete(_ context.Context, args map[string]string) (any, error) {
-	backupMu.Lock()
-	defer backupMu.Unlock()
+func opBackupDelete(ctx context.Context, args map[string]string) (any, error) {
+	unlock, err := lockBackups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	_, file, err := backupFile(args)
 	if err != nil {
 		return nil, err
@@ -706,8 +727,11 @@ func restoreFolder(folder string) error {
 }
 
 func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
-	backupMu.Lock()
-	defer backupMu.Unlock()
+	unlock, err := lockBackups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	dir, file, err := backupFile(args)
 	if err != nil {
 		return nil, err
@@ -853,6 +877,17 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 		_ = startAgain(running)
 		return nil, errors.New("nothing was changed: couldn't move the restored files into place")
 	}
+	// From here on the app's data is whole, so if this is cut short, the app
+	// can be started again.
+	startUp := func() error { return nil }
+	if len(running) > 0 {
+		paused := Paused{Project: m.Project, Containers: running, Since: time.Now()}
+		if err := paused.save(); err != nil {
+			startUp = func() error { return startAgain(running) }
+		} else {
+			startUp = func() error { return paused.resume(startAgain) }
+		}
+	}
 	res := RestoreResult{Folder: m.Folder}
 	for _, s := range applied {
 		if s.aside != "" {
@@ -881,7 +916,7 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 
 	switch {
 	case len(running) > 0:
-		if err := startAgain(running); err != nil {
+		if err := startUp(); err != nil {
 			return res, fmt.Errorf("restored, but the app didn't start again: %w", err)
 		}
 		res.Started = true
@@ -890,7 +925,7 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 	case !haveContainers:
 		// No containers anymore: bring the app up from its folder.
 		if docker, err := lookPath("docker"); err == nil && FindCompose(m.Folder) != "" {
-			cmd := exec.CommandContext(ctx, docker, "compose", "--project-directory", m.Folder, "--project-name", m.Project, "up", "--detach")
+			cmd := command(ctx, docker, "compose", "--project-directory", m.Folder, "--project-name", m.Project, "up", "--detach")
 			cmd.Dir = m.Folder
 			if out, err := cmd.CombinedOutput(); err != nil {
 				return res, fmt.Errorf("restored, but starting the app failed: %s", lastLines(string(out), 2))
@@ -902,9 +937,12 @@ func opBackupRestore(ctx context.Context, args map[string]string) (any, error) {
 }
 
 // opBackupDiscard deletes what a project's restores set aside.
-func opBackupDiscard(_ context.Context, args map[string]string) (any, error) {
-	backupMu.Lock()
-	defer backupMu.Unlock()
+func opBackupDiscard(ctx context.Context, args map[string]string) (any, error) {
+	unlock, err := lockBackups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	dir, err := backupDir(args["dir"], caller(args), false)
 	if err != nil {
 		return nil, err

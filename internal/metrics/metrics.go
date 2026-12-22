@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -35,7 +36,9 @@ type Snapshot struct {
 	// MemParts is where Mem goes.
 	MemParts MemParts
 
-	Disks    []Disk
+	Disks []Disk
+	// Stuck are the ones that are mounted but don't answer.
+	Stuck    []StuckDisk `json:",omitempty"`
 	IO       DiskIO
 	Net      Net
 	Host     Host
@@ -55,6 +58,13 @@ type Disk struct {
 	Mount, Device, FSType string
 	Total, Used, Free     uint64
 	Percent, InodePercent float64
+}
+
+// StuckDisk is a mounted filesystem that can't be asked how full it is.
+type StuckDisk struct {
+	Mount, Device, FSType string
+	// Err says why, as what it does: "isn't answering".
+	Err string
 }
 
 // DiskIO is what's being read from and written to the physical disks,
@@ -159,6 +169,8 @@ type Collector struct {
 	mountsAt   time.Time
 	realMounts []mountSpec
 	tmpMounts  []string
+	// waiting are the mounts that were asked and haven't answered.
+	waiting map[string]chan diskAnswer
 
 	sessionsCache []Session
 	sessionsAt    time.Time
@@ -239,7 +251,7 @@ func (c *Collector) CollectInstant(ctx context.Context) Snapshot {
 			s.Mem, s.Swap, s.MemParts = m.mem, m.swap, m.parts
 		}
 	}
-	s.Disks, s.MemParts.InMemory = c.disksAndTmpfs(now)
+	s.Disks, s.Stuck, s.MemParts.InMemory = c.disksAndTmpfs(now)
 	if len(c.prevIO) > 0 {
 		s.IO.Devices = make([]string, 0, len(c.prevIO))
 		for name := range c.prevIO {
@@ -275,7 +287,7 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 			s.Mem, s.Swap, s.MemParts = m.mem, m.swap, m.parts
 		}
 	}
-	s.Disks, s.MemParts.InMemory = c.disksAndTmpfs(now)
+	s.Disks, s.Stuck, s.MemParts.InMemory = c.disksAndTmpfs(now)
 	s.IO = c.diskIO(now)
 	s.Net = c.network(now)
 	s.Host = c.hostInfo(ctx, now)
@@ -600,12 +612,95 @@ func (c *Collector) refreshMounts(now time.Time) {
 	})
 }
 
-func (c *Collector) disksAndTmpfs(now time.Time) ([]Disk, []Folder) {
+// statfs is how a filesystem is asked; tests replace it.
+var statfs = syscall.Statfs
+
+type diskAnswer struct {
+	st  syscall.Statfs_t
+	err error
+}
+
+// diskWait is how long a filesystem gets to answer the first time.
+const diskWait = 2 * time.Second
+
+// errNoAnswer is a filesystem that takes longer than that.
+var errNoAnswer = errors.New("no answer")
+
+// mayHang reports whether a filesystem asks a server or a program, either of
+// which can be gone. Those on a disk answer from memory.
+func mayHang(fs string) bool {
+	switch fs {
+	case "nfs", "nfs4", "cifs", "smb3", "9p", "virtiofs", "ceph", "glusterfs":
+		return true
+	}
+	return strings.HasPrefix(fs, "fuse")
+}
+
+// ask asks a filesystem how full it is. One that never answers holds up
+// whoever asks for good, so it's only asked once and then left to it: until
+// it does, that's its answer.
+func (c *Collector) ask(m mountSpec) (st syscall.Statfs_t, err error) {
+	if !mayHang(m.fstype) {
+		err = statfs(m.mount, &st)
+		return st, err
+	}
+	ch, asked := c.waiting[m.mount]
+	if asked {
+		select {
+		case a := <-ch:
+			delete(c.waiting, m.mount)
+			return a.st, a.err
+		default:
+			return st, errNoAnswer
+		}
+	}
+	ch = make(chan diskAnswer, 1)
+	go func(statfs func(string, *syscall.Statfs_t) error) {
+		var a diskAnswer
+		a.err = statfs(m.mount, &a.st)
+		ch <- a
+	}(statfs)
+	timer := time.NewTimer(diskWait)
+	defer timer.Stop()
+	select {
+	case a := <-ch:
+		return a.st, a.err
+	case <-timer.C:
+		if c.waiting == nil {
+			c.waiting = map[string]chan diskAnswer{}
+		}
+		c.waiting[m.mount] = ch
+		return st, errNoAnswer
+	}
+}
+
+// stuckWord says what's wrong with a filesystem, or "" when it's only that
+// this account can't see it, or that it's gone since.
+func stuckWord(err error) string {
+	switch {
+	case errors.Is(err, errNoAnswer), errors.Is(err, syscall.ETIMEDOUT):
+		return "isn't answering"
+	case errors.Is(err, syscall.ESTALE), errors.Is(err, syscall.ENOTCONN), errors.Is(err, syscall.EHOSTDOWN), errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ECONNABORTED):
+		return "has lost its connection"
+	case errors.Is(err, syscall.EIO):
+		return "can't be read"
+	}
+	return ""
+}
+
+func (c *Collector) disksAndTmpfs(now time.Time) ([]Disk, []StuckDisk, []Folder) {
 	c.refreshMounts(now)
 	var out []Disk
+	var stuck []StuckDisk
 	for _, m := range c.realMounts {
-		var st syscall.Statfs_t
-		if syscall.Statfs(m.mount, &st) != nil || st.Blocks == 0 {
+		st, err := c.ask(m)
+		if err != nil {
+			if word := stuckWord(err); word != "" {
+				stuck = append(stuck, StuckDisk{Mount: m.mount, Device: m.device, FSType: m.fstype, Err: word})
+			}
+			continue
+		}
+		if st.Blocks == 0 {
 			continue
 		}
 		bsize := uint64(st.Bsize)
@@ -633,7 +728,7 @@ func (c *Collector) disksAndTmpfs(now time.Time) ([]Disk, []Folder) {
 		}
 	}
 	sort.SliceStable(folders, func(i, j int) bool { return folders[i].Used > folders[j].Used })
-	return out, folders
+	return out, stuck, folders
 }
 
 // diskCount is one disk's line of /proc/diskstats: bytes since boot, and
