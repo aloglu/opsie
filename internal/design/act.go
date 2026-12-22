@@ -425,14 +425,14 @@ func (f *frame) choices(x, y, w, h, each, side int, a *Act) {
 // what comes of it. keys is how wide the keys are.
 func (f *frame) choiceRow(p *Pen, x, y, w int, c Choice, on bool, keys, say int) {
 	const gap = 2
-	key, ink, quiet, tag := f.pal.Soft, f.pal.Ink, f.pal.Soft, f.pal.Good
+	key, ink, quiet, tag := f.pal.Soft, f.pal.option(c.Tone, f.pal.Ink), f.pal.Soft, f.pal.Good
 	if on {
 		p.Rect(x, y, w, 1, f.pal.Pick)
-		ink, tag = f.pal.OnPick, f.pal.OnPick
+		ink, tag = Readable(f.pal.option(c.Tone, f.pal.OnPick), f.pal.Pick), Readable(tag, f.pal.Pick)
 		quiet = Mix(f.pal.OnPick, f.pal.Pick, .15)
 		key = quiet
 	}
-	if edge, ok := f.pal.edge(c.Tone); ok {
+	if edge, ok := f.pal.Edge(c.Tone); ok {
 		p.Rect(x, y, 1, 1, edge)
 	}
 	name, end := x+gap+keys+gap, x+w-gap
@@ -451,13 +451,13 @@ func (f *frame) bigChoice(p *Pen, y, h, i int, c Choice, on bool) {
 	if i%2 == 0 {
 		back = Mix(back, f.pal.Panel, .35) // so that each stands apart
 	}
-	ink, quiet, tag := f.pal.Ink, Mix(f.pal.Idle, f.pal.Ink, .7), f.pal.Good
+	ink, quiet, tag := f.pal.option(c.Tone, f.pal.Ink), Mix(f.pal.Idle, f.pal.Ink, .7), f.pal.Good
 	if on {
-		back, ink, quiet = f.pal.Pick, f.pal.OnPick, Mix(f.pal.OnPick, f.pal.Pick, .1)
-		tag = ink
+		back, quiet = f.pal.Pick, Mix(f.pal.OnPick, f.pal.Pick, .1)
+		ink, tag = Readable(f.pal.option(c.Tone, f.pal.OnPick), back), Readable(tag, back)
 	}
 	p.Rect(0, y, p.W, h, back)
-	if edge, ok := f.pal.edge(c.Tone); ok {
+	if edge, ok := f.pal.Edge(c.Tone); ok {
 		p.Rect(0, y, 1, h, edge)
 	}
 	row := y + (h-1)/2
@@ -479,17 +479,13 @@ func (f *frame) bigChoice(p *Pen, y, h, i int, c Choice, on bool) {
 	p.Text(at, row, Fit(say, p.W-pad-at+1), quiet, false)
 }
 
-// edge is the color at the edge of a choice that calls for care, if it does.
-func (p Palette) edge(t Tone) (RGB, bool) {
-	switch t {
-	case Main:
-		return p.Main, true
-	case Careful:
-		return p.Warn, true
-	case Drastic:
-		return p.Bad, true
+// option is the color of the name of a choice. What it does is said at its
+// edge; only an option that is how a setting would be has the color of that.
+func (p Palette) option(t Tone, calm RGB) RGB {
+	if t == On || t == Off || t == Own {
+		return p.Value(t, calm)
 	}
-	return RGB{}, false
+	return calm
 }
 
 // barRows is how tall the bar is.

@@ -38,6 +38,7 @@ func visited(m *Model) {
 func TestSiteChart(t *testing.T) {
 	eachDesign(t, func(t *testing.T, m *Model) {
 		visited(m)
+		m.env.Config.Graphs = "24h"
 		chart := func(url string) design.Chart {
 			t.Helper()
 			site, _ := m.site(url)
@@ -69,15 +70,15 @@ func TestSiteChart(t *testing.T) {
 			t.Error("the slow stretch isn't past the line")
 		}
 		m.switchTab(tabNetwork)
-		m.travel(m.stepOf(m.now.Add(-8 * time.Hour)))
+		m.travelTo(m.now.Add(-8 * time.Hour))
 		if c := chart(siteA); c.Figure+c.Unit != "6.0s" || c.Level != design.Warn {
 			t.Errorf("eight hours ago it was %s%s", c.Figure, c.Unit)
 		}
-		m.travel(m.stepOf(m.now.Add(-5 * time.Hour)))
+		m.travelTo(m.now.Add(-5 * time.Hour))
 		if c := chart(siteA); c.Unit != "down" || c.Level != design.Bad {
 			t.Errorf("five hours ago it was %s%s", c.Figure, c.Unit)
 		}
-		m.travel(m.lastStep())
+		m.toNow()
 		m.openItem(tabNetwork, "route:site.example.com")
 		shown(m)
 
@@ -98,7 +99,7 @@ func TestNetworkThen(t *testing.T) {
 		visited(m)
 		m.switchTab(tabNetwork)
 		at := func(ago time.Duration) string {
-			m.travel(m.stepOf(m.now.Add(-ago)))
+			m.travelTo(m.now.Add(-ago))
 			return rowsText(m.networkTables())
 		}
 		hasAll(t, at(5*time.Hour), "no answer", "180 ms", "1 of 2 answered")

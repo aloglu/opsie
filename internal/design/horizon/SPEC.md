@@ -17,7 +17,7 @@ Read [docs/behaviour.md](../../../docs/behaviour.md) first. `mix` and *ramp* are
 | idle | `#b4c2ca` | told rows, names beside swatches |
 | soft | `#8a9ca8` | times, notes, column names, sources in the log |
 | panel | `#15202b` | the nav, popup, chips, beside the picture |
-| slate | `#3b556b` | the bar over details and over a part of Settings |
+| slate | `#3b556b` | the bar over details |
 | track | `mix(ground, soft, .1)`, on what's selected `mix(button, soft, .2)` | the part of a meter that isn't reached, and what wasn't recorded of a day |
 | button | `#283a4a` | buttons |
 | cream | `#f3d19a` | titles, the page you're on, the lit button |
@@ -91,15 +91,21 @@ They're half a row high, so rows stay apart.
 
 ## Selected
 
-**Lit**: each cell `mix(button, cream, .17 × (1 − i/w)²)`, so light falls in from the left, and the first cell is solid cream. Text in ink. More light than that and text in it doesn't read (`TestColorsRead`).
+**Lit**: each cell `mix(button, cream, .05 × (1 − i/w)²)`, so light falls in from the left, and the first cell is solid cream. Text in ink, and what has a colour keeps it, lighter until it reads (`onLit`). More light than that and coloured text in it doesn't read (`TestColorsRead`).
 
 ## What needs you
 
 On Overview and on the page it's about, under the line that says how things are: a row each (on a phone as many as `Need.Lines` gives: the name, and under it the rest, both wrapped), on `mix(panel, level, .11 × (1 − i/w)²)`. `●` in its level's colour, the name in *warn* or *pale*, bold, what's wrong in ink, and more in *idle*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one.
 
+## Sections
+
+On Settings, side by side in rows that are all full (`SectionRows`), a dark column between them and an empty row under each row of them. Each is in the light of a colour of its own (`design.Distinct`), `mix(ground, colour, .42 × (1 − i/w)²)` behind its name, or less where the name needs it, and .4 of that behind its first row, fading to nothing on the way down. Two columns have the same colour, as there are so many to send. The name is in a light shade of the colour, bold; how things are in it in *idle* where the values start, in the middle. Names in ink. A phone has them under each other. The selected one is **lit**, with its name in its colour.
+
+An open section has the same light over *panel* in the head of the popup, in place of the strip.
+
 ## Tables
 
-**Sections** (`Table.Section`, on Settings): the same bar as over details, over the whole width, with the section's name in ink, bold, and how things are in it in *idle* where the values start. An empty row, then its tables. A lit row that `Turns` has `<` and `>` around its value, in cream and bold, or *soft* where it can't go further.
+A lit row that `Turns` has `<` and `>` around its value, in cream and bold, or *soft* where it can't go further. In a table that's **noted** (an open section of Settings) the text has 23 columns, and the rest is for the note, in *soft*. What has no note has all of it.
 
 Title in cream, bold. In the same row, in *soft*: `its day` over the lines, the amounts' names over their figures, right-aligned, and the note at the right end. Rows on the ground, with nothing behind them. The columns are the same for all tables of a page (`TestTablesLineUp`, `TestMetersLineUp`):
 
@@ -112,7 +118,7 @@ Title in cream, bold. In the same row, in *soft*: `its day` over the lines, the 
 | tag (bad, or cream) or side (*soft*) | 12 to 22 |
 | from 100 columns, more about it (`Sub`), in *soft* | the rest. Under that it's a second row of the selected one |
 
-A phone: name 14 to 20, line, and the figures at the right end, 8 columns each; no sides. A failure ("no answer") is in *bad*, without a line. A told row keeps its text where the lines start. Rows that add start with `+`.
+A phone: name 14 to 20, line, and the figures at the right end, 8 columns each; no sides. A failure ("no answer") is in *bad*, without a line. A told row keeps its text where the lines start. Rows that add start with `+`. What a setting is (`Line.Tone`) is the colour of its value: meadow for on, *bad* for off, heather (`#c4b2f2`) for a value of your own, *soft* for not set.
 
 **Limits** (`Line.Limits`): a column for each: the value, a meter, and when it starts over in *soft*. Where they don't fit, each limit has a row under the name.
 
@@ -128,7 +134,7 @@ Time in soft, source in soft, text in ink, from column 22 (28 from 120 columns, 
 
 What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.md#what-opens).
 
-A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
+A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. How it is has a colour (`Word`) where that says something, bold and lighter until it reads: meadow for what's fine or on, *bad* for off, heather for a value of your own. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
 
 **A card's readings** (`Design.Figures`) are each in the light of its kind, which falls in from the left over *panel* and runs out: the middle of its ramp, .5, but for a calm CPU the green at .2, as its middle is of being busy; amber or red by its level. The name in foam, bold, its note in *idle*, the figure in big digits in ink. The last row is its day as if seen from far away, the line that rows of a list have, but not where there are only 5 rows: it would be over the digits.
 
@@ -162,7 +168,7 @@ Don't let the picture past the top of the page or into a list. Don't make it tal
 
 ## What the graphs show
 
-Live, 12 or 24 hours: [docs/behaviour.md](../../../docs/behaviour.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times.
+What the graphs show: [docs/behaviour.md](../../../docs/behaviour.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times.
 
 ## Different from the reference
 

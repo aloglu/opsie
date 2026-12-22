@@ -23,6 +23,8 @@ type theme struct {
 	infoText     tea.Style
 	warnText     tea.Style
 	dangerText   tea.Style
+	// yours is a value you set yourself.
+	yours tea.Style
 }
 
 func newTheme() theme {
@@ -33,6 +35,7 @@ func newTheme() theme {
 		bold: role(design.Key), subtle: role(design.Quiet), dim: role(design.Faint),
 		navText: role(design.Link), key: role(design.Key),
 		okText: role(design.Good), infoText: role(design.Link), warnText: role(design.Caution), dangerText: role(design.Trouble),
+		yours: role(design.Chosen),
 	}
 }
 

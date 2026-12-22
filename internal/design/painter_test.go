@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
@@ -40,23 +41,43 @@ func (c *terminal) take(t *testing.T, s string) {
 			case kind == 'C':
 				n, _ := strconv.Atoi(args)
 				c.x += n
+			case kind == 'X':
+				n, _ := strconv.Atoi(args)
+				if c.x+n > c.W {
+					t.Fatalf("clears %d at %d", n, c.x)
+				}
+				for i := range n {
+					p := c.putRune(c.x+i, c.y, ' ')
+					p.fg, p.bg = RGB{}, c.pen.bg
+				}
 			case kind == 'm':
 				var v RGB
-				switch {
-				case args == "":
-					c.pen = cell{}
-				case args == "1":
-					c.pen.ch |= cellBold
-				case args == "22":
-					c.pen.ch &^= cellBold
-				case strings.HasPrefix(args, "38;2;"):
-					fmt.Sscanf(args[5:], "%d;%d;%d", &v[0], &v[1], &v[2])
-					c.pen.fg = v
-				case strings.HasPrefix(args, "48;2;"):
-					fmt.Sscanf(args[5:], "%d;%d;%d", &v[0], &v[1], &v[2])
-					c.pen.bg = v
-				default:
-					t.Fatalf("sets %q", args)
+				for more := true; more; {
+					var one string
+					one, args, more = strings.Cut(args, ";")
+					switch one {
+					case "":
+						c.pen = cell{}
+					case "1":
+						c.pen.ch |= cellBold
+					case "22":
+						c.pen.ch &^= cellBold
+					case "38", "48":
+						if n, _ := fmt.Sscanf(args, "2;%d;%d;%d", &v[0], &v[1], &v[2]); n != 3 {
+							t.Fatalf("sets %q", args)
+						}
+						if one == "38" {
+							c.pen.fg = v
+						} else {
+							c.pen.bg = v
+						}
+						parts := strings.SplitN(args, ";", 5)
+						if more = len(parts) == 5; more {
+							args = parts[4]
+						}
+					default:
+						t.Fatalf("sets %q", one)
+					}
 				}
 			default:
 				t.Fatalf("does %q %c", args, kind)
@@ -84,13 +105,34 @@ func (c *terminal) take(t *testing.T, s string) {
 	}
 }
 
+// putCluster writes a cluster string (single or multi-rune) into cell (x, y).
+func (c *Canvas) putCluster(x, y int, text string) *cell {
+	if text == "" {
+		return c.putRune(x, y, 0)
+	}
+	if len(text) == 1 && text[0] < 0x80 {
+		return c.putRune(x, y, rune(text[0]))
+	}
+	r, n := utf8.DecodeRuneInString(text)
+	if n == len(text) {
+		return c.putRune(x, y, r)
+	}
+	p := c.putRune(x, y, 0)
+	if p != nil {
+		p.ch = cellMulti
+		p.extra = c.addExtra(text)
+	}
+	return p
+}
+
 // Whatever was on the screen, what's written turns it into what's drawn, and
 // when nothing changed nothing is written.
 func TestPainterWritesWhatChanged(t *testing.T) {
 	const w, h = 40, 12
 	r := rand.New(rand.NewSource(1))
 	texts := []string{"a", "opsie  2.3K/s", "▀▄", "写真", "é", "👩‍👩‍👧 x", " ", "▁▂▃"}
-	color := func() RGB { return RGB{uint8(r.Intn(3)), uint8(r.Intn(2)), 9} }
+	// Some are alike and some aren't.
+	color := func() RGB { return RGB{uint8(r.Intn(8)), uint8(r.Intn(2)), 9} }
 	draw := func(c *Canvas) {
 		for range 1 + r.Intn(6) {
 			if x, y := r.Intn(w), r.Intn(h); r.Intn(3) == 0 {
@@ -110,12 +152,24 @@ func TestPainterWritesWhatChanged(t *testing.T) {
 			c.extra = append([]string(nil), was.extra...)
 		}
 		draw(c)
-		p.synced = round%2 == 0
+		p.synced, p.erases = round%2 == 0, round%3 > 0
 		if round%50 == 0 {
 			was = nil // all of it
 		}
+		drawn := append([]cell(nil), c.cells...)
 		screen.take(t, string(p.changes(nil, was, c)))
 		for i := range c.cells {
+			// What's kept is what the terminal shows, to the letter, so that
+			// what's off never adds up.
+			if shown := screen.cells[i]; shown.ch != 0 && (c.cells[i].bg != shown.bg || !c.cells[i].blank() && c.cells[i].fg != shown.fg) {
+				t.Fatalf("round %d: at %d, %d there's %+v, not %+v as kept", round, i%w, i/w, shown, c.cells[i])
+			}
+			if !sameCell(c, &drawn[i], c, &c.cells[i]) {
+				t.Fatalf("round %d: at %d, %d %+v became %+v", round, i%w, i/w, drawn[i], c.cells[i])
+			}
+			if c.cells[i].ch == 0 && screen.cells[i].ch == 0 {
+				continue // the other half of a wide character
+			}
 			if !sameCell(c, &c.cells[i], screen.Canvas, &screen.cells[i]) {
 				t.Fatalf("round %d: at %d, %d there's %+v (%q), not %+v (%q)", round, i%w, i/w, screen.cells[i], screen.cellText(screen.cells[i]), c.cells[i], c.cellText(c.cells[i]))
 			}
@@ -132,7 +186,7 @@ func TestPainterWithFewerColors(t *testing.T) {
 	c := NewCanvas(5, 1, Hex("#101820"))
 	c.Text(0, 0, "opsie", Hex("#ff5f5f"), false)
 	for profile, want := range map[colorprofile.Profile]string{
-		colorprofile.ANSI256: "\x1b[38;5;203m", colorprofile.ANSI: "\x1b[9", colorprofile.ASCII: "\x1b[m\x1b[1;1Hopsie",
+		colorprofile.ANSI256: "\x1b[38;5;203;48;5;", colorprofile.ANSI: "\x1b[9", colorprofile.ASCII: "\x1b[m\x1b[1;1Hopsie",
 	} {
 		got := string((&Painter{profile: profile}).changes(nil, nil, c))
 		if !strings.Contains(got, want) || strings.Contains(got, ";2;") {

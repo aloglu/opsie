@@ -102,14 +102,23 @@ func (x *motion) draws() bool {
 // once works something out once for a frame, though the lists, the hints
 // and the page itself all ask for it.
 func once[T any](m *Model, name string, list func() T) T {
-	if v, ok := m.made[name]; ok {
+	k := madeKey{name, m.moment, m.modal != nil}
+	if v, ok := m.made[k]; ok {
 		return v.(T)
 	}
 	out := list()
 	if m.made != nil {
-		m.made[name] = out
+		m.made[k] = out
 	}
 	return out
+}
+
+// madeKey is what was worked out, of which time, and whether for what's open
+// over the page.
+type madeKey struct {
+	name   string
+	moment time.Time
+	over   bool
 }
 
 // content is what to draw now: what make says, on its way from what was

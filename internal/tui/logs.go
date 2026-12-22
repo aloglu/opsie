@@ -56,6 +56,8 @@ type logState struct {
 	// older ones than those.
 	want int
 	more bool
+	// without are the hidden ones, one a line, that lines was read without.
+	without string
 
 	// typing is set while what's looked for is being typed.
 	typing bool
@@ -116,9 +118,10 @@ type (
 		lines   []logLine
 		missing string
 		// since is set when it's only what's new.
-		since time.Time
-		more  bool
-		err   error
+		since   time.Time
+		more    bool
+		without string
+		err     error
 	}
 	logsDueMsg int
 )
@@ -155,11 +158,23 @@ func (m *Model) fetchLogs() tea.Cmd {
 		return nil
 	}
 	v.want = max(v.want, logsFirst)
-	var since time.Time
-	if n := len(v.lines); v.loaded && n > 0 && !v.lines[n-1].at.IsZero() {
-		since = v.lines[n-1].at.Add(-logsOverlap).Truncate(time.Second)
+	return m.readLogs(m.logsSince())
+}
+
+// logsSince is from when on there's something to read, or zero for all of it:
+// the first time, and when one that was hidden is shown again, as that isn't
+// in what was read before.
+func (m *Model) logsSince() time.Time {
+	v := &m.logs
+	for _, name := range strings.Split(v.without, "\n") {
+		if name != "" && !slices.Contains(m.hiddenLogs(), name) {
+			return time.Time{}
+		}
 	}
-	return m.readLogs(since)
+	if n := len(v.lines); v.loaded && n > 0 && !v.lines[n-1].at.IsZero() {
+		return v.lines[n-1].at.Add(-logsOverlap).Truncate(time.Second)
+	}
+	return time.Time{}
 }
 
 func (m *Model) readLogs(since time.Time) tea.Cmd {
@@ -167,6 +182,9 @@ func (m *Model) readLogs(since time.Time) tea.Cmd {
 	v.busy = true
 	admin, source := m.admin, v.source
 	args := map[string]string{"of": source, "lines": strconv.Itoa(v.want)}
+	if source == "" {
+		args["hide"] = strings.Join(m.hiddenLogs(), "\n")
+	}
 	if !since.IsZero() {
 		args["since"] = since.Format(time.RFC3339Nano)
 	}
@@ -175,7 +193,7 @@ func (m *Model) readLogs(since time.Time) tea.Cmd {
 		defer cancel()
 		var got priv.LogRead
 		err := admin.Call(ctx, "logs.read", args, &got)
-		return logsMsg{source: source, lines: logEntries(got.Lines), missing: got.Missing, since: since, more: got.More, err: err}
+		return logsMsg{source: source, lines: logEntries(got.Lines), missing: got.Missing, since: since, more: got.More, without: args["hide"], err: err}
 	}
 }
 
@@ -232,7 +250,7 @@ func (v *logState) take(msg logsMsg) {
 	if msg.since.IsZero() || msg.more {
 		// All of it, or so much is new that some of what came in between
 		// isn't there: it starts again from the newest.
-		v.more = msg.more
+		v.more, v.without = msg.more, msg.without
 		if !slices.EqualFunc(v.lines, msg.lines, same) {
 			v.lines = msg.lines
 			v.rev++
@@ -782,18 +800,26 @@ func (m *Model) logLines() []shownLine {
 	v := &m.logs
 	want := strings.Fields(strings.ToLower(v.input.Value()))
 	var own []shownLine
-	if v.source == ownLog || v.source == "" && (v.loaded || m.locked()) {
+	var hidden []string
+	if v.source == "" {
+		hidden = m.hiddenLogs()
+	}
+	if v.source == ownLog || v.source == "" && (v.loaded || m.locked()) && !slices.Contains(hidden, "opsie") {
 		own = m.ownLines()
 	}
 	lately := ""
 	if n := len(own); n > 0 {
 		lately = own[n-1].Say
 	}
-	key := strings.Join([]string{v.source, strconv.Itoa(v.rev), strconv.Itoa(len(own)), lately, strconv.FormatBool(v.errors), m.now.Local().Format(time.DateOnly), strings.Join(want, " ")}, "|")
+	key := strings.Join([]string{v.source, strconv.Itoa(v.rev), strconv.Itoa(len(own)), lately, strconv.FormatBool(v.errors), m.now.Local().Format(time.DateOnly), strings.Join(want, " "), strings.Join(hidden, "\n")}, "|")
 	if v.shownFor == key {
 		return v.shown
 	}
-	all := entriesOf(v.lines, v.source == "")
+	lines := v.lines
+	if len(hidden) > 0 {
+		lines = slices.DeleteFunc(slices.Clone(lines), func(l logLine) bool { return slices.Contains(hidden, l.who) })
+	}
+	all := entriesOf(lines, v.source == "")
 	if v.source == "" && v.more && len(v.lines) > 0 {
 		// From before the oldest of the rest, they'd look as if nothing else
 		// was written then.
@@ -916,6 +942,9 @@ func (m *Model) logPage() *design.Log {
 	}
 	if v.held {
 		out.Chips = append(out.Chips, design.Chip{ID: "follow", Label: "Newest"})
+		if m.hideable() != "" {
+			out.Chips = append(out.Chips, design.Chip{ID: "hide", Label: "Hide"})
+		}
 	}
 
 	switch {
@@ -931,6 +960,8 @@ func (m *Model) logPage() *design.Log {
 		out.Empty = "No errors here."
 	case v.source == ownLog:
 		out.Empty = "Nothing was done from opsie yet."
+	case v.source == "" && len(m.hiddenLogs()) > 0:
+		out.Empty = "Everything that was written is hidden."
 	default:
 		out.Empty = "The log is empty."
 	}
@@ -952,11 +983,18 @@ func (m *Model) logsHints() []hint {
 	}
 	out := []hint{{key: "f", label: filter, press: press("f")}, {key: "s", label: "another log", press: press("s")},
 		{key: "v", label: map[bool]string{true: "all lines", false: "only errors"}[v.errors], press: press("v")},
-		{key: "e E", label: "next error"}, {key: "←→", label: "move in time"}}
+		{key: "e E", label: "next error"}}
 	if v.held {
 		out = append(out, hint{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openLogLine() }},
 			hint{key: "g", label: "follow", press: func(m *Model) tea.Cmd { m.logs.held = false; m.lists[tabLogs].follow = true; return nil }})
+		if name := m.hideable(); name != "" {
+			if len(name) > 20 {
+				name = "this one"
+			}
+			out = append(out, hint{key: hideKey, label: "hide " + name, press: press(hideKey)})
+		}
 	}
+	out = append(out, hint{key: "←→", label: "move in time"})
 	if v.input.Value() != "" || v.errors {
 		out = append(out, hint{key: "esc", label: "show all", press: press("esc")})
 	} else if v.source != "" && !v.held {
@@ -978,6 +1016,8 @@ func (m *Model) logsKey(key string) (cmd tea.Cmd, done bool) {
 		return m.logsNarrow(ownLog), true
 	case "s":
 		return m.logsNarrow("more"), true
+	case hideKey:
+		return m.logsNarrow("hide"), true
 	case "e", "E", "]", "[":
 		// [ is earlier and ] later, as on every page, and earlier is down.
 		m.nextError(key == "e" || key == "[")
@@ -1112,6 +1152,8 @@ func (m *Model) logsNarrow(id string) tea.Cmd {
 		return m.openLogsList()
 	case "filter":
 		return m.startTyping()
+	case "hide":
+		return m.hideLog()
 	case "follow":
 		m.logs.held = false
 		m.lists[tabLogs].follow = true

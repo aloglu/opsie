@@ -1,17 +1,9 @@
 package tui
 
 import (
-	"cmp"
-	"context"
-	"errors"
-	"fmt"
-	"maps"
-	"slices"
 	"strconv"
-	"time"
 
 	"github.com/aloglu/opsie/internal/health"
-	"github.com/aloglu/opsie/internal/priv"
 )
 
 // Updating an app is several things one after the other: back it up,
@@ -79,59 +71,4 @@ func (m *Model) backupArgs(project, stop string) map[string]string {
 	cfg := m.env.Config.Backup
 	return map[string]string{"project": project, "dir": m.backupDir(), "keep": strconv.Itoa(cfg.Keep),
 		"recipient": cfg.EncryptTo, "stop": stop, "version": m.env.Version}
-}
-
-// waitUp waits for the services that were running to be running again,
-// and healthy when they have a health check.
-func waitUp(ctx context.Context, admin priv.Caller, project string, up map[string]bool, say func(string)) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	last := ""
-	for {
-		var list []priv.Container
-		if err := admin.Call(ctx, "docker.list", nil, &list); err != nil {
-			if last == "" || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return fmt.Errorf("it's done, but opsie couldn't check on it: %w", err)
-			}
-		} else {
-			last = notUp(list, project, up)
-			if last == "" {
-				for _, c := range list {
-					if c.Project == project && up[c.Service] {
-						say(c.Name + " is " + cmp.Or(c.Health, c.State))
-					}
-				}
-				return nil
-			}
-			say(last)
-		}
-		select {
-		case <-ctx.Done():
-			return errors.New("it's done, but " + last + ". Its log usually says why")
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
-
-// notUp says which of the services that should be up isn't, or "".
-func notUp(list []priv.Container, project string, up map[string]bool) string {
-	for _, service := range slices.Sorted(maps.Keys(up)) {
-		found := false
-		for _, c := range list {
-			if c.Project != project || c.Service != service {
-				continue
-			}
-			found = true
-			switch {
-			case c.State != "running":
-				return c.Name + " isn't running"
-			case c.Health != "" && c.Health != "healthy":
-				return c.Name + " is " + c.Health
-			}
-		}
-		if !found {
-			return service + " has no container"
-		}
-	}
-	return ""
 }

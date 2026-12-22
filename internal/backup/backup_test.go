@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,7 @@ func roundTrip(t *testing.T, recipient, identity string) {
 	if _, _, err := Verify(bytes.NewReader(buf.Bytes()[:len(buf.Bytes())-100]), identity); err == nil {
 		t.Error("a cut-off backup passed")
 	}
-	got, err := ReadManifest(bytes.NewReader(buf.Bytes()), identity)
+	got, err := readManifest(bytes.NewReader(buf.Bytes()), identity)
 	if err != nil || got.Project != "app" {
 		t.Fatalf("manifest %+v %v", got, err)
 	}
@@ -126,11 +127,11 @@ func TestEncrypted(t *testing.T) {
 	if err := Write(&buf, Manifest{Format: Format, Project: "app"}, []Tree{{Prefix: "folder", Path: folder}}, public); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadManifest(bytes.NewReader(buf.Bytes()), ""); !errors.Is(err, ErrNeedKey) {
+	if _, err := readManifest(bytes.NewReader(buf.Bytes()), ""); !errors.Is(err, ErrNeedKey) {
 		t.Errorf("no key: %v", err)
 	}
 	other, _, _ := NewKey()
-	if _, err := ReadManifest(bytes.NewReader(buf.Bytes()), other); !errors.Is(err, ErrWrongKey) {
+	if _, err := readManifest(bytes.NewReader(buf.Bytes()), other); !errors.Is(err, ErrWrongKey) {
 		t.Errorf("wrong key: %v", err)
 	}
 	if _, err := ParseRecipient("age1nope"); err == nil {
@@ -182,3 +183,18 @@ func TestNothingLandsOutside(t *testing.T) {
 		}
 	}
 }
+
+// readManifest reads only the description at the start of an archive.
+func readManifest(r io.Reader, identity string) (Manifest, error) {
+	var m Manifest
+	_, err := Extract(r, identity, func(got Manifest) (map[string]string, error) {
+		m = got
+		return nil, errStop
+	})
+	if errors.Is(err, errStop) {
+		err = nil
+	}
+	return m, err
+}
+
+var errStop = errors.New("stop")

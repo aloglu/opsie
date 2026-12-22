@@ -7,11 +7,11 @@ import (
 
 func TestParseStat(t *testing.T) {
 	line := "734 (sshd (a) b) S 1 734 734 0 -1 4194560 2296 0 0 0 30 20 0 0 20 5 1 0 456 12000000 2300 18446744073709551615"
-	p, ticks, ok := ParseStat([]byte(line))
+	p, ticks, ok := parseStat([]byte(line), "")
 	if !ok || p.PID != 734 || p.Name != "sshd (a) b" || p.PPID != 1 || ticks != 50 || p.Nice != 5 || p.Threads != 1 || p.Start != 456 || p.RSS != 2300 || p.Kernel {
 		t.Fatalf("%+v %d %v", p, ticks, ok)
 	}
-	if p, _, _ := ParseStat([]byte("15 (kworker/0:1) I 2 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9 0 0 0")); !p.Kernel {
+	if p, _, _ := parseStat([]byte("15 (kworker/0:1) I 2 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9 0 0 0"), ""); !p.Kernel {
 		t.Fatal("kernel thread")
 	}
 }

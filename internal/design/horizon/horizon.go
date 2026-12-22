@@ -22,18 +22,20 @@ type Design struct{}
 var _ design.Design = Design{}
 
 var (
-	ground = design.Hex("#0d131b")
-	ink    = design.Hex("#f1eee6")
-	idle   = design.Hex("#b4c2ca")
-	soft   = design.Hex("#8a9ca8")
-	panel  = design.Hex("#15202b")
-	button = design.Hex("#283a4a")
-	cream  = design.Hex("#f3d19a")
-	bad    = design.Hex("#f47766")
-	warn   = design.Hex("#f4bd5c")
-	pale   = design.Hex("#f79a8c")
-	water  = design.Hex("#9adbe8")
-	slate  = design.Hex("#3b556b")
+	ground  = design.Hex("#0d131b")
+	ink     = design.Hex("#f1eee6")
+	idle    = design.Hex("#b4c2ca")
+	soft    = design.Hex("#8a9ca8")
+	panel   = design.Hex("#15202b")
+	button  = design.Hex("#283a4a")
+	cream   = design.Hex("#f3d19a")
+	bad     = design.Hex("#f47766")
+	warn    = design.Hex("#f4bd5c")
+	pale    = design.Hex("#f79a8c")
+	water   = design.Hex("#9adbe8")
+	slate   = design.Hex("#3b556b")
+	meadow  = design.Hex("#8cc084")
+	heather = design.Hex("#c4b2f2")
 
 	// track is the part of a meter that isn't reached, on the page and on
 	// what's selected.
@@ -91,9 +93,9 @@ func (Design) Palette() design.Palette {
 	pal := design.Palette{
 		Ground: ground, Panel: panel, Foot: design.Mix(panel, ground, .6),
 		Ink: ink, Idle: idle, Soft: soft, Faint: design.Mix(ground, soft, .7),
-		Link: water, Good: design.Hex("#8cc084"),
+		Link: water, Good: meadow,
 		Pick: cream, OnPick: ground, Button: button,
-		Main: design.Hex("#6fc3dc"),
+		Main: design.Hex("#6fc3dc"), Own: heather,
 		Warn: warn, Bad: bad, OnLevel: ground, WarnText: warn, BadText: bad,
 	}
 	for k, r := range ramps {
@@ -142,7 +144,7 @@ const margin = 2
 
 // How much of their color falls on what's selected and on what needs you. As
 // much as text in them can have behind it and still read.
-const glow, alert = .17, .11
+const glow, alert = .05, .11
 
 // --- what it's made of ---
 
@@ -154,6 +156,11 @@ func lit(p *design.Pen, x, y, w, h int) {
 		p.Rect(x+i, y, 1, h, design.Mix(button, cream, glow*far*far))
 	}
 	p.Rect(x, y, 1, h, cream)
+}
+
+// onLit is a color as text on it, where it stays the color it is.
+func onLit(c design.RGB) design.RGB {
+	return design.Readable(c, design.Mix(button, cream, glow))
 }
 
 // wash is a color that runs out to the right, over back.
@@ -392,9 +399,19 @@ func (Design) Heading(p *design.Pen, y int, title string) int {
 	return y + 1
 }
 
-func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
+func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level, of *design.Section) design.RGB {
+	if c, ok := of.Color(own); ok && l == design.Calm {
+		light, _ := dawn(c, panel)
+		p.Rect(x, y, w, h, panel)
+		wash(p, x, y, w, h, panel, c, light)
+		return ink
+	}
 	strip(p, x, y, w, h, l)
 	return ink
+}
+
+func (Design) Word(p *design.Pen, x, y int, s string, color design.RGB) int {
+	return p.Text(x, y, s, design.Readable(color, slate), true)
 }
 
 // Figures are in the light of what they're of, which runs out to the right,
@@ -403,7 +420,7 @@ func (Design) Figures(p *design.Pen, x, y, w, h int, list []design.Chart) {
 	in := p.Margin()
 	for i := range list {
 		c := &list[i]
-		at, wide := design.Beside(i, len(list), w)
+		at, wide := design.TileSpan(w, len(list), i)
 		f := alarm(c.Level, ramps[c.Kind])
 		color := f.at(.5)
 		if c.Kind == design.CPU && c.Level == design.Calm {
@@ -491,7 +508,7 @@ func (Design) LogLine(p *design.Pen, y, rows int, l *design.LogLine, on bool) (i
 	switch {
 	case on:
 		lit(p, 0, y, p.W, rows)
-		when, source, text = ink, ink, ink
+		when, source, text = ink, onLit(said(l.Level, ink)), onLit(said(l.Level, ink))
 	case l.Level == design.Bad:
 		wash(p, 0, y, p.W, rows, ground, bad, .13)
 	}

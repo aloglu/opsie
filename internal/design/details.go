@@ -2,8 +2,6 @@ package design
 
 import (
 	"strings"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // What's open is a popup, or on a phone a page. First it's a card: the short
@@ -34,16 +32,16 @@ func (f *frame) detailPage(bottom int) {
 	if f.H < 20 {
 		high, way = 2, 1
 	}
-	ink := f.d.Strip(f.Pen, 0, 0, f.W, high, t.Level)
+	ink := f.d.Strip(f.Pen, 0, 0, f.W, high, t.Level, t.Section)
 	row := (high - 1) / 2
 	f.Text(2, row, Fit(t.Title, f.W-7), ink, true)
-	end := f.W - 7
-	if t.Place != "" && high > 2 {
+	end := f.W - 2
+	if t.Place != "" {
 		// Under the way out, each side big enough for a thumb.
-		end = f.W - Width(t.Place) - 12
-		f.jumps(f.W-Width(t.Place)-10, row+1, 1, t, ink)
+		end = f.W - Width(t.Place) - 10
+		f.jumps(f.W-Width(t.Place)-10, row+1, min(high-2, 1), t, ink)
 	}
-	f.Text(2, row+1, inParts(t.State, end-2), ink, false)
+	f.state(2, row+1, end-2, t, ink)
 	f.Right(f.W-2, row, "✕", ink, true)
 	f.Tap(f.W-7, 0, 7, row+1, Close, "")
 
@@ -100,7 +98,9 @@ func (f *frame) figureRows(t *Detail, w, room int) int {
 }
 
 // detailPopup is it over the page: a head on the color of how it is, what
-// there is to say, and under that what can be done.
+// there is to say, and under that what can be done. In the head it's as on a
+// phone: how it is under its name, and where it is under the way out. Without
+// rows to spare all of that is in one.
 func (f *frame) detailPopup() {
 	t := f.s.Detail
 	w := f.popupW()
@@ -108,7 +108,7 @@ func (f *frame) detailPopup() {
 		w = min(w, cardWidth)
 	}
 	const pad = popupPad
-	high, top, air := 3, 2, 1
+	high, top, air := 4, 2, 1
 	if f.Short {
 		high, top = 1, 1
 	}
@@ -127,8 +127,8 @@ func (f *frame) detailPopup() {
 	f.Rect(x, y, w, h, f.pal.Panel)
 	f.Tap(x, y, w, h, Stay, "")
 
-	ink := f.d.Strip(f.Pen, x, y, w, high, t.Level)
-	row := y + high/2
+	ink := f.d.Strip(f.Pen, x, y, w, high, t.Level, t.Section)
+	row := y + (high-1)/2
 	// The way out is in the head, lit like anything else that's chosen.
 	key, label := t.way()
 	long := Width(key) + Width(label) + 3
@@ -140,20 +140,20 @@ func (f *frame) detailPopup() {
 		f.Text(f.Text(end+1, row, key, ink, false)+1, row, label, ink, true)
 	}
 	end -= 2
-	if t.Place != "" {
-		// A card has it if what it is and how it is still fit beside it.
-		least := x + pad + 20
-		if t.Brief {
-			least = x + pad + Width(t.Title) + 2 + Width(t.State)
-		}
-		if from := end - Width(t.Place) - 9; from > least {
-			end = from
-			f.jumps(from, row, 0, t, ink)
-			end -= 2
-		}
+	if high > 1 {
+		f.Text(x+pad, row, Fit(t.Title, end-x-pad), ink, true)
+		row, end = row+1, x+w-pad
 	}
-	at := f.Text(x+pad, row, Fit(t.Title, end-x-pad), ink, true) + 2
-	f.Text(at, row, inParts(t.State, end-at), ink, false)
+	if t.Place != "" {
+		end -= Width(t.Place) + 7
+		f.jumps(end, row, 0, t, ink)
+		end -= 2
+	}
+	at := x + pad
+	if high == 1 {
+		at = f.Text(at, row, Fit(t.Title, end-at), ink, true) + 2
+	}
+	f.state(at, row, end-at, t, ink)
 
 	if figs > 0 {
 		f.d.Figures(f.Pen, x, y+high, w, figs, t.Charts)
@@ -161,6 +161,24 @@ func (f *frame) detailPopup() {
 	f.detail(x, y+high+figs, w, h-high-figs-air, pad, figs, f.pal.Panel, t)
 	f.Tap(x+w-pad-long-1, y, pad+long+1, high, PressButton, CloseKey)
 }
+
+// state is how it is, in as much of w columns as it takes: its first part has
+// a color of its own if that's fine, and the rest only tells.
+func (f *frame) state(x, y, w int, t *Detail, ink RGB) {
+	color := f.pal.Value(t.Tone, ink)
+	if color == ink || t.Tone == Unset || t.Level != Calm {
+		f.Text(x, y, inParts(t.State, w), ink, false)
+		return
+	}
+	word, rest, more := strings.Cut(inParts(t.State, w-wordRoom), " · ")
+	x = f.d.Word(f.Pen, x, y, word, color)
+	if more {
+		f.Text(x, y, " · "+rest, ink, false)
+	}
+}
+
+// wordRoom is how many columns a design may add to what it writes with Word.
+const wordRoom = 2
 
 // inParts is as many of the parts of a state, such as "warning · 2283/tcp",
 // as fit in w columns, or what fits of the first.
@@ -319,15 +337,17 @@ func (f *frame) body(w int, ground RGB, t *Detail, room, figs, each int) *Pen {
 			}
 		}
 	}
-	lineUp(t.Tables)
-	for i := range t.Tables {
+	tables := lineUp(t.Tables, w+2*bleed)
+	for i := range tables {
 		// The rows of a page's tables, which here are links.
 		add(y)
 		out.selected = t.Lit
 		from := len(out.targets)
-		y = f.d.Table(out, y+min(y, 1)-1, &t.Tables[i])
+		y = f.d.Table(out, y+min(y, 1)-1, &tables[i])
 		for i := range out.targets[from:] {
-			out.targets[from+i].Do = FollowLink
+			if g := &out.targets[from+i]; g.Do == Open { // and not an arrow
+				g.Do = FollowLink
+			}
 		}
 		p.grow(y)
 		done = y
@@ -380,14 +400,12 @@ func (f *frame) body(w int, ground RGB, t *Detail, room, figs, each int) *Pen {
 // links are rows that open other things.
 func (f *frame) links(p *Pen, y int, t *Detail) int {
 	for _, r := range t.Links {
-		name, say := f.pal.Link, f.pal.Soft
-		if r.Level != Calm {
-			say = [...]RGB{say, f.pal.WarnText, f.pal.BadText}[r.Level]
-		}
+		name, say := f.pal.Link, f.pal.Said(r.Level, false, f.pal.Soft)
 		on := r.ID == t.Lit
 		if on {
 			p.Rect(0, y, p.W, 1, f.pal.Pick)
-			name, say = f.pal.OnPick, f.pal.OnPick
+			name = Readable(name, f.pal.Pick)
+			say = Readable(f.pal.Said(r.Level, false, f.pal.OnPick), f.pal.Pick)
 			p.picked = [2]int{y, y + 1}
 		}
 		text := Fit(r.Say, p.W*3/5)
@@ -451,15 +469,15 @@ func (f *frame) facts(p *Pen, y int, t *Detail) int {
 // value is what a fact says. One that opens something is a link.
 func (f *frame) value(p *Pen, x, y int, s string, a Fact, lit string) int {
 	if a.ID == "" {
-		return p.styled(x, y, s, Plain)
+		return p.Styled(x, y, s)
 	}
 	p.Tap(x, y, Width(s), 1, FollowLink, a.ID)
 	if a.ID != lit {
-		return p.styled(x, y, s, Link)
+		return p.styled(x, y, s, Link, nil)
 	}
 	p.Rect(x, y, Width(s), 1, f.pal.Pick)
 	p.picked = [2]int{y, y + 1}
-	return p.Text(x, y, ansi.Strip(s), f.pal.OnPick, true)
+	return p.styled(x, y, s, Link, &f.pal.Pick)
 }
 
 const (
@@ -540,9 +558,11 @@ func (f *frame) input(p *Pen, x, y, w int, in *Input) {
 	value := []rune(Clean(in.Value))
 	at := min(max(in.At, 0), len(value))
 	// The end of what's too long to show is what's being typed.
-	from := 0
-	for from < at && Width(string(value[from:at])) > w-3 {
-		from++
+	from := at
+	for wide := 0; from > 0; from-- {
+		if wide += Width(string(value[from-1])); wide > w-3 {
+			break
+		}
 	}
 	if len(value) == 0 {
 		p.Text(x+1, y, Fit(in.Hint, w-2), f.pal.Soft, false)

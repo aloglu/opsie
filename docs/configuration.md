@@ -4,17 +4,19 @@ You can edit every opsie setting inside the dashboard on the **Settings** page (
 
 ## Using the Settings page
 
-- Settings are grouped into alphabetical sections (**Agents**, **Alerts**, **Backups**, **Customize**, **MCP**, **Monitoring**, **System**, **Updates**).
-- Unchanged values display **default**. Secrets and tokens display masked.
-- Press `←` or `→` (or tap `<` and `>`) to adjust toggles, choices, and thresholds directly.
-- Press `enter` to open any setting, view its explanation, or edit text values.
+- The page shows eight sections: **Agents**, **Alerts**, **Backups**, **Customize**, **MCP**, **Monitoring**, **System**, and **Updates**. Each one shows its most important settings.
+- Use the arrow keys to select a section, and press `enter` to open it. An open section shows all its settings, with a short note for each.
+- In an open section, press `←` or `→` (or tap `<` and `>`) to change toggles, choices, and thresholds directly.
+- Press `enter` on a setting to view its explanation, or to edit text values. Secrets and tokens display masked.
+- Settings that list apps, logs, or ports open as a list. Press `enter` or `space` to tick each one you want.
+- Colors show how a setting is: green for on, red for off, and a third color for a value of your own. A threshold that is passed now is shown in the color of a warning or a problem.
 - Saving updates only that single line in `config.toml`, preserving your comments and formatting.
 
 Under **Customize**:
 
 - **Design:** Choose between `blocks`, `ribbon`, and `horizon`.
 - **Animations:** Enable or disable smooth value and chart gliding. Turning animations off makes updates jump immediately, reducing CPU and terminal output further.
-- **Graph range:** Default chart span (`live`, `12h`, or `24h`).
+- **Graph range:** Default chart span (`live`, `1h`, `12h`, `24h`, or `7d`).
 - **Refresh interval:** How often live metrics refresh (`refresh_seconds`).
 
 ## `config.toml` reference
@@ -26,7 +28,7 @@ refresh_seconds = 1     # Live stats refresh interval in seconds (0.5–60)
 check_seconds = 30      # Health check interval in seconds (5–3600)
 design = "blocks"       # Visual design: "blocks", "ribbon", or "horizon"
 motion = true           # Smooth gliding animations; false jumps immediately
-graphs = "live"         # Default chart range: "live", "12h", or "24h"
+graphs = "1h"           # Default chart range: "live", "1h", "12h", "24h", or "7d"
 apps_dir = "~/apps"     # Directory containing Docker Compose project folders
 
 [backup]
@@ -34,6 +36,7 @@ dir = "~/opsie-backups" # Local backup directory
 keep = 5                # Local backups kept per app (1–100)
 encrypt_to = ""         # age public key (age1...); manage in Settings → Backups
 nightly = []            # Scheduled apps, e.g. ["wiki", "chat"]; empty = manual only
+skip = []               # Apps that need no backup, so opsie doesn't warn about them
 every_days = 1          # Days between scheduled backups (1–30; 1 = nightly, 7 = weekly)
 at = "03:30"            # Scheduled backup time (HH:MM in server time zone)
 stop = true             # Stop each app while copying for clean database backups
@@ -52,8 +55,15 @@ secret = ""
 [docker]
 public_ports = []       # Intentionally public ports, e.g. ["game-server:27015/udp"]
 
+[logs]
+hide = []               # Left out where all logs are together, e.g. ["minecraft", "sudo"]
+
 [images]
 check = true            # Check registries for newer image digests every 6 hours
+
+[updates]
+apps = []               # Apps to update every night, e.g. ["wiki", "chat"]; empty = manual only
+at = "04:30"            # Time of those updates (HH:MM in server time zone)
 
 [agents]
 claude_limits = false   # Query Anthropic for Claude plan limits using Claude Code login

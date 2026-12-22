@@ -15,6 +15,61 @@ func TileRows(d Design, w int, list []Tile) [][]Tile {
 	return slices.Collect(slices.Chunk(list, perRow(len(list), tileFit(d, w, list))))
 }
 
+// SectionRows puts the sections of a page in rows the same way. On a phone
+// they're under each other.
+func SectionRows(d Design, w int, list []Section) [][]Section {
+	if len(list) == 0 {
+		return nil
+	}
+	fit := 1
+	if !IsPhone(w) {
+		fit = max(w/max(d.SectionWidth(w, list), 1), 1)
+	}
+	return slices.Collect(slices.Chunk(list, perRow(len(list), fit)))
+}
+
+// SectionSay is how long a value on a section's tile can be: "127.0.0.1:7337".
+// What's longer is cut there, and said in full once the section is open.
+const SectionSay = 14
+
+// SectionNames is how wide the names of all rows of some sections are.
+func SectionNames(list []Section) (w int) {
+	for _, s := range list {
+		for _, r := range s.Rows {
+			w = max(w, Width(r.Name))
+		}
+	}
+	return w
+}
+
+// Lines are the rows its tile has. A design that draws what the section says
+// leaves out the row that says the same.
+func (s *Section) Lines(said bool) []Line {
+	if said {
+		return s.Rows
+	}
+	return slices.DeleteFunc(slices.Clone(s.Rows), func(r Line) bool { return r.Said })
+}
+
+// Settings writes the rows of a section's tile under each other: the names
+// from x on, and how each is from column at to end. That has its color, as it
+// can be read on back, and is bold where it's more than how it's set. On a
+// tile that's selected all that's colored is.
+func (p *Pen) Settings(x, at, end, y int, rows []Line, name, calm, back RGB, on bool) {
+	for i := range rows {
+		r := &rows[i]
+		say, bold := p.Value(r.Tone, calm), r.Level != Calm || r.New
+		switch {
+		case bold:
+			say = p.Said(r.Level, false, p.pal.Pick)
+		case r.Fine:
+			say = p.pal.Good
+		}
+		p.Text(x, y+i, Fit(r.Name, at-x-1), name, false)
+		p.Text(at, y+i, Fit(r.Text, end-at), Readable(say, back), bold || on && say != calm && r.Tone != Unset)
+	}
+}
+
 // TileSpares is how many tiles to add to a list, of at most so many there
 // are to spare, for the fewest rows, and for those the fewest of them. With
 // one to spare, any number makes rows of two, and with two, rows of three.
@@ -62,8 +117,8 @@ func Sections(n, fit int, last bool) (cols, rest int) {
 	return cols, cols - n%cols
 }
 
-// TileSpan is where the i-th of n tiles in a row w wide starts, and how
-// wide it is.
+// TileSpan is where the i-th of n tiles in a row w wide starts, or anything
+// else that shares those columns, and how wide it is.
 func TileSpan(w, n, i int) (x, width int) {
 	x = i * w / n
 	return x, (i+1)*w/n - x

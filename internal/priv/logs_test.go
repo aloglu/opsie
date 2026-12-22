@@ -37,7 +37,9 @@ func TestParseJournal(t *testing.T) {
 {"MESSAGE":"Started cron.","__REALTIME_TIMESTAMP":"2000000","PRIORITY":"6","_SYSTEMD_UNIT":"init.scope","UNIT":"cron.service","SYSLOG_IDENTIFIER":"systemd"}
 {"MESSAGE":"in a container","__REALTIME_TIMESTAMP":"3000000","CONTAINER_NAME":"web","_SYSTEMD_UNIT":"docker.service"}
 {"MESSAGE":"pam_unix(sudo:session): session opened for user root","__REALTIME_TIMESTAMP":"4000000","SYSLOG_IDENTIFIER":"sudo","_SYSTEMD_UNIT":"session-1.scope"}
-{"MESSAGE":"me : COMMAND=/usr/bin/true","__REALTIME_TIMESTAMP":"4000000","PRIORITY":"5","SYSLOG_IDENTIFIER":"sudo","_SYSTEMD_UNIT":"session-1.scope"}
+{"MESSAGE":"  me : TTY=pts/2 ; PWD=/home/me ; USER=root ; COMMAND=/usr/bin/apt update","__REALTIME_TIMESTAMP":"4000000","PRIORITY":"5","SYSLOG_IDENTIFIER":"sudo","_SYSTEMD_UNIT":"session-1.scope"}
+{"MESSAGE":"  me : PWD=/home/me ; USER=root ; COMMAND=/usr/bin/true","__REALTIME_TIMESTAMP":"4000000","PRIORITY":"5","SYSLOG_IDENTIFIER":"sudo","_SYSTEMD_UNIT":"session-1.scope"}
+{"MESSAGE":"  me : TTY=pts/2 ; PWD=/home/me ; USER=root ; COMMAND=/home/me/.local/bin/opsie helper","__REALTIME_TIMESTAMP":"4000000","PRIORITY":"5","SYSLOG_IDENTIFIER":"sudo","_SYSTEMD_UNIT":"user@1000.service","_SYSTEMD_USER_UNIT":"bot.service"}
 {"MESSAGE":[104,105,255],"__REALTIME_TIMESTAMP":"5000000","PRIORITY":"0","SYSLOG_IDENTIFIER":"kernel"}
 {"MESSAGE":"mine","__REALTIME_TIMESTAMP":"6000000","PRIORITY":"6","_SYSTEMD_UNIT":"user@1000.service","_SYSTEMD_USER_UNIT":"bot.service","SYSLOG_IDENTIFIER":"python3"}
 `)
@@ -45,12 +47,27 @@ func TestParseJournal(t *testing.T) {
 	for _, e := range ParseJournal(out, "") {
 		got = append(got, e.Of+" "+e.Who+" "+e.Text)
 	}
-	want := "unit:docker.service docker two|unit:docker.service docker lines|unit:cron.service cron Started cron.| sudo me : COMMAND=/usr/bin/true| kernel hi\ufffd| bot mine"
+	want := "unit:docker.service docker two|unit:docker.service docker lines|unit:cron.service cron Started cron.| sudo   me : TTY=pts/2 ; PWD=/home/me ; USER=root ; COMMAND=/usr/bin/apt update| kernel hi\ufffd| bot mine"
 	if s := strings.Join(got, "|"); s != want {
 		t.Errorf("it's\n%s\nnot\n%s", s, want)
 	}
 	if list := ParseJournal(out, ""); list[4].Priority != 1 {
 		t.Errorf("the worst is %d", list[4].Priority)
+	}
+}
+
+// What sudo says of opsie's own way in is left out, and nothing like it.
+func TestOwnSudo(t *testing.T) {
+	const by = "  me : PWD=/home/me ; USER=root ; COMMAND="
+	for text, own := range map[string]bool{
+		by + "/usr/bin/true": true, by + "/usr/local/bin/opsie helper": true, by + "/home/me/dev/opsie helper": true,
+		by + "/usr/bin/true false": false, by + "/usr/bin/sh -c /tmp/opsie helper": false, by + "/usr/local/bin/opsie daemon": false,
+		"  me : a password is required ; PWD=/ ; USER=root ; COMMAND=/usr/bin/apt update": false, "nothing": false,
+		"  me : PWD=/ ; USER=web ; COMMAND=/usr/bin/true": false,
+	} {
+		if ownSudo(text) != own {
+			t.Errorf("%q: %v", text, !own)
+		}
 	}
 }
 

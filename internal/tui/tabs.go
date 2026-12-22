@@ -80,8 +80,6 @@ type list struct {
 	moved  bool
 	scroll int
 	follow bool
-	// top is set while what's over the selected item belongs at the top.
-	top bool
 }
 
 // sync keeps the same item selected when the list changes under it, or if
@@ -112,12 +110,12 @@ func (l *list) move(delta int, ids []string) {
 	}
 	l.sel = min(max(l.sel+delta, 0), len(ids)-1)
 	l.id = ids[l.sel]
-	l.moved, l.follow, l.top = true, true, false
+	l.moved, l.follow = true, true
 }
 
 func (l *list) pick(id string, ids []string) {
 	if i := slices.Index(ids, id); i >= 0 {
-		l.sel, l.id, l.moved, l.follow, l.top = i, id, true, true, false
+		l.sel, l.id, l.moved, l.follow = i, id, true, true
 	}
 }
 
@@ -136,6 +134,10 @@ func (m *Model) firstItem(tab tabID) int {
 
 // items are the selectable things on a tab, in order.
 func (m *Model) items(tab tabID) []string {
+	return onPage(m, func() []string { return m.listItems(tab) })
+}
+
+func (m *Model) listItems(tab tabID) []string {
 	switch tab {
 	case tabNow:
 		return m.overviewItems()
@@ -149,6 +151,9 @@ func (m *Model) items(tab tabID) []string {
 	for _, n := range m.needsOn(tab) {
 		ids = append(ids, n.ID)
 	}
+	for _, s := range m.sectionsOn(tab) {
+		ids = append(ids, "sec:"+s.id)
+	}
 	for _, t := range m.tables(tab) {
 		for _, r := range t.Rows {
 			ids = append(ids, r.ID)
@@ -157,9 +162,19 @@ func (m *Model) items(tab tabID) []string {
 	return ids
 }
 
+// sectionsOn are the sections a page is made of, if it is.
+func (m *Model) sectionsOn(tab tabID) []section {
+	if tab != tabSettings {
+		return nil
+	}
+	return m.sections()
+}
+
 // tables are what's on a page made of them.
 func (m *Model) tables(tab tabID) []design.Table {
-	return once(m, "tables:"+tabs[tab].name, func() []design.Table { return m.listTables(tab) })
+	return onPage(m, func() []design.Table {
+		return once(m, "tables:"+tabs[tab].name, func() []design.Table { return m.listTables(tab) })
+	})
 }
 
 func (m *Model) listTables(tab tabID) []design.Table {
@@ -178,8 +193,6 @@ func (m *Model) listTables(tab tabID) []design.Table {
 		return m.securityTables()
 	case tabAgents:
 		return m.agentsTables()
-	case tabSettings:
-		return m.settingsTables()
 	}
 	return nil
 }
@@ -240,14 +253,10 @@ func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 	if tab == tabNow {
 		return m.openOverview(id)
 	}
-	if name, ok := strings.CutPrefix(id, "sec:"); ok {
-		// A section isn't something to open: you go to it.
-		if first := m.firstOf(name); first != "" {
-			m.modal = nil
-			m.lists[tab].pick(first, m.items(tab))
-			m.lists[tab].top = true
-		}
-		return nil
+	if in, ok := m.inSection(tab, id); ok {
+		m.lists[tab].pick(in.key, m.items(tab))
+		m.modal = &modal{key: itemKey(id), prev: in, through: true}
+		return m.entered()
 	}
 	m.lists[tab].pick(m.rowWith(tab, id), m.items(tab))
 	if id == "procs:all" {
@@ -261,6 +270,16 @@ func (m *Model) openItem(tab tabID, id string) tea.Cmd {
 	}
 	m.modal = &modal{key: itemKey(id)}
 	return m.entered()
+}
+
+// inSection is the section something is in that isn't on the page itself,
+// open at its row.
+func (m *Model) inSection(tab tabID, id string) (*modal, bool) {
+	if len(m.sectionsOn(tab)) == 0 || slices.Contains(m.items(tab), id) {
+		return nil, false
+	}
+	sec, row := m.sectionWith(id)
+	return &modal{key: sec, link: row, arrived: true, seek: true}, sec != ""
 }
 
 // entered is what follows when something was opened.
@@ -308,7 +327,7 @@ func (m *Model) jobFirst(key string) (j *job, record bool) {
 type origin struct {
 	tab    tabID
 	id     string
-	moment time.Time
+	when   when
 	scroll int
 }
 
@@ -316,16 +335,17 @@ type origin struct {
 // it comes back to where you were.
 func (m *Model) visit(tab tabID, id string) tea.Cmd {
 	if tab == m.tab {
-		if m.modal != nil && !strings.HasPrefix(id, "sec:") {
+		if m.modal != nil {
 			return m.openLink(itemKey(id))
 		}
 		return m.openItem(tab, id)
 	}
-	from := origin{tab: m.tab, id: m.selectedID(), moment: m.moment, scroll: m.lists[m.tab].scroll}
+	at := m.moment
+	from := origin{tab: m.tab, id: m.selectedID(), when: onPage(m, func() when { return m.when }), scroll: m.lists[m.tab].scroll}
 	was := tabs[m.tab].span
 	cmd := m.switchTab(tab)
 	if tabs[tab].span == was {
-		m.moment = from.moment
+		m.moment = at
 	}
 	open := m.openItem(tab, id)
 	if m.modal != nil {
@@ -341,7 +361,7 @@ func (m *Model) goBack() {
 	if from == nil {
 		return
 	}
-	m.tab, m.moment = from.tab, from.moment
+	m.tab, m.when = from.tab, from.when
 	l := &m.lists[m.tab]
 	l.pick(from.id, m.items(m.tab))
 	l.scroll = from.scroll
@@ -375,7 +395,7 @@ func (m *Model) switchTab(tab tabID) tea.Cmd {
 	}
 	m.tab = tab
 	m.modal, m.find, m.from = nil, nil, nil
-	m.menu, m.moment = false, time.Time{}
+	m.menu, m.moment, m.page = false, time.Time{}, nil
 	m.lists[tab].follow = true
 	m.lists[tab].sync(m.items(tab), m.firstItem(tab))
 	return m.tabPoll()
@@ -400,7 +420,7 @@ func resultTab(id string) tabID {
 		return tabSecurity
 	case "spend":
 		return tabAgents
-	case "updates", "reboot", "update", "watcher", "backups", "clock", "power":
+	case "updates", "reboot", "update", "watcher", "backups", "nobackup", "clock", "power":
 		return tabSettings
 	}
 	return tabNow

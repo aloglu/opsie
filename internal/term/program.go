@@ -296,8 +296,17 @@ func (p *Program) Run() (Model, error) {
 
 	// Input reader goroutine (pausable for ExecProcess via self-pipe).
 	reader := newInputReader(p.in, p.inFD, p.msgs, p.done)
+	if p.painter != nil {
+		reader.arrived = p.painter.Arrived
+		if p.tty != nil && isTTY(p.outFD) {
+			p.painter.Paced()
+		}
+	}
 	reader.start()
-	defer reader.stop()
+	defer func() {
+		p.settle()
+		reader.stop()
+	}()
 
 	// Deliver color profile and initial size (always executing returned cmds so
 	// motion.due is never left stranded), then run Init(). WindowSizeMsg runs
@@ -424,7 +433,15 @@ func (p *Program) handleMsg(msg Msg, reader *inputReader) bool {
 	return false
 }
 
+// settle has the terminal's last answers read before it's given away.
+func (p *Program) settle() {
+	if p.painter != nil {
+		p.painter.Settle()
+	}
+}
+
 func (p *Program) runSubprocess(m execProcessMsg, reader *inputReader) {
+	p.settle()
 	reader.stop()
 	wasAlt := p.altActive
 	p.leaveAlt()
@@ -539,6 +556,28 @@ type inputReader struct {
 	mu     sync.Mutex
 	wake   [2]int
 	done   chan struct{}
+	// arrived is called when the terminal says that it's fine, which is how
+	// it answers design.Painter. That can't wait in line with the keys.
+	arrived func()
+}
+
+// deliver hands on what was typed, and reports whether there's anyone left
+// to take it.
+func (ir *inputReader) deliver(msgs []Msg) bool {
+	for _, msg := range msgs {
+		if _, ok := msg.(fineMsg); ok {
+			if ir.arrived != nil {
+				ir.arrived()
+			}
+			continue
+		}
+		select {
+		case ir.out <- msg:
+		case <-ir.progDn:
+			return false
+		}
+	}
+	return true
 }
 
 func newInputReader(r io.Reader, fd int, out chan<- Msg, progDone <-chan struct{}) *inputReader {
@@ -597,12 +636,8 @@ func (ir *inputReader) loopFD(wakeFD int, done chan struct{}) {
 		}
 		if !inReady {
 			// Timeout expired with pending ESC.
-			for _, msg := range p.feed(nil, true) {
-				select {
-				case ir.out <- msg:
-				case <-ir.progDn:
-					return
-				}
+			if !ir.deliver(p.feed(nil, true)) {
+				return
 			}
 			continue
 		}
@@ -613,12 +648,8 @@ func (ir *inputReader) loopFD(wakeFD int, done chan struct{}) {
 		if n <= 0 || rerr != nil {
 			return
 		}
-		for _, msg := range p.feed(buf[:n], false) {
-			select {
-			case ir.out <- msg:
-			case <-ir.progDn:
-				return
-			}
+		if !ir.deliver(p.feed(buf[:n], false)) {
+			return
 		}
 	}
 }
@@ -629,14 +660,8 @@ func (ir *inputReader) loopReader(done chan struct{}) {
 	var buf [4096]byte
 	for {
 		n, err := ir.r.Read(buf[:])
-		if n > 0 {
-			for _, msg := range p.feed(buf[:n], false) {
-				select {
-				case ir.out <- msg:
-				case <-ir.progDn:
-					return
-				}
-			}
+		if n > 0 && !ir.deliver(p.feed(buf[:n], false)) {
+			return
 		}
 		if err != nil {
 			return

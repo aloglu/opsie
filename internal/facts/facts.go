@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -129,6 +130,57 @@ func (f Facts) RouteContainer(r priv.Route) (priv.Container, bool) {
 		}
 	}
 	return priv.Container{}, false
+}
+
+// RoutesTo are the tunnel routes that lead to an app or a container.
+func (f Facts) RoutesTo(project, container string) []priv.Route {
+	var out []priv.Route
+	for _, t := range f.Tunnels {
+		for _, r := range t.Routes {
+			c, ok := f.RouteContainer(r)
+			if ok && ((project != "" && c.Project == project) || (container != "" && c.Name == container)) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// TunnelIn is the tunnel connector among a container or app, if one is.
+func (f Facts) TunnelIn(project, container string) string {
+	for _, t := range f.Tunnels {
+		if t.Kind == "container" && (t.Name == container || (project != "" && t.Project == project)) {
+			return t.Name
+		}
+	}
+	return ""
+}
+
+// SitesBehind are the addresses that stop answering when a container or
+// app goes out: all of a tunnel's, when it's the tunnel.
+func (f Facts) SitesBehind(project, container string) []string {
+	var urls []string
+	add := func(r priv.Route) {
+		if strings.Contains(r.Host, "*") {
+			return
+		}
+		u := "https://" + r.Host + r.Path
+		if !slices.Contains(urls, u) {
+			urls = append(urls, u)
+		}
+	}
+	for _, t := range f.Tunnels {
+		if t.Kind == "container" && (t.Name == container || (project != "" && t.Project == project)) {
+			for _, r := range t.Routes {
+				add(r)
+			}
+		}
+	}
+	for _, r := range f.RoutesTo(project, container) {
+		add(r)
+	}
+	slices.Sort(urls)
+	return urls
 }
 
 // Session is how this opsie got here.
@@ -251,11 +303,6 @@ func Gather(ctx context.Context, admin priv.Caller, adminErr error) Facts {
 // GatherFor gathers on behalf of an account using DefaultGatherer.
 func GatherFor(ctx context.Context, admin priv.Caller, adminErr error, account string) Facts {
 	return DefaultGatherer.GatherFor(ctx, admin, adminErr, account)
-}
-
-// Gather collects everything using g's caches.
-func (g *Gatherer) Gather(ctx context.Context, admin priv.Caller, adminErr error) Facts {
-	return g.GatherFor(ctx, admin, adminErr, "")
 }
 
 // Domain selects which subsets of server facts to gather.

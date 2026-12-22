@@ -56,7 +56,8 @@ level = "warn"  # or crit
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v", info.Mode().Perm())
 	}
-	if v := FileValues(path); v["notify.ntfy_url"] != "https://x/y" || v["thresholds.disk_warn"] != nil {
+	data, _ = os.ReadFile(path)
+	if v := FileValues(data); v["notify.ntfy_url"] != "https://x/y" || v["thresholds.disk_warn"] != nil {
 		t.Errorf("file values %v", v)
 	}
 }

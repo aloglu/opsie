@@ -60,6 +60,7 @@ type lane struct {
 	from, to, shown []float64
 	from1, to1, sh1 [1]float64
 	form            form
+	first           int64 // the number of a chart's first value
 	start           time.Time
 	took            time.Duration
 	gen             uint64
@@ -365,24 +366,52 @@ func (w *walk) list(key laneKey, v *[]float64) {
 	}
 }
 
-// rolling is the latest readings. A new one makes the others move over, so
-// each goes on from where it was, and the new one from where the last was.
-func (w *walk) rolling(key laneKey, v *[]float64) {
+// along is the values of a chart, the first of which has the number first of
+// all there ever were. When there are new ones the others move over, and each
+// goes on from what it was itself, not from what's now in its place: a chart
+// that only moved over stays as it is. A new reading comes from where the last
+// one was, if it's rising from there, and a new step is there at once. It
+// returns how many places they moved over.
+func (w *walk) along(key laneKey, v *[]float64, first int64, rising bool) int {
 	l, n := w.lanes[key], len(*v)
-	if l != nil && l.gen != w.gen && len(l.shown) > 0 && (len(l.to) == n || len(l.to) == n-1) && !slices.Equal(l.to, *v) {
+	over := 0
+	if l != nil && l.gen != w.gen && l.first != first && len(l.shown) > 0 && n > 0 {
+		by := first - l.first
+		if had := int64(len(l.shown)); by > -int64(n) && by < had && (rising || had == int64(n)) {
+			over = int(by)
+			l.move(w.now)
+			from := make([]float64, n)
+			for i := range from {
+				switch j := i + over; {
+				case j >= 0 && j < len(l.shown):
+					from[i] = l.shown[j]
+				case rising && j >= 0:
+					from[i] = l.shown[len(l.shown)-1]
+				default:
+					from[i] = (*v)[i]
+				}
+			}
+			l.from, l.shown, l.to = from, slices.Clone(from), append(l.to[:0], *v...)
+			l.start, l.took = w.now, w.took
+		} else {
+			delete(w.lanes, key) // of another time
+		}
+	} else if l != nil && l.gen != w.gen && rising && len(l.shown) > 0 && len(l.shown) < n {
+		// There's room for more: the new ones are only added.
 		l.move(w.now)
 		last := l.shown[len(l.shown)-1]
-		l.from = append(l.from[:0], l.shown...)
-		l.from = append(l.from, last)
-		if over := len(l.from) - n; over > 0 {
-			copy(l.from, l.from[over:])
-			l.from = l.from[:n]
+		for len(l.shown) < n {
+			l.shown = append(l.shown, last)
 		}
-		l.shown = append(l.shown[:0], l.from...)
+		l.from = append(l.from[:0], l.shown...)
 		l.to = append(l.to[:0], *v...)
 		l.start, l.took = w.now, w.took
 	}
 	w.list(key, v)
+	if l := w.lanes[key]; l != nil {
+		l.first = first
+	}
+	return over
 }
 
 func (w *walk) text(key laneKey, s *string) {
@@ -440,8 +469,7 @@ func (w *walk) screen(s *Screen) {
 		}
 	}
 	if o := s.Overview; o != nil {
-		w.charts(page, o.Charts)
-		w.num(laneKey{scope: page, kind: lkAt}, &o.Moment.At)
+		w.at(page, &o.Moment, w.charts(page, o.Charts))
 		for i := range o.Behind {
 			r := &o.Behind[i]
 			for j := range r.Rows {
@@ -452,8 +480,7 @@ func (w *walk) screen(s *Screen) {
 		}
 	}
 	if o := s.Sheet; o != nil {
-		w.charts(page, o.Charts)
-		w.num(laneKey{scope: page, kind: lkAt}, &o.Moment.At)
+		w.at(page, &o.Moment, w.charts(page, o.Charts))
 		for i := range o.Tiles {
 			t := &o.Tiles[i]
 			w.figure(laneKey{scope: page, id: t.ID, kind: lkTileFig}, &t.Figure, &t.Unit)
@@ -469,11 +496,10 @@ func (w *walk) screen(s *Screen) {
 		w.tables(page, o.Tables)
 	}
 	if o := s.Log; o != nil && o.Chart != nil {
-		w.num(laneKey{scope: page, kind: lkAt}, &o.Moment.At)
+		w.at(page, &o.Moment, 0)
 	}
 	if o := s.Detail; o != nil {
-		w.charts(o.ID, o.Charts)
-		w.num(laneKey{scope: o.ID, kind: lkAt}, &o.Moment.At)
+		w.at(o.ID, &o.Moment, w.charts(o.ID, o.Charts))
 		w.tables(o.ID, o.Tables)
 	}
 	if o := s.Act; o != nil {
@@ -484,7 +510,22 @@ func (w *walk) screen(s *Screen) {
 	}
 }
 
-func (w *walk) charts(in string, list []Chart) {
+// at is where the moment shown is along the charts. When they move over, so
+// does it.
+func (w *walk) at(in string, m *Moment, over float64) {
+	key := laneKey{scope: in, kind: lkAt}
+	if l := w.lanes[key]; l != nil && over != 0 && l.gen != w.gen {
+		l.move(w.now)
+		l.from1[0] -= over
+		l.to1[0] -= over
+		l.sh1[0] -= over
+	}
+	w.num(key, &m.At)
+}
+
+// charts takes in the charts there are, and returns how far those of a time
+// moved over, as a part of their width.
+func (w *walk) charts(in string, list []Chart) (over float64) {
 	for i := range list {
 		c := &list[i]
 		base := laneKey{scope: in, slot: uint16(i), extra: uint8(c.Kind)}
@@ -493,13 +534,15 @@ func (w *walk) charts(in string, list []Chart) {
 		w.figure(k, &c.Figure, &c.Unit)
 		if c.Rolling {
 			k.kind = lkChartLive
-			w.rolling(k, &c.Values)
+			w.along(k, &c.Values, c.First, true)
 		} else {
 			k.kind = lkChartValues
-			w.list(k, &c.Values)
+			if by := w.along(k, &c.Values, c.First, false); by != 0 {
+				over = float64(by) / float64(len(c.Values))
+			}
 		}
 		k.kind = lkChartErrors
-		w.list(k, &c.Errors)
+		w.along(k, &c.Errors, c.First, false)
 		k.kind = lkChartNow
 		w.num(k, &c.Now)
 		for j := range c.Parts {
@@ -512,6 +555,7 @@ func (w *walk) charts(in string, list []Chart) {
 			w.num(pk, &p.Part)
 		}
 	}
+	return over
 }
 
 func (w *walk) tables(in string, list []Table) {

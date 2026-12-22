@@ -26,16 +26,6 @@ const (
 	LevelCrit
 )
 
-// Message is one alert, possibly about several things at once.
-type Message struct {
-	Title string
-	Lines []string
-	Level Level
-}
-
-// Text is the message as plain text.
-func (m Message) Text() string { return strings.Join(m.Lines, "\n") }
-
 // TelegramBase is the Bot API's address; tests point it elsewhere.
 var TelegramBase = "https://api.telegram.org"
 
@@ -85,23 +75,37 @@ func Send(ctx context.Context, n config.Notify, m Message) error {
 	return errors.Join(errs...)
 }
 
-func ntfy(ctx context.Context, n config.Notify, m Message) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.NtfyURL, strings.NewReader(m.Text()))
+// Ping asks for an address, to tell the service behind it that the server is
+// up.
+func Ping(ctx context.Context, address string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return bare(err)
 	}
-	req.Header.Set("Title", m.Title)
-	priority, tag := "default", "information_source"
+	return do(req)
+}
+
+func ntfy(ctx context.Context, n config.Notify, m Message) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.NtfyURL, strings.NewReader(m.Body()))
+	if err != nil {
+		return bare(err)
+	}
+	priority := "default"
 	switch m.Level {
 	case LevelCrit:
-		priority, tag = "high", "rotating_light"
-	case LevelWarn:
-		tag = "warning"
+		priority = "high"
 	case LevelOK:
-		priority, tag = "low", "white_check_mark"
+		priority = "low"
 	}
+	req.Header.Set("Title", m.title())
 	req.Header.Set("Priority", priority)
-	req.Header.Set("Tags", tag)
+	// ntfy puts the pictures of the tags it knows in front of the title.
+	req.Header.Set("Tags", strings.Join(m.tags(), ","))
+	if id := m.sequence(); id != "" {
+		req.Header.Set("X-Sequence-ID", id)
+	}
 	if n.NtfyToken != "" {
 		req.Header.Set("Authorization", "Bearer "+n.NtfyToken)
 	}
@@ -111,7 +115,9 @@ func ntfy(ctx context.Context, n config.Notify, m Message) error {
 func telegram(ctx context.Context, n config.Notify, m Message) error {
 	body, _ := json.Marshal(map[string]any{
 		"chat_id":              n.TelegramChat,
-		"text":                 m.Title + "\n" + m.Text(),
+		"text":                 m.html(),
+		"parse_mode":           "HTML",
+		"link_preview_options": map[string]any{"is_disabled": true},
 		"disable_notification": m.Level < LevelWarn,
 	})
 	u := TelegramBase + "/bot" + url.PathEscape(n.TelegramToken) + "/sendMessage"
@@ -127,9 +133,12 @@ func telegram(ctx context.Context, n config.Notify, m Message) error {
 	return nil
 }
 
+// webhook sends all of it: text is the whole message, for services that show
+// only that, and the rest is its parts.
 func webhook(ctx context.Context, n config.Notify, m Message) error {
 	level := map[Level]string{LevelInfo: "info", LevelOK: "ok", LevelWarn: "warn", LevelCrit: "crit"}[m.Level]
-	body, _ := json.Marshal(map[string]any{"title": m.Title, "text": m.Text(), "lines": m.Lines, "level": level})
+	body, _ := json.Marshal(map[string]any{"title": m.title(), "text": m.Text(), "lines": m.Lines, "details": m.More,
+		"level": level, "about": m.About, "server": m.server(), "thread": m.sequence()})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.WebhookURL, bytes.NewReader(body))
 	if err != nil {
 		return bare(err)

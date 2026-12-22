@@ -77,6 +77,9 @@ func couldNot(title string) string {
 
 func lowerFirst(s string) string {
 	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
+		return s
+	}
 	return string(unicode.ToLower(r)) + s[n:]
 }
 

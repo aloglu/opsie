@@ -100,7 +100,7 @@ func (s *Server) registerReadTools() {
 
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:        "updates_status",
-		Description: "Inspect pending apt/security updates, automatic upgrade configuration, reboot-required status, scheduled reboots, and services needing restart.",
+		Description: "Inspect pending apt/security updates, automatic upgrade configuration, reboot-required status, scheduled reboots, services needing restart, and which apps are updated on schedule with how that last went.",
 		Annotations: readOnlyAnnotations("System Updates & Reboot Status", false),
 	}, s.toolUpdatesStatus)
 
@@ -159,12 +159,15 @@ func (s *Server) toolServerOverview(ctx context.Context, _ *sdk.CallToolRequest,
 			SendError:  st.SendError,
 			Problems:   st.Problems,
 			LastSent:   st.LastSent,
+			Heartbeat:  st.Heartbeat, HeartbeatError: st.HeartbeatError,
 			ConfigPath: s.env.Paths.ConfigFile(),
 			Notify:     cfg.Notify,
 			Mine:       s.env.Version,
 			Backups:    runs,
 		}
 	}
+	var saved priv.Backups
+	haveSaved := s.callRead(ctx, "backup.list", map[string]string{"dir": daemon.BackupsDir(cfg, s.user, s.env.Dev), "caller": s.user}, &saved) == nil
 	results := health.Evaluate(health.Readings{
 		Snap:        snap,
 		HaveSnap:    true,
@@ -183,6 +186,9 @@ func (s *Server) toolServerOverview(ctx context.Context, _ *sdk.CallToolRequest,
 			Running: watcher.Running(time.Now()),
 		},
 		HaveNightly: haveWatcher,
+		Updates:     health.Updates{Apps: cfg.Updates.Apps, At: cfg.Updates.At, Runs: daemon.ReadUpdates(s.env.Paths.Service), Running: watcher.Running(time.Now())},
+		Saved:       health.Saved{Last: priv.LastOf(saved.List), Skip: cfg.Backup.Skip, Keep: cfg.Backup.Keep},
+		HaveSaved:   haveSaved,
 		Spending:    s.spend.Read(ctx, cfg.Agents, time.Now()),
 	})
 	crit, warn := health.Issues(results)
@@ -470,7 +476,7 @@ func (s *Server) toolSecurityStatus(ctx context.Context, _ *sdk.CallToolRequest,
 }
 
 func (s *Server) toolUpdatesStatus(ctx context.Context, _ *sdk.CallToolRequest, _ emptyArgs) (*sdk.CallToolResult, any, error) {
-	f := s.gatherer.GatherDomains(ctx, s.admin, s.adminErr, s.user, facts.DomainUpdates)
+	f, cfg := s.gatherer.GatherDomains(ctx, s.admin, s.adminErr, s.user, facts.DomainUpdates), s.currentConfig()
 	return jsonResult(map[string]any{
 		"admin_available":  f.Admin.Available,
 		"admin_error":      f.Admin.Err,
@@ -481,6 +487,9 @@ func (s *Server) toolUpdatesStatus(ctx context.Context, _ *sdk.CallToolRequest, 
 		"scheduled_reboot": f.Scheduled,
 		"stale_services":   f.Stale,
 		"stale_error":      f.StaleErr,
+		"scheduled_apps":   cfg.Updates.Apps,
+		"scheduled_at":     cfg.Updates.At,
+		"scheduled_runs":   daemon.ReadUpdates(s.env.Paths.Service),
 	})
 }
 

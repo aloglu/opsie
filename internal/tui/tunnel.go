@@ -46,16 +46,7 @@ func (m *Model) route(id string) (priv.Tunnel, priv.Route, bool) {
 // routesTo lists the public hostnames that lead into a project, or to a
 // container when the project is "".
 func (m *Model) routesTo(project, container string) []priv.Route {
-	var out []priv.Route
-	for _, t := range m.facts.Tunnels {
-		for _, r := range t.Routes {
-			c, ok := m.facts.RouteContainer(r)
-			if ok && ((project != "" && c.Project == project) || (container != "" && c.Name == container)) {
-				out = append(out, r)
-			}
-		}
-	}
-	return out
+	return m.facts.RoutesTo(project, container)
 }
 
 func (m *Model) originError(t priv.Tunnel, host string) (priv.OriginError, bool) {
@@ -78,13 +69,6 @@ func tunnelLook(t priv.Tunnel) (health.Status, string) {
 		return health.Info, "running"
 	}
 	return health.OK, "connected"
-}
-
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func (m *Model) tunnelDetail(name string, b *detailBuilder) detail {
@@ -198,7 +182,7 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 	}
 	if site, ok := m.site("https://" + r.Host + r.Path); ok {
 		m.siteFacts(site, b)
-		m.siteChart(site, b)
+		fixes = append(fixes, m.siteChart(site, b)...)
 		if !site.Up() {
 			st, word = health.Crit, "down"
 		}
@@ -402,13 +386,12 @@ func (m *Model) siteDetail(url string, b *detailBuilder) detail {
 	}
 	b.kv("Address", s.URL)
 	m.siteFacts(s, b)
-	m.siteChart(s, b)
+	fixes := append([]health.Fix{{Label: "Check again", Special: "sites:recheck"}}, m.siteChart(s, b)...)
 	st, word := health.OK, "up"
 	if !s.Up() {
 		st, word = health.Crit, "down"
 		b.text("Visitors can't use it right now. opsie checks again every "+human.Duration(sites.Recheck)+".", t.dangerText)
 	}
 	b.text("Added in Settings.", t.subtle)
-	return detail{title: s.Host, headline: headline(t, st, word, ""), body: b.body,
-		fixes: []health.Fix{{Label: "Check again", Special: "sites:recheck"}}}
+	return detail{title: s.Host, headline: headline(t, st, word, ""), body: b.body, fixes: fixes}
 }

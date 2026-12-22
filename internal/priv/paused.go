@@ -28,6 +28,9 @@ type Paused struct {
 	Partial string `json:"partial,omitempty"`
 	// Err is why it couldn't be started again.
 	Err string `json:"err,omitempty"`
+	// Update is set while it's updated on schedule instead: the background
+	// service sees to it, and nothing else starts it.
+	Update bool `json:"update,omitempty"`
 }
 
 const (
@@ -101,6 +104,19 @@ func (p Paused) resume(start func([]string) error) error {
 	return err
 }
 
+// Updating notes down that an app is being updated on schedule since a time, or
+// that it's over, so that what it doesn't answer meanwhile isn't a problem.
+func Updating(project string, since time.Time, over bool) error {
+	if !ValidProject(project) {
+		return fmt.Errorf("%q isn't a project name", project)
+	}
+	p := Paused{Project: project, Since: since, Update: true}
+	if over {
+		p.Until = time.Now()
+	}
+	return p.save()
+}
+
 // ResumePaused starts the apps whose backup was cut short, and says which. It
 // does nothing while a backup is being made, as those are stopped on purpose.
 func ResumePaused(ctx context.Context) (started []string, err error) {
@@ -109,7 +125,7 @@ func ResumePaused(ctx context.Context) (started []string, err error) {
 
 func resumePaused(start func([]string) error) (started []string, err error) {
 	// Hardly ever is there one, and then nothing needs the lock.
-	if !slices.ContainsFunc(ReadPaused(), func(p Paused) bool { return p.Until.IsZero() }) {
+	if !slices.ContainsFunc(ReadPaused(), func(p Paused) bool { return p.Until.IsZero() && !p.Update }) {
 		return nil, nil
 	}
 	if !backupMu.TryLock() {
@@ -123,7 +139,7 @@ func resumePaused(start func([]string) error) (started []string, err error) {
 	defer unlock()
 	var errs []error
 	for _, p := range ReadPaused() {
-		if !p.Until.IsZero() {
+		if !p.Until.IsZero() || p.Update {
 			continue
 		}
 		if p.Partial != "" && strings.HasSuffix(p.Partial, ".partial") {

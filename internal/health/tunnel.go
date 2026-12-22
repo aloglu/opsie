@@ -42,6 +42,11 @@ func tunnels(f facts.Facts) []Result {
 		if len(f.Tunnels) > 1 {
 			r.Title = "Tunnel " + t.Name
 		}
+		the := "The tunnel"
+		if len(f.Tunnels) > 1 {
+			the = r.Title
+		}
+		r.Over = the + " works again"
 		var down []string
 		for _, o := range t.Origins {
 			if OriginDown(o, f.Sites) && !wasPaused(f, t, o.Host, o.Last) {
@@ -54,16 +59,20 @@ func tunnels(f facts.Facts) []Result {
 			r.Detail = []string{"The sites behind it are unreachable until its backup is done and it's connected again."}
 		case !t.Running:
 			r.Status, r.Summary = Crit, "stopped"
+			r.Says = the + " stopped"
 			r.Covers = []string{"site:"} // they aren't visited while it is
 			r.Detail = []string{"cloudflared isn't running, so every site behind the tunnel is unreachable from the internet."}
 		case t.HaveReady && t.Ready == 0:
 			r.Status, r.Summary = Crit, "not connected"
+			r.Says = the + " isn't connected"
 			r.Detail = []string{"cloudflared runs but has no connection to Cloudflare, so the sites behind it are unreachable. Its log usually says why."}
 		case len(down) > 0:
 			r.Status = Warn
 			r.Summary = down[0] + " is down"
+			r.Says, r.Over = r.Summary, down[0]+" is fine again"
 			if len(down) > 1 {
 				r.Summary = human.Plural(len(down), "site", "sites") + " down"
+				r.Says, r.Over = human.Plural(len(down), "site is", "sites are")+" down", "The sites are fine again"
 			}
 			for _, o := range t.Origins {
 				if slices.Contains(down, o.Host) {
@@ -140,13 +149,16 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 			r.Detail = append(r.Detail, "That's often a moment's blip, so opsie visits again every "+human.Duration(sites.Recheck)+" and only counts it as a problem once it's lasted "+human.Duration(after)+".")
 		case !s.Up():
 			r.Status, r.Summary = Crit, "down"
+			r.Says = s.Host + " is down"
 			r.Detail = []string{s.URL + " doesn't work for visitors: " + s.Problem() + "."}
 		case !s.CertExpires.IsZero() && days < 14:
 			r.Status, r.Summary = Warn, "certificate expires in "+human.Plural(max(days, 0), "day", "days")
+			r.Says, r.Over = s.Host+"'s certificate runs out in "+human.Plural(max(days, 0), "day", "days"), s.Host+" has a new certificate"
 			r.Alike, r.Of = "certificates run out soon", s.Host
 			r.Detail = []string{"Visitors get a warning once it runs out. Cloudflare renews its own, so this is usually a site not behind it."}
 		case s.Took > slow:
 			r.Status, r.Summary = Warn, "slow · "+human.Seconds(s.Took)
+			r.Says = s.Host + " is slow"
 			r.Alike, r.Of = "sites are slow", s.Host
 			r.Detail = []string{fmt.Sprintf("It took %s to answer; more than %s counts as slow.", human.Seconds(s.Took), human.Seconds(slow))}
 		default:

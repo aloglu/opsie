@@ -207,6 +207,11 @@ func (m *Model) jobChoices(d *modal) []choice {
 				add("Retry", say, "job:retry:"+id).Tone = toneOfDoing(j.fix)
 			}
 		}
+		if state == runDone && isUpdate(j.fix) {
+			if back := m.rollBackFix(j.fix.Args["project"]); back != nil {
+				add(back.Label, back.Say, "").press = func(m *Model) tea.Cmd { return m.askRollBack(j.fix.Args["project"]) }
+			}
+		}
 		if len(held) > 0 {
 			add("Continue", "with "+these(len(held)), "job:resume")
 			say := "it isn't done"
@@ -271,7 +276,7 @@ func (m *Model) logOfJob(j *job) func(m *Model) tea.Cmd {
 	return nil
 }
 
-// press does what a choice stands for. What acts needs a moment of calm
+// pressChoice does what a choice stands for. What acts needs a moment of calm
 // before it, unless it was lit.
 func (m *Model) pressChoice(i int, lit bool) tea.Cmd {
 	list := m.choices()

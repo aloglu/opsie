@@ -1,12 +1,12 @@
 # Overview
 
-**Overview** is the first page you see when you open opsie. It summarizes server health, shows 24-hour or live charts, and lists problems that need action.
+**Overview** is the first page you see when you open opsie. It summarizes server health, shows charts, and lists problems that need action.
 
 ## Charts and summary line
 
 The top of Overview displays four charts: **CPU**, **Memory**, **Network**, and **Drive**.
 
-- Charts show live readings by default. Press `h` (or tap the range label) to switch between `live`, `12h`, and `24h`.
+- Charts show the last hour by default. Press `h` (or tap the range label) to switch between `live`, `1h`, `12h`, `24h`, and `7d`.
 - Columns turn amber above the warning threshold and red above the problem threshold.
 - Click a chart's title or press its number key (`2`–`5`) to open its full page.
 - Press `←`/`→`, click, or drag along any chart to move through time. Press `[` or `]` to jump between recorded events.
@@ -29,6 +29,14 @@ Warnings of the same kind share one row, such as `3 containers are open to the i
 
 Press `enter` on any item to see what it means and run a fix directly (such as **Restart** or **Install all**). The card also has a choice that goes to the item on its own page. Resolved items disappear on the next check.
 
+### What changed before a problem
+
+If something changed in the hour before a problem started, its card says so: `Before this  Updated photos · 4m earlier`. Select it to see what was done.
+
+- The card has one change: what was done to the same app or service, or else the latest. **Details** has up to five.
+- It covers actions done from opsie or by an AI agent, backups, installed packages, and restarts of the server. Changes made by hand are not known.
+- opsie says what happened before the problem, not what caused it.
+
 ### Snoozing warnings
 
 To hide a warning for 24 hours, open it and select **Snooze** (or press `z`).
@@ -43,7 +51,7 @@ To hide a warning for 24 hours, open it and select **Snooze** (or press `z`).
 Below **What needs you**, Overview displays:
 
 - **CPU, Memory, and Network by app:** The Docker apps using the most resources now (or at the selected past moment). These lists need [background checks](background-checks.md). While they are off, **Worth knowing** starts with a row to turn them on.
-- **Last 24 hours:** Recent restarts, warnings, out-of-memory kills, backups, and busy periods. Open any event to jump to its time on the charts.
+- **Last 24 hours:** Restarts, installed packages, warnings, out-of-memory kills, backups, and busy periods. For a restart of the server, it shows how long the server was off. Open any event to jump to its time on the charts. When the charts show 7 days, this list does too.
 - **Worth knowing:** Informational items that need no immediate action (such as newer Docker images or SSH key counts).
 - **Everything that happened:** Complete list of recent events and opsie job runs.
 - **Everything that's fine:** All health checks that passed, with their current readings.
@@ -68,7 +76,9 @@ opsie runs the following checks every 30 seconds (configurable via `check_second
 | Failed logins | SSH login attempts in the last 24 hours and whether `fail2ban` is active |
 | Docker ports | Container ports published to the internet bypassing `ufw` (databases are flagged as problems) |
 | Container logs | Docker containers with unlimited log sizes or very large log files |
+| Scheduled updates | For apps with [scheduled updates](docker.md#scheduled-updates): how the last ones went, and whether the background checks that make them are running |
 | Nightly backups | Whether scheduled backups ran, passed verification, and uploaded to remote storage |
+| Apps without a backup | Compose apps that are not on the backup schedule and have no backup from the last 30 days |
 | Tunnel | Whether `cloudflared` is running, connected, and able to reach local apps |
 | Sites | Whether each tunnel hostname and extra site responds quickly with a valid TLS certificate |
 | Background checks | Whether `opsie.service` is active and able to send alerts |

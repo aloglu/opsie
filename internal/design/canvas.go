@@ -248,26 +248,6 @@ func (c *Canvas) putRune(x, y int, ch rune) *cell {
 	return p
 }
 
-// putCluster writes a cluster string (single or multi-rune) into cell (x, y).
-func (c *Canvas) putCluster(x, y int, text string) *cell {
-	if text == "" {
-		return c.putRune(x, y, 0)
-	}
-	if len(text) == 1 && text[0] < 0x80 {
-		return c.putRune(x, y, rune(text[0]))
-	}
-	r, n := utf8.DecodeRuneInString(text)
-	if n == len(text) {
-		return c.putRune(x, y, r)
-	}
-	p := c.putRune(x, y, 0)
-	if p != nil {
-		p.ch = cellMulti
-		p.extra = c.addExtra(text)
-	}
-	return p
-}
-
 // Rect fills a rectangle with a color.
 func (c *Canvas) Rect(x, y, w, h int, color RGB) {
 	from, to := max(x, 0), min(x+w, c.W)
@@ -799,36 +779,4 @@ func Fit(s string, w int) string {
 		return s[:w-1] + "…"
 	}
 	return ansi.Truncate(s, w, "…")
-}
-
-// Columns brings values to n columns, each the highest of its stretch, so
-// a short spike isn't lost on a narrow screen.
-func Columns(values []float64, n int) []float64 {
-	return ColumnsInto(nil, values, n)
-}
-
-// ColumnsInto is Columns writing into dst when it has capacity >= n, avoiding
-// per-frame slice allocations on hot chart paths.
-func ColumnsInto(dst, values []float64, n int) []float64 {
-	if n <= 0 {
-		return nil
-	}
-	var out []float64
-	if cap(dst) >= n {
-		out = dst[:n]
-		clear(out)
-	} else {
-		out = make([]float64, n)
-	}
-	if len(values) == 0 {
-		return out
-	}
-	for i := range out {
-		from := i * len(values) / n
-		to := max((i+1)*len(values)/n, from+1)
-		for _, v := range values[from:min(to, len(values))] {
-			out[i] = max(out[i], v)
-		}
-	}
-	return out
 }

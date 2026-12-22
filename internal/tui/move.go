@@ -60,6 +60,12 @@ func (s *moveState) say(step string) {
 	s.mu.Unlock()
 }
 
+func (s *moveState) begin() {
+	s.mu.Lock()
+	s.step, s.part = "", 0
+	s.mu.Unlock()
+}
+
 // on is the i-th of n things a run goes through.
 func (s *moveState) on(what string, i, n int) {
 	s.mu.Lock()
@@ -346,16 +352,15 @@ func settingsWhen(file string) string {
 // each thing that's done or isn't.
 func (m *Model) runMove(f health.Fix, screen string, work func(add func(health.Status, string)) moveDone) tea.Cmd {
 	mv := m.moving()
-	mv.say("")
-	mv.part = 0
 	var report []moveLine
 	j := m.funcJob(f, m.modalKeys(), mv.doing, func(j *job) (tea.Msg, error) {
+		mv.begin() // not before: another run may be what it waits for
 		out := work(func(s health.Status, text string) {
 			report = append(report, moveLine{s, text})
 			j.print(markOf(s) + text)
 		})
 		if out.err != nil {
-			report = append(report, moveLine{health.Crit, capitalize(out.err.Error())})
+			report = append(report, moveLine{health.Crit, human.Capitalize(out.err.Error())})
 		}
 		return out, out.err
 	}, func(m *Model, j *job, msg tea.Msg) tea.Cmd { return m.moved(j, screen, report, msg.(moveDone)) })

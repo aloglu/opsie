@@ -17,7 +17,7 @@ import (
 // title starts with a verb opsie knows. What a title is made of is read from
 // the code, so that a new action can't be forgotten.
 func TestEveryActionCanBeSaid(t *testing.T) {
-	jobs := map[string]bool{"notify:test": true, "notify:weekly": true, "move:pack": true, "move:restore": true, "move:settings": true, "move:fetch:": true}
+	jobs := map[string]bool{"notify:test": true, "notify:ping": true, "notify:weekly": true, "move:pack": true, "move:restore": true, "move:settings": true, "move:fetch:": true}
 	start := func(e ast.Expr) string { // of "Restart " + name
 		for {
 			sum, ok := e.(*ast.BinaryExpr)
@@ -187,5 +187,14 @@ func TestPartOfAJob(t *testing.T) {
 	j.steps[0].state, j.steps[1].state, j.steps[1].started = stepDone, stepNow, ago(5*time.Second)
 	if !near(j.part(), 35./40) {
 		t.Errorf("in its second step: %v", j.part())
+	}
+}
+
+// Whatever a title is, nothing falls over it.
+func TestLowerFirst(t *testing.T) {
+	for in, want := range map[string]string{"": "", "R": "r", "Restart web": "restart web", "Élan vital": "élan vital"} {
+		if got := lowerFirst(in); got != want {
+			t.Errorf("%q is %q", in, got)
+		}
 	}
 }

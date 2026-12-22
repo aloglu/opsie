@@ -319,6 +319,24 @@ func TestWatcherStates(t *testing.T) {
 	if r := get(w); r.Status != Warn || r.Summary != "alerts failing" {
 		t.Fatalf("failing: %+v", r)
 	}
+	// The service that alerts when the server is down: a while without a word
+	// from here is a warning, as it then thinks so.
+	w.SendError, w.Notify.HeartbeatURL = "", "https://hc-ping.example/a-secret"
+	w.Heartbeat = now.Add(-40 * time.Second)
+	if r := get(w); r.Status != OK || !strings.Contains(strings.Join(r.Detail, " "), "Told hc-ping.example 40s ago") {
+		t.Fatalf("pings: %+v", r)
+	}
+	if off := get(w).Fixes[3]; off.Label != "Turn off" || !strings.Contains(off.Confirm, "hc-ping.example will then alert you") {
+		t.Fatalf("turning off says %q", off.Confirm)
+	}
+	w.HeartbeatError = "couldn't reach hc-ping.example: timeout"
+	if r := get(w); r.Status != OK {
+		t.Fatalf("one ping that failed: %+v", r)
+	}
+	w.Heartbeat = now.Add(-6 * time.Minute)
+	if r := get(w); r.Status != Warn || r.Summary != "server-down alert failing" || strings.Contains(strings.Join(r.Detail, " "), "a-secret") {
+		t.Fatalf("no ping for a while: %+v", r)
+	}
 	dev := Watcher{Dev: true}
 	if r := get(dev); r.Status != Info || len(r.Fixes) != 0 {
 		t.Fatalf("dev: %+v", r)

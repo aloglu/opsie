@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,37 +14,49 @@ import (
 )
 
 func TestSendToEveryTarget(t *testing.T) {
-	got := map[string]string{}
+	var head http.Header
+	var push string
+	var chat, hook map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		switch {
 		case r.URL.Path == "/topic":
-			got["ntfy"] = r.Header.Get("Title") + "|" + r.Header.Get("Priority") + "|" + r.Header.Get("Authorization") + "|" + string(body)
+			head, push = r.Header, string(body)
 		case strings.HasPrefix(r.URL.Path, "/botSECRET/"):
-			var v map[string]any
-			_ = json.Unmarshal(body, &v)
-			got["telegram"] = v["chat_id"].(string) + "|" + v["text"].(string)
+			_ = json.Unmarshal(body, &chat)
 		case r.URL.Path == "/hook":
-			var v map[string]any
-			_ = json.Unmarshal(body, &v)
-			got["webhook"] = v["level"].(string)
+			_ = json.Unmarshal(body, &hook)
 		}
 	}))
 	defer srv.Close()
 	TelegramBase = srv.URL
 	n := config.Notify{NtfyURL: srv.URL + "/topic", NtfyToken: "tk", TelegramToken: "SECRET", TelegramChat: "42", WebhookURL: srv.URL + "/hook"}
-	m := Message{Title: "opsie · harbor", Lines: []string{"✗ Disk / 96%", "✓ web is healthy"}, Level: LevelCrit}
+	m := Message{Title: "web keeps restarting", Lines: []string{"It crashed 14 times."}, More: []string{"Image: <none>.", "", "In opsie: Logs, Restart"},
+		Level: LevelCrit, About: AboutApp, Host: "harbor.example", Thread: "ctr:web@1"}
 	if err := Send(context.Background(), n, m); err != nil {
 		t.Fatal(err)
 	}
-	if got["ntfy"] != "opsie · harbor|high|Bearer tk|✗ Disk / 96%\n✓ web is healthy" {
-		t.Errorf("ntfy %q", got["ntfy"])
+	// ntfy makes the pictures of the tags.
+	for name, want := range map[string]string{"Title": "web keeps restarting", "Tags": "red_circle,package", "Priority": "high", "Authorization": "Bearer tk"} {
+		if got := head.Get(name); got != want {
+			t.Errorf("ntfy %s: %q, want %q", name, got, want)
+		}
 	}
-	if got["telegram"] != "42|opsie · harbor\n✗ Disk / 96%\n✓ web is healthy" {
-		t.Errorf("telegram %q", got["telegram"])
+	if id := head.Get("X-Sequence-ID"); !regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`).MatchString(id) {
+		t.Errorf("ntfy doesn't take the sequence %q", id)
 	}
-	if got["webhook"] != "crit" {
-		t.Errorf("webhook %q", got["webhook"])
+	if want := "It crashed 14 times.\n\nImage: <none>.\n\nIn opsie: Logs, Restart\n\nServer: harbor"; push != want {
+		t.Errorf("ntfy %q", push)
+	}
+	if want := "<b>🔴 📦 web keeps restarting</b>\nIt crashed 14 times.\n<blockquote expandable>Image: &lt;none&gt;.\n\nIn opsie: Logs, Restart</blockquote>\n<i>Server: harbor</i>"; chat["text"] != want || chat["chat_id"] != "42" || chat["parse_mode"] != "HTML" {
+		t.Errorf("telegram %+v", chat)
+	}
+	// Some services show nothing but the text.
+	if text, _ := hook["text"].(string); !strings.HasPrefix(text, "🔴 📦 web keeps restarting\nIt crashed 14 times.") {
+		t.Errorf("webhook text %q", text)
+	}
+	if hook["level"] != "crit" || hook["title"] != "web keeps restarting" || hook["about"] != "app" || hook["server"] != "harbor" || hook["thread"] != head.Get("X-Sequence-ID") {
+		t.Errorf("webhook %+v", hook)
 	}
 }
 

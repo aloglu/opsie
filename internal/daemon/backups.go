@@ -39,14 +39,9 @@ func ReadBackups(dir string) []health.BackupRun {
 	return s.Runs
 }
 
-// due reports whether the nightly backups should start now: it's their
-// time of day (including catch-up windows crossing midnight), and every days
-// have gone by since the day they last ran.
-func due(now time.Time, at, lastDay string, every int) bool {
-	_, ok := dueDay(now, at, lastDay, every)
-	return ok
-}
-
+// dueDay reports whether the nightly backups should start now, and for which
+// day: it's their time of day (including catch-up windows crossing midnight),
+// and every days have gone by since the day they last ran.
 func dueDay(now time.Time, at, lastDay string, every int) (string, bool) {
 	t, err := time.ParseInLocation("15:04", at, now.Location())
 	if err != nil {
@@ -97,50 +92,63 @@ type nightly struct {
 	logf func(string, ...any)
 	// resumeErr is why an app couldn't be started again, as last said.
 	resumeErr string
+	// updates come after the backups, so that no two of them are about the
+	// same app at once.
+	updates *updates
 }
 
 func (n *nightly) loop(ctx context.Context) {
-	path := filepath.Join(n.opt.StateDir, backupsFile)
+	n.resume(ctx)
+	n.updates.resume(ctx)
 	for {
-		n.resume(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(30 * time.Second):
 		}
+		n.resume(ctx)
 		cfg, err := config.Load(n.opt.ConfigPath)
-		if err != nil || len(cfg.Backup.Nightly) == 0 {
+		if err != nil {
 			continue
 		}
-		var s nightlyState
-		if data, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(data, &s)
+		n.step(ctx, cfg, time.Now())
+		if ctx.Err() == nil {
+			n.updates.step(ctx, cfg, time.Now())
 		}
-		now := time.Now()
-		slotDay, ok := dueDay(now, cfg.Backup.At, s.Day, cfg.Backup.EveryDays)
-		if !ok {
-			continue
+	}
+}
+
+// step makes the backups if it's their time.
+func (n *nightly) step(ctx context.Context, cfg config.Config, now time.Time) {
+	if len(cfg.Backup.Nightly) == 0 {
+		return
+	}
+	path := filepath.Join(n.opt.StateDir, backupsFile)
+	var s nightlyState
+	readJSON(path, &s)
+	slotDay, ok := dueDay(now, cfg.Backup.At, s.Day, cfg.Backup.EveryDays)
+	if !ok {
+		return
+	}
+	s.Day = slotDay
+	saveJSON(path, s, 0o644) // once a day, even if one fails midway
+	for _, app := range cfg.Backup.Nightly {
+		if ctx.Err() != nil {
+			return
 		}
-		s.Day = slotDay
-		saveJSON(path, s, 0o644) // once a day, even if one fails midway
-		for _, app := range cfg.Backup.Nightly {
-			if ctx.Err() != nil {
-				return
-			}
-			run := n.backup(ctx, cfg, app)
-			if ctx.Err() != nil && !run.OK {
-				return
-			}
-			n.logf("nightly backup of %s: ok=%v %s", app, run.OK, run.Err)
-			kept := []health.BackupRun{run}
-			for _, r := range s.Runs {
-				if r.Project != app {
-					kept = append(kept, r)
-				}
-			}
-			s.Runs = kept
-			saveJSON(path, s, 0o644)
+		run := n.backup(ctx, cfg, app)
+		if ctx.Err() != nil && !run.OK {
+			return
 		}
+		n.logf("nightly backup of %s: ok=%v %s", app, run.OK, run.Err)
+		kept := []health.BackupRun{run}
+		for _, r := range s.Runs {
+			if r.Project != app {
+				kept = append(kept, r)
+			}
+		}
+		s.Runs = kept
+		saveJSON(path, s, 0o644)
 	}
 }
 

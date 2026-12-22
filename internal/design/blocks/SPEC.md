@@ -96,6 +96,16 @@ Selected: the row is *ember*, its text its level's colour mixed .6 with white, a
 
 A section's title is cream and bold, at column 2, with an empty row above it. No line, no mark. The page's title and its note are the same, and go on over a second row where they don't fit. At the right end of that row, 2 columns in, is what the graphs show (`Moment.Range`: *Live*, *Last 12 hours*) in *soft*. A page with graphs and no note has the row for that alone.
 
+## Sections
+
+On Settings: a block for each, over the whole width, in rows that are all full (`SectionRows`). **Only the name is on its colour** (the owner: "we have to make the section blocks look more clean"), at column 2, bold, in white or ground, whichever reads better. How things are in it is a row like the others (`Line.Said`).
+
+- **Beside**, where two of them fit (100 columns with the names there are): the block is the longest name + 3 wide, as tall as the most rows in that row of sections, and 2 more (none on a short screen). Right of it, on *even* and *odd* in turns like a chessboard, the rows from 2 columns in: names in *idle*, and what they are from the longest name + 1 on, 14 columns. Of what a tile has to spare the block gets a sixth, and so does the room between names and values.
+- **Over**, where they don't, and on a phone: the name on a band, and its rows under it on *even* and *odd* in turns. The values start in the middle. On a phone there's an empty row between two.
+- **Selected**: the block is *cream* with the name in its colour (`lit`), and all of the rest is *raised*, with names in white and coloured values bold.
+
+An open section has its colour in the head of the popup, where other details have *raised*.
+
 ## Tables
 
 Right under the title's row, which also holds the column names and the note in *soft*. Rows take turns between *even* and *odd*. From the left:
@@ -113,7 +123,7 @@ A **told** row has its text where the figures start, in *idle*; *straw* if it's 
 
 A table without a title, a note and column names starts with its rows.
 
-**A section** (`Table.Section`, on Settings) starts with an empty row, then its name on a band of *raised* over the whole width, cream, bold, at column 2, and how things are in it where the values start, in *idle*. A table with a title follows after another empty row; one without starts right under the band, with its note at the band's right end in *soft*, if there's room.
+In a table that's **noted** (an open section of Settings) the text has 23 columns, and the rest is for the note, in *soft*. What has no note has all of it.
 
 **What `←` `→` change** has `<` and `>` around its value while it's lit, a cell between: bold, in the CPU's *fill*, a blue that stands out on cream, with nothing behind them (the owner's rule). One that can't go further is nearly cream. They're in cells that are empty otherwise, so nothing moves: the line of an amount starts two cells later in such rows. Where a long name leaves one cell, `<` is right before the value.
 
@@ -126,6 +136,8 @@ The tag is pale for a problem, straw for anything else; side text is soft.
 | problem | *rust* | white |
 | selected | *cream* | ground |
 
+What a setting is (`Line.Tone`) is the colour of its value: mint for on, coral for off, lilac (`#cdb0ff`) for a value of your own, soft for not set. On cream these colours, a tag's and a level's stay, bold, and darker until they read (`lit(c)`): green `#0a7436`, red `#cd091d`, violet `#873fd7`, amber `#9e510b`.
+
 On a selected row the line is *fill* and the figure ground. What's more about it is in tan, in its column or, where there's none, in a second row of cream under it.
 
 **Limits** (`limits`, `meter`): the agent's name; then, in columns of the same width, the figure (4 columns, right-aligned, white, bold), after 1 column a line of `━` as long as its part, in `mix(fill, bright, .25)` of the agent's colour, on a track of `━` in `mix(row, soft, .3)` that's the whole limit, and in *soft* when it starts over. From a warning on, line and figure are amber, then coral and pale. Columns' names are over them in *soft*. Selected: cream, the track `mix(cream, tan, .3)`. This is the one line with something behind it: a limit has an end, and other amounts don't.
@@ -136,7 +148,7 @@ On a selected row the line is *fill* and the figure ground. What's more about it
 
 **Who was behind it**: a ranking each. A title ("CPU", "CPU at 18:45"), then rows as in a table with one amount. Names of things that are down are pale.
 
-**Last 24 hours**: rows with the time in *soft* at column 2 and what happened at column 9. The event at the moment is on *raised*, bold. **Worth knowing**: rows in as many columns as it got, name left, what there is to say at the right end.
+**Last 24 hours** (or *Last 7 days*: `Overview.Lately`): rows with the time in *soft* at column 2 and what happened at column 9 (13 for the week, whose times have the day: `EventsAt`). The event at the moment is on *raised*, bold. **Worth knowing**: rows in as many columns as it got, name left, what there is to say at the right end.
 
 ## A log line
 
@@ -157,10 +169,10 @@ What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.m
 
 **The popup** is on *panel*, over the page mixed .72 with ground; a card is 66 columns wide, details 100. From the top:
 
-- The **head**: 3 rows (1 when short) in *raised*, amber or coral by its level. In its middle row, 4 columns in, the title in white, bold (ember on amber and coral), how it is after two spaces, not bold, and at the right end `esc` **Close**, or **Back**. When that's lit it's a cream block.
+- The **head**: 4 rows in *raised*, amber or coral by its level. In the second, 4 columns in, the title in white, bold (ember on amber and coral), and at the right end `esc` **Close**, or **Back**; when that's lit it's a cream block. In the third how it is, not bold, but bold where it has a colour (`Word`): mint for what's fine or on, coral for off, lilac for a value of your own, each lighter until it reads, and `‹ 3 of 12 ›` at the right end. When short it's one row, with how it is after the title.
 - On a card, its **readings** (`Design.Figures`): blocks that touch, in equal parts of the width, each the *field* of its kind, amber or coral by its level. The name in the second row in *bright*, bold, its note after it if there's room, and the figure in big digits in white, one row further down where it's 7 tall; ember on amber and coral.
 - An empty row, then what there is to say, 4 columns from both sides. Tables and links reach out 2 columns further on both sides with their bands, so that their names are under everything else's.
-- An empty row, then the **choices**, as far out as those bands, a row each, taking turns between *foot* and `mix(panel, foot, .55)`, with an empty row between two groups and one under them. The letter in *soft*, bold; the name in white, bold; what comes of it in *soft*, from column 25; and *suggested* or *now* after it in mint, bold. The first column is a solid edge: mint for what's called for, amber for careful, coral for drastic. The one that's lit is cream with ground, and keeps its edge.
+- An empty row, then the **choices**, as far out as those bands, a row each, taking turns between *foot* and `mix(panel, foot, .55)`, with an empty row between two groups and one under them. The letter in *soft*, bold; the name in white, bold; what comes of it in *soft*, from column 25; and *suggested* or *now* after it in mint, bold. The first column is a solid edge: mint for what's called for, amber for careful, coral for drastic; an option of a setting has mint for on and coral for off, there and on its name. The one that's lit is cream with ground, and keeps its colours.
 
 Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from 70 columns they're in two columns of the same width, and what's too long for one has the whole row. The log's title is cream, its lines on *ground*. The scrollbar is in the popup's last column.
 

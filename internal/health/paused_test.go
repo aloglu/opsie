@@ -59,6 +59,11 @@ func TestBackupIsNotAProblem(t *testing.T) {
 	if len(r.Covers) == 0 {
 		t.Error("that its container isn't checked would count as it being fine again")
 	}
+	f.Paused[0].Update = true
+	if r, ok := find(eval(f, metrics.Snapshot{}), "paused:wiki"); !ok || r.Status != Info || r.Summary != "being updated" {
+		t.Errorf("while it's updated: %+v", r)
+	}
+	f.Paused[0].Update = false
 	site, ok := find(results, "site:https://wiki.example.com")
 	if !ok {
 		for _, r := range results {

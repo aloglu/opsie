@@ -49,8 +49,10 @@ type modal struct {
 	// some other way: until then the first thing there is stays lit. seek asks for the
 	// lit link to be scrolled to.
 	arrived, seek bool
-	// span is the stretch its charts are of, or none for the page's.
+	// span is the stretch its charts are of, or none for the page's. was is the
+	// time that was shown before you moved through it here.
 	span    span
+	was     *when
 	fix     health.Fix
 	count   int
 	countID int
@@ -75,8 +77,10 @@ type modal struct {
 	// it closes them.
 	direct bool
 	// prev is the modal this one was opened from, which closing it goes
-	// back to.
-	prev *modal
+	// back to. through is set when nobody opened that: it's the section this
+	// is in, and closing this one closes both.
+	prev    *modal
+	through bool
 }
 
 // detail is what there is to say about one thing, and what can be done
@@ -98,6 +102,20 @@ type detail struct {
 	linksTitle string
 	// tables are lists as on a page, whose rows open.
 	tables []design.Table
+	// section is what it is of its page, if it's one.
+	section *design.Section
+}
+
+// row is the row of its tables with that item, if there's one.
+func (d detail) row(id string) design.Line {
+	for _, t := range d.tables {
+		for _, r := range t.Rows {
+			if r.ID == id && id != "" {
+				return r
+			}
+		}
+	}
+	return design.Line{}
 }
 
 // opens are what opens from it, in order: facts that are links, and then
@@ -124,6 +142,9 @@ func (d detail) opens() []string {
 type state struct {
 	status health.Status
 	text   string
+	// tone is On when that's good news, not only calm, and for a setting how
+	// it is.
+	tone design.Tone
 }
 
 // content is the body of a detail, in the order it's drawn: what it's
@@ -137,15 +158,12 @@ type content struct {
 	now      []design.Chart
 	off      bool // there's nothing to read now, whatever was recorded
 	moment   design.Moment
-	span     span // what the charts are of
+	span     span // what the charts are of, and can what they can be of
+	can      []span
 	facts    []design.Fact
 	more     []string
 	logTitle string
 	log      []design.LogLine
-}
-
-func (c content) empty() bool {
-	return len(c.news)+len(c.about)+len(c.charts)+len(c.facts)+len(c.more)+len(c.log) == 0
 }
 
 // readings are what a card has of its charts.
@@ -225,10 +243,17 @@ func (b *detailBuilder) share(k string, pct, warn, crit float64, v string) {
 }
 
 func headline(_ theme, s health.Status, word, summary string) state {
+	// What runs says so in the same color wherever it does, also an app with a
+	// container that's off, as one that only had to run once is.
+	running := word == "running"
 	if summary != "" {
 		word += " · " + summary
 	}
-	return state{status: s, text: word}
+	tone := design.Usual
+	if s == health.OK || s == health.Info && running {
+		tone = design.On
+	}
+	return state{status: s, text: word, tone: tone}
 }
 
 func statusWord(s health.Status) string {
@@ -248,7 +273,7 @@ func statusWord(s health.Status) string {
 // detailFor is a detail view's content, with the jobs done to it at the
 // top.
 func (m *Model) detailFor(key string) detail {
-	d := m.withJobs(key, m.detailOf(key))
+	d := m.withJobs(key, m.withBefore(key, m.detailOf(key)))
 	if f, ok := m.homeFix(key); ok && !slices.ContainsFunc(d.fixes, func(g health.Fix) bool { return g.Page() == f.Page() }) {
 		d.fixes = append(d.fixes[:len(d.fixes):len(d.fixes)], f)
 	}
@@ -312,6 +337,8 @@ func (m *Model) detailOf(key string) detail {
 		return m.agentDetail(strings.TrimPrefix(key, "tokens:"), b)
 	case strings.HasPrefix(key, "site:"):
 		return m.siteDetail(strings.TrimPrefix(key, "site:"), b)
+	case strings.HasPrefix(key, "sec:"):
+		return m.sectionDetail(strings.TrimPrefix(key, "sec:"), b)
 	case strings.HasPrefix(key, "set:"):
 		return m.settingDetail(strings.TrimPrefix(key, "set:"), b)
 	case strings.HasPrefix(key, "tunnel:"):
@@ -398,6 +425,7 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 		if r.ID == "memory" {
 			m.memDetail(b)
 		}
+		apps := m.unsavedLinks(r)
 		fixes := r.Fixes
 		if kind := historyKind("result:" + r.ID); kind != "" {
 			fixes = append(fixes[:len(fixes):len(fixes)], m.historyCharts(kind, b)...)
@@ -412,7 +440,7 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 			}
 			fixes = append(fixes[:len(fixes):len(fixes)], off)
 		}
-		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: fixes, ask: r.Ask, within: within}
+		return detail{title: r.Title, headline: headline(m.th, r.Status, statusWord(r.Status), r.Summary), body: b.body, fixes: fixes, ask: r.Ask, within: within, links: apps, linksTitle: "Apps", list: len(apps) > 0}
 	}
 	b.text("Fine now.", m.th.subtle)
 	return detail{title: "All clear", headline: headline(m.th, health.OK, "ok", ""), body: b.body}
@@ -477,7 +505,12 @@ func (m *Model) closeModal() {
 	if m.modal == nil {
 		return
 	}
+	m.rejoin(m.modal)
+	if m.modal.through {
+		m.modal = m.modal.prev
+	}
 	if m.modal = m.modal.prev; m.modal == nil {
+		m.uncovered()
 		if m.tab == tabServices {
 			m.moment = time.Time{}
 		}
@@ -485,10 +518,25 @@ func (m *Model) closeModal() {
 	}
 }
 
+// goesBack reports whether closing it goes back to something else, and not to
+// the page it's on.
+func (m *Model) goesBack(d *modal) bool {
+	if d.through {
+		d = d.prev
+	}
+	return d.prev != nil || m.from != nil
+}
+
 // openLink opens a detail view from the one that's open.
 func (m *Model) openLink(key string) tea.Cmd {
 	if source, ok := strings.CutPrefix(key, logRow); ok {
 		return m.openLog(source)
+	}
+	if name, ok := strings.CutPrefix(key, hiddenRow); ok {
+		return m.showLog(name)
+	}
+	if rest, ok := strings.CutPrefix(key, pickRow); ok {
+		return m.pick(key, rest)
 	}
 	if m.modal != nil {
 		// Coming back, it's the one that's lit.
@@ -543,6 +591,9 @@ func toneOf(f health.Fix) design.Tone {
 	if f.Wanted {
 		return design.Main
 	}
+	if t := optionTone(f); t != design.Usual && toneOfDoing(f) == design.Usual {
+		return t
+	}
 	return toneOfDoing(f)
 }
 
@@ -594,7 +645,10 @@ func (d *modal) lightFirst(s opened, opens []string) {
 
 func (m *Model) chooseFix(f health.Fix) tea.Cmd {
 	if f.Special == "span" {
-		m.modal.span = m.nextSpan(m.kindReadings(f.Args["kind"]))
+		// Only now can be live, as on a page.
+		if m.modal.span = spans[slices.Index(graphRanges, f.Args["to"])]; m.modal.span == liveSpan {
+			m.toNow()
+		}
 		return m.loadHistory()
 	}
 	m.modal.err, m.modal.actScroll, m.modal.follow, m.modal.pick = "", 0, false, m.firstPick()
@@ -742,7 +796,10 @@ func checkInput(kind, value string) (note, problem string) {
 		if err != nil {
 			return "", "Use a number."
 		}
-		if n < lo || n > hi {
+		if _, err := strconv.ParseInt(value, 10, 64); err != nil && strings.HasPrefix(kind, "whole:") {
+			return "", "Use a whole number."
+		}
+		if !(n >= lo && n <= hi) { // nor is "nan" one
 			return "", fmt.Sprintf("Use a number from %s to %s.", trimFloat(lo), trimFloat(hi))
 		}
 	}
@@ -751,10 +808,11 @@ func checkInput(kind, value string) (note, problem string) {
 
 var chatRe = regexp.MustCompile(`^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$`)
 
-// numberRange reads "number:MIN:MAX".
+// numberRange reads "number:MIN:MAX", or "whole:MIN:MAX" where only whole ones
+// will do.
 func numberRange(kind string) (lo, hi float64, ok bool) {
 	parts := strings.Split(kind, ":")
-	if len(parts) != 3 || parts[0] != "number" {
+	if len(parts) != 3 || parts[0] != "number" && parts[0] != "whole" {
 		return 0, 0, false
 	}
 	lo, err1 := strconv.ParseFloat(parts[1], 64)
@@ -792,6 +850,12 @@ func (m *Model) countdownTick(id int) tea.Cmd {
 	return countdown(id)
 }
 
+// turnsTime reports whether what's open has charts to move through with ← and
+// →, as a page's are. A card has only its readings.
+func (m *Model) turnsTime(s opened) bool {
+	return !s.brief && len(s.body.charts) > 0 && s.body.span != (span{}) && m.timed()
+}
+
 // modalKey handles the keys of an open detail view.
 func (m *Model) modalKey(key string) tea.Cmd {
 	d := m.modal
@@ -807,6 +871,17 @@ func (m *Model) modalKey(key string) tea.Cmd {
 		}
 		if key == design.SpanKey && s.span != nil {
 			return m.chooseFix(*s.span)
+		}
+	}
+	if by := map[string]int{"left": -1, "right": 1}[key]; by != 0 {
+		switch {
+		case m.turnsTime(s):
+			m.travelBy(by)
+			return nil
+		case s.row(d.link).Turns:
+			return m.turn(d.link, by)
+		case s.section != nil:
+			return nil // they change what's selected there, and never move it
 		}
 	}
 	opens := s.opens()

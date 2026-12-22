@@ -4,6 +4,8 @@ package human
 import (
 	"fmt"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Bytes formats a size compactly: 512B, 3.4K, 21G.
@@ -13,12 +15,12 @@ func Bytes(n uint64) string {
 		return fmt.Sprintf("%dB", n)
 	}
 	value, exp := float64(n)/unit, 0
-	for value >= unit && exp < 5 {
+	for value >= unit-.5 && exp < 5 { // 1023.6K is 1.0M, not 1024K
 		value /= unit
 		exp++
 	}
 	suffix := "KMGTPE"[exp : exp+1]
-	if value < 10 {
+	if value < 9.95 {
 		return fmt.Sprintf("%.1f%s", value, suffix)
 	}
 	return fmt.Sprintf("%.0f%s", value, suffix)
@@ -49,6 +51,15 @@ func Duration(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dm", minutes)
 	}
+}
+
+// Capitalize makes the first letter a capital, as at the start of a sentence.
+func Capitalize(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 // Plural returns "1 key" or "3 keys".

@@ -2,12 +2,15 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/aloglu/opsie/internal/term"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/priv"
 )
@@ -159,7 +162,7 @@ func madeUpLog(now time.Time) []priv.LogEntry {
 		{At: at(-50), Of: "ctr:worker", Who: "worker", Text: "ERROR it broke"},
 		{At: at(-49.9), Of: "ctr:web", Who: "web", Text: "GET / 200"},
 		{At: at(-49.8), Of: "ctr:worker", Who: "worker", Text: "    at one"},
-		{At: at(-45), Who: "sudo", Priority: 5, Text: "   me : TTY=pts/1 ; PWD=/home/me ; USER=root ; COMMAND=/usr/bin/true"},
+		{At: at(-45), Who: "sudo", Priority: 5, Text: "   me : TTY=pts/1 ; PWD=/home/me ; USER=root ; COMMAND=/usr/bin/apt update"},
 		{At: at(-40), Who: "kernel", Priority: 4, Text: "[UFW BLOCK] IN=eth0 OUT= MAC=00 SRC=203.0.113.9 DST=192.0.2.1 LEN=40 PROTO=TCP SPT=1 DPT=23 WINDOW=1"},
 		{At: at(-30), Of: "unit:ssh.service", Who: "ssh", Priority: 3, Text: "error: kex_exchange_identification: Connection closed by remote host"},
 		{At: at(-20), Of: "unit:ssh.service", Who: "ssh", Priority: 3, Text: "no more room"},
@@ -185,7 +188,7 @@ func TestEverythingInOneLog(t *testing.T) {
 	m.openLog("")
 	m.Update(logsMsg{lines: logEntries(madeUpLog(m.now))})
 	if got, want := saysAll(m), "ssh: no more room|ssh: error: kex_exchange_identification: Connection closed by remote host|"+
-		"firewall: Blocked 203.0.113.9 on port 23, tcp through eth0|sudo: me ran /usr/bin/true as root|web: GET / 200 x2|worker: ERROR it broke|worker: at one"; got != want {
+		"firewall: Blocked 203.0.113.9 on port 23, tcp through eth0|sudo: me ran /usr/bin/apt update as root|web: GET / 200 x2|worker: ERROR it broke|worker: at one"; got != want {
 		t.Errorf("it says\n%s\nnot\n%s", got, want)
 	}
 	if l := m.logPage(); l.Chart.Figure != "2" || l.Chart.Name != "Everything" {
@@ -212,6 +215,61 @@ func TestEverythingInOneLog(t *testing.T) {
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.logs.source != "" {
 		t.Errorf("esc went to %q", m.logs.source)
+	}
+}
+
+// i hides who wrote the selected line, where all logs are together, and the
+// list of logs shows it again, which reads the log again.
+func TestHidingALog(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 120, 40
+	m.openLog("")
+	m.Update(logsMsg{lines: logEntries(madeUpLog(m.now))})
+	press(m, hideKey)
+	if len(m.hiddenLogs()) != 0 || m.flash.text == "" {
+		t.Errorf("without a line selected it hid %q, and said %q", m.hiddenLogs(), m.flash.text)
+	}
+	hide := func(who string) {
+		t.Helper()
+		list := m.logLines()
+		m.pickLine(slices.IndexFunc(list, func(l shownLine) bool { return l.Who == who }), list)
+		if f := ansi.Strip(m.render()); !strings.Contains(f, "i hide "+who) {
+			t.Errorf("the hints don't say that i hides %s:\n%s", who, f)
+		}
+		press(m, hideKey)
+	}
+	hide("firewall")
+	if l, _ := m.logLine(); l.Who != "sudo" || !m.logs.held {
+		t.Errorf("then %q is lit", l.Who)
+	}
+	hide("worker")
+	if got, want := saysAll(m), "ssh: no more room|ssh: error: kex_exchange_identification: Connection closed by remote host|sudo: me ran /usr/bin/apt update as root|web: GET / 200 x2"; got != want {
+		t.Errorf("it says\n%s\nnot\n%s", got, want)
+	}
+	if l := m.logPage(); l.Title != "What everything wrote, 2 hidden" || l.Chart.Figure != "1" {
+		t.Errorf("%q, %s errors", l.Title, l.Chart.Figure)
+	}
+	if cfg, err := config.Load(m.env.Paths.ConfigFile()); err != nil || !slices.Equal(cfg.Logs.Hide, []string{"firewall", "worker"}) {
+		t.Errorf("saved: %q, %v", cfg.Logs.Hide, err)
+	}
+	// Its own log has all of it.
+	m.openLog("ctr:worker")
+	m.Update(logsMsg{source: "ctr:worker", lines: logEntries(madeUpLog(m.now))})
+	if !strings.Contains(saysAll(m), "at one") {
+		t.Errorf("its own log says %s", saysAll(m))
+	}
+
+	m.openLog("")
+	m.Update(logsMsg{lines: logEntries(madeUpLog(m.now)), without: "firewall\nworker"})
+	if m.logsSince().IsZero() {
+		t.Error("it's all read again with nothing changed")
+	}
+	press(m, "s")
+	rows := rowsText(m.detailFor(logsList).tables)
+	hasAll(t, rows, "# Hidden from Everything", "firewall", "worker", "show it again")
+	m.openLink(hiddenRow + "worker")
+	if got := m.hiddenLogs(); !slices.Equal(got, []string{"firewall"}) || !m.logsSince().IsZero() || m.modal == nil {
+		t.Errorf("%q are hidden, and it reads from %s", got, m.logsSince())
 	}
 }
 

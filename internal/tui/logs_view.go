@@ -45,6 +45,11 @@ func logWindow(list []shownLine) (from, to time.Time) {
 // logColumns is how finely the chart counts.
 const logColumns = 160
 
+// logStepOf is which of those steps of the chart a time is in.
+func logStepOf(at, from, to time.Time) int {
+	return min(max(int(float64(at.Sub(from))/float64(max(to.Sub(from), 1))*logColumns), 0), logColumns-1)
+}
+
 // logChart is when the log's lines were written, with the errors among
 // them, and where in that the selected one is. It's of every line that has
 // what's looked for, also while only errors are listed.
@@ -55,11 +60,6 @@ func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 		c := &design.Chart{Kind: design.Seen, Name: sourceName(src), Values: make([]float64, logColumns), Errors: make([]float64, logColumns)}
 		lines, bad := 0, 0
 		from, to := logWindow(v.within)
-		span := to.Sub(from)
-		invSpan := 0.0
-		if span > 0 {
-			invSpan = float64(logColumns) / float64(span)
-		}
 		for i := range v.within {
 			l := &v.within[i]
 			lines += l.Times
@@ -71,13 +71,13 @@ func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 				continue
 			}
 			for _, when := range l.before {
-				idx := min(max(int(float64(when.Sub(from))*invSpan), 0), logColumns-1)
+				idx := logStepOf(when, from, to)
 				c.Values[idx]++
 				if isBad {
 					c.Errors[idx]++
 				}
 			}
-			idx := min(max(int(float64(l.at.Sub(from))*invSpan), 0), logColumns-1)
+			idx := logStepOf(l.at, from, to)
 			c.Values[idx]++
 			if isBad {
 				c.Errors[idx]++
@@ -94,7 +94,7 @@ func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 		c.Note = "in " + human.Plural(lines, "line", "lines")
 		if !from.IsZero() {
 			c.Ticks = logTicks(from, to)
-			c.Hour, c.Hours = hourOf(from), span.Hours()
+			c.Hour, c.Hours = hourOf(from), to.Sub(from).Hours()
 		}
 		v.chartCache, v.chartFrom, v.chartTo, v.chartFor, v.chartForSrc = c, from, to, v.shownFor, src
 	}
@@ -106,7 +106,7 @@ func (m *Model) logChart(line shownLine) (*design.Chart, design.Moment) {
 		return &c, at
 	}
 	if v.held && !line.at.IsZero() {
-		at.Live, at.At, at.When = false, design.Clamp(float64(line.at.Sub(from))/float64(to.Sub(from))), line.When
+		at.Live, at.At, at.When = false, design.Middle(logStepOf(line.at, from, to), logColumns), line.When
 	}
 	return &c, at
 }
@@ -200,7 +200,54 @@ func (m *Model) logStep(dir int) {
 const (
 	logsList = "logs"
 	logRow   = "log:"
+	// hiddenRow starts the ID of one that's hidden, and hideKey hides one.
+	hiddenRow = "hidden:"
+	hideKey   = "i"
 )
+
+// hiddenLogs are those left out where all logs are together, by name.
+func (m *Model) hiddenLogs() []string { return m.env.Config.Logs.Hide }
+
+// hideable is who wrote the selected line, if it can be hidden: where all
+// logs are together.
+func (m *Model) hideable() string {
+	if l, ok := m.logLine(); ok && m.logs.held && m.logs.source == "" && !l.Mark {
+		return l.Who
+	}
+	return ""
+}
+
+// hideLog leaves out what the selected line's writer writes, from now on. The
+// line after it that isn't theirs is lit.
+func (m *Model) hideLog() tea.Cmd {
+	name := m.hideable()
+	if name == "" {
+		if m.logs.source != "" {
+			return m.setFlash("Hiding is for "+sourceName("")+", where all logs are together", flashInfo, 4*time.Second)
+		}
+		return m.setFlash("Select a line to hide who wrote it", flashInfo, 4*time.Second)
+	}
+	list := m.logLines()
+	next := slices.IndexFunc(list[m.logs.sel:], func(l shownLine) bool { return !l.Mark && l.Who != name })
+	var on shownLine
+	if next >= 0 {
+		on = list[m.logs.sel+next]
+	}
+	cmd := m.saveSetting(health.Fix{Special: "config:add", Args: map[string]string{"key": "logs.hide", "value": name}, Done: name + " is hidden. s shows it again"})
+	list = m.logLines()
+	if i := slices.IndexFunc(list, on.is); next >= 0 && i >= 0 {
+		m.pickLine(i, list)
+	} else {
+		m.logs.held = false
+	}
+	return cmd
+}
+
+// showLog brings one that's hidden back.
+func (m *Model) showLog(name string) tea.Cmd {
+	cmd := m.saveSetting(health.Fix{Special: "config:remove", Args: map[string]string{"key": "logs.hide", "value": name}, Done: name + " is shown again"})
+	return tea.Batch(cmd, m.fetchLogs())
+}
 
 func (m *Model) openLogsList() tea.Cmd {
 	m.modal = &modal{key: logsList}
@@ -242,7 +289,11 @@ func (m *Model) logsListDetail(_ *detailBuilder) detail {
 		}
 		units.Rows = append(units.Rows, row)
 	}
-	for _, t := range []design.Table{own, ctrs, units} {
+	hid := design.Table{Title: "Hidden from " + sourceName("")}
+	for _, name := range m.hiddenLogs() {
+		hid.Rows = append(hid.Rows, design.Line{ID: hiddenRow + name, Name: name, Text: "show it again"})
+	}
+	for _, t := range []design.Table{own, hid, ctrs, units} {
 		if len(t.Rows) > 0 {
 			d.tables = append(d.tables, t)
 		}
@@ -259,6 +310,9 @@ func (m *Model) logTitle() string {
 		what = "What was done from opsie"
 	case v.source == "":
 		what = "What everything wrote"
+		if n := len(m.hiddenLogs()); n > 0 {
+			what += fmt.Sprintf(", %d hidden", n)
+		}
 	}
 	if v.errors {
 		what = "Only errors"

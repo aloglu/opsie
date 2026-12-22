@@ -81,14 +81,17 @@ func (m *Model) deepen() tea.Cmd {
 func (m *Model) stepBack() {
 	if d := m.modal; d != nil && d.stage == stageView && m.opened(d).deep {
 		d.deep, d.arrived, d.link, d.scroll, d.span = false, false, "", 0, span{}
+		m.rejoin(d)
 		return
 	}
 	m.closeModal()
 }
 
-// ofJob reports whether a fact is what an action does or did: it's on the
-// card too, and opens the action.
-func ofJob(f design.Fact) bool { return strings.HasPrefix(f.ID, "run:") }
+// onCard reports whether a fact is on the card too: what an action does or
+// did, which it opens, and what changed before something went wrong.
+func onCard(f design.Fact) bool {
+	return f.Name == beforeThis || f.Name != "" && strings.HasPrefix(f.ID, "run:")
+}
 
 // short reports whether a card can say all of it.
 func (d detail) short() bool {
@@ -113,7 +116,7 @@ func (d detail) short() bool {
 	var values []string
 	for _, f := range c.facts {
 		switch {
-		case ofJob(f):
+		case onCard(f):
 		case f.ID != "":
 			return false
 		default:
@@ -144,7 +147,7 @@ func (d detail) card() detail {
 	for i, f := range c.facts {
 		more := f.Name == "" || i+1 < len(c.facts) && c.facts[i+1].Name == "" // takes several rows
 		switch {
-		case ofJob(f):
+		case onCard(f):
 			out.body.facts = append(out.body.facts, f)
 		case plain > 0 && f.ID == "" && !more:
 			plain--
@@ -169,8 +172,11 @@ func (d detail) inside(card detail) string {
 	default:
 		words = append(words, "charts")
 	}
-	for _, f := range c.facts {
-		if f.ID != "" && !ofJob(f) {
+	for i, f := range c.facts {
+		switch {
+		case f.Name == beforeThis && i+1 < len(c.facts) && c.facts[i+1].Name == "":
+			words = append(words, "what else changed")
+		case f.ID != "" && !onCard(f):
 			words = append(words, factWord(f.Name))
 		}
 	}

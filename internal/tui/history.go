@@ -20,6 +20,7 @@ import (
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/metrics"
+	"github.com/aloglu/opsie/internal/priv"
 )
 
 type bucketKey struct {
@@ -198,22 +199,25 @@ func (m *Model) diskReading(d metrics.Disk) reading {
 }
 
 // detailSpan is the stretch the charts of the open details are of: the
-// page's, until you choose another.
+// page's, until you choose another. A disk hardly changes in less than a week.
 func (m *Model) detailSpan(list []reading) span {
-	if m.modal != nil && m.modal.span != (span{}) {
+	switch s := m.graphSpan(); {
+	case m.modal != nil && m.modal.span == liveSpan && !m.live():
+		return hourSpan // only now can be live
+	case m.modal != nil && m.modal.span != (span{}):
 		return m.modal.span
-	}
-	s := m.ranged()
-	if tabs[m.tab].span == weekSpan {
-		s = m.graphSpan()
-	}
-	if s == liveSpan && !watchable(list) {
-		if tabs[m.tab].span == weekSpan {
-			return weekSpan
+	case slices.ContainsFunc(list, func(r reading) bool { return r.slow }):
+		return weekSpan
+	case !tabs[m.tab].watched:
+		if s = m.ranged(); s != liveSpan || watchable(list) {
+			return s
 		}
-		return daySpan
+		return hourSpan
+	case s == liveSpan && !watchable(list):
+		return hourSpan
+	default:
+		return s
 	}
-	return s
 }
 
 // watchable reports whether readings can be shown live: they're read all
@@ -222,14 +226,46 @@ func watchable(list []reading) bool {
 	return !slices.ContainsFunc(list, func(r reading) bool { return r.slow || len(r.live) == 0 })
 }
 
-// nextSpan is the one the button shows: each is longer than the last, from
-// live to a week, and round.
-func (m *Model) nextSpan(list []reading) span {
-	all := []span{liveSpan, hourSpan, halfSpan, daySpan, weekSpan}
-	if !watchable(list) {
-		all = all[1:]
+// ofSpan says what stretch the charts of a detail are of, and which they can be.
+// A tap on live ones goes back from now in the last hour, as on a page.
+func (m *Model) ofSpan(s span, can []span, b *detailBuilder) {
+	b.body.span, b.body.can = s, can
+	if b.body.moment = m.momentIn(s); s == liveSpan {
+		b.body.moment = m.momentIn(hourSpan)
 	}
-	return all[(slices.Index(all, m.detailSpan(list))+1)%len(all)]
+	if m.haveDay() {
+		b.body.moment.Range = s.name()
+	}
+}
+
+// spanFix has the charts of what's open show the next of the stretches they
+// can: each is longer than the last, and round.
+func spanFix(now span, can []span) health.Fix {
+	next := can[(slices.Index(can, now)+1)%len(can)]
+	return health.Fix{Label: next.name(), Special: "span", Args: map[string]string{"to": graphRanges[slices.Index(spans, next)]}}
+}
+
+// daySpans are what charts can show of what's kept for a day only: apps,
+// services and sites. Sites aren't live: they're visited once in a while.
+var (
+	daySpans  = []span{hourSpan, halfSpan, daySpan}
+	usedSpans = []span{liveSpan, hourSpan, halfSpan, daySpan}
+)
+
+// rangeIn is which of those the open details show: the page's, until you
+// choose another.
+func (m *Model) rangeIn(can []span) span {
+	s := m.ranged()
+	if m.modal != nil && m.modal.span != (span{}) {
+		s = m.modal.span
+	}
+	if s == liveSpan && !m.live() {
+		s = hourSpan // only now can be live
+	}
+	if !slices.Contains(can, s) {
+		s = map[bool]span{true: can[0], false: can[len(can)-1]}[s.d < can[0].d]
+	}
+	return s
 }
 
 // historyCharts adds a reading's charts, from what the background checks
@@ -242,7 +278,11 @@ func (m *Model) historyCharts(kind string, b *detailBuilder) []health.Fix {
 		return nil
 	}
 	s := m.detailSpan(list)
-	b.body.moment, b.body.span = m.momentIn(s), s
+	can := spans
+	if !watchable(list) {
+		can = spans[1:]
+	}
+	m.ofSpan(s, can, b)
 	if m.haveDay() {
 		for _, r := range list {
 			if s != liveSpan {
@@ -253,7 +293,7 @@ func (m *Model) historyCharts(kind string, b *detailBuilder) []health.Fix {
 		if kind == "cpu" {
 			m.cpuBusiest(b)
 		}
-		return []health.Fix{{Label: m.nextSpan(list).name(), Special: "span", Args: map[string]string{"kind": kind}}}
+		return []health.Fix{spanFix(s, can)}
 	}
 	for _, r := range list {
 		if len(r.live) > 0 {
@@ -287,11 +327,11 @@ func (m *Model) historyCharts(kind string, b *detailBuilder) []health.Fix {
 	return nil
 }
 
-// peak is a line's average since from, and its highest value and when.
-func peak(samples []history.Sample, from time.Time, pick func(history.Sample) (float64, bool)) (avg, high float64, at time.Time, n int) {
+// peak is a line's average between two times, and its highest value and when.
+func peak(samples []history.Sample, from, to time.Time, pick func(history.Sample) (float64, bool)) (avg, high float64, at time.Time, n int) {
 	sum := 0.0
 	for _, s := range samples {
-		if s.At.Before(from) {
+		if s.At.Before(from) || !s.At.Before(to) {
 			continue
 		}
 		v, ok := pick(s)
@@ -405,22 +445,119 @@ func (ms measure) recorded(list []history.AppSample) bool {
 	return len(list) > 0 && len(ms.of(&list[len(list)-1])) > 0
 }
 
-// usedCharts charts the last day of what an app, or one of the system's
-// services, used: each measure there is a record of.
-func (m *Model) usedCharts(list []history.AppSample, name string, b *detailBuilder) {
-	if m.hist.at.IsZero() {
-		return
+// tape is the latest readings of what one thing uses, for its live charts: a
+// column for every beat, as the server's own have.
+type tape struct {
+	beats
+	of   [3]series // by measure
+	seen time.Time
+}
+
+// tapeGap is how far apart two readings can be for the later one to say how it
+// was in between.
+const tapeGap = 30 * time.Second
+
+// record adds what things use now to their tapes. One that isn't there uses
+// nothing, and is forgotten once that's all there is to see.
+func (m *Model) record(kind string, now map[string][3]float64) {
+	if m.tapes == nil {
+		m.tapes = map[string]*tape{}
 	}
-	from, _ := m.spanAt(daySpan)
-	drawn := false
-	for _, ms := range measures {
-		r := reading{name: ms.name, kind: ms.kind, show: ms.show, samples: history.AppSamples(list, name, ms.pick), pick: func(s history.Sample) (float64, bool) { return s.CPU, true }}
-		_, high, _, n := peak(r.samples, from, r.pick)
-		if n == 0 {
+	at, every := time.Now(), m.beatEvery()
+	for name := range now {
+		if m.tapes[kind+name] == nil {
+			m.tapes[kind+name] = &tape{}
+		}
+	}
+	for key, t := range m.tapes {
+		name, ok := strings.CutPrefix(key, kind)
+		if !ok {
 			continue
 		}
-		if newest := r.samples[len(r.samples)-1]; m.now.Sub(newest.At) <= 2*daySpan.step {
-			r.last = newest.CPU
+		use, there := now[name]
+		switch {
+		case there:
+			t.seen = at
+		case at.Sub(t.seen) > historyLen*every:
+			delete(m.tapes, key)
+			continue
+		}
+		n := t.pass(at, every)
+		if time.Duration(n)*every > tapeGap {
+			// Nobody looked for a while, and what it used then isn't known.
+			t.of, n = [3]series{}, 1
+		}
+		for i := range t.of {
+			t.of[i].add(use[i], n)
+		}
+	}
+}
+
+// recordApps does that with what's known of the containers, and recordUnits
+// with the system's services.
+func (m *Model) recordApps() {
+	apps := map[string][]priv.Container{}
+	for _, c := range m.facts.Containers {
+		apps[appOf(c)] = append(apps[appOf(c)], c)
+	}
+	now := map[string][3]float64{}
+	for name, list := range apps {
+		if u := m.useOf(list); u.have {
+			now[name] = [3]float64{u.cpu, float64(u.mem), u.rx + u.tx}
+		}
+	}
+	m.record(appTape, now)
+}
+
+func (m *Model) recordUnits() {
+	if m.svc.cpu == nil {
+		return // there's only one reading yet
+	}
+	now := map[string][3]float64{}
+	for _, u := range m.svc.units {
+		if v, ok := m.svc.cpu[u.Name]; ok {
+			now[u.Short()] = [3]float64{v, float64(u.Memory), 0}
+		}
+	}
+	m.record(unitTape, now)
+}
+
+// The kinds of things that have tapes.
+const (
+	appTape  = "app:"
+	unitTape = "unit:"
+)
+
+// usedCharts charts what an app, or one of the system's services, used: each
+// measure there is a record of, or that's been seen since opsie was opened.
+// It's scaled by the day, so that the same height is the same amount in all of
+// its stretches.
+func (m *Model) usedCharts(kind string, list []history.AppSample, name string, b *detailBuilder) []health.Fix {
+	if m.hist.at.IsZero() {
+		return nil
+	}
+	t, can := m.tapes[kind+name], usedSpans
+	if t == nil {
+		can = daySpans
+	}
+	s := m.rangeIn(can)
+	from, _ := m.spanAt(daySpan)
+	drawn := false
+	for i, ms := range measures {
+		r := reading{name: ms.name, kind: ms.kind, show: ms.show, samples: history.AppSamples(list, name, ms.pick), pick: func(s history.Sample) (float64, bool) { return s.CPU, true }}
+		_, high, _, n := peak(r.samples, from, m.now.Add(time.Minute), r.pick)
+		if n > 0 {
+			if newest := r.samples[len(r.samples)-1]; m.now.Sub(newest.At) <= 2*daySpan.step {
+				r.last = newest.CPU
+			}
+		}
+		if t != nil {
+			r.live, r.beat = t.of[i], t.last
+			r.last = r.live[len(r.live)-1]
+			high = max(high, slices.Max(r.live))
+		}
+		if n == 0 && (s != liveSpan || high == 0) {
+			continue
 		}
 		// The top is a round figure over its busiest minute, so an app that
 		// never gets near a whole core still shows its shape.
@@ -428,18 +565,27 @@ func (m *Model) usedCharts(list []history.AppSample, name string, b *detailBuild
 		if cores := 100 * float64(max(m.snap.Cores, 1)); ms.kind == design.CPU && r.top >= .8*cores {
 			r.warn, r.crit = .8*cores, .95*cores
 		}
-		r.note = m.averages(r, daySpan)
-		b.chart(m.chart(r, daySpan))
+		if s == liveSpan {
+			r.note = "high " + r.show(slices.Max(r.live))
+		} else {
+			r.note = m.averages(r, s)
+		}
+		b.chart(m.chart(r, s))
 		drawn = true
 	}
-	switch {
-	case drawn:
-		b.body.moment, b.body.span = m.momentIn(daySpan), daySpan
-	case len(list) > 0:
-		b.text("No charts: it hasn't run in that time.", m.th.dim)
-	default:
-		b.text("What it uses is recorded while the background checks are on.", m.th.dim)
+	if drawn {
+		m.ofSpan(s, can, b)
 	}
+	switch {
+	case len(list) == 0:
+		b.text("What it uses is recorded while the background checks are on.", m.th.dim)
+	case !drawn:
+		b.text("No charts: it hasn't run in that time.", m.th.dim)
+	}
+	if !drawn && t == nil {
+		return nil
+	}
+	return []health.Fix{spanFix(s, can)}
 }
 
 // cpuPct is a CPU figure with a decimal when it's small.

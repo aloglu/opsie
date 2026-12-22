@@ -2,9 +2,6 @@ package metrics
 
 import (
 	"bytes"
-	"os"
-	"sort"
-	"strings"
 	"syscall"
 )
 
@@ -48,33 +45,13 @@ type memInfoAll struct {
 	ok    bool
 }
 
-// ReadMemParts reads where the memory goes.
-func ReadMemParts() (MemParts, bool) {
-	data, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return MemParts{}, false
-	}
-	p, ok := parseMemParts(data)
-	if !ok {
-		return p, false
-	}
-	if mounts, err := os.ReadFile("/proc/self/mounts"); err == nil {
-		p.InMemory = memFolders(mounts, statfsUsed)
-	}
-	return p, true
-}
-
+// statfsUsed is how much is in a file system.
 func statfsUsed(path string) (uint64, bool) {
 	var st syscall.Statfs_t
-	if syscall.Statfs(path, &st) != nil {
+	if statfs(path, &st) != nil {
 		return 0, false
 	}
 	return (st.Blocks - st.Bfree) * uint64(st.Bsize), true
-}
-
-func parseMemParts(data []byte) (MemParts, bool) {
-	all := parseMemInfoAll(data)
-	return all.parts, all.ok
 }
 
 // parseMemInfoAll parses /proc/meminfo in a single zero-allocation byte pass.
@@ -205,46 +182,6 @@ func parseFirstUintBytes(b []byte) (uint64, bool) {
 		i++
 	}
 	return n, true
-}
-
-// memFolders are the tmpfs mounts in a mounts file with something in
-// them, biggest first.
-func memFolders(mounts []byte, used func(string) (uint64, bool)) []Folder {
-	var out []Folder
-	seen := map[string]bool{}
-	for len(mounts) > 0 {
-		line := mounts
-		if nl := bytes.IndexByte(mounts, '\n'); nl >= 0 {
-			line, mounts = mounts[:nl], mounts[nl+1:]
-		} else {
-			mounts = nil
-		}
-		_, rest, ok := nextField(line)
-		if !ok {
-			continue
-		}
-		mntB, rest, ok := nextField(rest)
-		if !ok {
-			continue
-		}
-		fsB, _, ok := nextField(rest)
-		if !ok || string(fsB) != "tmpfs" {
-			continue
-		}
-		mnt := string(mntB)
-		if seen[mnt] {
-			continue
-		}
-		seen[mnt] = true
-		if strings.Contains(mnt, `\040`) {
-			mnt = strings.ReplaceAll(mnt, `\040`, " ")
-		}
-		if n, ok := used(mnt); ok && n >= 1<<20 {
-			out = append(out, Folder{Mount: mnt, Used: n})
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Used > out[j].Used })
-	return out
 }
 
 // nextField returns the next whitespace-separated token in b and the remainder.

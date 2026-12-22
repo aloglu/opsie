@@ -33,6 +33,21 @@ type Entry struct {
 	// Result is "requested" before an action runs, then "ok" or "failed".
 	Result string `json:"result"`
 	Error  string `json:"error,omitempty"`
+	// Was is what an app ran before it was updated.
+	Was []Image `json:"was,omitempty"`
+	// By is Schedule for what opsie did by itself, at its time.
+	By string `json:"by,omitempty"`
+}
+
+// Schedule is who did what nobody asked for just then.
+const Schedule = "schedule"
+
+// Image is one that a container ran: what it's called, exactly which one that
+// was, and its own version, when it has one.
+type Image struct {
+	Ref     string `json:"ref"`
+	ID      string `json:"id"`
+	Version string `json:"version,omitempty"`
 }
 
 // Log appends e to the log at path as a line of JSON.
@@ -154,6 +169,32 @@ type Done struct {
 	// Unfinished is an action that started but has no result: opsie was
 	// closed or the connection dropped while it ran.
 	Unfinished bool
+	// Asked is when it began. Time is when it ended.
+	Asked time.Time
+}
+
+// Decides reports whether an action settled which images an app runs: it was
+// updated, or went back. Making its containers again from the images it has
+// doesn't, nor does what failed.
+func (d Done) Decides() bool {
+	return d.Result == "ok" && (d.Action == "compose.rollback" || d.Action == "compose.update" && d.Args["mode"] != "recreate")
+}
+
+// Left are the updates that apps were rolled back from, by app: the newest
+// images there were then, as "ref=digest" pairs. They aren't wanted again, only
+// the ones after them. An app that was updated since has none.
+func Left(list []Done) map[string][]string {
+	left, decided := map[string][]string{}, map[string]bool{}
+	for _, a := range list {
+		p := a.Args["project"]
+		if p == "" || decided[p] || !a.Decides() {
+			continue
+		}
+		if decided[p] = true; a.Action == "compose.rollback" {
+			left[p] = strings.Fields(a.Args["left"])
+		}
+	}
+	return left
 }
 
 // Read returns the last n actions, newest first.
@@ -171,20 +212,20 @@ func Read(path string, n int) []Done {
 		}
 		if e.Result == "requested" {
 			open = append(open, len(all))
-			all = append(all, Done{Entry: e, Unfinished: true})
+			all = append(all, Done{Entry: e, Unfinished: true, Asked: e.Time})
 			continue
 		}
 		matched := false
 		for i, at := range open {
 			if all[at].Action == e.Action && maps.Equal(all[at].Args, e.Args) {
-				all[at] = Done{Entry: e}
+				all[at] = Done{Entry: e, Asked: all[at].Asked}
 				open = append(open[:i], open[i+1:]...)
 				matched = true
 				break
 			}
 		}
 		if !matched {
-			all = append(all, Done{Entry: e})
+			all = append(all, Done{Entry: e, Asked: e.Time})
 		}
 	}
 	slices.Reverse(all)

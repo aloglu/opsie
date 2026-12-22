@@ -71,14 +71,16 @@ func (m *Model) jump(later bool) tea.Cmd {
 	var cmd tea.Cmd
 	if d.prev != nil {
 		m.modal = d.prev
-		cmd = m.openLink(ids[i])
+		if cmd = m.openLink(ids[i]); m.modal != nil {
+			m.modal.through = d.through
+		}
 	} else {
 		from := m.from
 		cmd = m.openItem(m.tab, ids[i])
 		m.from = from
 	}
 	if m.modal != nil {
-		m.modal.deep = deep
+		m.modal.deep, m.modal.was = deep, d.was // at the same time
 	}
 	return cmd
 }

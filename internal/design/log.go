@@ -213,13 +213,11 @@ func (f *frame) find(top, end int) {
 		body.Text(pad, row, Fit(g.Title, w-2*pad), f.pal.Soft, true)
 		row++
 		for _, r := range g.Rows {
-			name, say := f.pal.Ink, f.pal.Soft
+			name, say := f.pal.Ink, f.pal.Said(r.Level, false, f.pal.Soft)
 			on := body.Item(r.ID, 0, row, w, 1)
 			if on {
 				body.Rect(0, row, w, 1, f.pal.Pick)
-				name, say = f.pal.OnPick, f.pal.OnPick
-			} else if r.Level != Calm {
-				say = [...]RGB{say, f.pal.WarnText, f.pal.BadText}[r.Level]
+				name, say = f.pal.OnPick, Readable(f.pal.Said(r.Level, false, f.pal.OnPick), f.pal.Pick)
 			}
 			text := Fit(r.Say, (w-2*pad)/2)
 			body.Text(pad, row, Fit(r.Name, w-2*pad-Width(text)-2), name, on)

@@ -28,7 +28,7 @@ func (p *post) to(_ context.Context, target string, _ config.Notify, m notify.Me
 	if p.broken[target] {
 		return errors.New(target + ": no answer")
 	}
-	p.got[target] = append(p.got[target], m.Text())
+	p.got[target] = append(p.got[target], m.Body())
 	return nil
 }
 

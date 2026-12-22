@@ -12,6 +12,9 @@ import (
 // auditShown is how many actions the history lists.
 const auditShown = 60
 
+// auditRead is how many are read, for what happened in the last week.
+const auditRead = 1000
+
 // describeAction says what a logged action did, in words.
 func describeAction(e audit.Entry) string { return audit.Describe(e) }
 
@@ -31,13 +34,14 @@ func (m *Model) auditList() []audit.Done {
 	if c := m.audit; c.mod.Equal(info.ModTime()) && c.size == info.Size() {
 		return c.list
 	}
-	m.audit = auditCache{mod: info.ModTime(), size: info.Size(), list: audit.Read(path, auditShown)}
+	m.audit = auditCache{mod: info.ModTime(), size: info.Size(), list: audit.Read(path, auditRead)}
 	return m.audit.list
 }
 
 func (m *Model) auditDetail(b *detailBuilder) detail {
 	t := m.th
 	list := m.auditList()
+	list = list[:min(len(list), auditShown)]
 	if len(list) == 0 {
 		b.text("Nothing yet.", t.subtle)
 		return detail{title: "Actions taken", body: b.body}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,8 +17,8 @@ import (
 func charts(m *Model) (out [][3]int) {
 	m.render()
 	for i, g := range m.targets {
-		if at := m.chartAt(i); at != nil && g.X == at[0] {
-			out = append(out, [3]int{at[0], at[1], g.Y})
+		if at := m.chartAt(i); at != nil && g.X == at.x {
+			out = append(out, [3]int{at.x, at.x + len(at.at) - 1, g.Y})
 		}
 	}
 	return out
@@ -44,6 +45,7 @@ func TestDragThroughTime(t *testing.T) {
 						t.Fatalf("%s: no graph to take", at)
 					}
 					from, to, y := list[0][0], list[0][1], list[0][2]
+					first := m.targets[slices.IndexFunc(m.targets, func(g design.Target) bool { return g.Do == design.Travel })].At
 					mid := (from + to) / 2
 					mouse(m, tea.MouseClickMsg{X: mid, Y: y, Button: tea.MouseLeft})
 					if m.live() {
@@ -55,8 +57,10 @@ func TestDragThroughTime(t *testing.T) {
 						t.Errorf("%s: dragged to the right it goes from %v to %v", at, was, m.moment)
 					}
 					mouse(m, tea.MouseMotionMsg{X: from - 5, Y: y + 30, Button: tea.MouseLeft})
-					if m.step() != 0 {
-						t.Errorf("%s: before its start it's at step %d", at, m.step())
+					s := m.span()
+					start, _ := m.window(s)
+					if step, want := int(m.moment.Sub(start)/s.step), int(first*float64(s.steps())); step != want {
+						t.Errorf("%s: before its start it's at step %d, not %d", at, step, want)
 					}
 					mouse(m, tea.MouseMotionMsg{X: to + 5, Y: y, Button: tea.MouseLeft})
 					if !m.live() {
@@ -98,7 +102,7 @@ func TestEveryDesignHasTheSameKeys(t *testing.T) {
 				got := ""
 				for _, h := range m.hints() {
 					key := h.key
-					if key == "↑↓←→" && m.tileCols() > 1 {
+					if key == "↑↓←→" && m.tileGrid().cols > 1 {
 						key = "↑↓"
 					}
 					got += key + " " + h.label + "\n"
@@ -169,7 +173,7 @@ func TestAppsAsAList(t *testing.T) {
 		m.width, m.height = 130, 50
 		m.switchTab(tabServices)
 		m.render()
-		if m.tileCols() != 1 {
+		if m.tileGrid().cols != 1 {
 			return
 		}
 		lists++

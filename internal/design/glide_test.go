@@ -87,11 +87,11 @@ func TestAnotherPageIsThereAtOnce(t *testing.T) {
 func TestRollingChartsMoveOver(t *testing.T) {
 	var g Glide
 	now := time.Unix(1000, 0)
-	chart := func(v ...float64) *Screen {
-		return &Screen{Sheet: &Sheet{Charts: []Chart{{Rolling: true, Values: v}}}}
+	chart := func(first int64, v ...float64) *Screen {
+		return &Screen{Sheet: &Sheet{Charts: []Chart{{Rolling: true, Values: v, First: first}}}}
 	}
-	g.Aim(chart(.1, .5), now, time.Second)
-	s := chart(.1, .5, .9)
+	g.Aim(chart(0, .1, .5), now, time.Second)
+	s := chart(0, .1, .5, .9)
 	g.Aim(s, now, time.Second)
 	c := &s.Sheet.Charts[0]
 	if !slices.Equal(c.Values, []float64{.1, .5, .5}) {
@@ -99,13 +99,21 @@ func TestRollingChartsMoveOver(t *testing.T) {
 	}
 	now = now.Add(time.Second)
 	g.Move(now)
-	s = chart(.5, .9, .3) // it's full
+	s = chart(1, .5, .9, .3) // it's full
 	g.Aim(s, now, time.Second)
 	if c = &s.Sheet.Charts[0]; !slices.Equal(c.Values, []float64{.5, .9, .9}) {
 		t.Errorf("a full one starts at %v", c.Values)
 	}
 	if got := c.Columns(5); !slices.Equal(got, []float64{0, 0, .5, .9, .9}) {
 		t.Errorf("the newest isn't at the right: %v", got)
+	}
+	// Two at once move it over by two.
+	now = now.Add(time.Second)
+	g.Move(now)
+	s = chart(3, .3, .6, .7)
+	g.Aim(s, now, time.Second)
+	if c = &s.Sheet.Charts[0]; !slices.Equal(c.Values, []float64{.3, .3, .3}) {
+		t.Errorf("for two at once it starts at %v", c.Values)
 	}
 }
 

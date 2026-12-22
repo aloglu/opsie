@@ -59,7 +59,7 @@ func (m *Model) fine() []health.Result {
 }
 
 func (m *Model) overview() *design.Overview {
-	o := &design.Overview{Title: m.nowTitle(), Soon: m.soon(), Needs: m.needs(), Behind: m.behindIt(), Events: m.today(), Also: m.also(), Moment: m.pageMoment()}
+	o := &design.Overview{Title: m.nowTitle(), Lately: human.Capitalize(strings.TrimPrefix(m.lately(), "in the ")), Soon: m.soon(), Needs: m.needs(), Behind: m.behindIt(), Events: m.today(), Also: m.also(), Moment: m.pageMoment()}
 	if !m.haveSnap {
 		return o
 	}
@@ -113,7 +113,7 @@ func (m *Model) nowTitle() string {
 	if n := len(list) - crit; n > 0 {
 		out = append(out, spelled(n)+" "+strings.TrimPrefix(human.Plural(n, "warning", "warnings"), fmt.Sprint(n)+" "))
 	}
-	return capitalize(strings.Join(out, " and ")) + "."
+	return human.Capitalize(strings.Join(out, " and ")) + "."
 }
 
 // spelled is a number as it's written in a sentence.
@@ -170,6 +170,14 @@ func (m *Model) usedThen() []*history.AppSample {
 	return then
 }
 
+// nothingThen says why there's nothing about apps at the moment shown.
+func (m *Model) nothingThen() string {
+	if !m.live() && m.moment.Before(m.now.Add(-daySpan.d)) {
+		return "Only kept for 24 hours."
+	}
+	return "Nothing was recorded then."
+}
+
 // behindIt is who used the most at the moment shown, of each thing that's
 // recorded for apps.
 func (m *Model) behindIt() []design.Ranking { return once(m, "behind", m.listBehind) }
@@ -188,7 +196,7 @@ func (m *Model) listBehind() []design.Ranking {
 	then := m.usedThen()
 	var out []design.Ranking
 	for _, ms := range measures {
-		r := design.Ranking{Kind: ms.kind, Title: ms.name + " by app", Empty: "Nothing was recorded then."}
+		r := design.Ranking{Kind: ms.kind, Title: ms.name + " by app", Empty: m.nothingThen()}
 		switch {
 		case m.hist.at.IsZero():
 			r.Empty = "Reading the history…"
@@ -244,14 +252,19 @@ func byMost(list map[string]float64) []string {
 // todayID names an event, which is when it was and how many were at once.
 func todayID(at time.Time, n int) string { return fmt.Sprintf("event:%d:%d", at.Unix(), n) }
 
-// today is the latest of the day's events, newest first.
+// today is the latest of the day's events, or of the week's when the page is
+// about that, newest first.
 func (m *Model) today() []design.Event {
 	var out []design.Event
 	seen := map[int64]int{}
+	format := "15:04"
+	if m.span() == weekSpan {
+		format = "Mon 15:04"
+	}
 	for _, e := range m.events() {
 		n := seen[e.at.Unix()]
 		seen[e.at.Unix()]++
-		out = append(out, design.Event{ID: todayID(e.at, n), When: e.at.Local().Format("15:04"), Say: e.text, Level: levelOf(e.status),
+		out = append(out, design.Event{ID: todayID(e.at, n), When: e.at.Local().Format(format), Say: e.text, Level: levelOf(e.status),
 			Here: m.then(e.at)})
 	}
 	slices.Reverse(out)
@@ -422,79 +435,22 @@ type event struct {
 	status health.Status
 	// run is the kept run it is, which opens with its steps; 0 if none.
 	run int64
+	// from and to are when it began and ended. keys are what it was done to.
+	from, to time.Time
+	keys     []string
+	// op is the operation of what's only in the audit log.
+	op string
 }
 
 // events are what happened in the last day, oldest first: backups, what
-// was done from opsie, what the checks found, and the CPU being busy.
+// was done from opsie and by apt, what the checks found, the server's
+// restarts, and the CPU being busy.
 func (m *Model) events() []event { return once(m, "events", m.listEvents) }
 
 func (m *Model) listEvents() []event {
 	since := m.now.Add(-max(m.span().d, daySpan.d))
 	in := func(at time.Time) bool { return at.After(since) && !at.After(m.now.Add(time.Minute)) }
-	var out []event
-
-	// A night's backups are one thing that happened.
-	runs := slices.Clone(m.watcher.Backups)
-	sort.Slice(runs, func(i, j int) bool { return runs[i].At.Before(runs[j].At) })
-	for i := 0; i < len(runs); {
-		first, ok, failed := runs[i].At, 0, 0
-		j := i
-		for ; j < len(runs) && runs[j].At.Sub(first) < time.Hour; j++ {
-			if runs[j].OK {
-				ok++
-			} else {
-				failed++
-			}
-		}
-		i = j
-		if !in(first) {
-			continue
-		}
-		e := event{at: first, text: "Backed up " + human.Plural(ok, "app", "apps")}
-		if failed > 0 {
-			e.status = health.Warn
-			e.text = capitalize(human.Plural(failed, "backup", "backups") + " failed")
-			if ok > 0 {
-				e.text += ", " + fmt.Sprint(ok) + " worked"
-			}
-		}
-		out = append(out, e)
-	}
-	// Actions done from here are runs, with their steps; the audit lines
-	// they wrote are part of them.
-	m.loadRuns()
-	for _, r := range m.runs {
-		if !in(r.Ended) {
-			continue
-		}
-		e := event{at: r.Started, text: r.Done, run: r.ID}
-		switch r.State {
-		case "failed":
-			e.status, e.text = health.Warn, r.Title+": failed"
-		case "stopped":
-			e.text = r.Title + ": stopped"
-		default:
-			if r.Partly {
-				e.status = health.Warn
-			}
-		}
-		out = append(out, e)
-	}
-	inRun := func(at time.Time) bool {
-		return slices.ContainsFunc(m.runs, func(r runRecord) bool { return r.covers(at) })
-	}
-	for _, a := range m.auditList() {
-		if !in(a.Time) || a.Unfinished || inRun(a.Time) {
-			continue
-		}
-		text := describeAction(a.Entry)
-		e := event{at: a.Time, text: text}
-		if a.Result == "failed" {
-			e.status = health.Warn
-			e.text = text + ": failed"
-		}
-		out = append(out, e)
-	}
+	out := m.doneIn(in)
 	for _, h := range m.history {
 		if !in(h.At) || (h.Kind != "problem" && h.Kind != "recovered") {
 			continue
@@ -514,6 +470,83 @@ func (m *Model) listEvents() []event {
 		out = append(out, event{at: at, text: "The CPU was busy for " + human.Duration(d), status: health.Warn})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	return out
+}
+
+// doneIn is what was done to the server in a stretch of time, by you, by apt
+// and by itself: backups, actions, packages and restarts.
+func (m *Model) doneIn(in func(time.Time) bool) []event {
+	var out []event
+
+	// A night's backups are one thing that happened.
+	runs := slices.Clone(m.watcher.Backups)
+	sort.Slice(runs, func(i, j int) bool { return runs[i].At.Before(runs[j].At) })
+	for i := 0; i < len(runs); {
+		first, ok, failed := runs[i].At, 0, 0
+		var last time.Time
+		j := i
+		for ; j < len(runs) && runs[j].At.Sub(first) < time.Hour; j++ {
+			last = runs[j].At
+			if runs[j].OK {
+				ok++
+			} else {
+				failed++
+			}
+		}
+		i = j
+		if !in(first) {
+			continue
+		}
+		e := event{at: first, from: first, to: last, text: "Backed up " + human.Plural(ok, "app", "apps")}
+		if failed > 0 {
+			e.status = health.Warn
+			e.text = human.Capitalize(human.Plural(failed, "backup", "backups") + " failed")
+			if ok > 0 {
+				e.text += ", " + fmt.Sprint(ok) + " worked"
+			}
+		}
+		out = append(out, e)
+	}
+	// Actions done from here are runs, with their steps; the audit lines
+	// they wrote are part of them.
+	m.loadRuns()
+	for _, r := range m.runs {
+		if !in(r.Ended) || r.isReboot() && m.restarted(r.Ended) {
+			continue
+		}
+		e := event{at: r.Started, from: r.Started, to: r.Ended, text: r.Done, run: r.ID, keys: r.Keys}
+		switch r.State {
+		case "failed":
+			e.status, e.text = health.Warn, r.Title+": failed"
+		case "stopped":
+			e.text = r.Title + ": stopped"
+		default:
+			if r.Partly {
+				e.status = health.Warn
+			}
+		}
+		out = append(out, e)
+	}
+	inRun := func(at time.Time) bool {
+		return slices.ContainsFunc(m.runs, func(r runRecord) bool { return r.covers(at) })
+	}
+	for _, a := range m.auditList() {
+		if !in(a.Time) || a.Unfinished || inRun(a.Time) || a.Action == "system.reboot" && m.restarted(a.Time) {
+			continue
+		}
+		text := describeAction(a.Entry)
+		e := event{at: a.Time, from: a.Asked, to: a.Time, text: text, keys: keysOf(a.Args), op: a.Action}
+		if a.Result == "failed" {
+			e.status = health.Warn
+			e.text = text + ": failed"
+		}
+		out = append(out, e)
+	}
+	for _, e := range slices.Concat(m.bootEvents(), m.installEvents()) {
+		if in(e.at) {
+			out = append(out, e)
+		}
+	}
 	return out
 }
 

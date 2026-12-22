@@ -2,6 +2,7 @@ package health
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -22,6 +23,10 @@ type Watcher struct {
 	SendError  string
 	Problems   []string
 	LastSent   time.Time
+	// Heartbeat is when the service that alerts when the server is down was
+	// last told that it's up, and HeartbeatError why not since.
+	Heartbeat      time.Time
+	HeartbeatError string
 	// ConfigPath is where the dashboard's settings are, which the service
 	// reads too.
 	ConfigPath string
@@ -32,6 +37,8 @@ type Watcher struct {
 	Motd bool
 	// Backups are what the nightly backups last did.
 	Backups []BackupRun
+	// Updates are what the scheduled updates of apps last did.
+	Updates []UpdateRun
 }
 
 // Running reports whether the service has checked recently.
@@ -53,6 +60,19 @@ func Targets(n config.Notify) []string {
 		out = append(out, "webhook")
 	}
 	return out
+}
+
+// heartbeatLate is how long the service that alerts when the server is down can
+// go without a word from here before that's a warning.
+const heartbeatLate = 5 * time.Minute
+
+// heartbeatHost names that service, or "" if there's none.
+func heartbeatHost(n config.Notify) string {
+	u, err := url.Parse(n.HeartbeatURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 func watcher(w Watcher, now time.Time) Result {
@@ -100,6 +120,15 @@ func watcher(w Watcher, now time.Time) Result {
 	if len(targets) == 0 {
 		r.Status, r.Summary = Info, "on · no alerts set"
 	}
+	if to := heartbeatHost(w.Notify); to != "" {
+		switch {
+		case w.HeartbeatError != "" && now.Sub(w.Heartbeat) > heartbeatLate:
+			r.Status, r.Summary = Warn, "server-down alert failing"
+			r.Detail = append([]string{"opsie can't tell " + to + " that the server is up: " + w.HeartbeatError + ". So it may alert you that the server is down. It's tried again every minute."}, r.Detail...)
+		case !w.Heartbeat.IsZero():
+			r.Detail = append(r.Detail, "Told "+to+" "+human.Duration(now.Sub(w.Heartbeat))+" ago that the server is up. It alerts you when that stops.")
+		}
+	}
 	if len(w.Problems) > 0 {
 		r.Status, r.Summary = Warn, "settings problem"
 		r.Detail = append([]string{"There's a mistake in " + shortPath(w.ConfigPath) + ": " + strings.Join(w.Problems, "; ") + "."}, r.Detail...)
@@ -112,6 +141,10 @@ func watcher(w Watcher, now time.Time) Result {
 		r.Fixes = append(r.Fixes, Fix{Label: "Send test", Full: "Send a test alert", Say: "to where your alerts go", Special: "notify:test"})
 	} else {
 		r.Fixes = append(r.Fixes, Fix{Label: "Set up alerts", Say: "where to send them, in Settings", Special: "tab:settings"})
+	}
+	downToo := ""
+	if to := heartbeatHost(w.Notify); to != "" {
+		downToo = " The service at " + to + " will then alert you that the server is down, unless you pause it there."
 	}
 	if !w.Dev {
 		if w.Version != "" && w.Version != w.Mine {
@@ -128,7 +161,7 @@ func watcher(w Watcher, now time.Time) Result {
 		r.Fixes = append(r.Fixes,
 			Fix{Label: "Logs", Special: "logs", Args: map[string]string{"unit": "opsie.service"}},
 			Fix{Label: "Turn off", Full: "Turn off background checks", Op: "service.remove", Danger: true,
-				Confirm: "Stop the background checks and remove the service? Nothing will watch the server while the dashboard is closed. The history is kept.",
+				Confirm: "Stop the background checks and remove the service? Nothing will watch the server while the dashboard is closed. The history is kept." + downToo,
 				Done:    "Background checks are off"})
 	}
 	return r

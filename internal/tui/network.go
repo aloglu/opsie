@@ -223,7 +223,7 @@ func (m *Model) usersTable() design.Table {
 // usersThen are the apps that used the network the most at the moment shown,
 // each in its busiest minute of it.
 func (m *Model) usersThen() design.Table {
-	t := design.Table{Title: "Who used it", Note: "busiest first", Cols: []string{"In", "Out"}, Empty: "Nothing was recorded then."}
+	t := design.Table{Title: "Who used it", Note: "busiest first", Cols: []string{"In", "Out"}, Empty: m.nothingThen()}
 	ms := measures[netMeasure]
 	sum, in, out := map[string]float64{}, map[string]float64{}, map[string]float64{}
 	var most float64
@@ -341,12 +341,16 @@ func (m *Model) sitesTable() design.Table {
 		case n == 0:
 			t.Note = "not recorded then"
 		case down == 0 && n == 1:
-			t.Note = "it answered"
+			t.Note, t.Fine = "it answered", true
 		case down == 0:
-			t.Note = fmt.Sprintf("all %d answered", n)
+			t.Note, t.Fine = fmt.Sprintf("all %d answered", n), true
 		default:
-			t.Note = fmt.Sprintf("%d of %d answered", n-down, n)
+			t.Note, t.Level = fmt.Sprintf("%d of %d answered", n-down, n), design.Bad
 		}
+		return t
+	}
+	if !m.live() {
+		t.Note = m.asItIsNow("")
 		return t
 	}
 	switch {
@@ -354,13 +358,12 @@ func (m *Model) sitesTable() design.Table {
 	case len(m.facts.Sites) == 0:
 		t.Note = human.Plural(n, "site", "sites")
 	case down == 0 && n == 1:
-		t.Note = "it answers"
+		t.Note, t.Fine = "it answers", true
 	case down == 0:
-		t.Note = fmt.Sprintf("all %d answer", n)
+		t.Note, t.Fine = fmt.Sprintf("all %d answer", n), true
 	default:
-		t.Note = fmt.Sprintf("%d of %d answer", n-down, n)
+		t.Note, t.Level = fmt.Sprintf("%d of %d answer", n-down, n), design.Bad
 	}
-	t.Note = m.asItIsNow(t.Note)
 	return t
 }
 
@@ -407,7 +410,7 @@ func (m *Model) wayIn() design.Table {
 	t := design.Table{Title: "The way in"}
 	for _, tn := range m.facts.Tunnels {
 		st, word := tunnelLook(tn)
-		row := design.Line{ID: "tunnel:" + tn.Name, Name: "Tunnel", Level: levelOf(st), Text: word}
+		row := design.Line{ID: "tunnel:" + tn.Name, Name: "Tunnel", Level: levelOf(st), Text: word, Fine: st == health.OK}
 		if len(m.facts.Tunnels) > 1 {
 			row.Name += " " + tn.Name
 		}

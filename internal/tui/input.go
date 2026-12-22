@@ -35,7 +35,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 	}
-	at := m.step()
 	switch key {
 	case "q":
 		return m.quit()
@@ -59,16 +58,13 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.openSelected()
 	case "left", "right":
 		step := map[string]int{"left": -1, "right": 1}[key]
-		if n := m.tileCols(); n > 0 {
-			if n > 1 {
+		if g := m.tileGrid(); g.n > 0 {
+			if g.cols > 1 {
 				m.alongTiles(step)
 			}
 			return nil
 		}
-		if m.tab == tabSettings {
-			return m.turn(m.selectedID(), step)
-		}
-		m.travel(at + 2*step)
+		m.travelBy(step)
 	case "[", "]":
 		if m.timed() {
 			m.nextEvent(key == "]")
@@ -76,7 +72,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "h":
 		return m.nextRange()
 	case "esc":
-		m.travel(m.lastStep())
+		m.toNow()
 	case "l":
 		return m.openLogOf(m.selectedID())
 	case "m":
@@ -109,8 +105,8 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			m.held = nil
 		}
 		if h := m.held; h != nil {
-			at := float64(mouse.X-h[0]) / float64(max(h[1]-h[0], 1))
-			return m.tapped(design.Target{Do: design.Travel, At: design.Clamp(at)})
+			i := min(max(mouse.X-h.x, 0), len(h.at)-1)
+			return m.tapped(design.Target{Do: design.Travel, At: h.at[i]})
 		}
 	case tea.MouseReleaseMsg:
 		m.held = nil
@@ -145,16 +141,26 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			m.scrollAct(delta)
 		case m.modal != nil:
 			m.modal.scroll = min(max(m.modal.scroll+delta, 0), m.modal.most)
+		case m.menu && m.phone():
+			// It has no more than what's in sight, and the page isn't.
 		default:
-			m.lists[m.tab].scroll += delta
+			l := &m.lists[m.tab]
+			l.scroll = max(l.scroll+delta, 0)
 		}
 	}
 	return nil
 }
 
-// chartAt is the first and the last column of the chart a target is in, or
-// nil if it's in none. Its columns are targets one after the other.
-func (m *Model) chartAt(i int) *[2]int {
+// grip is a chart that's being dragged along: its first column, and the time
+// each of them had when it was taken.
+type grip struct {
+	x  int
+	at []float64
+}
+
+// chartAt is the chart a target is in, or nil if it's in none. Its columns are
+// targets one after the other.
+func (m *Model) chartAt(i int) *grip {
 	if m.targets[i].Do != design.Travel {
 		return nil
 	}
@@ -163,7 +169,7 @@ func (m *Model) chartAt(i int) *[2]int {
 			return false
 		}
 		l, r := m.targets[a], m.targets[b]
-		return l.Do == design.Travel && r.Do == design.Travel && l.Y == r.Y && r.X == l.X+l.W && r.At > l.At
+		return l.Do == design.Travel && r.Do == design.Travel && l.Y == r.Y && r.X == l.X+l.W && r.At >= l.At
 	}
 	from, to := i, i
 	for next(from-1, from) {
@@ -172,5 +178,9 @@ func (m *Model) chartAt(i int) *[2]int {
 	for next(to, to+1) {
 		to++
 	}
-	return &[2]int{m.targets[from].X, m.targets[to].X}
+	g := &grip{x: m.targets[from].X}
+	for _, t := range m.targets[from : to+1] {
+		g.at = append(g.at, t.At)
+	}
+	return g
 }

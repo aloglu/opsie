@@ -48,19 +48,27 @@ type Design interface {
 	// A design whose tiles are as wide as the page has a list of them.
 	Tiles(p *Pen, y int, title string, rows [][]Tile) int
 	TileWidth(w int, list []Tile) int
-	// Table is a table, with an empty row above it, and the name of the
-	// section of the page it starts.
+	// Sections are parts of a page to open, each with its name, how things are
+	// in it and its first rows, in rows of them over the whole width (see
+	// SectionRows). SectionWidth is the least one can be on a page w wide.
+	Sections(p *Pen, y int, rows [][]Section) int
+	SectionWidth(w int, list []Section) int
+	// Table is a table, with an empty row above it.
 	Table(p *Pen, y int, t *Table) int
 	// LogLine draws a line of the log that's rows tall, all but its text.
 	// It returns the column the text goes in, and its color.
 	LogLine(p *Pen, y, rows int, l *LogLine, on bool) (x int, ink RGB)
 
-	// Heading is a title within details. Strip is the bar over them, and
-	// returns the color of the text on it. Inside is their charts, in about
-	// as many rows as there are to spare. Figures are only their readings, in
-	// big digits beside each other: what a card has under its strip.
+	// Heading is a title within details. Strip is the bar over them, in the
+	// color of the section it is, if it's one, and returns the color of the text
+	// on it. Word writes on it, when it's calm, a word that has a color, up to
+	// two columns wider than the word, and returns where it ended. Inside is
+	// their charts, in about as many rows as there are to spare. Figures are
+	// only their readings, in big digits beside each other: what a card has
+	// under its strip.
 	Heading(p *Pen, y int, title string) int
-	Strip(p *Pen, x, y, w, h int, l Level) (ink RGB)
+	Strip(p *Pen, x, y, w, h int, l Level, of *Section) (ink RGB)
+	Word(p *Pen, x, y int, s string, color RGB) int
 	Inside(p *Pen, y, rows int, list []Chart, m Moment) int
 	Figures(p *Pen, x, y, w, h int, list []Chart)
 
@@ -91,8 +99,8 @@ type Palette struct {
 	// them, and WarnText and BadText are the levels as text.
 	Warn, Bad, OnLevel RGB
 	WarnText, BadText  RGB
-	// Main is the edge of what's called for now.
-	Main RGB
+	// Main is the edge of what's called for now, and Own a value of your own.
+	Main, Own RGB
 	// Kinds are the kinds of readings as text.
 	Kinds [Kinds]RGB
 }
@@ -161,6 +169,58 @@ type Target struct {
 	At         float64
 }
 
+// Said is the color of a word for how something is: what's wrong or fine has
+// that color, and everything else is calm.
+func (p Palette) Said(l Level, fine bool, calm RGB) RGB {
+	switch {
+	case l == Warn:
+		return p.WarnText
+	case l == Bad:
+		return p.BadText
+	case fine:
+		return p.Good
+	}
+	return calm
+}
+
+// Edge is the color at the edge of a choice, if it has one.
+func (p Palette) Edge(t Tone) (RGB, bool) {
+	switch t {
+	case Main:
+		return p.Main, true
+	case Careful:
+		return p.Warn, true
+	case Drastic:
+		return p.Bad, true
+	case On:
+		return p.Good, true
+	case Off:
+		return p.Bad, true
+	case Own:
+		return p.Own, true
+	}
+	return RGB{}, false
+}
+
+// Value is the color of what a setting is, or calm if it's as it comes.
+func (p Palette) Value(t Tone, calm RGB) RGB {
+	switch t {
+	case Careful:
+		return p.WarnText
+	case Drastic:
+		return p.BadText
+	case On:
+		return p.Good
+	case Off:
+		return p.Bad
+	case Unset:
+		return p.Soft
+	case Own:
+		return p.Own
+	}
+	return calm
+}
+
 // Pen is what a design draws with: a canvas that remembers what can be
 // tapped, and knows what's selected.
 type Pen struct {
@@ -175,6 +235,36 @@ type Pen struct {
 	// row after it.
 	picked [2]int
 }
+
+// Said is the palette's.
+func (p *Pen) Said(l Level, fine bool, calm RGB) RGB { return p.pal.Said(l, fine, calm) }
+
+// Value is the palette's.
+func (p *Pen) Value(t Tone, calm RGB) RGB { return p.pal.Value(t, calm) }
+
+// Name writes the name of a row in as much of w columns as it takes, after
+// its box if it has one. back is what it's on.
+func (p *Pen) Name(x, y, w int, r *Line, ink, back RGB, bold bool) {
+	if r.Box != NoBox {
+		p.Text(x, y, "[ ]", Mix(back, ink, .75), false)
+		if r.Box == Ticked {
+			p.Text(x+1, y, "✓", Readable(p.pal.Good, back), true)
+		}
+		x, w = x+boxWidth, w-boxWidth
+	}
+	p.Text(x, y, Fit(r.Name, w), ink, bold)
+}
+
+// NameWidth is how wide it is.
+func (r *Line) NameWidth() int {
+	if r.Box != NoBox {
+		return boxWidth + Width(r.Name)
+	}
+	return Width(r.Name)
+}
+
+// boxWidth is a box and the column after it.
+const boxWidth = 4
 
 // Picked reports whether an item is the selected one, before it's drawn.
 func (p *Pen) Picked(id string) bool { return id == p.selected }
@@ -192,22 +282,4 @@ func (p *Pen) Item(id string, x, y, w, h int) bool {
 // Tap marks a rectangle as something to tap that isn't an item.
 func (p *Pen) Tap(x, y, w, h int, do Do, id string) {
 	p.targets = append(p.targets, Target{X: x, Y: y, W: w, H: h, Do: do, ID: id})
-}
-
-// Timeline marks a chart's rectangle: a tap on a column goes to its time, and
-// dragging along it moves through time. A live chart has one too: there it's
-// along the stretch the page moves through.
-func (p *Pen) Timeline(x, y, w, h int) {
-	if w < 1 {
-		return
-	}
-	if cap(p.targets)-len(p.targets) < w {
-		grown := make([]Target, len(p.targets), max(len(p.targets)+w, cap(p.targets)*2))
-		copy(grown, p.targets)
-		p.targets = grown
-	}
-	denom := float64(max(w-1, 1))
-	for i := range w {
-		p.targets = append(p.targets, Target{X: x + i, Y: y, W: 1, H: h, Do: Travel, At: float64(i) / denom})
-	}
 }

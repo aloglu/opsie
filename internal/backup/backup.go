@@ -464,21 +464,6 @@ func Verify(r io.Reader, identity string) (Manifest, Contents, error) {
 	return m, c, nil
 }
 
-// ReadManifest reads only the description at the start of an archive.
-func ReadManifest(r io.Reader, identity string) (Manifest, error) {
-	var m Manifest
-	_, err := Extract(r, identity, func(got Manifest) (map[string]string, error) {
-		m = got
-		return nil, errStop
-	})
-	if errors.Is(err, errStop) {
-		err = nil
-	}
-	return m, err
-}
-
-var errStop = errors.New("stop")
-
 func decrypt(r io.Reader, identity string) (io.Reader, error) {
 	// age files start with this line; anything else is a plain archive.
 	head := make([]byte, len(ageMagic))

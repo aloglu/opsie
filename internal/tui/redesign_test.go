@@ -15,11 +15,14 @@ import (
 	"github.com/aloglu/opsie/internal/agents"
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/design/all"
+	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
+	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/sites"
 	"github.com/aloglu/opsie/internal/systemd"
+	"github.com/aloglu/opsie/internal/update"
 )
 
 func press(m *Model, keys string) {
@@ -30,7 +33,7 @@ func press(m *Model, keys string) {
 
 // arrow presses one of the keys that has a name.
 func arrow(m *Model, name string) {
-	m.handleKey(tea.KeyPressMsg{Code: map[string]rune{"left": tea.KeyLeft, "right": tea.KeyRight, "down": tea.KeyDown, "enter": tea.KeyEnter, "esc": tea.KeyEscape}[name]})
+	m.handleKey(tea.KeyPressMsg{Code: map[string]rune{"up": tea.KeyUp, "left": tea.KeyLeft, "right": tea.KeyRight, "down": tea.KeyDown, "enter": tea.KeyEnter, "esc": tea.KeyEscape}[name]})
 }
 
 // A warning can be put off for a day. A problem can't, and a warning that
@@ -253,11 +256,11 @@ func TestNotUp(t *testing.T) {
 	} {
 		list := []priv.Container{{Name: "web-1", Project: "site", Service: "web", State: c.state, Health: c.health},
 			{Name: "job", Project: "site", Service: "job", State: "exited"}}
-		if got := notUp(list, "site", up); got != c.want {
+		if got := ops.NotUp(list, "site", up); got != c.want {
 			t.Errorf("%+v: %q", c, got)
 		}
 	}
-	if got := notUp(nil, "site", up); got != "web has no container" {
+	if got := ops.NotUp(nil, "site", up); got != "web has no container" {
 		t.Errorf("gone: %q", got)
 	}
 }
@@ -539,7 +542,7 @@ func TestOverviewListsWhatNeedsYou(t *testing.T) {
 		}
 		frame := shown(m)
 		hasAll(t, frame, needs[0].Name[:15])
-		m.travel(100)
+		m.travelTo(m.now.Add(-15 * time.Hour))
 		when := m.moment
 		for _, n := range needs[:needsShown] {
 			m.openItem(tabNow, n.ID)
@@ -696,10 +699,15 @@ func TestHintsShowTheKeysThatWork(t *testing.T) {
 	}
 	m.switchTab(tabSettings)
 	for id, want := range map[string]bool{"set:version": false, "clock": false, "set:backup.dir": false, "set:motion": true, "set:thresholds.disk_warn": true} {
-		m.lists[tabSettings].pick(id, m.items(tabSettings))
+		atSetting(t, m, id)
 		if has(m, "←→") != want {
 			t.Errorf("← and → change %s: %v, the hints say otherwise", id, want)
 		}
+	}
+	m.modal = nil
+	m.lists[tabSettings].pick("sec:alerts", m.items(tabSettings))
+	if has(m, "←→") || !has(m, "↑↓←→") {
+		t.Errorf("among the sections: %+v", m.hints())
 	}
 	m.switchTab(tabServices)
 	m.lists[tabServices].pick("ctr:worker", m.items(tabServices))
@@ -898,23 +906,8 @@ func TestFindGoesToSettingsSections(t *testing.T) {
 	}
 	m.openFind()
 	section.press(m)
-	if m.modal != nil || m.tab != tabSettings || m.selectedID() != "set:agents.claude_limits" {
-		t.Errorf("should have gone to Agents in Settings, at %v %q, %+v", m.tab, m.selectedID(), m.modal)
-	}
-
-	// The section's name is at the top, also from another place on the page
-	// and over what's open.
-	for _, size := range sizes {
-		m.width, m.height = size[0], size[1]
-		for _, from := range []string{"set:version", "power", "set:motion"} {
-			m.openItem(tabSettings, from)
-			m.render()
-			goTo(tabSettings, "sec:alerts")(m)
-			rows := strings.Split(ansi.Strip(m.render()), "\n")
-			if top := strings.Join(rows[:min(5, len(rows))], "\n"); m.modal != nil || !strings.Contains(top, "Alerts") {
-				t.Errorf("%v: from %s, the top is\n%s", size, from, top)
-			}
-		}
+	if m.modal == nil || m.modal.key != "sec:agents" || m.tab != tabSettings || m.selectedID() != "sec:agents" {
+		t.Errorf("should have opened Agents in Settings, at %v %q, %+v", m.tab, m.selectedID(), m.modal)
 	}
 }
 
@@ -946,13 +939,21 @@ func TestKeysAreDetails(t *testing.T) {
 }
 
 // Descriptions are short, and only in a setting's details: they say in a
-// sentence or two what its name and value don't. The list has the names
-// and values alone.
+// sentence or two what its name and value don't. In its section it has a note
+// of a few words, which always fits, and says how it is now.
 func TestDescriptionsAreShort(t *testing.T) {
 	for _, g := range settingGroups {
 		for _, s := range g.settings {
 			if n := len([]rune(s.help)); n > 160 {
 				t.Errorf("%s: %d characters of description", s.key, n)
+			}
+			if s.hidden || strings.HasPrefix(s.key, "thresholds.") {
+				continue
+			}
+			for _, o := range append(slices.Clone(s.options), "")[:max(len(s.options), 1)] {
+				if n := design.Width(s.about(o)); n == 0 && s.key != "graphs" || n > 29 {
+					t.Errorf("%s: %q is said of it", s.key, s.about(o))
+				}
 			}
 		}
 	}
@@ -973,8 +974,8 @@ func TestArrowsNeverLoop(t *testing.T) {
 			m.switchTab(tb.id)
 			m.render()
 			total := len(m.items(tb.id))
-			if tiles := m.tiles(tb.id); len(tiles) > 0 {
-				total -= len(tiles) - len(design.TileRows(m.design(), width, tiles)) // ↓ goes by rows there: TestTilesAreAGrid
+			if g := m.tileGrid(); g.n > 0 {
+				total -= g.n - g.n/g.cols // ↓ goes by rows there: TestTilesAreAGrid, TestArrowsAmongTheSections
 			}
 			if m.firstItem(tb.id) != 0 {
 				// It starts past tiles, and on a phone nowhere:
@@ -1159,7 +1160,13 @@ func TestArrowsChangeSettings(t *testing.T) {
 	m.env.Paths.Config = t.TempDir()
 	m.width, m.height = 140, 40
 	m.switchTab(tabSettings)
-	on := func(id string) { m.lists[tabSettings].pick(id, m.items(tabSettings)); m.render() }
+	on := func(id string) { atSetting(t, m, id) }
+	open := func() string {
+		if m.modal == nil {
+			return "the page"
+		}
+		return m.modal.key
+	}
 	shown := func(id string) (string, bool, bool) {
 		r, ok := settingRow(m, id)
 		if !ok {
@@ -1173,7 +1180,7 @@ func TestArrowsChangeSettings(t *testing.T) {
 		key, want string
 	}{{"left", "off"}, {"right", "new"}, {"right", "all"}, {"right", "off"}, {"right", "new"}} {
 		arrow(m, step.key)
-		if say, less, more := shown("set:notify.logins"); say != step.want || !less || !more || m.modal != nil {
+		if say, less, more := shown("set:notify.logins"); say != step.want || !less || !more || open() != "sec:alerts" {
 			t.Errorf("%s went to %s, with %v and %v", step.key, say, less, more)
 		}
 	}
@@ -1200,8 +1207,8 @@ func TestArrowsChangeSettings(t *testing.T) {
 			break
 		}
 	}
-	if m.env.Config.Motion || m.modal != nil {
-		t.Errorf("a tap on > left it on, or opened %+v", m.modal)
+	if m.env.Config.Motion || open() != "sec:customize" {
+		t.Errorf("a tap on > left it on, or opened %s", open())
 	}
 
 	// Numbers go by steps, and a warning stays under its problem.
@@ -1244,10 +1251,11 @@ func TestArrowsChangeSettings(t *testing.T) {
 			continue
 		}
 		on(r.ID)
+		in := open()
 		arrow(m, "left")
 		arrow(m, "right")
-		if m.modal != nil {
-			t.Fatalf("an arrow opened %s", r.ID)
+		if open() != in || m.modal.link != r.ID {
+			t.Fatalf("an arrow went from %s to %s in %s", r.ID, m.modal.link, open())
 		}
 	}
 	for key, v := range m.env.Config.Values() {
@@ -1267,7 +1275,7 @@ func TestArrowsChangeSettings(t *testing.T) {
 func TestTheSelectedSettingShowsItsArrows(t *testing.T) {
 	for _, size := range sizes {
 		m := testModel(t)
-		m.width, m.height = size[0], size[1]
+		m.width, m.height = size[0], 60
 		m.switchTab(tabSettings)
 		row := func() string {
 			for _, l := range strings.Split(ansi.Strip(m.render()), "\n") {
@@ -1278,9 +1286,9 @@ func TestTheSelectedSettingShowsItsArrows(t *testing.T) {
 			return ""
 		}
 		m.env.Config.Notify.Logins = "all"
-		m.lists[tabSettings].pick("set:notify.level", m.items(tabSettings))
+		atSetting(t, m, "set:notify.level")
 		before := row()
-		m.lists[tabSettings].pick("set:notify.logins", m.items(tabSettings))
+		atSetting(t, m, "set:notify.logins")
 		lit := row()
 		if !strings.Contains(lit, "<") || !strings.Contains(lit, "all >") || strings.ContainsAny(before, "<>") {
 			t.Errorf("%v: %q, lit %q", size, before, lit)
@@ -1321,57 +1329,291 @@ func TestFactsThatOpen(t *testing.T) {
 	}
 }
 
-// All there is to set is on the page itself, under the name of its section.
-// ⏎ or a tap opens it, and closing it comes back to it.
-func TestSettingsAreOnThePage(t *testing.T) {
-	for _, size := range [][2]int{{45, 40}, {100, 30}, {140, 45}} {
+// All there is to set is one ⏎ away, in its section, and those are on the
+// page in the order of their names, each with the first of what's in it.
+func TestSettingsAreInTheirSections(t *testing.T) {
+	for _, size := range [][2]int{{45, 40}, {80, 24}, {100, 30}, {140, 45}} {
 		m := testModel(t)
 		m.width, m.height = size[0], size[1]
 		m.switchTab(tabSettings)
 		seen := map[string]bool{}
-		for _, id := range m.items(tabSettings) {
-			if seen[id] {
-				t.Errorf("%s is there twice", id)
+		for _, r := range settingRows(m) {
+			if seen[r.ID] {
+				t.Errorf("%s is there twice", r.ID)
 			}
-			seen[id] = true
+			seen[r.ID] = true
 		}
 		for _, g := range settingGroups {
 			for _, s := range g.settings {
 				if !s.hidden && s.key != "mcp.listen" && !seen["set:"+s.key] {
-					t.Errorf("%s isn't on the page", s.key)
+					t.Errorf("%s is in no section", s.key)
 				}
 			}
 		}
-		var names []string
+		var names, ids []string
 		for _, s := range m.sections() {
-			names = append(names, strings.ToLower(s.name))
+			names, ids = append(names, strings.ToLower(s.name)), append(ids, "sec:"+s.id)
 		}
 		if !slices.IsSorted(names) {
 			t.Errorf("the sections aren't in alphabetical order: %v", names)
 		}
-		named := 0
-		for _, table := range m.tables(tabSettings) {
-			if table.Section != nil {
-				named++
+		items := m.items(tabSettings)
+		if !slices.Equal(items[len(items)-len(ids):], ids) {
+			t.Errorf("the page has %v", items)
+		}
+		page := ansi.Strip(design.Draw(m.design(), size[0], 200, m.screen(), design.View{}).Text)
+		for _, s := range m.sections() {
+			if !strings.Contains(page, s.name) {
+				t.Errorf("%v: %s isn't on the page", size, s.name)
+			}
+			for _, r := range s.first {
+				if !strings.Contains(page, r.Name) || !strings.Contains(page, r.Text) {
+					t.Errorf("%v: %s doesn't say %s %s", size, s.name, r.Name, r.Text)
+				}
 			}
 		}
-		if named != len(m.sections()) {
-			t.Errorf("%d of %d sections are named", named, len(m.sections()))
+
+		// ⏎ opens one, ⏎ again a setting in it, and esc goes back the same way.
+		m.lists[tabSettings].pick("sec:backups", items)
+		arrow(m, "enter")
+		if m.modal == nil || m.modal.key != "sec:backups" || m.modal.prev != nil {
+			t.Fatalf("⏎ opened %+v", m.modal)
 		}
-		for n := 0; m.selectedID() != "set:backup.stop"; n++ {
+		if frame := ansi.Strip(m.render()); !strings.Contains(frame, "Backups") || !strings.Contains(frame, "Exempt apps") {
+			t.Errorf("%v: Backups is open as\n%s", size, frame)
+		}
+		for n := 0; m.modal.link != "set:backup.stop"; n++ {
 			if n > 60 {
-				t.Fatalf("%v: the arrows don't get to the schedule, they're at %s", size, m.selectedID())
+				t.Fatalf("%v: the arrows don't get to the schedule, they're at %s", size, m.modal.link)
 			}
 			arrow(m, "down")
 		}
 		arrow(m, "enter")
-		if m.modal == nil || m.modal.key != "set:backup.stop" || m.modal.prev != nil || len(m.detailFor(m.modal.key).fixes) != 2 {
+		if m.modal == nil || m.modal.key != "set:backup.stop" || len(m.detailFor(m.modal.key).fixes) != 2 {
 			t.Fatalf("⏎ opened %+v", m.modal)
 		}
 		arrow(m, "esc")
-		if m.modal != nil || m.selectedID() != "set:backup.stop" {
+		if m.modal == nil || m.modal.key != "sec:backups" || m.modal.link != "set:backup.stop" {
+			t.Fatalf("esc went back to %+v", m.modal)
+		}
+		arrow(m, "esc")
+		if m.modal != nil || m.selectedID() != "sec:backups" {
 			t.Errorf("closing it went to %s", m.selectedID())
 		}
+	}
+}
+
+// Whatever opens a setting without its section, such as Find, closes both:
+// nobody opened that. [ and ] go along the section all the same.
+func TestTheSectionOnTheWayClosesToo(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 130, 45
+	back := func() string {
+		for _, h := range m.hints() {
+			if h.key == "esc" {
+				return h.label
+			}
+		}
+		return ""
+	}
+	m.switchTab(tabSettings)
+	goTo(tabSettings, "set:notify.logins")(m)
+	if m.modal.key != "set:notify.logins" || m.selectedID() != "sec:alerts" || !strings.Contains(m.place(m.modal), " of ") || back() != "close" {
+		t.Fatalf("Find opened %+v, over %s, %q, esc to %q", m.modal, m.selectedID(), m.place(m.modal), back())
+	}
+	press(m, "]")
+	if m.modal.key != "set:notify.quiet_hours" || m.selectedID() != "sec:alerts" {
+		t.Fatalf("] went to %s", m.modal.key)
+	}
+	arrow(m, "esc")
+	if m.modal != nil || m.selectedID() != "sec:alerts" {
+		t.Errorf("esc left %+v open, on %s", m.modal, m.selectedID())
+	}
+
+	// From another page it's back to that.
+	m.switchTab(tabServices)
+	goTo(tabSettings, "set:notify.logins")(m)
+	if m.tab != tabSettings || back() != "back" {
+		t.Fatalf("on %v, esc to %q", m.tab, back())
+	}
+	arrow(m, "esc")
+	if m.modal != nil || m.tab != tabServices {
+		t.Errorf("esc went to %v, with %+v", m.tab, m.modal)
+	}
+}
+
+// Among the sections the arrows go as they're drawn, and never past the ends.
+func TestArrowsAmongTheSections(t *testing.T) {
+	for _, d := range all.Designs {
+		for _, size := range [][2]int{{45, 40}, {80, 24}, {130, 45}, {220, 50}} {
+			m := testModel(t)
+			m.env.Config.Design = d.Name()
+			m.width, m.height = size[0], size[1]
+			m.switchTab(tabSettings)
+			items := m.items(tabSettings)
+			g := m.tileGrid()
+			if g.n != len(m.sections()) || g.from+g.n != len(items) || g.n%g.cols != 0 || (size[0] < 60) != (g.cols == 1) {
+				t.Fatalf("%s %v: %+v of %d", d.Name(), size, g, len(items))
+			}
+			at := func() int { return slices.Index(items, m.selectedID()) - g.from }
+			for i := range g.n {
+				m.lists[tabSettings].pick(items[g.from+i], items)
+				for key, want := range map[string]int{"up": i - g.cols, "down": i + g.cols, "left": i - 1, "right": i + 1} {
+					if want >= g.n || want < 0 || g.cols == 1 && (key == "left" || key == "right") {
+						if want = i; key == "up" && g.from > 0 {
+							want = -1 // what needs you is over them
+						}
+					}
+					arrow(m, key)
+					if at() != want {
+						t.Errorf("%s %v: %s from %d went to %d, not %d", d.Name(), size, key, i, at(), want)
+					}
+					m.lists[tabSettings].pick(items[g.from+i], items)
+				}
+			}
+			if g.from > 0 {
+				m.lists[tabSettings].pick(items[g.from-1], items)
+				arrow(m, "down")
+				if at() != 0 {
+					t.Errorf("%s %v: ↓ from what needs you went to %d", d.Name(), size, at())
+				}
+			}
+		}
+	}
+}
+
+// A section says the first of what's in it in few words: a name and how it is,
+// each short enough for the narrowest tile.
+func TestSectionsAreShort(t *testing.T) {
+	m := testModel(t)
+	c := &m.env.Config
+	c.Notify.NtfyURL, c.Notify.TelegramToken, c.Notify.TelegramChat, c.Notify.WebhookURL = "https://ntfy.sh/x", "1:a", "1", "https://example.com/hook"
+	c.Backup.Nightly = []string{"photos", "chat", "wiki", "sync"}
+	c.Backup.SSH, c.MCP.Listen = "backup@nas.example:/srv/backups", "unix:/run/opsie-mcp/mcp.sock"
+	c.Logs.Hide = []string{"minecraft", "sudo", "photos-database"}
+	c.Docker.PublicPorts = []string{"game-server:27015/udp"}
+	m.facts.Time.Known, m.facts.Time.Timezone = true, "America/Argentina/Buenos_Aires"
+	says := map[string]string{}
+	for _, s := range m.sections() {
+		if len(s.first) == 0 || len(s.first) > mostFirst {
+			t.Errorf("%s has %d rows", s.name, len(s.first))
+		}
+		if design.Width(s.short) > design.SectionSay+1 {
+			t.Errorf("%s: %q is long", s.name, s.short)
+		}
+		for _, r := range s.first {
+			if design.Width(r.Name) > 19 || design.Width(r.Text) > design.SectionSay || r.Text == "" {
+				t.Errorf("%s: %q, %q", s.name, r.Name, r.Text)
+			}
+			says[s.name+" "+r.Name] = r.Text
+		}
+	}
+	for name, want := range map[string]string{"Alerts Channels": "3 channels", "Backups Scheduled apps": "4 apps", "Backups Remote": "SSH",
+		"System Hidden logs": "3 logs", "System Allowed ports": "1 port", "System Clock": "Buenos Aires"} {
+		if says[name] != want {
+			t.Errorf("%s: %q, not %q", name, says[name], want)
+		}
+	}
+}
+
+// Blocks shows a section's rows and not what's next to its name, so what that
+// says is always a row as well, however the server is. Only Updates has none
+// for it: how many there are is what its rows come to.
+func TestWhatASectionSaysIsInItsRows(t *testing.T) {
+	for name, make := range map[string]func(m *Model){
+		"as it comes": func(m *Model) {},
+		"starting":    func(m *Model) { m.haveFacts, m.haveWatcher, m.facts = false, false, facts.Facts{} },
+		"locked": func(m *Model) {
+			m.facts.Admin.Available, m.facts.Apt, m.facts.ImageChecks, m.updateVersion = false, priv.AptState{}, nil, ""
+		},
+		"apt broken": func(m *Model) {
+			m.facts.AptErr = "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (apt-get)"
+		},
+		"apt only": func(m *Model) {
+			m.facts.AptErr, m.facts.ImageChecks, m.updateVersion = "E: The list of sources could not be read.", nil, ""
+		},
+		"up to date": func(m *Model) { m.facts.Apt, m.facts.ImageChecks, m.updateVersion = priv.AptState{}, nil, "" },
+		"alerts":     func(m *Model) { m.env.Config.Notify.NtfyURL = "https://ntfy.sh/x" },
+		"many alerts": func(m *Model) {
+			n := &m.env.Config.Notify
+			n.NtfyURL, n.TelegramToken, n.TelegramChat, n.WebhookURL = "https://ntfy.sh/x", "1:a", "1", "https://example.com/hook"
+		},
+		"backups":        func(m *Model) { m.bk = backupsState{at: m.now, b: priv.Backups{List: madeUpBackups(m.now)}} },
+		"no backups":     func(m *Model) { m.bk = backupsState{at: m.now} },
+		"backups locked": func(m *Model) { m.bk = backupsState{at: m.now, err: "the helper is gone, and with it what it said"} },
+	} {
+		m := testModel(t)
+		make(m)
+		for _, s := range m.sections() {
+			if design.Width(s.short) > design.SectionSay+1 || strings.Contains(s.short, "\n") {
+				t.Errorf("%s: %s says %q, which is long", name, s.name, s.short)
+			}
+			said := 0
+			for _, r := range s.first {
+				if r.Text == "" || design.Width(r.Text) > design.SectionSay {
+					t.Errorf("%s: %s has %q, %q", name, s.name, r.Name, r.Text)
+				}
+				if r.Said {
+					said++
+					if r.Text != s.short || r.Name == "" {
+						t.Errorf("%s: %s says %q, and in its row %q", name, s.name, s.short, r.Text)
+					}
+				}
+			}
+			if s.id == "updates" {
+				if len(s.first) < 3 || said > 0 {
+					t.Errorf("%s: Updates has %+v", name, s.first)
+				}
+			} else if (s.short != "") != (said == 1) {
+				t.Errorf("%s: %s says %q, and %d of its rows do", name, s.name, s.short, said)
+			}
+		}
+	}
+}
+
+// How many updates there are, and what's said when it can't be known.
+func TestHowManyUpdates(t *testing.T) {
+	m := testModel(t)
+	is := func(want, short string) {
+		t.Helper()
+		if say, s := m.updatesSay(); say != want || s != short {
+			t.Errorf("%q, in short %q, not %q and %q", say, s, want, short)
+		}
+	}
+	is("3 updates", "3 updates") // an image and two packages: a dev build isn't updated
+	m.env.Dev, m.env.Version = false, "v1.0.0"
+	update.Forget(m.env.Paths.MetaFile(), "v9.9.9") // what GitHub said last
+	is("4 updates", "4 updates")
+	m.facts.AptErr = "E: Could not get lock"
+	is("2 updates", "2 updates")
+	m.env.Version, m.facts.ImageChecks = "v9.9.9", nil
+	is("E: Could not get lock", "can't be read")
+	m.facts.Admin.Available = false
+	is("locked", "locked")
+	m.facts.Admin.Available, m.facts.AptErr, m.facts.Apt.Packages = true, "", nil
+	is("up to date", "up to date")
+	m.haveFacts = false
+	is("checking…", "checking…")
+}
+
+// What's over its threshold is said by its name, or how many there are.
+func TestASectionSaysWhatsOver(t *testing.T) {
+	m := testModel(t)
+	over := func() design.Line { return whatsOver(m.thresholdsTable()) }
+	m.snap.Mem.Percent, m.snap.Swap.Percent, m.snap.Load = 40, 10, [3]float64{}
+	for i := range m.snap.Disks {
+		m.snap.Disks[i].Percent = 20
+	}
+	if r := over(); r.Name != "Thresholds" || r.Text != "none over" || r.Level != design.Calm {
+		t.Errorf("%+v", r)
+	}
+	m.snap.Mem.Percent = 98 // over the problem and the warning
+	if r := over(); r.Name != "Memory" || r.Text != "98%, over 97%" || r.Level != design.Bad {
+		t.Errorf("%+v", r)
+	}
+	m.snap.Swap.Percent = 80
+	if r := over(); r.Name != "Thresholds" || r.Text != "2 over" || r.Level != design.Bad {
+		t.Errorf("%+v", r)
 	}
 }
 
@@ -1494,8 +1736,8 @@ func TestJumpingBetweenDetails(t *testing.T) {
 		m.switchTab(tabSettings)
 		m.openItem(tabSettings, "set:check_seconds")
 		press(m, "]")
-		if m.modal == nil || m.modal.key != "set:sites.check" || m.selectedID() != m.modal.key {
-			t.Errorf("%v: on Settings, ] landed on %s", size, m.selectedID())
+		if m.modal == nil || m.modal.key != "set:sites.check" || m.selectedID() != "sec:monitoring" {
+			t.Errorf("%v: on Settings, ] landed on %+v", size, m.modal)
 		}
 	}
 }
@@ -1948,6 +2190,13 @@ func TestChoicesAreWhereTheyAlwaysAre(t *testing.T) {
 			if f.Wanted {
 				if wanted++; btns[i].tone != design.Main || btns[i].tag != "suggested" || e >= health.Ends {
 					t.Errorf("%s: %q is called for, with effect %d, tone %d and %q", key, f.Label, e, btns[i].tone, btns[i].tag)
+				}
+				continue
+			}
+			if tone := optionTone(f); tone != design.Usual && e < health.Interrupts {
+				// An option of a setting has the color of how it would be.
+				if btns[i].tone != tone {
+					t.Errorf("%s: the option %q has tone %d, not %d", key, f.Label, btns[i].tone, tone)
 				}
 				continue
 			}

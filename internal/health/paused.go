@@ -9,9 +9,9 @@ import (
 	"github.com/aloglu/opsie/internal/sites"
 )
 
-// While an app is stopped for its backup, what doesn't answer because of it
-// isn't a problem: it's shown as what it is, and alerts leave it as it was
-// before. An app that didn't come back is one.
+// While an app is stopped for its backup or a scheduled update, what doesn't
+// answer because of it isn't a problem: it's shown as what it is, and alerts
+// leave it as it was before. An app that didn't come back is one.
 
 // pausedNow is the pause an app is in, if it is.
 func pausedNow(f facts.Facts, project string) (priv.Paused, bool) {
@@ -28,7 +28,7 @@ func paused(f facts.Facts) []Result {
 	var out []Result
 	for _, p := range f.Paused {
 		if p.Err != "" {
-			out = append(out, Result{ID: "paused:" + p.Project, Status: Crit, Title: p.Project, Summary: "didn't start again",
+			out = append(out, Result{ID: "paused:" + p.Project, Status: Crit, Title: p.Project, Summary: "didn't start again", Says: p.Project + " didn't start again",
 				Detail: []string{"opsie stopped it for a backup or a restore, and Docker couldn't start it again: " + p.Err + ".", "opsie keeps trying."},
 				Fixes:  []Fix{{Label: "Start", Op: "docker.project", Args: map[string]string{"project": p.Project, "action": "start"}, Done: "Started " + p.Project}}})
 			continue
@@ -38,6 +38,9 @@ func paused(f facts.Facts) []Result {
 		}
 		r := Result{ID: "paused:" + p.Project, Status: Info, Title: p.Project, Summary: "being backed up",
 			Detail: []string{"Stopped since " + p.Since.Local().Format("15:04") + " while it's backed up. It starts again when that's done."}}
+		if p.Update {
+			r.Summary, r.Detail = "being updated", []string{"Its scheduled update began at " + p.Since.Local().Format("15:04") + "."}
+		}
 		if !p.Until.IsZero() {
 			r.Summary = "starting again"
 			r.Detail = []string{"It was started again at " + p.Until.Local().Format("15:04") + "."}

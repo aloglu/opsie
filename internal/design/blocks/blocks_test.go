@@ -201,3 +201,32 @@ func TestTablesLineUp(t *testing.T) {
 		}
 	}
 }
+
+// A section's name is alone on its color: how things are in it is a row like
+// the others, on the dark.
+func TestOnlyTheNameIsOnASection(t *testing.T) {
+	names := []string{"Alerts", "Backups"}
+	s := &design.Screen{Sheet: &design.Sheet{Sections: []design.Section{
+		{ID: "a", Name: "Alerts", Say: "only in opsie", All: names, Rows: []design.Line{{Name: "Channels", Text: "only in opsie", Said: true}, {Name: "SSH logins", Text: "new"}}},
+		{ID: "b", Name: "Backups", Say: "1 of 12 apps", All: names, Rows: []design.Line{{Name: "Backed up", Text: "1 of 12 apps", Said: true}}}}}}
+	colors := design.Distinct(names, own)
+	for _, w := range []int{46, 80, 100, 180} {
+		on, bed := map[design.RGB]string{}, ""
+		for _, part := range strings.Split(design.Draw(Design{}, w, 40, s, design.View{}).Text, "\x1b[") {
+			codes, text, _ := strings.Cut(part, "m")
+			if _, back, ok := strings.Cut(codes, "48;2;"); ok {
+				bed = strings.Join(strings.Split(back, ";")[:3], " ")
+			}
+			for _, c := range colors {
+				if bed == fmt.Sprintf("%d %d %d", c[0], c[1], c[2]) {
+					on[c] += strings.TrimSpace(text)
+				}
+			}
+		}
+		for _, name := range names {
+			if on[colors[name]] != name {
+				t.Errorf("%d wide: %q is on the color of %s", w, on[colors[name]], name)
+			}
+		}
+	}
+}

@@ -4,12 +4,12 @@ The **Network** page monitors server bandwidth, container traffic, public websit
 
 ## Traffic and connections
 
-At the top, Network charts incoming and outgoing throughput (`live`, `12h`, or `24h` with `h`), showing current rates and 24-hour totals. Traffic through a bond, bridge, or VLAN counts once.
+At the top, Network charts incoming and outgoing throughput (press `h` to change the range), showing current rates and 24-hour totals. Traffic through a bond, bridge, or VLAN counts once.
 
 Below the charts:
 
 - **Who uses it:** Docker containers transferring the most data (receive and transmit rates).
-- **Sites:** Every monitored public hostname (Cloudflare Tunnel hostnames plus extra URLs added in Settings), with current response time and target app. Open a site to view its 24-hour response-time chart and downtime events.
+- **Sites:** Every monitored public hostname (Cloudflare Tunnel hostnames plus extra URLs added in Settings), with current response time and target app. Open a site to view its response-time chart (up to 24 hours) and downtime events.
 - **The way in:** Cloudflare Tunnel status, public and per-interface IP addresses (plus Tailscale IP if installed), and the **Speed test**.
 
 Open ports and firewall rules live on the [Security](security-and-updates.md) page.

@@ -7,7 +7,7 @@ The **Storage** page monitors disk capacity, disk read/write activity, large dir
 At the top of Storage:
 
 - **Disk fullness:** Always shows the last 7 days for the main filesystem.
-- **Disk activity:** Shows live read/write throughput by default; press `h` to switch to the last 7 days.
+- **Disk activity:** Shows read/write throughput for the last 7 days; press `h` to switch to live.
 
 If the main disk fills steadily over several days, the summary line predicts when it will reach 100% and states how much space is safe to free.
 

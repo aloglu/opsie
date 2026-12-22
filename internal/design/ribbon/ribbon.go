@@ -7,7 +7,9 @@
 package ribbon
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/aloglu/opsie/internal/design"
@@ -32,6 +34,7 @@ var (
 	pale   = design.Hex("#ffa99f")
 	green  = design.Hex("#1fd6a5")
 	mint   = design.Hex("#7df2d0")
+	rose   = design.Hex("#ff9ecb")
 )
 
 // ramp is colors with equal steps between them, worked out once: there are
@@ -67,7 +70,7 @@ var (
 	amber = through("#ffb05c", "#ff8a5c", "#ff5fa2")
 
 	// glow is behind what's selected, and night behind the pages' names.
-	glow  = pink.over(ground, .5)
+	glow  = pink.over(ground, .2)
 	night = pink.over(ground, .28)
 
 	// An action runs along the night, the steps behind it are green, and
@@ -101,7 +104,7 @@ func (Design) Palette() design.Palette {
 		Ink: ink, Idle: idle, Soft: soft, Faint: design.Mix(dim, soft, .3),
 		Link: design.Mix(design.Hex("#6f8cff"), ink, .3), Good: green,
 		Pick: ink, OnPick: ground, Button: button,
-		Main: mint,
+		Main: mint, Own: rose,
 		Warn: orange, Bad: coral, OnLevel: ground, WarnText: orange, BadText: pale,
 	}
 	for k, r := range ramps {
@@ -137,10 +140,12 @@ const margin = 2
 
 // --- what it's made of ---
 
-// word is something that stands in a heading's tail, from a column on.
+// word is something that stands in a heading's tail, from a column on. Its
+// ink is the tail's, unless it has one of its own.
 type word struct {
-	x int
-	s string
+	x   int
+	s   string
+	ink *design.RGB
 }
 
 // head is the heading everything starts with: a label on the start of the
@@ -174,7 +179,11 @@ func headed(p *design.Pen, x, y, w int, title string, f *ramp, say design.RGB, w
 		if a.s == "" || i < free || i+design.Width(a.s) > w {
 			continue
 		}
-		p.Text(a.x, y, a.s, say, false)
+		color := say
+		if a.ink != nil {
+			color = *a.ink
+		}
+		p.Text(a.x, y, a.s, color, false)
 		free = i + design.Width(a.s) + 1
 		for k := max(i-1, 0); k < min(free, w); k++ {
 			taken[k] = true
@@ -194,11 +203,19 @@ func ending(x, w int, title, s string) word {
 	if design.Width(title)+design.Width(s)+6 > w {
 		return word{}
 	}
-	return word{x + w - design.Width(s), s}
+	return word{x: x + w - design.Width(s), s: s}
 }
 
 // lit is the glow behind what's selected.
 func lit(p *design.Pen, x, y, w, h int) { fill(p, x, y, w, h, glow) }
+
+// lightest is where the glow leaves text the least contrast.
+var lightest = slices.MinFunc(glow[:], func(a, b design.RGB) int {
+	return cmp.Compare(design.Contrast(ink, a), design.Contrast(ink, b))
+})
+
+// onGlow is a color as text on it, where it stays the color it is.
+func onGlow(c design.RGB) design.RGB { return design.Readable(c, lightest) }
 
 func fill(p *design.Pen, x, y, w, h int, f *ramp) {
 	for i := range w {
@@ -406,7 +423,7 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 		}
 		last := lastTimed(list)
 		for i, c := range list {
-			y = chart(p, margin, y, w, h, c, m, i == last)
+			y = chart(p, margin, y, w, h, &c, m, i == last)
 			if len(c.Parts) > 0 && i < len(list)-1 {
 				y++
 			}
@@ -422,11 +439,11 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 		if p.Short {
 			big, small = 5, 1
 		}
-		end := chart(p, margin, y, left, big, list[0], m, true)
+		end := chart(p, margin, y, left, big, &list[0], m, true)
 		at := y
 		for i, c := range list[1:] {
 			x, wide := margin+left+gap, w-left-gap
-			at = chart(p, x, at, wide, small, c, m, i == 2 && p.Short)
+			at = chart(p, x, at, wide, small, &c, m, i == 2 && p.Short)
 		}
 		return max(end, at)
 	}
@@ -440,7 +457,7 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 		row := list[:min(len(list), 2)]
 		list = list[len(row):]
 		if len(row) == 1 {
-			y = chart(p, margin, y, w, h, row[0], m, true)
+			y = chart(p, margin, y, w, h, &row[0], m, true)
 		} else {
 			left := (w - gap) / 2
 			tall := h
@@ -450,8 +467,8 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 					left = w * 62 / 100
 				}
 			}
-			a := chart(p, margin, y, left, tall, row[0], m, true)
-			b := chart(p, margin+left+gap, y, w-left-gap, tall, row[1], m, true)
+			a := chart(p, margin, y, left, tall, &row[0], m, true)
+			b := chart(p, margin+left+gap, y, w-left-gap, tall, &row[1], m, true)
 			y = max(a, b)
 		}
 		if len(list) > 0 {
@@ -475,7 +492,7 @@ func lastTimed(list []design.Chart) int {
 // chart is a heading with h rows of a chart right under it, on the ground.
 // With times it's a row taller, for those, and where there are none the
 // chart has it: so it's as tall whatever it shows.
-func chart(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, times bool) int {
+func chart(p *design.Pen, x, y, w, h int, c *design.Chart, m design.Moment, times bool) int {
 	f := ramps[c.Kind]
 	figure := c.Figure + c.Unit
 	if c.Unit != "" && c.Unit[0] >= 'a' && c.Unit[0] <= 'z' {
@@ -497,7 +514,7 @@ func chart(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, times
 	if design.Width(figure+note) > room || w <= 44 && len(c.Parts) == 0 {
 		note = ""
 	}
-	end := head(p, x, y, w, name, alarm(c.Level, f), word{x + design.Width(name) + 3, key}, ending(x, w, name, figure+note))
+	end := head(p, x, y, w, name, alarm(c.Level, f), word{x: x + design.Width(name) + 3, s: key}, ending(x, w, name, figure+note))
 	if at := x + w - design.Width(figure+note); figure != "" && at > end {
 		// The reading is what's looked for, so it stands out of its line.
 		p.Text(at, y, figure, said(c.Level, ink), true)
@@ -520,14 +537,14 @@ func chart(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment, times
 		hours(p, x, y+h, w, c, m)
 	}
 	if !m.Fixed {
-		p.Timeline(x, y, w, h+foot)
+		p.Timeline(x, y, w, h+foot, c)
 	}
 	return y + h + foot
 }
 
 // plot is a filled area: its color is how high it is, and a column gets
 // stronger towards its top.
-func plot(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment) {
+func plot(p *design.Pen, x, y, w, h int, c *design.Chart, m design.Moment) {
 	f := ramps[c.Kind]
 	p.Area(x, y, w, h, c.Columns(w), func(at, top float64, _ design.RGB, _ int) design.RGB {
 		color := f.at(at)
@@ -540,22 +557,20 @@ func plot(p *design.Pen, x, y, w, h int, c design.Chart, m design.Moment) {
 		return design.Mix(ground, color, .45+.55*at/max(top, .01))
 	})
 	if c.Errors != nil {
-		p.Area(x, y, w, h, design.Columns(c.Errors, w), func(_, _ float64, _ design.RGB, _ int) design.RGB { return coral })
+		p.Area(x, y, w, h, c.Trouble(w), func(_, _ float64, _ design.RGB, _ int) design.RGB { return coral })
 	}
 	if !m.Live {
-		p.Tint(x+needle(m, w), y, 1, h, ink, .65)
+		p.Tint(x+c.Col(m.At, w), y, 1, h, ink, .65)
 	}
 }
 
-func needle(m design.Moment, w int) int { return int(design.Clamp(m.At)*float64(w-1) + .5) }
-
 // hours are the times under a chart, and away from now the one it's about.
-func hours(p *design.Pen, x, y, w int, c design.Chart, m design.Moment) {
+func hours(p *design.Pen, x, y, w int, c *design.Chart, m design.Moment) {
 	// The moment has its place, and no other time stands in it or against it.
 	from, to := 0, 0
 	if !m.Live {
 		n := min(design.Width(m.When)+2, w)
-		from = min(max(needle(m, w)-n/2, 0), w-n)
+		from = min(max(c.Col(m.At, w)-n/2, 0), w-n)
 		to = from + n
 		label(p, x+from, y, m.When, ink)
 	}
@@ -567,7 +582,7 @@ func hours(p *design.Pen, x, y, w int, c design.Chart, m design.Moment) {
 	for i := 0; i < len(c.Ticks); i += every {
 		t := c.Ticks[i]
 		n := design.Width(t.Text)
-		if at := int(t.At*float64(w)) - n/2; at > 0 && at+n < w && (at > to || at+n < from) {
+		if at := c.Col(t.At, w) - n/2; at > 0 && at+n < w && (at > to || at+n < from) {
 			p.Text(x+at, y, t.Text, dim, false)
 		}
 	}
@@ -575,7 +590,7 @@ func hours(p *design.Pen, x, y, w int, c design.Chart, m design.Moment) {
 
 // parts is a chart of what something is made of: a row of pips for each,
 // all from the same column to the same column.
-func parts(p *design.Pen, x, y, w int, c design.Chart) int {
+func parts(p *design.Pen, x, y, w int, c *design.Chart) int {
 	nameW, valueW := 0, 0
 	for _, a := range c.Parts {
 		nameW, valueW = max(nameW, design.Width(a.Name)), max(valueW, design.Width(a.Value))
@@ -595,7 +610,7 @@ func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.M
 	h := min(max((rows-1)/len(list), 3), 7)
 	last := lastTimed(list)
 	for i, c := range list {
-		y = chart(p, 0, y, p.W, h-1, c, m, i == last)
+		y = chart(p, 0, y, p.W, h-1, &c, m, i == last)
 	}
 	return y
 }
@@ -606,7 +621,7 @@ func (Design) Figures(p *design.Pen, x, y, w, h int, list []design.Chart) {
 	in := p.Margin()
 	for i := range list {
 		c := &list[i]
-		at, wide := design.Beside(i, len(list), w)
+		at, wide := design.TileSpan(w, len(list), i)
 		// The name in the ribbon is over the figure, so the ribbon starts a
 		// column before it.
 		from, long := x+at+in-1, wide-1
@@ -633,9 +648,21 @@ func (Design) Heading(p *design.Pen, y int, title string) int {
 	return y + 1
 }
 
-func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level) design.RGB {
-	fill(p, x, y, w, h, alarm(l, pink))
+func (Design) Strip(p *design.Pen, x, y, w, h int, l design.Level, of *design.Section) design.RGB {
+	calm := pink
+	if c, ok := of.Color(own); ok {
+		calm = tails[c]
+	}
+	fill(p, x, y, w, h, alarm(l, calm))
 	return ground
+}
+
+// Word is a label cut out of the ribbon: a color is lost on its pink.
+func (Design) Word(p *design.Pen, x, y int, s string, color design.RGB) int {
+	w := design.Width(s) + 2
+	p.Rect(x, y, w, 1, ground)
+	p.Text(x+1, y, s, design.Readable(color, ground), true)
+	return x + w
 }
 
 // --- actions ---
@@ -702,7 +729,7 @@ func (Design) LogLine(p *design.Pen, y, rows int, l *design.LogLine, on bool) (i
 	}
 	if on {
 		lit(p, 0, y, p.W, rows)
-		when, source, text = ink, ink, ink
+		when, source, text = ink, ink, onGlow(said(l.Level, ink))
 	}
 	p.Text(margin, y, l.When, when, false)
 	if l.Who == "" {

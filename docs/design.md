@@ -21,18 +21,22 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 - **The phone navigation bar stays still.** Highlighting or opening an item never shifts labels in the phone bar (`TestPhoneBarStaysPut`).
 - **Problems appear first.** Items that need attention appear worst-first on Overview and on their own page, using the same style. Warnings that say the same thing share one row that opens to each of them; problems never do (`TestAlikeWarningsShareARow`). Overview shows the worst five plus a row that opens the rest. Opening an item on Overview opens it in place with a button to jump to its page (`TestOverviewListsWhatNeedsYou`, `TestOpenPage`, `TestDesignedItemsOpen`).
 - **Tables on a page align their columns** (`TestTablesLineUp`).
+- **Text keeps its color when it is selected.** A selected row changes what is behind its text, not what the colors mean. Only the shade adapts, so that it stays readable (`TestColorsStayOnWhatIsSelected`).
 - **Each app gets a distinct color** derived from its name (`TestDistinctColors`).
 - **Every chart page has a time cursor.** `←`, `→`, clicking a chart, or dragging along a chart moves through time—including from live charts—identically across designs (`TestDragThroughTime`). `[` and `]` jump between events. Figures update for that moment. Pressing `esc` or leaving the page returns to now (`TestTimeMachine`). Without recorded history, opsie states why time travel is unavailable (`TestNoDayNoTimeMachine`).
 - **Each thing appears once.** A failed service is with what needs you, not also in the services list (`TestFailedServiceIsThereOnce`).
 - **Phones never cut what needs you.** Names and what is wrong wrap onto as many rows as they need (`TestPhoneCutsNothingThatNeedsYou`).
 - **Phones can reach every page** via the bottom bar or the menu (`m`) (`TestPhoneReachesEverything`).
 - **Related items stay together.** Ports live with firewall rules on Security, disk consumers live on Storage, and all backup settings live in one Settings section. Settings live with the feature they control (`TestWhereThingsAre`).
-- **All settings appear directly on the Settings page** under alphabetically ordered section headers (`TestSettingsAreOnThePage`).
-- **`←` and `→` adjust inline settings.** Choices cycle continuously; numbers stop at their limits. Selected adjustable rows display `<` and `>` arrows that can be tapped without shifting the value (`TestArrowsChangeSettings`, `TestTheSelectedSettingShowsItsArrows`). `enter` opens any setting. Free-text fields, backup retention counts, and AI agent action permissions never change with arrows, and enabling agent actions asks for confirmation (`TestLettingAgentsActAsksFirst`).
+- **Settings has its sections side by side**, in alphabetical order, each in a color of its own with the first of its settings. `enter` opens a section, which has all its settings (`TestSettingsAreInTheirSections`, `TestSectionsAreShort`, `TestEveryDesignDrawsSections`). In Blocks, only the name is on the color (`TestOnlyTheNameIsOnASection`).
+- **In an open section, `←` and `→` change the selected setting.** Choices cycle continuously; numbers stop at their limits. Selected adjustable rows display `<` and `>` arrows that can be tapped without shifting the value (`TestArrowsChangeSettings`, `TestTheSelectedSettingShowsItsArrows`). `enter` opens any setting. Free-text fields, backup retention counts, and AI agent action permissions never change with arrows, and enabling agent actions asks for confirmation (`TestLettingAgentsActAsksFirst`).
+- **What opens a setting directly closes completely.** Find and checks open a setting over its section, so `[` and `]` work, but one `esc` goes back to where you were (`TestTheSectionOnTheWayClosesToo`).
+- **Settings show how they are set.** On is green, off is red, and a value of your own has its own color: on the page, in its section, in its details, and in every design. Rows have no colored edge (`TestSettingsHaveATone`, `TestEveryDesignShowsHowSettingsAre`).
+- **Choose from what is there; type only what opsie cannot know.** Settings that list apps, logs, or ports open as a list with a box for each. You can tick several, and each one is saved at once (`TestAppsArePicked`, `TestPickAllOrNone`, `TestPickLogsAndPorts`).
 - **The hint bar shows only active keys** for the current context, and tapping a hint triggers it (`TestHintsShowTheKeysThatWork`, `TestEveryDesignHasTheSameKeys`).
 - **Status messages appear above the hint bar** (or above the page bar on a phone) and never cover hints (`TestMessagesAreAboveTheKeys`).
 - **Each key has one meaning.** `/` opens Find everywhere, including on Logs where `f` filters lines (`TestSlashFindsEverywhere`). The hint bar ends with `/ find  ? keys` on every page and detail view. The Logs filter is typed in place on the hint row (`TestFilterIsTypedInPlace`).
-- **Find floats over the page.** Pressing `/` searches actions, pages, items, settings sections, and individual settings, grouped by type. Choosing a settings section jumps directly to it with its first row selected (`TestFindHasSettingsSections`, `TestFindGoesToSettingsSections`).
+- **Find floats over the page.** Pressing `/` searches actions, pages, items, settings sections, and individual settings, grouped by type. Choosing a settings section opens it (`TestFindHasSettingsSections`, `TestFindGoesToSettingsSections`).
 
 ## Cards and details
 
@@ -42,6 +46,8 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
   - A list, such as the backups of an app, opens complete, with the choices below it.
 - **Cards and details open the same way everywhere:** as a popup on desktop and as a full page on a phone (`TestDetailsOpenTheSameWayEverywhere`).
 - **`esc` goes back one step:** from the details to their card, then to where you opened the card. **Close**, **Back**, `✕`, and a tap beside the popup do the same (`TestDetailsAreBehindTheCard`, `TestDetailViewsCloseWithTheirX`).
+- **What is open is what you control.** The page behind it stays exactly as it was, and so does a card behind its details: they show no cursor, time, or range from what is open (`TestThePageBehindStays`). The next item opens at the same time (`TestTheNextItemKeepsTheTime`).
+- **What runs well is green**, whatever else there is to say about it (`TestRunningIsGreen`).
 - **`[` and `]` step between sibling items** without closing the popup, stopping at the list ends (`TestJumpingBetweenDetails`). A card is followed by a card, and details by details.
 - **Both follow one layout order.** A card has its title and status, live readings, an explanation, and the choices. Details have title and status, explanation, charts, facts, and extra content. All text on a card has a contrast of at least 4.5 (`TestEveryDesignDrawsCards`).
 - **Interactive facts highlight and open** with `↑`/`↓` and `enter`, and `esc` returns (`TestFactsThatOpen`).
@@ -78,13 +84,21 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
   - Persists every job record to disk so you can inspect past runs later (`TestRunsAreKept`, `TestRemovingShowsItsRun`).
 - **Cached data states its age.** On launch, opsie immediately fills every page with last-seen data and shows how old it is until fresh checks finish (`TestLaunchShowsLastSeen`, `TestEveryPageIsRemembered`, `TestMeasuringKeepsTheLast`).
 
+## Alerts
+
+- **The title says what happened**, in a sentence that needs nothing around it, and so does the title that says it is over (`TestProblemsAreSentences`).
+- **Two pictures come first:** how bad it is, then what it is about (`TestEveryLevelAndSubjectHasAPicture`, `TestEveryCheckHasASubject`).
+- **The first line is the fact to know.** Everything else is for who opens the alert (`TestMessagesSayWhatHappened`).
+- **One problem is one notification**, from its first alert to its end (`TestOneProblemIsOneThread`). Several at once are one message, named for the worst (`TestJoin`).
+
 ## Charts
 
-- **Columns preserve peak values** in each bucket so short spikes are not averaged out (`TestColumnsKeepTheHighest`).
+- **Columns preserve peak values** in each bucket so short spikes are not averaged out (`TestColumnsKeepTheHighest`). `←` and `→` pass over nothing: each step shows the highest value of its stretch (`TestNothingIsPassedOver`).
+- **Columns, cursor, times, marks, and taps agree** at every width. All of them use `internal/design/plot.go` (`TestATapShowsItsColumn`). A click goes to the peak of its column (`TestATapFindsThePeak`).
 - **Live charts end at the current reading** (`TestLiveChartsEndNow`). Without recorded history, charts roll left as new samples arrive (`TestRollingChartsMoveOver`).
-- **Graph ranges are uniform (`live`, `12h`, `24h`).** Pressing `h` or tapping the range label switches the range across all pages and saves the choice. Live is the default (`TestGraphRanges`). Time travel from a live chart switches to the 24-hour history and returns to live at now (`TestLiveGraphsGoBackInTime`, `TestTwelveHoursReachTheDay`). Disk fullness always shows 7 days (`TestStorageKeepsItsWeek`).
+- **Graph ranges are uniform (`live`, `1h`, `12h`, `24h`, `7d`).** Pressing `h` or tapping the range label switches the range across all pages and saves the choice. The last hour is the default, so no chart opens empty (`TestGraphRanges`). Time travel shows the shortest range that holds the moment, and returns to the chosen range at now (`TestLiveGraphsGoBackInTime`, `TestGoingBackWidens`, `TestTwelveHoursReachTheDay`). Disk fullness always shows 7 days (`TestStorageKeepsItsWeek`).
 - **Visual area represents actual magnitude**, never decoration (`TestAreaIsAnAmount`, `TestLinesAreAmounts`).
-- **Detail history charts** start with the active range and let you cycle through live, 1h, 12h, 24h, and 7d, showing average and peak values (`TestHistoryCharts`, `TestNoHistoryOffersTheChecks`).
+- **Detail history charts** start with the active range and have the same ranges as the pages, showing average and peak values (`TestDetailsHaveTheSameRanges`, `TestHistoryCharts`, `TestNoHistoryOffersTheChecks`). Apps, containers, services, and sites end at 24 hours, because that is how long their history is kept. `←` and `→` move through time in details too (`TestDetailsWiden`).
 - **AI agents use their vendor colors** (`TestAgentsAreToldApart`).
 - **Threshold colors come from the active design** based on warning and problem levels supplied by opsie.
 
@@ -92,7 +106,8 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 
 - **Only measured values animate.** Figures, chart columns, bars, and meters glide smoothly to each new reading in under 0.5 seconds, then rest (`TestReadingsGlide`, `TestGlideTurnsOnTheWay`).
 - **Page and detail switches are instant** with no entry animation (`TestSwitchingDoesntMove`, `TestAnotherPageIsThereAtOnce`, `TestPagesAreKeptWarm`).
-- **Key responses are fast.** Moving through time settles in 160 ms.
+- **Charts shift, they do not morph.** New columns enter on the right and the others move left together.
+- **Key responses are fast.** Moving through time settles in 160 ms. On a slow connection, opsie skips frames so that no old frame delays the answer to a key (`TestPace`).
 - **Live metrics update on one beat** so the screen refreshes once per reading.
 - **List rows stay steady** unless their sort order changes meaningfully (`TestOrderIsSteady`).
 - **Animations can be disabled** in Settings under Customize (`TestMotionCanBeOff`, `TestChartsMoveOnWithoutMotion`).
@@ -101,5 +116,5 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 ## Exceptions
 
 1. **Logs tap behavior:** The first tap on a log line selects and expands it; the second tap opens its details (`TestTapOpensResult`, `TestDesignedTaps`, `TestTapOnALogLineSelects`).
-2. **Blocks tile grid navigation:** On Services in the Blocks design, `↑`/`↓` move vertically between tile rows and `←`/`→` move horizontally between tiles. Tiles show live state only, so time navigation does not apply there (`TestTilesAreAGrid`).
-3. **Settings inline arrows:** On Settings, `←` and `→` change the selected setting instead of moving through time, and finite choice lists loop (`TestArrowsChangeSettings`, `TestHintsShowTheKeysThatWork`).
+2. **Arrows among tiles:** Where a page has tiles side by side (the sections of Settings, and the apps on Services in the Blocks design), `↑`/`↓` move between rows of tiles and `←`/`→` move between tiles. Tiles show live state only, so the arrows do not move through time there (`TestTilesAreAGrid`, `TestArrowsAmongTheSections`).
+3. **Settings inline arrows:** In an open section of Settings, `←` and `→` change the selected setting, and finite choice lists loop (`TestArrowsChangeSettings`, `TestHintsShowTheKeysThatWork`).

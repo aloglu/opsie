@@ -36,6 +36,9 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	m.Update(factsMsg(f))
 	m.Update(onlineMsg(f))
 	m.Update(m.readWatcher()())
+	if read := m.loadBackups(false); read != nil {
+		m.Update(read())
+	}
 	// OPSIE_DESIGN draws it in a design without choosing it. It comes after
 	// the config has been read again.
 	if name := os.Getenv("OPSIE_DESIGN"); name != "" {
@@ -43,7 +46,7 @@ func Preview(env *app.Env, width, height int, screen string) string {
 	}
 	if m.env.Config.Graphs == "live" {
 		// There are only two readings yet: the recorded day says more.
-		m.env.Config.Graphs = "24h"
+		m.env.Config.Graphs = "1h"
 	}
 	m.width, m.height = width, height
 	m.hist = histState{}

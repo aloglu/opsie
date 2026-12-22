@@ -555,6 +555,21 @@ func listBackups(dir string) []BackupInfo {
 	return out
 }
 
+// LastBackups is when each app was last backed up to a folder, for those who
+// can read it.
+func LastBackups(dir string) map[string]time.Time { return LastOf(listBackups(dir)) }
+
+// LastOf is when each app in a list of backups was last backed up.
+func LastOf(list []BackupInfo) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, b := range list {
+		if b.Created.After(out[b.Project]) {
+			out[b.Project] = b.Created
+		}
+	}
+	return out
+}
+
 func pruneBackups(dir, project string, keep int) {
 	n := 0
 	for _, b := range listBackups(dir) {
@@ -617,7 +632,8 @@ func backupFile(args map[string]string) (dir, file string, err error) {
 		return "", "", err
 	}
 	file = args["file"]
-	if filepath.Dir(file) != dir || !backupNameRe.MatchString(filepath.Base(file)) {
+	// Written any other way, a link in it could lead somewhere else.
+	if file != filepath.Join(dir, filepath.Base(file)) || !backupNameRe.MatchString(filepath.Base(file)) {
 		return "", "", fmt.Errorf("%s isn't a backup in %s", file, dir)
 	}
 	info, err := os.Lstat(file)

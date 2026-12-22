@@ -23,9 +23,6 @@ type View struct {
 	Scroll int
 	// Follow scrolls to the selected item.
 	Follow bool
-	// Top, with Follow, has what's over the selected item at the top: the
-	// heading you went to.
-	Top bool
 	// Inside is how far the details are scrolled, and Seek scrolls them to
 	// the link that's lit.
 	Inside int
@@ -235,9 +232,12 @@ func (f *frame) page(top, end int) {
 			if len(s.Needs) > 0 {
 				y = f.d.Needs(p, y+air, s.Needs)
 			}
-			lineUp(s.Tables)
-			for i := range s.Tables {
-				y = f.d.Table(p, y, &s.Tables[i])
+			if len(s.Sections) > 0 {
+				y = f.d.Sections(p, y+air, SectionRows(f.d, f.w, s.Sections))
+			}
+			tables := lineUp(s.Tables, f.w)
+			for i := range tables {
+				y = f.d.Table(p, y, &tables[i])
 			}
 			return y
 		}
@@ -264,13 +264,34 @@ func (f *frame) page(top, end int) {
 	f.bar(f.w-1, top+pinned, room, length, f.out.Scroll)
 }
 
-// lineUp tells each of the tables under each other how wide the names and
-// the sides of them all are, so that a design can give them the same
-// columns.
-func lineUp(list []Table) {
+// NoteRoom is the least width at which a table that's Noted has a column for
+// that, and NotedText how wide the one before it is.
+const (
+	NoteRoom  = 80
+	NotedText = 23
+)
+
+// lineUp is the tables under each other as a design draws them w wide: each
+// is told how wide the names and the sides of them all are, so that they can
+// have the same columns, and has its notes only where there's room for those.
+func lineUp(list []Table, w int) []Table {
+	list = slices.Clone(list)
 	name, side := 0, 0
-	for _, t := range list {
-		for _, r := range t.Rows {
+	for i := range list {
+		t := &list[i]
+		notes := t.Noted
+		if notes {
+			t.Rows, t.Noted = slices.Clone(t.Rows), w >= NoteRoom
+		}
+		for j := range t.Rows {
+			r := &t.Rows[j]
+			switch {
+			case !notes:
+			case !t.Noted, Width(r.Text) > NotedText-2:
+				r.Sub = "" // there's no room, or what it says has the whole row
+			case r.Side != "":
+				r.Sub, r.Side = r.Side, ""
+			}
 			if !r.Add && len(r.Limits) == 0 {
 				name, side = max(name, Width(r.Name)), max(side, Width(r.Side), Width(r.Tag.Text))
 			}
@@ -279,6 +300,7 @@ func lineUp(list []Table) {
 	for i := range list {
 		list[i].Names, list[i].Sides = name, side
 	}
+	return list
 }
 
 // say is what there is to say about a page, a line each, or away from now
@@ -314,15 +336,6 @@ func scrolled(v View, p *Pen, length, room int) int {
 			if to < room {
 				from = 0
 			}
-		}
-		if v.Top {
-			at = 0
-			for _, t := range p.targets {
-				if t.Do == Open && t.Y+t.H <= p.picked[0] {
-					at = max(at, t.Y+t.H)
-				}
-			}
-			return min(at, max(length-room, 0))
 		}
 		if to+1 > at+room {
 			at = to + 1 - room

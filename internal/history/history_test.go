@@ -2,6 +2,7 @@ package history
 
 import (
 	"encoding/json"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -336,5 +337,85 @@ func TestFastParsersRejectMalformed(t *testing.T) {
 		if _, ok := parseRFC3339Fast([]byte(bad)); ok {
 			t.Errorf("parseRFC3339Fast accepted %q", bad)
 		}
+	}
+}
+
+// Times are read by hand, as there are very many of them, and come out as Go
+// would read them.
+func TestTimesAreReadRight(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	zones := []*time.Location{time.UTC, time.FixedZone("", 3*3600), time.FixedZone("", -(9*3600 + 1800)), time.FixedZone("", 5*3600+45*60)}
+	for range 5000 {
+		at := time.Unix(r.Int63n(4e9)-1e9, r.Int63n(1e9)).In(zones[r.Intn(len(zones))])
+		for _, layout := range []string{time.RFC3339, time.RFC3339Nano, "2006-01-02T15:04:05.000Z07:00"} {
+			text := at.Format(layout)
+			want, err := time.Parse(time.RFC3339Nano, text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := parseRFC3339Fast([]byte(text))
+			if !ok || !got.Equal(want) {
+				t.Fatalf("%s is read as %v", text, got)
+			}
+			_, a := got.Zone()
+			if _, b := want.Zone(); a != b {
+				t.Fatalf("%s is read as %v, another zone", text, got)
+			}
+		}
+	}
+	for _, day := range []string{"2024-02-29", "2000-02-29", "2100-03-01", "1970-01-01", "1969-12-31"} {
+		text := day + "T23:59:59Z"
+		if got, ok := parseRFC3339Fast([]byte(text)); !ok || got.Format(time.RFC3339) != text {
+			t.Errorf("%s is read as %v", text, got)
+		}
+	}
+	for _, bad := range []string{"", "2026-01-01", "2026-01-01T00:00:00", "2026-01-01T00:00:00+0300", "2026-01-01T00:00:00+0a:00", "2026-01-01 00:00:00Z", "2026-01-01T00:00:00Zx", "202x-01-01T00:00:00Z"} {
+		if got, ok := parseRFC3339Fast([]byte(bad)); ok {
+			t.Errorf("%q is read as %v", bad, got)
+		}
+	}
+}
+
+// What the apps did is in lines anyone can read, with a file beside it that's
+// quicker. Without that one, or with one of before, the lines count.
+func TestAppsWithoutTheQuickFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, appsFile)
+	start := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	var lines []string
+	for i := range 10 {
+		line, _ := json.Marshal(AppSample{At: start.Add(time.Duration(i) * time.Minute), CPU: map[string]float64{"photos": float64(i)}})
+		lines = append(lines, string(line))
+	}
+	write := func(n int) {
+		if err := os.WriteFile(path, []byte(strings.Join(lines[:n], "\n")+"\nnot a line\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	look := func(since time.Time) []AppSample {
+		t.Helper()
+		got, err := ReadApps(dir, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	write(6)
+	if got := look(time.Time{}); len(got) != 6 || got[5].CPU["photos"] != 5 {
+		t.Fatalf("%+v", got)
+	}
+	// It wrote the quick one, and reads that.
+	if got := look(start.Add(4 * time.Minute)); len(got) != 2 || !got[0].At.Equal(start.Add(4*time.Minute)) {
+		t.Errorf("from the fourth minute on it's %+v", got)
+	}
+	write(10)
+	if got := look(start.Add(8 * time.Minute)); len(got) != 2 || got[1].CPU["photos"] != 9 {
+		t.Errorf("with more lines it's %+v", got)
+	}
+	if got := look(time.Now().Add(time.Hour)); len(got) != 0 {
+		t.Errorf("from later on it's %+v", got)
+	}
+	if _, err := ReadServices(dir, time.Time{}); !os.IsNotExist(err) {
+		t.Errorf("with no file: %v", err)
 	}
 }

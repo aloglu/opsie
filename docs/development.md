@@ -38,7 +38,7 @@ Environment variables for previews:
 - `OPSIE_DESIGN=<name>` — Render with a specific design (`blocks`, `ribbon`, or `horizon`) without changing `config.toml`.
 - `OPSIE_HISTORY=<dir>` — Read recorded history from `<dir>`. If unset, a dev build without its own history reads the installed opsie's history in `/var/lib/opsie`.
 
-Because a preview collects only two samples, live charts display the last 24 hours instead.
+Because a preview collects only two samples, live charts display the last hour instead.
 
 ## Development build isolation
 
@@ -58,7 +58,7 @@ opsie has a small dependency footprint and talks to Linux interfaces directly.
 |---|---|
 | `cmd/opsie` | CLI entry point (`opsie`, `daemon`, `helper`, `mcp`, `motd`, `update`, `uninstall`, `preview`, `paths`). |
 | `internal/term` | Zero-ticker Linux terminal runtime: raw `termios`, `SIGWINCH`/`SIGCONT`, pausable `ppoll` input parser (VT/CSI/Kitty/SGR+X10 mouse/bracketed paste/focus/DEC 2026), OSC 52 clipboard, subprocess suspend/resume, inline mode. |
-| `internal/design` | Shared UI engine: 12-byte cell canvas, diffing ANSI `Painter`, content types (`Screen`, `Overview`, `Sheet`, `Detail`, `Act`, `Bar`, `Log`, `Find`), `Glide` motion interpolation, and layout framing. |
+| `internal/design` | Shared UI engine: 12-byte cell canvas, diffing ANSI `Painter`, frame pacing on slow connections (`pace.go`), chart math shared by the designs (`plot.go`), content types (`Screen`, `Overview`, `Sheet`, `Detail`, `Act`, `Bar`, `Log`, `Find`), `Glide` motion interpolation, and layout framing. |
 | `internal/design/<name>` | Isolated visual designs (`blocks`, `ribbon`, `horizon`). See [internal/design/README.md](../internal/design/README.md). |
 | `internal/tui` | Dashboard state, keyboard and mouse handling, data polling, time travel, and page content builders. |
 | `internal/metrics` | Direct Linux `/proc`, `/sys`, `/var/run/utmp`, `statfs`, and cgroup v1/v2 collectors (no `gopsutil`). |
@@ -67,13 +67,21 @@ opsie has a small dependency footprint and talks to Linux interfaces directly.
 | `internal/history` | Append-only JSONL history logs paired with `mmap`-backed binary sidecars (`metrics.bin`, `apps.bin`, `services.bin`) for fast startup and reads. |
 | `internal/priv` | Privileged helper protocol (`sudo -n opsie helper`), Docker socket client with `/events` inspect cache, log merging, and privileged server actions. |
 | `internal/health` | Health checks, thresholds, action effects, and finding generation. |
-| `internal/daemon` | Background check loop, alert deduplication, notifications, scheduled backups, and history recording. |
+| `internal/daemon` | Background check loop, alert deduplication, notifications, scheduled backups and app updates, and history recording. |
+| `internal/ops` | Runs privileged actions with an audit log entry, and waits until an app, its tunnel, and its sites work after an update. |
 | `internal/mcp` | Optional MCP server (stdio and OAuth 2.1 HTTP) and approval web page. |
 | `internal/agents` | Incremental log readers for Claude Code, Codex, Antigravity, and OpenRouter spending checks. |
 
 ## Tests and benchmarks
 
 The test suite verifies every page and design at widths from `30×10` up to `200×60`. It fails if any line exceeds the terminal width or height, or if a design omits an item or breaks isolation.
+
+Two tests in `internal/tui/anything_test.go` look for what nobody thought of. `TestAnythingGoes` presses random keys and buttons on every page of each design, while what is read about the server changes. `TestOddNamesFit` gives things on the server names with emoji, control characters, and very long text. Neither starts an action. To run them for longer:
+
+```bash
+OPSIE_ANYTHING="7 20000" go test ./internal/tui -run TestAnythingGoes  # The seed, and how many steps
+OPSIE_ODD=200 go test ./internal/tui -run TestOddNamesFit              # How many servers
+```
 
 Run the race detector (also run in CI):
 

@@ -110,10 +110,10 @@ func TestTimeMachine(t *testing.T) {
 		if !m.overview().Moment.Live {
 			t.Error("→ went past now")
 		}
-		for range daySpan.steps() {
+		for range 2 * weekSpan.steps() {
 			m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 		}
-		if at := m.overview().Moment.At; at != 0 {
+		if at := m.overview().Moment.At; at != weekSpan.middle(0) {
 			t.Errorf("← stops at %v", at)
 		}
 	})
@@ -166,7 +166,7 @@ func TestDesignedItemsOpen(t *testing.T) {
 				if m.modal != nil || m.live() {
 					t.Errorf("%s doesn't go to when it was", id)
 				}
-				m.travel(m.lastStep())
+				m.toNow()
 			} else {
 				if m.modal == nil {
 					t.Fatalf("%s opens nothing", id)
@@ -299,7 +299,7 @@ func TestBehindItHasAll(t *testing.T) {
 		if got, want := top(), []string{"CPU by app: site 2.0%", "Memory by app: site 300M", "Network by app: site 1000B/s"}; !slices.Equal(got, want) {
 			t.Errorf("now it's %q, not %q", got, want)
 		}
-		m.travel(m.stepOf(m.now.Add(-6 * time.Hour)))
+		m.travelTo(m.now.Add(-6 * time.Hour))
 		if got := top(); got[0] != "CPU by app: worker 400%" || got[2] != "Network by app: worker 391K/s" {
 			t.Errorf("six hours ago it was %q", got)
 		}

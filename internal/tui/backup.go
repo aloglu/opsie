@@ -152,6 +152,28 @@ func (m *Model) backupsUpdated(msg backupsMsg) {
 	}
 }
 
+// unsaved are the apps that aren't backed up.
+func (m *Model) unsaved() []health.Unsaved {
+	in := m.healthReadings()
+	if !in.HaveSaved {
+		return nil
+	}
+	return health.UnsavedApps(in.Facts, in.Nightly, in.Saved, m.now)
+}
+
+// unsavedLinks are those of a result about several, each opening its backups.
+func (m *Model) unsavedLinks(r health.Result) []link {
+	list := m.unsaved()
+	if r.ID != health.UnsavedID || len(list) < 2 {
+		return nil
+	}
+	out := make([]link, len(list))
+	for i, u := range list {
+		out[i] = link{key: "backup:" + u.App, name: u.App, say: u.Say(m.now)}
+	}
+	return out
+}
+
 // keyFile reads the secret keys kept on this server, and their public
 // keys.
 func (m *Model) keyFile() (secret string, public []string, ok bool) {
@@ -419,6 +441,14 @@ func (m *Model) backupDetail(project string, b *detailBuilder) detail {
 
 	if folder != "" {
 		fixes = append(fixes, nightly)
+	}
+	warn := health.Fix{Label: health.NoWarning, Say: "it doesn't need a backup", Special: "config:add", Args: map[string]string{"key": "backup.skip", "value": project}, Done: "opsie won't warn about it"}
+	if slices.Contains(cfg.Skip, project) {
+		b.text("It doesn't need a backup, you said, so opsie doesn't warn that it has none.", t.subtle)
+		warn.Label, warn.Say, warn.Special, warn.Done = health.WarnAgain, "while it isn't backed up", "config:remove", "opsie warns about it again"
+		fixes = append(fixes, warn)
+	} else if slices.ContainsFunc(m.unsaved(), func(u health.Unsaved) bool { return u.App == project }) {
+		fixes = append(fixes, warn)
 	}
 	s := m.bk
 	var links []link

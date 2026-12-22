@@ -73,7 +73,12 @@ func (m *Model) findMove(by int) {
 	f.sel = min(max(f.sel+by, 0), max(len(m.search(f.input.Value()))-1, 0))
 }
 
+// findPress goes to a result. A second click can come in before the first one
+// is drawn, and then the search is closed already.
 func (m *Model) findPress(i int) tea.Cmd {
+	if m.find == nil {
+		return nil
+	}
 	list := m.search(m.find.input.Value())
 	if i < 0 || i >= len(list) {
 		return nil

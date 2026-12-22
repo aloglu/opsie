@@ -177,3 +177,28 @@ func TestPlainLog(t *testing.T) {
 		t.Errorf("empty: %q", got)
 	}
 }
+
+// An app that's being updated on schedule isn't started by whoever looks for
+// backups that were cut short, and what it doesn't answer is held meanwhile.
+func TestUpdatingIsNoBackup(t *testing.T) {
+	inTempState(t)
+	since := time.Now().Add(-5 * time.Minute)
+	if err := Updating("wiki", since, false); err != nil {
+		t.Fatal(err)
+	}
+	if started, err := resumePaused(func([]string) error { t.Error("started"); return nil }); err != nil || len(started) != 0 {
+		t.Errorf("%v, %v", started, err)
+	}
+	if l := ReadPaused(); len(l) != 1 || !l[0].Update || !l[0].Now(time.Now()) || !l[0].Covers(since.Add(time.Minute)) {
+		t.Fatalf("%+v", l)
+	}
+	if err := Updating("wiki", since, true); err != nil {
+		t.Fatal(err)
+	}
+	if l := ReadPaused(); len(l) != 1 || !l[0].Now(time.Now()) || l[0].Now(time.Now().Add(pausedSettle)) {
+		t.Errorf("after it: %+v", l)
+	}
+	if Updating("../x", since, false) == nil {
+		t.Error("that's no app")
+	}
+}

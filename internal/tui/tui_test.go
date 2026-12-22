@@ -25,6 +25,7 @@ import (
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/metrics"
+	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/registry"
 	"github.com/aloglu/opsie/internal/sites"
@@ -336,7 +337,8 @@ var screens = map[string]func(m *Model){
 	"keys":        func(m *Model) { m.openKeys() },
 	"thresholds": func(m *Model) {
 		m.switchTab(tabSettings)
-		m.lists[tabSettings].pick("set:thresholds.load_crit", m.items(tabSettings))
+		in, _ := m.inSection(tabSettings, "set:thresholds.load_crit")
+		m.modal = in
 	},
 	"security": func(m *Model) { m.switchTab(tabSecurity) },
 	"settings": func(m *Model) { m.switchTab(tabSettings) },
@@ -344,6 +346,7 @@ var screens = map[string]func(m *Model){
 		m.switchTab(tabSettings)
 		m.move(1 << 20)
 	},
+	"section":        func(m *Model) { m.switchTab(tabSettings); m.openItem(tabSettings, "sec:backups") },
 	"setting-choice": func(m *Model) { m.switchTab(tabSettings); m.openItem(tabSettings, "set:design") },
 	"setting-input": func(m *Model) {
 		m.switchTab(tabSettings)
@@ -603,7 +606,7 @@ func TestRoom(t *testing.T) {
 		{priv.Preflight{Free: 50 * g, Images: 2 * g, MemAvailable: 1 * g}, true, false, true},
 		{priv.Preflight{Free: 50 * g, Images: 2 * g, MemAvailable: 100 << 20}, true, true, false},
 	} {
-		blocked, warn := room(c.p, c.build)
+		blocked, warn := ops.Room(c.p, c.build)
 		if (blocked != "") != c.blocked || (warn != "") != c.warns {
 			t.Errorf("%+v build=%v: blocked=%q warn=%q", c.p, c.build, blocked, warn)
 		}
@@ -930,7 +933,7 @@ func TestSingleContainerProjectIsOneItem(t *testing.T) {
 	for _, f := range m.detailFor("proj:blog").fixes {
 		labels = append(labels, f.Label)
 	}
-	if got := strings.Join(labels, ","); got != "Logs,Shell,Open folder,Backups,Restart,Stop,Update,Rebuild" {
+	if got := strings.Join(labels, ","); got != "Logs,Shell,Open folder,Backups,Restart,Stop,Update,Rebuild,Schedule updates" {
 		t.Fatalf("actions %s", got)
 	}
 	// The container's row opens the project too.
@@ -1203,6 +1206,7 @@ func TestSecretsAreMasked(t *testing.T) {
 	m.env.Config.Notify.TelegramToken = "123456:ABCDEFGHIJKLMNOP"
 	m.width, m.height = 60, 200
 	m.switchTab(tabSettings)
+	atSetting(t, m, "set:notify.telegram_token")
 	page := ansi.Strip(m.render())
 	if strings.Contains(page, "ABCDEFGH") || !strings.Contains(page, "••••MNOP") {
 		t.Errorf("token shown:\n%s", page)
@@ -1323,12 +1327,12 @@ func TestContainerNetworkSpeed(t *testing.T) {
 	m.width, m.height = 200, 60
 	at := time.Now()
 	m.dock.trackNet([]priv.Stats{{Name: "web", NetRx: 1000, NetTx: 500, HaveNet: true}}, at)
-	if m.netSpeed("web") != "" {
+	if m.dock.net["web"].ready {
 		t.Fatal("one reading can't give a speed")
 	}
 	m.dock.trackNet([]priv.Stats{{Name: "web", NetRx: 1000 + 5*2048, NetTx: 500 + 5*100, HaveNet: true}}, at.Add(5*time.Second))
-	if got := m.netSpeed("web"); got != "↓2.0K/s ↑100B/s" {
-		t.Fatalf("speed %q", got)
+	if n := m.dock.net["web"]; !n.ready || n.rxRate != 2048 || n.txRate != 100 {
+		t.Fatalf("speed %+v", n)
 	}
 	st := m.dock.stats["web"]
 	st.HaveNet, st.NetRx, st.NetTx = true, 1<<20, 2<<20
@@ -1339,7 +1343,7 @@ func TestContainerNetworkSpeed(t *testing.T) {
 	}
 	// A restarted container starts counting again from zero.
 	m.dock.trackNet([]priv.Stats{{Name: "web", NetRx: 10, NetTx: 10, HaveNet: true}}, at.Add(10*time.Second))
-	if m.netSpeed("web") != "" {
+	if m.dock.net["web"].ready {
 		t.Error("counts went down, but a speed was shown")
 	}
 }
@@ -1901,7 +1905,7 @@ func TestMCPSettingsTab(t *testing.T) {
 
 	// Remote access modal when on shows only [ Restart ] [ Turn off ] with no prose.
 	d = m.detailFor("set:mcp-service")
-	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" || d.fixes[1].Op != "mcp.service-remove" || !d.body.empty() {
+	if len(d.fixes) != 2 || d.fixes[0].Op != "unit.restart" || d.fixes[1].Op != "mcp.service-remove" || bodyText(d) != "" {
 		t.Fatalf("expected clean on modal with Restart / Turn off, got body=%q fixes=%+v", bodyText(d), d.fixes)
 	}
 

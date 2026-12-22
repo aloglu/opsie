@@ -47,16 +47,27 @@ func Describe(e Entry) string {
 		}
 		w = verb + " all of " + a["project"]
 	case "compose.update":
-		verb := ""
-		switch a["mode"] {
-		case "pull":
-			verb = "Pulled new images for "
-		case "build":
-			verb = "Rebuilt "
-		case "recreate":
+		// The dashboard does it in two halves, an AI agent in one go.
+		verb := "Updated "
+		switch build := a["mode"] == "build"; {
+		case a["mode"] == "recreate" || a["stage"] == "start":
 			verb = "Recreated "
+		case a["stage"] == "fetch" && build:
+			verb = "Built new images for "
+		case a["stage"] == "fetch":
+			verb = "Pulled new images for "
+		case build:
+			verb = "Rebuilt "
 		}
 		w = verb + a["project"]
+		if e.By == Schedule {
+			w += " on schedule"
+		}
+	case "compose.rollback":
+		w = "Rolled back " + a["project"]
+		if e.By == Schedule {
+			w += ", as its update didn't work"
+		}
 	case "compose.up":
 		w = "Started the app in " + shortenHome(a["dir"])
 	case "compose.bindlocal":
@@ -88,7 +99,9 @@ func Describe(e Entry) string {
 	case "apt.update":
 		w = "Checked for updates"
 	case "apt.upgrade":
-		w = "Installed updates"
+		if w = "Installed updates"; a["package"] != "" {
+			w = "Installed " + a["package"]
+		}
 	case "apt.auto-on":
 		w = "Turned on automatic security updates"
 	case "system.reboot":
@@ -96,11 +109,19 @@ func Describe(e Entry) string {
 	case "system.reboot-at":
 		w = "Set a restart for " + a["at"]
 	case "system.reboot-cancel":
-		w = "Cancelled the restart"
+		w = "Cancelled the restart or shutdown"
+	case "system.poweroff":
+		w = "Shut the server down"
+	case "system.poweroff-at":
+		w = "Set a shutdown for " + a["at"]
+	case "restart.stale":
+		w = "Restarted services after updates"
 	case "systemd.reexec":
 		w = "Restarted systemd"
 	case "time.ntp-on":
 		w = "Turned on time sync"
+	case "time.zone":
+		w = "Changed the time zone to " + a["zone"]
 	case "ssh.key-add":
 		w = "Added an SSH key"
 	case "ssh.key-remove":

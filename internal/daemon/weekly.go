@@ -46,18 +46,16 @@ func weeklyDue(now time.Time, when string, last time.Time) bool {
 	return !now.Before(at) && now.Sub(at) < 6*time.Hour && now.Sub(last) > 24*time.Hour
 }
 
-// Weekly is the summary of the past week.
+// openMost is how many of the things that need attention the summary names.
+const openMost = 5
+
+// Weekly is the summary of the past week: how things are, what came up, and
+// for who opens it how busy the server was.
 func Weekly(host string, now time.Time, snap metrics.Snapshot, results []health.Result, events []watch.Event,
 	samples []history.Sample, nightly []string, runs []health.BackupRun) notify.Message {
 	from := now.Add(-7 * 24 * time.Hour)
-	m := notify.Message{Title: watch.Title(host), Level: notify.LevelInfo}
-	add := func(s string) { m.Lines = append(m.Lines, s) }
-
-	up := "Up " + human.Duration(snap.Host.Uptime)
-	if snap.Host.Uptime > 0 && snap.Host.Uptime < 7*24*time.Hour {
-		up += ", restarted " + snap.Host.Boot.Local().Format("Mon 15:04")
-	}
-	add("Your week: " + up + ".")
+	m := notify.Message{Level: notify.LevelInfo, About: notify.AboutWeek, Host: host}
+	more := func(about notify.About, s string) { m.More = append(m.More, about.Mark()+" "+s) }
 
 	// Problems that came up, by how often.
 	count := map[string]int{}
@@ -73,9 +71,42 @@ func Weekly(host string, now time.Time, snap metrics.Snapshot, results []health.
 	sort.Slice(names, func(i, j int) bool {
 		return count[names[i]] > count[names[j]] || count[names[i]] == count[names[j]] && names[i] < names[j]
 	})
-	if len(names) == 0 {
-		add("No problems came up.")
-	} else {
+	var open []health.Result
+	for _, r := range results {
+		if r.Status >= health.Warn {
+			open = append(open, r)
+		}
+	}
+	sort.SliceStable(open, func(i, j int) bool { return open[i].Status > open[j].Status })
+
+	came := human.Plural(len(names), "problem", "problems")
+	switch {
+	case len(names) == 0 && len(open) == 0:
+		m.Title = "A quiet week"
+	case len(open) == 0:
+		m.Title = "Your week: " + came + ", none left"
+	case len(names) == 0:
+		m.Title = "Your week: " + human.Plural(len(open), "thing needs", "things need") + " attention"
+	default:
+		m.Title = fmt.Sprintf("Your week: %s, %d open now", came, len(open))
+	}
+
+	if len(open) == 0 {
+		m.Lines = []string{notify.LevelOK.Mark() + " Nothing needs attention"}
+	}
+	for i, r := range open {
+		if i == openMost {
+			m.Lines = append(m.Lines, fmt.Sprintf("and %d more", len(open)-openMost))
+			break
+		}
+		mark := notify.LevelWarn
+		if r.Status >= health.Crit {
+			mark = notify.LevelCrit
+		}
+		m.Lines = append(m.Lines, mark.Mark()+" "+r.Sentence())
+	}
+
+	if len(names) > 0 {
 		var parts []string
 		for i, n := range names {
 			if i == 5 {
@@ -87,30 +118,20 @@ func Weekly(host string, now time.Time, snap metrics.Snapshot, results []health.
 			}
 			parts = append(parts, n)
 		}
-		add("Came up: " + strings.Join(parts, ", ") + ".")
-	}
-	var open []string
-	for _, r := range results {
-		if r.Status >= health.Warn {
-			open = append(open, r.Title)
-		}
-	}
-	if len(open) == 0 {
-		add("Nothing needs attention now.")
-	} else {
-		add("Needs attention now: " + strings.Join(open, ", ") + ".")
+		m.More = append(m.More, "Came up: "+strings.Join(parts, ", "), "")
 	}
 
 	// How busy it was.
 	if _, avg, high, n := history.Stats(samples, from, func(s history.Sample) (float64, bool) { return s.CPU, true }); n > 0 {
 		_, mavg, mhigh, _ := history.Stats(samples, from, func(s history.Sample) (float64, bool) { return s.Mem, true })
-		add(fmt.Sprintf("CPU %.0f%% on average, %.0f%% at most; memory %.0f%%, %.0f%% at most.", avg, high, mavg, mhigh))
+		more(notify.AboutCPU, fmt.Sprintf("CPU: %.0f%% on average, %.0f%% at most", avg, high))
+		more(notify.AboutMemory, fmt.Sprintf("Memory: %.0f%% on average, %.0f%% at most", mavg, mhigh))
 	}
 	for _, d := range snap.Disks {
 		if d.Mount != "/" {
 			continue
 		}
-		line := fmt.Sprintf("Disk / is %.0f%% full", d.Percent)
+		line := fmt.Sprintf("Disk /: %.0f%% full", d.Percent)
 		for _, s := range samples {
 			if v, ok := s.Disks["/"]; ok && !s.At.Before(from) {
 				if diff := d.Percent - v; diff >= 0.5 || diff <= -0.5 {
@@ -119,7 +140,7 @@ func Weekly(host string, now time.Time, snap metrics.Snapshot, results []health.
 				break
 			}
 		}
-		add(line + ", " + human.Bytes(d.Free) + " free.")
+		more(notify.AboutDisk, line+", "+human.Bytes(d.Free)+" free")
 	}
 
 	if len(nightly) > 0 {
@@ -136,8 +157,14 @@ func Weekly(host string, now time.Time, snap metrics.Snapshot, results []health.
 			}
 			parts = append(parts, word)
 		}
-		add("Latest backups: " + strings.Join(parts, ", ") + ".")
+		more(notify.AboutBackup, "Latest backups: "+strings.Join(parts, ", "))
 	}
+
+	up := "Up " + human.Duration(snap.Host.Uptime)
+	if snap.Host.Uptime > 0 && snap.Host.Uptime < 7*24*time.Hour {
+		up += ", restarted " + snap.Host.Boot.Local().Format("Mon 15:04")
+	}
+	more(notify.AboutRestart, up)
 	return m
 }
 

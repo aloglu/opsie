@@ -177,10 +177,10 @@ func flattenTOML(raw map[string]any) map[string]any {
 	return out
 }
 
-// FileValues reads which settings the file itself sets, by dotted key.
-func FileValues(path string) map[string]any {
+// FileValues are the settings a file itself sets, by dotted key.
+func FileValues(data []byte) map[string]any {
 	var raw map[string]any
-	if _, err := toml.DecodeFile(path, &raw); err != nil {
+	if _, err := toml.Decode(string(data), &raw); err != nil {
 		return map[string]any{}
 	}
 	return flattenTOML(raw)

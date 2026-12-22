@@ -247,7 +247,7 @@ func land(p *design.Pen, x, y, w, h int, list []design.Chart, m design.Moment, h
 		hang(p, x, y+up+top, w, down-top, at.hang, day, airOf(airKey{true, down, haze}), top)
 	}
 	if !m.Live {
-		p.Tint(x+needle(m, w), y, 1, h, ink, .65)
+		p.Tint(x+list[0].Col(m.At, w), y, 1, h, ink, .65)
 	}
 }
 
@@ -287,7 +287,7 @@ func hill(p *design.Pen, x, y, w, h int, c *design.Chart, behind bool) {
 		return design.Mix(ground, color, .5+.5*fastSqrt(part))
 	})
 	if c.Errors != nil {
-		p.Area(x, y, w, h, design.ColumnsInto(colBuf[:0], c.Errors, w), func(_, _ float64, _ design.RGB, _ int) design.RGB { return bad })
+		p.Area(x, y, w, h, c.Trouble(w), func(_, _ float64, _ design.RGB, _ int) design.RGB { return bad })
 	}
 }
 
@@ -327,15 +327,13 @@ func hang(p *design.Pen, x, y, w, h int, c *design.Chart, day []int, under *air,
 	}
 }
 
-func needle(m design.Moment, w int) int { return int(design.Clamp(m.At)*float64(w-1) + .5) }
-
 // times are under a picture, and away from now the one it's about.
 func times(p *design.Pen, x, y, w int, c *design.Chart, m design.Moment) {
 	// The moment has its place, and no other time stands in it or against it.
 	from, to := 0, 0
 	if !m.Live {
 		n := min(design.Width(m.When)+2, w)
-		from = min(max(needle(m, w)-n/2, 0), w-n)
+		from = min(max(c.Col(m.At, w)-n/2, 0), w-n)
 		to = from + n
 		p.Rect(x+from, y, n, 1, ink)
 		p.Text(x+from+1, y, m.When, ground, true)
@@ -348,7 +346,7 @@ func times(p *design.Pen, x, y, w int, c *design.Chart, m design.Moment) {
 	for i := 0; i < len(c.Ticks); i += every {
 		t := c.Ticks[i]
 		n := design.Width(t.Text)
-		if at := int(t.At*float64(w)) - n/2; at > 0 && at+n < w && (at > to || at+n < from) {
+		if at := c.Col(t.At, w) - n/2; at > 0 && at+n < w && (at > to || at+n < from) {
 			p.Text(x+at, y, t.Text, soft, false)
 		}
 	}
@@ -364,7 +362,7 @@ func view(p *design.Pen, x, y, w, h int, list []design.Chart, m design.Moment, h
 	}
 	land(p, x, y, w, tall, list, m, haze)
 	if !m.Fixed {
-		p.Timeline(x, y, w, tall+foot)
+		p.Timeline(x, y, w, tall+foot, &list[0])
 	}
 	return y + h + 1
 }
@@ -508,7 +506,7 @@ func (Design) Charts(p *design.Pen, y int, list []design.Chart, m design.Moment)
 		end := view(p, x, y, w, h, v, m, haze)
 		if first && !p.Short {
 			for _, e := range m.Marks {
-				p.Text(x+min(int(e.At*float64(w)), w-1), y, "▾", said(e.Level, ink), true)
+				p.Text(x+v[0].Col(e.At, w), y, "▾", said(e.Level, ink), true)
 			}
 		}
 		return reading(p, x, end, w, v)

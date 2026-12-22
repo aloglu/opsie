@@ -31,7 +31,7 @@ func BenchmarkParseStat(b *testing.B) {
 	line := []byte("734 (sshd (a) b) S 1 734 734 0 -1 4194560 2296 0 0 0 30 20 0 0 20 5 1 0 456 12000000 2300 18446744073709551615")
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _, _ = ParseStat(line)
+		_, _, _ = parseStat(line, "")
 	}
 }
 

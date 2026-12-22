@@ -818,8 +818,8 @@ func TestEachDesignCanBeRemoved(t *testing.T) {
 	}
 }
 
-// The name of a section is over its tables, and the selected row has an
-// arrow on both sides of what ← and → change, with nothing in it moved.
+// The selected row has an arrow on both sides of what ← and → change, with
+// nothing in it moved.
 func TestEveryDesignDrawsSettings(t *testing.T) {
 	row := design.Line{ID: "a", Name: "Logins", Text: "new", Side: "default", Turns: true, Less: true, More: true}
 	amount := &design.Amount{Kind: design.Disk, Value: "85%", Part: .85}
@@ -829,8 +829,8 @@ func TestEveryDesignDrawsSettings(t *testing.T) {
 				a, b := row, design.Line{ID: "b", Name: "Disk", Main: amount, Wide: true, Turns: true, Less: less, More: more}
 				a.Less, a.More = less, more
 				s := &design.Screen{Selected: selected, Sheet: &design.Sheet{Moment: design.Moment{Live: true}, Tables: []design.Table{
-					{Section: &design.Section{Name: "Alerts", Say: "by ntfy"}, Rows: []design.Line{a}},
-					{Section: &design.Section{Name: "Checks"}, Title: "When", Rows: []design.Line{b}},
+					{Title: "Alerts", Rows: []design.Line{a}},
+					{Title: "When", Rows: []design.Line{b}},
 				}}}
 				text := design.Draw(d, w, 30, s, design.View{}).Text
 				fits(t, d.Name(), text, w, 30)
@@ -839,7 +839,7 @@ func TestEveryDesignDrawsSettings(t *testing.T) {
 			at := fmt.Sprintf("%s at %d", d.Name(), w)
 			plain := draw("", true, true)
 			last := -1
-			for _, want := range []string{"Alerts", "Logins", "Checks", "When", "Disk"} {
+			for _, want := range []string{"Alerts", "Logins", "When", "Disk"} {
 				i := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, want) })
 				if i <= last {
 					t.Errorf("%s: %s is in row %d, after %d", at, want, i, last)
@@ -858,6 +858,135 @@ func TestEveryDesignDrawsSettings(t *testing.T) {
 					if strings.NewReplacer("<", " ", ">", " ").Replace(lit) != strings.Join(plain, "\n") {
 						t.Errorf("%s: the arrows on %s moved something", at, id)
 					}
+				}
+			}
+		}
+	}
+}
+
+// Sections are all there, in their order, in rows that are all full, and each
+// has its name and its rows whole. How things are in one is said once: among
+// its rows, or with its name.
+func TestEveryDesignDrawsSections(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range append([]int{220}, widths...) {
+			s := sections()
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			rows := design.SectionRows(d, w, s.Sheet.Sections)
+			for _, r := range rows {
+				if len(r) != len(rows[0]) {
+					t.Errorf("%s: a row of %d sections and one of %d", at, len(rows[0]), len(r))
+				}
+			}
+			if cols := len(rows[0]); design.IsPhone(w) && cols != 1 || w >= 80 && cols < 2 || w >= 220 && cols < 4 {
+				t.Errorf("%s: %d sections beside each other", at, cols)
+			}
+			for _, sel := range []string{"", "sec:Alerts"} {
+				s.Selected = sel
+				out := design.Draw(d, w, 150, s, design.View{})
+				fits(t, at, out.Text, w, 150)
+				var ids []string
+				lines, beds := glyphs(out.Text), map[[2]design.RGB]string{}
+				for _, g := range out.Targets {
+					if g.Do != design.Open || !strings.HasPrefix(g.ID, "sec:") {
+						continue
+					}
+					ids = append(ids, g.ID)
+					sec := s.Sheet.Sections[len(ids)-1]
+					var tile []string
+					for _, l := range lines[g.Y : g.Y+g.H] {
+						var row strings.Builder
+						for _, c := range l[g.X : g.X+g.W] {
+							row.WriteRune(c.r)
+						}
+						tile = append(tile, row.String())
+					}
+					text := strings.Join(tile, "\n")
+					if !strings.Contains(text, sec.Name) {
+						t.Errorf("%s: %s has no name:\n%s", at, sec.Name, text)
+					}
+					if sec.Say != "" && w >= 45 && sec.Name != "Updates" && strings.Count(text, sec.Say) != 1 {
+						t.Errorf("%s: %s says %q %d times:\n%s", at, sec.Name, sec.Say, strings.Count(text, sec.Say), text)
+					}
+					for _, r := range sec.Rows {
+						if said := strings.Contains(text, r.Name); w >= 45 && (!said && !r.Said || !strings.Contains(text, r.Text)) {
+							t.Errorf("%s: %s lacks %s, %s:\n%s", at, sec.Name, r.Name, r.Text, text)
+						}
+					}
+					// Its color is its own, on the name or behind it.
+					name := lines[g.Y+slices.IndexFunc(tile, func(l string) bool { return strings.Contains(l, sec.Name) })][g.X+2]
+					if other := beds[[2]design.RGB{name.ink, name.bed}]; other != "" {
+						t.Errorf("%s: %s looks like %s", at, sec.Name, other)
+					}
+					beds[[2]design.RGB{name.ink, name.bed}] = sec.Name
+				}
+				var want []string
+				for _, sec := range s.Sheet.Sections {
+					want = append(want, sec.ID)
+				}
+				if !slices.Equal(ids, want) {
+					t.Errorf("%s: the items are %v", at, ids)
+				}
+			}
+		}
+	}
+}
+
+// A section that's open has its color in its head, which can be read whatever
+// that is, and its rows have a note each where there's room. What's lit there
+// can be changed with a tap on its arrows, and no row takes a second line.
+func TestEveryDesignOpensSections(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range []int{34, 46, 80, 100, 130} {
+			heads := map[design.RGB]string{}
+			for i := range sections().Sheet.Sections {
+				s := section()
+				s.Detail.Section = &s.Sheet.Sections[i]
+				name := s.Sheet.Sections[i].Name
+				at := fmt.Sprintf("%s at %d, %s", d.Name(), w, name)
+				out := design.Draw(d, w, 50, s, design.View{})
+				fits(t, at, out.Text, w, 50)
+				rows, text := glyphs(out.Text), ansi.Strip(out.Text)
+				y := slices.IndexFunc(strings.Split(text, "\n"), func(l string) bool { return strings.Contains(l, "3 of 9") })
+				left := 0 // where it starts
+				switch {
+				case w >= 100:
+					left = (w - min(100, w-12)) / 2
+				case !design.IsPhone(w):
+					left = 2
+				}
+				if least, where, _ := legible(rows, left, w-left, y-1, y+1); least < 4.5 {
+					t.Errorf("%s: its head has a contrast of %.1f for %s", at, least, where)
+				}
+				head := rows[y][left].bed
+				if other := heads[head]; other != "" {
+					t.Errorf("%s: its head is that of %s", at, other)
+				}
+				heads[head] = name
+
+				noted := w >= 100
+				if design.IsPhone(w) {
+					text = strings.ReplaceAll(text, "checked 9h ago", "") // if there's room
+				}
+				for note, want := range map[string]bool{"warnings and problems": noted, "only problems get through": noted, "a JSON POST": false, "checked 9h ago": w >= 80} {
+					if strings.Contains(text, note) != want {
+						t.Errorf("%s: %q is there: %v\n%s", at, note, !want, text)
+					}
+				}
+				if noted && !strings.Contains(text, "https://example.com/a-hook/of/my-own") {
+					t.Errorf("%s: a long value has no room\n%s", at, text)
+				}
+				does := map[design.Do]int{}
+				for _, g := range out.Targets {
+					if g.Do == design.FollowLink || g.Do == design.Less || g.Do == design.More {
+						does[g.Do]++
+						if g.H != 1 {
+							t.Errorf("%s: %+v takes more than a row", at, g)
+						}
+					}
+				}
+				if does[design.FollowLink] != 6 || does[design.Less] != 1 || does[design.More] != 1 {
+					t.Errorf("%s: the taps are %v", at, does)
 				}
 			}
 		}
@@ -969,6 +1098,68 @@ func TestActionsCanBeRead(t *testing.T) {
 	}
 }
 
+// What's open says where it is in its list and how that is at every size,
+// with a long name too: green for what's fine or on, and red for what's off.
+// All of it can be read.
+func TestEveryDesignSaysWhereItIs(t *testing.T) {
+	hues := map[design.Tone]func(hue float64) bool{
+		design.On:  func(hue float64) bool { return hue > 80 && hue < 175 },
+		design.Off: func(hue float64) bool { return hue < 25 || hue > 340 },
+	}
+	for _, d := range Designs {
+		for _, size := range [][2]int{{30, 40}, {40, 14}, {46, 44}, {76, 32}, {80, 24}, {104, 28}, {120, 40}, {180, 50}} {
+			for _, brief := range []bool{true, false} {
+				for _, name := range []string{"photos", "systemd-networkd-wait-online"} {
+					for _, tone := range []design.Tone{design.Usual, design.On, design.Off, design.Own} {
+						s := card()
+						s.Detail.Brief, s.Detail.Title, s.Detail.State, s.Detail.Place = brief, name, "running · up 2d 1h · healthy", "11 of 50"
+						s.Detail.Level, s.Detail.Tone = design.Calm, tone
+						at := fmt.Sprintf("%s at %v, card %v, %s, tone %d", d.Name(), size, brief, name, tone)
+						out := design.Draw(d, size[0], size[1], s, design.View{})
+						fits(t, at, out.Text, size[0], size[1])
+						jumps := map[string]design.Target{}
+						for _, g := range out.Targets {
+							if g.Do == design.Jump {
+								jumps[g.ID] = g
+							}
+						}
+						rows := glyphs(out.Text)
+						back, next := jumps["back"], jumps["next"]
+						if back.W < 3 || next.W < 3 || back.Y != next.Y {
+							t.Fatalf("%s: the ways to the others are %+v", at, jumps)
+						}
+						var line strings.Builder
+						for _, g := range rows[back.Y][:next.X+next.W] {
+							line.WriteRune(g.r)
+						}
+						said := line.String()
+						if !strings.HasSuffix(strings.TrimSpace(said), "‹  11 of 50  ›") {
+							t.Errorf("%s: it's %q", at, said)
+						}
+						// There's no room for how it is beside a long name in a
+						// head of one row.
+						i := strings.Index(said, "running")
+						if i < 0 {
+							if size[1] > 28 || name == "photos" {
+								t.Errorf("%s: how it is isn't in %q", at, said)
+							}
+							continue
+						}
+						from := len([]rune(said[:i]))
+						hue, has := colored(rows[back.Y][from].ink, .2)
+						if is := hues[tone]; is != nil && !(has && is(hue)) || tone == design.Usual && has {
+							t.Errorf("%s: the word for how it is has the color %v", at, rows[back.Y][from].ink)
+						}
+						if least, where, _ := legible(rows, from, next.X+next.W, back.Y, back.Y+1); least < 4.5 {
+							t.Errorf("%s: a contrast of %.1f for %s", at, least, where)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 // A card has its readings, what it says and all that can be done, in the
 // order it's given, at every size. What's lit is, and all of it can be read,
 // whichever that is.
@@ -1040,5 +1231,202 @@ func TestEveryDesignDrawsCards(t *testing.T) {
 		// Where there's no room for big figures, the readings are said.
 		out := design.Draw(d, 100, 15, card(), design.View{})
 		has(t, d.Name()+" at 100x15", ansi.Strip(out.Text), []string{"CPU", "1.9%", "Memory", "96M", "Network", "1.2K/s", "Details", "Raise limit to 1G"}, 100)
+	}
+}
+
+// colored is the hue of text that has a color of its own, which is at least
+// part of it: neutrals are only a little tinted, and what's dark is on a
+// surface.
+func colored(c design.RGB, part float64) (hue float64, ok bool) {
+	r, g, b := float64(c[0]), float64(c[1]), float64(c[2])
+	most, least := max(r, g, b), min(r, g, b)
+	if most < 80 || (most-least)/most < part {
+		return 0, false
+	}
+	switch most {
+	case r:
+		hue = math.Mod((g-b)/(most-least)+6, 6)
+	case g:
+		hue = (b-r)/(most-least) + 2
+	default:
+		hue = (r-g)/(most-least) + 4
+	}
+	return hue * 60, true
+}
+
+// toned is a page whose rows say in color how things are.
+func toned() *design.Screen {
+	disk := func(l design.Level) *design.Amount {
+		return &design.Amount{Kind: design.Disk, Value: "91%", Part: .91, Off: l == design.Bad}
+	}
+	return &design.Screen{Sheet: &design.Sheet{Moment: design.Moment{Live: true}, Tables: []design.Table{
+		{Title: "Alerts", Rows: []design.Line{
+			{ID: "on", Name: "Site checks", Text: "on", Side: "default", Tone: design.On},
+			{ID: "off", Name: "Animations", Text: "off", Tone: design.Off},
+			{ID: "own", Name: "Interval", Text: "3 days", Tone: design.Own},
+			{ID: "unset", Name: "Webhook", Text: "not set", Tone: design.Unset},
+			{ID: "new", Name: "opsie", Text: "v2 is out", New: true},
+			{ID: "fine", Name: "Packages", Text: "all the newest", Fine: true},
+			{ID: "warned", Name: "Clock", Text: "off by 4s", Level: design.Warn, Tag: design.Note{Text: "sync", Level: design.Warn}},
+			{ID: "broken", Name: "Timer", Text: "failed", Level: design.Bad, Tag: design.Note{Text: "restart", Level: design.Bad}}}},
+		{Title: "Disks", Rows: []design.Line{
+			{ID: "over", Name: "Data", Main: disk(design.Warn), Wide: true, Level: design.Warn},
+			{ID: "gone", Name: "Backup", Main: disk(design.Bad), Wide: true, Level: design.Bad}}},
+		{Title: "Apps", Rows: []design.Line{
+			{ID: "ticked", Name: "photos", Text: "3h ago", Box: design.Ticked},
+			{ID: "empty", Name: "wiki", Text: "no backup yet", Box: design.Empty}}},
+	}}}
+}
+
+// What's selected keeps its colors: a word that's green, amber or red on the
+// page still is once its row is lit, and all of it can be read there.
+func TestColorsStayOnWhatIsSelected(t *testing.T) {
+	for _, d := range Designs {
+		for _, w := range []int{46, 80, 130} {
+			for name, make := range map[string]func() *design.Screen{"overview": sample, "sheet": sheet, "limits": limits, "settings": toned, "sections": sections} {
+				s := make()
+				s.Detail, s.Selected = nil, ""
+				plain := design.Draw(d, w, 150, s, design.View{})
+				before, seen := glyphs(plain.Text), 0
+				for _, g := range plain.Targets {
+					if g.Do != design.Open || g.ID == "" {
+						continue
+					}
+					at := fmt.Sprintf("%s, %s at %d, %s lit", d.Name(), name, w, g.ID)
+					s.Selected = g.ID
+					lit := glyphs(design.Draw(d, w, 150, s, design.View{}).Text)
+					for y := g.Y; y < g.Y+g.H; y++ {
+						for x := g.X; x < g.X+g.W; x++ {
+							was, is := before[y][x], lit[y][x]
+							if !unicode.IsLetter(is.r) && !unicode.IsDigit(is.r) {
+								continue
+							}
+							if c := design.Contrast(is.ink, is.bed); c < 4.5 {
+								t.Errorf("%s: a contrast of %.1f for %q in row %d", at, c, is.r, y)
+							}
+							if was.r != is.r {
+								continue
+							}
+							hue, had := colored(was.ink, .3)
+							if !had {
+								continue
+							}
+							seen++
+							now, has := colored(is.ink, .2)
+							if turned := math.Abs(math.Mod(now-hue+540, 360) - 180); !has || turned > 40 {
+								t.Errorf("%s: %q in row %d was %v and is %v", at, is.r, y, was.ink, is.ink)
+							}
+						}
+					}
+				}
+				if name == "settings" && seen < 20 {
+					t.Errorf("%s, %s at %d: only %d characters have a color", d.Name(), name, w, seen)
+				}
+			}
+		}
+	}
+}
+
+// An option of a setting has the color of how it would be, in its name and at
+// its edge, lit or not: on is green and off is red.
+func TestOptionsHaveTheirColor(t *testing.T) {
+	for _, d := range Designs {
+		pal := d.Palette()
+		for _, w := range []int{46, 100} {
+			for lit := range 2 {
+				s := card()
+				s.Detail.Choices = []design.Choice{{Key: "o", Label: "on", Say: "each time", Tone: design.On}, {Key: "f", Label: "off", Say: "never", Tag: "now", Tone: design.Off}}
+				s.Detail.Picked = lit
+				out := design.Draw(d, w, 40, s, design.View{})
+				rows := glyphs(out.Text)
+				for i, c := range s.Detail.Choices {
+					at := fmt.Sprintf("%s at %d, %s with %d lit", d.Name(), w, c.Label, lit)
+					n := slices.IndexFunc(out.Targets, func(g design.Target) bool { return g.Do == design.PressButton && g.ID == c.Key })
+					if n < 0 {
+						t.Fatalf("%s: it isn't there", at)
+					}
+					g := out.Targets[n]
+					edge, _ := pal.Edge(c.Tone)
+					want, _ := colored(edge, .2)
+					found := false
+					for y := g.Y; y < g.Y+g.H; y++ {
+						if rows[y][g.X].bed != edge {
+							t.Errorf("%s: its edge is %v", at, rows[y][g.X].bed)
+						}
+						for x := g.X + 1; x < g.X+g.W; x++ {
+							if rows[y][x].r != rune(c.Label[0]) || rows[y][x+1].r != rune(c.Label[1]) || found {
+								continue
+							}
+							found = true
+							hue, has := colored(rows[y][x].ink, .2)
+							if turned := math.Abs(math.Mod(hue-want+540, 360) - 180); !has || turned > 40 {
+								t.Errorf("%s: its name is %v", at, rows[y][x].ink)
+							}
+							if on := rows[y][x].bed == pal.Pick; on != (i == lit) {
+								t.Errorf("%s: it's on %v", at, rows[y][x].bed)
+							}
+						}
+					}
+					if !found {
+						t.Errorf("%s: no name", at)
+					}
+				}
+			}
+		}
+	}
+}
+
+// How a setting is shows in the color of its value: on is green, off is red
+// and a value of your own has its own. Nothing else in the row does, and the
+// name stays the same. The box of what can be chosen is there, ticked or not.
+func TestEveryDesignShowsHowSettingsAre(t *testing.T) {
+	values := map[string]struct {
+		text string
+		tone design.Tone
+	}{"on": {"on", design.On}, "off": {"off", design.Off}, "own": {"3 days", design.Own}}
+	for _, d := range Designs {
+		pal := d.Palette()
+		for _, w := range []int{46, 80, 130} {
+			out := design.Draw(d, w, 60, toned(), design.View{})
+			rows := glyphs(out.Text)
+			at := fmt.Sprintf("%s at %d", d.Name(), w)
+			seen := 0
+			for _, g := range out.Targets {
+				if g.Do != design.Open {
+					continue
+				}
+				var text strings.Builder
+				for _, c := range rows[g.Y][:w] {
+					text.WriteRune(c.r)
+				}
+				switch box := strings.Contains(text.String(), "[✓] photos"); g.ID {
+				case "ticked":
+					if !box {
+						t.Errorf("%s: a ticked row is %q", at, text.String())
+					}
+				case "empty":
+					if !strings.Contains(text.String(), "[ ] wiki") {
+						t.Errorf("%s: one that isn't is %q", at, text.String())
+					}
+				}
+				want, ok := values[g.ID]
+				if !ok {
+					continue
+				}
+				seen++
+				color := pal.Value(want.tone, pal.Idle)
+				from := len([]rune(text.String()[:strings.LastIndex(text.String(), " "+want.text+" ")])) + 1
+				for x, c := range rows[g.Y][:w] {
+					if value := x >= from && x < from+len(want.text); value && c.r != ' ' && c.ink != color {
+						t.Errorf("%s: %q has the color %v in %q", at, want.text, c.ink, text.String())
+					} else if !value && (c.bed == color || c.r != ' ' && c.ink == color) {
+						t.Errorf("%s: column %d of %q is colored too", at, x, text.String())
+					}
+				}
+			}
+			if seen != len(values) {
+				t.Errorf("%s: %d of the settings are there", at, seen)
+			}
+		}
 	}
 }

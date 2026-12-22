@@ -283,8 +283,6 @@ func (e *Encoder) pad(align int) {
 	}
 }
 
-func (e *Encoder) Byte(v byte) { e.buf = append(e.buf, v) }
-
 func (e *Encoder) Uint32(v uint32) {
 	e.pad(4)
 	e.buf = binary.LittleEndian.AppendUint32(e.buf, v)
@@ -293,12 +291,6 @@ func (e *Encoder) Uint32(v uint32) {
 func (e *Encoder) String(s string) {
 	e.Uint32(uint32(len(s)))
 	e.buf = append(e.buf, s...)
-	e.buf = append(e.buf, 0)
-}
-
-func (e *Encoder) Signature(sig string) {
-	e.buf = append(e.buf, byte(len(sig)))
-	e.buf = append(e.buf, sig...)
 	e.buf = append(e.buf, 0)
 }
 

@@ -42,7 +42,7 @@ func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 		on := p.Item(n.ID, 0, y, p.W, h)
 		if on {
 			picked(p, y, h)
-			name, more = ink, ink
+			name, more = onGlow(said(n.Level, ink)), ink
 		}
 		p.Text(x+inset, y, "●", color, false)
 		at := x + inset + 2
@@ -129,7 +129,7 @@ func (Design) Below(p *design.Pen, y int, o *design.Overview) int {
 		on := p.Item(r.ID, x, row, w, 1)
 		if on {
 			lit(p, x, row, w, 1)
-			name, say = ink, ink
+			name, say = onGlow(name), ink
 		}
 		// The name comes first, and what's said gets the room it leaves.
 		said := design.Fit(r.Say, max(w-design.Width(r.Name)-4, w/3))
@@ -158,7 +158,7 @@ func ranking(p *design.Pen, x, y, w int, r design.Ranking, o *design.Overview) i
 		name := said(s.Level, ink)
 		if on {
 			lit(p, x, y, w, 1)
-			name = ink
+			name = onGlow(name)
 		}
 		p.Text(x+1, y, design.Fit(s.Name, nameW-2), name, true)
 		amount(p, x+nameW, y, w-nameW, figure, 0, 1, &design.Amount{Kind: r.Kind, Value: s.Value, Part: s.Part}, on)
@@ -168,24 +168,25 @@ func ranking(p *design.Pen, x, y, w int, r design.Ranking, o *design.Overview) i
 }
 
 func events(p *design.Pen, x, y, w int, o *design.Overview) int {
-	head(p, x, y, w, "Last 24 hours", pink)
+	head(p, x, y, w, o.Lately, pink)
 	y++
 	if len(o.Events) == 0 {
 		return p.Wrapped(x+1, y, w-2, "Nothing happened.", soft)
 	}
+	at := 1 + o.EventsAt()
 	for _, e := range o.Events {
 		when, say := soft, said(e.Level, idle)
 		on := p.Item(e.ID, x, y, w, 1)
 		switch {
 		case on:
 			lit(p, x, y, w, 1)
-			when, say = ink, ink
+			when, say = ink, onGlow(said(e.Level, ink))
 		case e.Here:
 			p.Rect(x, y, w, 1, button)
 			when, say = ink, said(e.Level, ink)
 		}
 		p.Text(x+1, y, e.When, when, false)
-		p.Text(x+8, y, design.Fit(e.Say, w-9), say, on || e.Here)
+		p.Text(x+at, y, design.Fit(e.Say, w-at-1), say, on || e.Here)
 		y++
 	}
 	return y
@@ -281,7 +282,7 @@ func (Design) Tiles(p *design.Pen, y int, title string, rows [][]design.Tile) in
 		c.also = c.net - 2
 	}
 
-	head(p, margin, y, p.W-2*margin, title, pink, word{c.main - design.Width(of), of}, word{c.also - design.Width(facts), facts})
+	head(p, margin, y, p.W-2*margin, title, pink, word{x: c.main - design.Width(of), s: of}, word{x: c.also - design.Width(facts), s: facts})
 	y++
 	for i := range list {
 		t := &list[i]
@@ -351,7 +352,11 @@ func (c ribbon) draw(p *design.Pen, y int, t *design.Tile, f *ramp, on bool) {
 	p.Text(margin+1, y, name, ground, true)
 	switch {
 	case t.Now == nil:
-		p.Text(at, y, state, said(t.Level, quiet), t.Level != design.Calm)
+		color := said(t.Level, quiet)
+		if on {
+			color = onGlow(color)
+		}
+		p.Text(at, y, state, color, t.Level != design.Calm)
 	case c.rows == 2:
 		ink, _ := Design{}.Act(p, at-1, y, c.end-at+2, 1, t.Now.Stage, t.Now.Level, t.Now.Part)
 		p.Text(at, y, state, ink, true)
@@ -374,7 +379,7 @@ func (c ribbon) draw(p *design.Pen, y int, t *design.Tile, f *ramp, on bool) {
 			color = soft
 		}
 		if on {
-			color = ink
+			color = onGlow(color)
 		}
 		p.Right(end, y, s, color, true)
 		if n > 1 {
@@ -406,6 +411,50 @@ func shorter(state string) string {
 		return f[0] + " " + f[1]
 	}
 	return strings.TrimSuffix(state, " up")
+}
+
+// --- sections ---
+
+// apart is what's free between two sections beside each other.
+const apart = 2
+
+// SectionWidth is the names and the values beside each other, with the room
+// to the next one, and its part of the margins.
+func (Design) SectionWidth(w int, list []design.Section) int {
+	least := 1 + design.SectionNames(list) + 1 + design.SectionSay + apart
+	inner := max(w-2*margin+apart, 1)
+	return (least*w + inner - 1) / inner
+}
+
+// Sections have a heading each in a color of their own, with how things are
+// in them at its end.
+func (Design) Sections(p *design.Pen, y int, rows [][]design.Section) int {
+	at := 1 + design.SectionNames(slices.Concat(rows...)) + 1
+	for _, row := range rows {
+		most := 0
+		for _, s := range row {
+			most = max(most, len(s.Lines(false)))
+		}
+		for j := range row {
+			s := &row[j]
+			x, w := design.TileSpan(p.W-2*margin+apart, len(row), j)
+			x, w = x+margin, w-apart
+			on := p.Item(s.ID, x, y, w, 1+most)
+			name, calm, back := ink, idle, ground
+			if on {
+				lit(p, x, y+1, w, most)
+				calm, back = ink, lightest
+			}
+			f := tails[soft]
+			if c, ok := s.Color(own); ok {
+				f = tails[c]
+			}
+			head(p, x, y, w, s.Name, f, ending(x, w, s.Name, s.Say))
+			p.Settings(x+1, x+max(at, w/2), x+w, y+1, s.Lines(false), name, calm, back, on)
+		}
+		y += 1 + most + 1
+	}
+	return y
 }
 
 // --- tables ---
@@ -447,11 +496,13 @@ func columnsOf(p *design.Pen, t *design.Table) columns {
 		c.dot, c.text = margin, margin+2
 	}
 	longest, side, told := 0, 0, 0
+	boxes := false
 	for _, r := range t.Rows {
 		if r.Add {
 			continue
 		}
-		longest = max(longest, design.Width(r.Name))
+		longest = max(longest, r.NameWidth())
+		boxes = boxes || r.Box != design.NoBox
 		side = max(side, design.Width(r.Side), design.Width(r.Tag.Text)+1)
 		if r.Main != nil {
 			c.measured = true
@@ -482,8 +533,17 @@ func columnsOf(p *design.Pen, t *design.Table) columns {
 		c.name = 26
 	}
 	longest = max(longest, t.Names)
-	for c.name < longest+c.text+1 && c.name+6 <= p.W/4+2 {
+	most := p.W/4 + 2
+	if boxes {
+		most = p.W / 2 // what's chosen here are the names
+	}
+	for c.name < longest+c.text+1 && c.name+6 <= most {
 		c.name += 6
+	}
+	if t.Noted {
+		c.name = max(c.name, min(longest+c.text+2, p.W/3))
+		c.main, c.about, c.sided = design.NotedText, p.W-c.name-design.NotedText, true
+		return c
 	}
 	if side > 0 {
 		c.side = min(max(side, t.Sides, 14)+2, 24)
@@ -502,21 +562,6 @@ func columnsOf(p *design.Pen, t *design.Table) columns {
 	return c
 }
 
-// section is the name of a part of the page, over the width of it like the
-// pages' names, so that it's over the headings of its tables.
-func section(p *design.Pen, y int, t *design.Table, at int) {
-	fill(p, 0, y, p.W, 1, night)
-	room := p.W - margin
-	if note := t.Note; t.Title == "" && note != "" && at+design.Width(t.Section.Say)+2+design.Width(note) < room {
-		p.Right(room, y, note, soft, false)
-		room -= design.Width(note) + 2
-	}
-	end := p.Text(margin, y, design.Fit(t.Section.Name, room-margin), ink, true)
-	if x := max(at, end+2); x < room {
-		p.Text(x, y, design.Fit(t.Section.Say, room-x), idle, false)
-	}
-}
-
 func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 	if slices.ContainsFunc(t.Rows, func(r design.Line) bool { return len(r.Limits) > 0 }) {
 		return limits(p, y, t)
@@ -527,13 +572,8 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 	sideX := c.name + c.amounts()
 	aboutX := sideX + c.side
 
-	if y++; t.Section != nil {
-		section(p, y, t, c.name)
-		if y++; t.Title != "" {
-			y++
-		}
-	}
-	if t.Title != "" || t.Section == nil && t.Note != "" || len(t.Cols) > 0 {
+	y++
+	if t.Title != "" || t.Note != "" || len(t.Cols) > 0 {
 		f := pink
 		if !c.measured {
 			f = ramps[design.Network]
@@ -541,10 +581,12 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 		var words []word
 		for i, x := range []int{c.name + before(t.Col(0), c.figure), alsoX + before(t.Col(1), c.second), sideX} {
 			if i < 2 || c.side > 0 {
-				words = append(words, word{x, t.Col(i)})
+				words = append(words, word{x: x, s: t.Col(i)})
 			}
 		}
-		head(p, margin, y, w, t.Title, f, append(words, ending(margin, w, t.Title, t.Note))...)
+		note, tint := ending(margin, w, t.Title, t.Note), p.Said(t.Level, t.Fine, idle)
+		note.ink = &tint
+		head(p, margin, y, w, t.Title, f, append(words, note)...)
 		y++
 	}
 	if len(t.Rows) == 0 {
@@ -568,8 +610,12 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			y += h
 			continue
 		}
-		p.Text(c.dot, y, "●", dot(r, set), false)
-		p.Text(c.text, y, design.Fit(r.Name, c.name-c.text-1), ink, true)
+		p.Text(c.dot, y, "●", dot(p, r, set), false)
+		back := ground
+		if on {
+			back = lightest
+		}
+		p.Name(c.text, y, c.name-c.text-1, r, ink, back, true)
 		if on && r.Turns {
 			turns(p, y, c, r)
 		}
@@ -583,7 +629,10 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 				return
 			}
 			back := mint
-			if r.Tag.Level == design.Bad {
+			switch r.Tag.Level {
+			case design.Warn:
+				back = orange
+			case design.Bad:
 				back = coral
 			}
 			label(p, x-1, y, design.Fit(r.Tag.Text, room-1), back)
@@ -593,14 +642,18 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 			text = r.Tag.Text
 		}
 		if r.Main == nil {
-			say := quiet
-			if r.New && !on {
+			say := p.Value(r.Tone, quiet)
+			if r.New || r.Fine {
 				say = mint
+			}
+			if on {
+				say = onGlow(say)
 			}
 			// A told row keeps to the columns. Where its table only tells and
 			// there's no room for them, its side is at the end.
 			room := p.W - margin - c.name
 			switch {
+			case t.Noted && r.Sub == "":
 			case c.sided || c.measured && c.side > 0 && design.Width(r.Text) <= c.amounts()-2:
 				room = c.amounts() - 2
 				side(sideX, c.side-2)
@@ -608,7 +661,7 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 				side(p.W-margin-design.Width(text), design.Width(text)+1)
 				room -= design.Width(text) + 3
 			}
-			p.Text(c.name, y, design.Fit(r.Text, room), say, false)
+			p.Text(c.name, y, design.Fit(r.Text, room), say, on && say != ink && r.Tone != design.Unset)
 		} else {
 			if r.Wide {
 				gap := 0
@@ -644,7 +697,7 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 }
 
 // dot is the color of how a row is.
-func dot(r *design.Line, set bool) design.RGB {
+func dot(p *design.Pen, r *design.Line, set bool) design.RGB {
 	switch {
 	case r.Level == design.Bad:
 		return coral
@@ -652,6 +705,8 @@ func dot(r *design.Line, set bool) design.RGB {
 		return orange
 	case r.New:
 		return mint
+	case r.Fine:
+		return green
 	case set || r.Main == nil || r.Main.Kind == design.Seen:
 		return dim // nothing says that it's well
 	}
@@ -694,12 +749,15 @@ func amount(p *design.Pen, x, y, w, figure, gap, after int, a *design.Amount, on
 	f := ramps[a.Kind]
 	color := shine(f, a.Part)
 	switch {
-	case on:
-		color = ink
 	case a.Off:
 		color = coral
-	case a.Part <= 0:
+	case a.Part <= 0 && !on:
 		color = soft // nothing to look at
+	case a.Part <= 0:
+		color = ink
+	}
+	if on {
+		color = onGlow(color)
 	}
 	value := design.Fit(a.Value, figure)
 	p.Text(x+before(value, figure), y, value, color, a.Off || a.Part > 0)
@@ -753,7 +811,7 @@ func limits(p *design.Pen, y int, t *design.Table) int {
 	if !stacked {
 		for i, c := range t.Cols {
 			x, _ := col(i)
-			words = append(words, word{x, c})
+			words = append(words, word{x: x, s: c})
 		}
 	}
 	head(p, margin, y, p.W-2*margin, t.Title, pink, append(words, ending(margin, p.W-2*margin, t.Title, t.Note))...)
@@ -778,7 +836,7 @@ func limits(p *design.Pen, y int, t *design.Table) int {
 		for _, l := range r.Limits {
 			worst.Level = max(worst.Level, l.Level)
 		}
-		p.Text(dotX, y, "●", dot(&worst, len(r.Limits) == 0), false)
+		p.Text(dotX, y, "●", dot(p, &worst, len(r.Limits) == 0), false)
 		if stacked {
 			x := p.Text(textX, y, design.Fit(r.Name, right-textX), ink, true) + 2
 			if len(r.Limits) == 0 {
@@ -820,7 +878,7 @@ func meter(p *design.Pen, x, y, w, figure, tillW int, l design.Limit, on bool) {
 	f := alarm(l.Level, ramps[l.Kind])
 	color, quiet := said(l.Level, shine(f, l.Part)), soft
 	if on {
-		color, quiet = ink, ink
+		color, quiet = onGlow(color), ink
 	}
 	p.Right(x+figure, y, l.Value, color, true)
 	pips(p, x+figure+1, y, max(w-figure-1-1-tillW, 0), l.Part, f)

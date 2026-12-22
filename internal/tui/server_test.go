@@ -71,8 +71,11 @@ func TestSetShutdownShows(t *testing.T) {
 		t.Fatalf("fixes: %+v", d.fixes)
 	}
 	m.switchTab(tabSettings)
-	if page := rowsText(m.tables(tabSettings)); !strings.Contains(page, "shuts down at "+m.facts.Scheduled.At.Local().Format("15:04")) {
+	if page := rowsText(settingTables(m)); !strings.Contains(page, "shuts down at "+m.facts.Scheduled.At.Local().Format("15:04")) {
 		t.Errorf("Settings doesn't say the server shuts down")
+	}
+	if r := m.upLine(); r.Name != "Shutdown" || r.Text != "at "+m.facts.Scheduled.At.Local().Format("15:04") {
+		t.Errorf("its section says %+v on the page", r)
 	}
 }
 

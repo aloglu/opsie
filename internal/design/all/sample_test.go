@@ -160,12 +160,49 @@ func sheet() *design.Screen {
 			{Title: "Limits", Cols: []string{"Used", "", "Starts over"}, Rows: []design.Line{
 				{ID: "limit:a", Name: "Claude Code", Main: amount(design.Claude, "91% of week", .91), Wide: true, Level: design.Warn, Side: "Mon 19:00"},
 				{ID: "site:a", Name: "photos site", Main: &design.Amount{Kind: design.Network, Value: "no answer", Off: true}, Also: amount(design.Disk, "9.1G", .8), Level: design.Bad}}},
-			{Section: &design.Section{Name: "Access", Say: "by key only"}, Title: "Keys", Note: "2 keys", Rows: []design.Line{{ID: "key:a", Name: "laptop", Text: "ed25519, used 28m ago"}, {ID: "key:b", Name: "Debian", Text: "7 packages", New: true, Side: "today"}, {ID: "key:add", Name: "Add a key", Add: true}}},
+			{Title: "Keys", Note: "2 keys", Rows: []design.Line{{ID: "key:a", Name: "laptop", Text: "ed25519, used 28m ago"}, {ID: "key:b", Name: "Debian", Text: "7 packages", New: true, Side: "today"}, {ID: "key:add", Name: "Add a key", Add: true}}},
 			{Title: "Who got in", Empty: "Nobody but you."},
 		},
 	}
 	s.Selected = "pid:photos"
 	s.Detail = detail()
+	return s
+}
+
+// sections is a page of those, and section one that's open.
+func sections() *design.Screen {
+	s := base("Settings")
+	names := []string{"Agents", "Alerts", "Backups", "Customize", "MCP", "Monitoring", "System", "Updates"}
+	rows := [][]design.Line{
+		{{Name: "Spending alerts", Text: "on", Tone: design.On}, {Name: "Low balance", Text: "10%"}, {Name: "Claude plan limits", Text: "off", Tone: design.Off}},
+		{{Name: "Channels", Text: "only in opsie", Said: true}, {Name: "Swap", Text: "84%, over 60%", Level: design.Warn}, {Name: "Weekly summary", Text: "not set", Tone: design.Unset}},
+		{{Name: "Backed up", Text: "1 of 12 apps", Said: true}, {Name: "Retention", Text: "9 backups", Tone: design.Own}, {Name: "Encryption", Text: "off", Tone: design.Off}},
+		{{Name: "Design", Text: "a design"}, {Name: "Animations", Text: "on", Tone: design.On}, {Name: "Graph range", Text: "12h", Tone: design.Own}, {Name: "Refresh interval", Text: "0.5 seconds"}},
+		{{Name: "Remote access", Text: "on", Tone: design.On}, {Name: "Listen address", Text: "127.0.0.1:7337"}, {Name: "Passphrase", Text: "not set"}, {Name: "Routine fixes", Text: "off"}, {Name: "Destructive actions", Text: "off", Tone: design.Off}},
+		{{Name: "Background checks", Text: "alerts failing", Level: design.Bad}, {Name: "Check interval", Text: "30 seconds"}},
+		{{Name: "Apps folder", Text: "~/apps"}, {Name: "Clock", Text: "Buenos Aires"}, {Name: "Uptime", Text: "2d 5h"}},
+		{{Name: "opsie", Text: "v1.10.0 is out", New: true}, {Name: "System packages", Text: "all the newest", Fine: true}},
+	}
+	says := map[string]string{"Alerts": "only in opsie", "Backups": "1 of 12 apps", "Updates": "1 update"}
+	s.Sheet = &design.Sheet{Needs: []design.Need{{ID: "result:apps", Name: "11 apps aren't backed up", Say: "photos, chat, music", Level: design.Warn}}}
+	for i, name := range names {
+		s.Sheet.Sections = append(s.Sheet.Sections, design.Section{ID: "sec:" + name, Name: name, Say: says[name], Rows: rows[i], All: names})
+	}
+	s.Selected = "sec:Alerts"
+	return s
+}
+
+func section() *design.Screen {
+	s := sections()
+	s.Detail = &design.Detail{ID: "sec:Alerts", Title: "Alerts", State: "only in opsie", Place: "3 of 9", Section: &s.Sheet.Sections[1], Lit: "level", Tables: []design.Table{
+		{Title: "Thresholds", Cols: []string{"Over", "", "Now"}, Rows: []design.Line{
+			{ID: "disk", Name: "Disk warning", Main: amount(design.Disk, "85%", .85), Wide: true, Side: "48%"},
+			{ID: "swap", Name: "Swap warning", Main: amount(design.Memory, "60%", .6), Wide: true, Side: "84%", Level: design.Warn, Tag: design.Note{Text: "84%", Level: design.Warn}}}},
+		{Title: "Rules", Noted: true, Rows: []design.Line{
+			{ID: "level", Name: "Minimum level", Text: "warn", Sub: "warnings and problems", Turns: true, Less: true, More: true},
+			{ID: "hours", Name: "Quiet hours", Text: "not set", Sub: "only problems get through", Tone: design.Unset},
+			{ID: "hook", Name: "Webhook", Text: "https://example.com/a-hook/of/my-own", Sub: "a JSON POST", Tone: design.Own},
+			{ID: "lists", Name: "Package lists", Text: "all the newest", Side: "checked 9h ago", Fine: true}}}}}
 	return s
 }
 
@@ -353,6 +390,8 @@ var screens = []struct {
 	{"sheet", sheet},
 	{"tiles", tiles},
 	{"limits", limits},
+	{"sections", sections},
+	{"section", section},
 	{"past", func() *design.Screen { s := sheet(); s.Sheet.Moment, s.Detail.Moment = then, then; return s }},
 	{"open", func() *design.Screen { return sheet() }},
 	{"card", card},

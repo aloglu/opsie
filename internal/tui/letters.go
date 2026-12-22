@@ -19,7 +19,7 @@ var usual = map[string]string{
 	"show key": "w", "show at login": "w", "hide at login": "i", "use own key": "w", "save key": "v",
 	"turn on": "n", "turn on checks": "n", "turn off": "f", "lower priority": "w", "normal priority": "n",
 	"keys only": "y", "disable passwords": "w", "skip password": "i", "require password": "e",
-	"restore settings": "t", "on": "o", "off": "f",
+	"restore settings": "t", "schedule updates": "t", "unschedule updates": "t", "on": "o", "off": "f",
 }
 
 // byWord are the letters of what starts with a word, whatever follows: every
@@ -32,7 +32,7 @@ var byWord = map[string]string{
 	"verify": "v", "upload": "o", "restore": "e", "fetch": "f", "unlock": "n",
 	"check": "c", "refresh": "f", "block": "c", "reload": "e", "reset": "t", "enable": "n", "disable": "i",
 	"set": "e", "sync": "y", "at": "t", "change": "c", "add": "y", "rename": "n",
-	"generate": "n", "replace": "e", "rotate": "t", "copy": "c", "connect": "n", "recreate": "e", "empty": "y",
+	"generate": "n", "don't": "w", "warn": "w", "replace": "e", "rotate": "t", "copy": "c", "connect": "n", "recreate": "e", "empty": "y",
 }
 
 // openPageKey is the letter of what goes to a page, or to something on one.
@@ -71,7 +71,7 @@ func letters(fixes []health.Fix) []string {
 	}
 	options := false
 	for i, f := range fixes {
-		options = options || f.Special == "config:set" && f.Input == nil
+		options = options || f.Special == "config:set" && f.Input == nil || f.Label == "on" || f.Label == "off"
 		if k := letterOf(f); k != "" && !used[k] {
 			out[i], used[k] = k, true
 		}

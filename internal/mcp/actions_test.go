@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/ops"
+	"github.com/aloglu/opsie/internal/priv"
 )
 
 func TestActionToolsGatedByPolicy(t *testing.T) {
@@ -134,5 +136,80 @@ func TestActionOutlivesItsRequest(t *testing.T) {
 	}
 	if was, asked := c.cancelled["docker.restart"]; !asked || was {
 		t.Errorf("asked %v, cancelled %v", asked, was)
+	}
+}
+
+// Every action a tool names is one it has, and what it does is one the helper
+// has, with words in the history.
+func TestActionsThatAreNamedAreThere(t *testing.T) {
+	access := map[string]priv.Access{}
+	for _, op := range priv.ListOps() {
+		access[op.Name] = op.Access
+	}
+	var asked []string
+	env := testEnv(t)
+	srv := New(context.Background(), Options{Env: env, Policy: ops.AllowAll, Caller: &fakeCaller{alive: true, fn: func(op string, _ map[string]string) (any, error) {
+		asked = append(asked, op)
+		if op == "disk.cleanable" {
+			return priv.Cleanable{Autoremove: []string{"libold"}}, nil
+		}
+		return nil, nil
+	}}})
+	defer srv.Close()
+	sess := connectInMemory(t, srv)
+	tools, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, tool := range tools.Tools {
+		if !strings.HasSuffix(tool.Name, "_action") {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var schema struct {
+			Properties map[string]struct{ Description string }
+			Required   []string
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		_, list, _ := strings.Cut(schema.Properties["action"].Description, "one of: ")
+		for _, name := range strings.Split(list, ", ") {
+			name, _, _ = strings.Cut(name, " (")
+			// The tool itself says that it has it too, and what it takes.
+			if !strings.Contains(tool.Description, name) {
+				t.Errorf("%s doesn't say that it has %s", tool.Name, name)
+			}
+			args := map[string]any{"action": name}
+			for _, need := range schema.Required {
+				if need != "action" {
+					args[need] = "x"
+				}
+			}
+			asked = nil
+			res, err := sess.CallTool(context.Background(), &sdk.CallToolParams{Name: tool.Name, Arguments: args})
+			if err != nil || res.IsError {
+				t.Errorf("%s %s: %v %+v", tool.Name, name, err, res)
+				continue
+			}
+			n++
+			op := asked[len(asked)-1]
+			if access[op] == "" {
+				t.Errorf("%s %s does %s, which the helper doesn't have", tool.Name, name, op)
+			}
+			if access[op] == priv.AccessRead {
+				continue // only looks, so it isn't in the history
+			}
+			if entry := audit.Read(env.Paths.AuditLog(), 1); len(entry) != 1 || entry[0].Action != op || strings.HasPrefix(audit.Describe(entry[0].Entry), op) {
+				t.Errorf("%s %s is in the history as %+v", tool.Name, name, entry)
+			}
+		}
+		if res, err := sess.CallTool(context.Background(), &sdk.CallToolParams{Name: tool.Name, Arguments: map[string]any{"action": "explode", "unit": "x"}}); err == nil && !res.IsError {
+			t.Errorf("%s does what it doesn't know", tool.Name)
+		}
+	}
+	if n < 40 {
+		t.Errorf("only %d actions were tried", n)
 	}
 }

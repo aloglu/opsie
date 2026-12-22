@@ -179,7 +179,7 @@ func (m *Model) fullWord(d metrics.Disk) (say string, near bool) {
 	case left > 1 && left < 7:
 		say = d.Mount + " is full on " + m.now.Add(time.Duration(left*24)*time.Hour).Format("Monday") + " at this pace"
 	default:
-		say = capitalize(daysLeft(left)) + " until " + d.Mount + " is full at this pace"
+		say = human.Capitalize(daysLeft(left)) + " until " + d.Mount + " is full at this pace"
 	}
 	return say, left <= diskSoon
 }
@@ -379,7 +379,7 @@ func (m *Model) volumeDetail(mount string, b *detailBuilder) detail {
 			st, word = health.Warn, "filling up"
 		}
 		if left, ok := m.diskDays(d.Mount, d.Free, d.Total); ok {
-			b.text(capitalize(daysLeft(left))+" until it's full at this pace.", t.levelText(diskSoon-left, 0.01, 0))
+			b.text(human.Capitalize(daysLeft(left))+" until it's full at this pace.", t.levelText(diskSoon-left, 0.01, 0))
 		}
 		b.text(fmt.Sprintf("A warning from %.0f%%, a problem from %.0f%%.", th.DiskWarn, th.DiskCrit), t.subtle)
 		b.share("Used", d.Percent, th.DiskWarn, th.DiskCrit, human.Bytes(d.Used)+" of "+human.Bytes(d.Total))

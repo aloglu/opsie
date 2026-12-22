@@ -48,6 +48,8 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.checkVersion()
 	case f.Special == "notify:test":
 		return m.testAlert(f)
+	case f.Special == "notify:ping":
+		return m.testPing(f)
 	case f.Special == "notify:weekly":
 		return m.sendWeekly(f)
 	case strings.HasPrefix(f.Special, "job:"):
@@ -81,7 +83,7 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.setSnooze(strings.TrimPrefix(f.Special, "unsnooze:"), time.Time{})
 	case f.Special == "motd:on" || f.Special == "motd:off":
 		return m.loginSummary(f.Special == "motd:on")
-	case f.Special == "config:set" || f.Special == "config:unset" || f.Special == "config:add" || f.Special == "config:remove" || f.Special == "config:name":
+	case f.Special == "config:set" || f.Special == "config:unset" || f.Special == "config:add" || f.Special == "config:remove" || f.Special == "config:pick" || f.Special == "config:name":
 		return m.saveSetting(f)
 	case strings.HasPrefix(f.Special, "explore:"):
 		return m.explore(strings.TrimPrefix(f.Special, "explore:"), false)

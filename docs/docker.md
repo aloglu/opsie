@@ -14,7 +14,7 @@ All designs show the same data and support the same actions.
 
 ## Containers and projects
 
-Press `enter` (or tap) on any app or container to view its 24-hour CPU history (recorded by [background checks](background-checks.md)), image, ports, restart count, network throughput, log size, and public hostnames.
+Press `enter` (or tap) on any app or container to view its CPU history for up to 24 hours (recorded by [background checks](background-checks.md)), image, ports, restart count, network throughput, log size, and public hostnames.
 
 ### Container actions
 
@@ -43,11 +43,52 @@ The confirmation lists every step in order:
 
 The same screen then shows each step as it runs. If any step fails, opsie stops immediately and explains why. A failed backup aborts the update before touching the running containers. **Retry** continues from the failed step (or recreates the containers again if only the health check failed), and **Roll back** returns to the previous images when they are still available. The confirmation also shows the equivalent manual commands.
 
+## Roll back after an update
+
+An update can work and still be one you don't want. opsie writes down which images an app ran before each update, including updates made by AI agents over MCP. To go back:
+
+- Open the app and select **Roll back** (`c`), or select it on the screen of the update that just finished.
+- opsie asks first, names the version it goes back to, and says when the app was last backed up before the update.
+- It points the image names back to the old images and recreates the containers.
+
+What to know:
+
+- **The data stays as it is now.** An older version can't always read what a newer one saved. If the app doesn't start, restore the backup from before the update.
+- **The old images must still be on the server.** Any cleanup in [Disk cleanup](#disk-cleanup) removes them. opsie names the apps this affects.
+- opsie doesn't suggest the update you left again. It suggests the next one. **Update** is still there if you want the same one.
+- Only the last update can be rolled back. Updates made outside opsie are not known.
+- It is for image tags that move, such as `latest`. If you changed the version in the Compose file, change it back there and select **Update**.
+
+## Scheduled updates
+
+opsie can update apps for you every night. This is off until you choose an app.
+
+To turn it on, open the app and select **Schedule updates**. **Unschedule updates** turns it off again. To choose several apps at once, open **Settings → Updates → Scheduled apps** and tick them. **Update time** is next to it (`apps` and `at` under `[updates]`).
+
+[Background checks](background-checks.md) must be on, because the background service makes the updates. Each night at `04:30`, for each app you chose, it does this:
+
+1. Checks for newer images. If there are none, it stops here.
+2. Backs up the app.
+3. Downloads the new images and starts the app on them.
+4. Waits up to 10 minutes for the app to work again. Every container that ran before must run, the sites that answered before must answer, and nothing may restart over and over for 1 minute after that.
+5. If the app does not work, goes back to the images it ran before.
+
+You get one message about the night if an app was updated, went back, or was skipped. During `quiet_hours` it waits until they end, unless an app is broken. The app's **Details** and **Scheduled updates** on **Overview** show the last result.
+
+What to know:
+
+- **Going back does not undo changes to the data**, as with [Roll back](#roll-back-after-an-update). If a new version changed the data and the old one cannot read it, restore the backup from before the update. opsie sends an alert when the app does not work after it goes back.
+- opsie does not try an update again after it goes back from it, or after you roll it back. It waits for the next one.
+- opsie skips an app that is stopped, already has a problem, has no room for the update, or cannot be backed up. You are told once, not every night.
+- Each update keeps one more backup of the app. Older backups are deleted as set in **Retention**.
+- Only new images are found. If the Compose file names an exact version, such as `app:2.4.1`, nothing changes until you edit it. Images that you build yourself are not rebuilt.
+- opsie cannot see every problem. A site that answers can still have a broken page. Leave out the apps that you want to watch while they update.
+
 ## Image update checks
 
 Every 6 hours, opsie checks image registries (Docker Hub, GitHub Container Registry, and others) to see if your running image tags point to newer digests.
 
-- opsie compares digests only; it never downloads images automatically.
+- opsie compares digests only. It downloads new images only when you update an app, or for apps with [scheduled updates](#scheduled-updates).
 - Locally built images are skipped.
 - Apps with newer images are marked **update** on Services and listed in **Settings → Updates**.
 - Disable this check in **Settings → Updates → Image checks** (`[images] check = false`).
@@ -63,7 +104,7 @@ Open a row to see unused images and choose a cleanup action:
 - **Deep clean:** Also removes stopped containers (listed by name) and unused networks, plus any images that become unused.
 
 > [!NOTE]
-> opsie never deletes Docker volumes during cleanup.
+> opsie never deletes Docker volumes during cleanup. Every cleanup does remove the images that an app could be [rolled back](#roll-back-after-an-update) to.
 
 ## Public ports bypassing the firewall
 

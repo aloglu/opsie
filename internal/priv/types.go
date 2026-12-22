@@ -101,6 +101,8 @@ type Preflight struct {
 	// of the project's current images.
 	Free, Images uint64
 	MemAvailable uint64
+	// Missing are the images that were asked about and aren't on the server.
+	Missing []string
 }
 
 // DiskUsage is one row of `docker system df`.

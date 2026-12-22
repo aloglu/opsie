@@ -39,7 +39,12 @@ func (m *Model) triedChart() design.Chart {
 		c.Values = append(c.Values, float64(n)/float64(max(top, 10)))
 	}
 	if m.timed() && !m.live() {
-		c.Figure, c.Note = fmt.Sprint(counts[min(max(int(m.moment.Sub(from)/s.step), 0), len(counts)-1)]), "in those 5 minutes"
+		n := 0
+		first, last := m.thenSteps(s)
+		for _, k := range counts[first : last+1] {
+			n += k
+		}
+		c.Figure, c.Note = fmt.Sprint(n), "in those 10 minutes"
 	}
 	return c
 }
@@ -221,35 +226,50 @@ func (m *Model) keysTable() design.Table {
 func (m *Model) protectionTable() design.Table {
 	f := m.facts
 	t := design.Table{Title: "Protection"}
-	add := func(id, name, text string, ok bool) {
-		row := design.Line{ID: id, Name: name, Text: text}
-		if !ok {
+	const (
+		neither = iota // good nor bad
+		safe
+		open
+	)
+	add := func(id, name, text string, how int) {
+		row := design.Line{ID: id, Name: name, Text: text, Fine: how == safe}
+		if how == open {
 			row.Level = design.Warn
 		}
 		t.Rows = append(t.Rows, row)
 	}
+	closed := func(is bool) int {
+		if is {
+			return safe
+		}
+		return open
+	}
 	r := f.Rules
 	switch {
 	case f.RulesErr != "":
-		add("fw", "Firewall", f.RulesErr, true)
+		add("fw", "Firewall", f.RulesErr, neither)
 	case !r.Installed && f.Firewall.Tool == "nftables":
-		add("fw", "Firewall", "nftables, which opsie doesn't change", true)
+		add("fw", "Firewall", "nftables, which opsie doesn't change", neither)
 	case !r.Installed:
-		add("fw", "Firewall", "none", false)
+		add("fw", "Firewall", "none", open)
 	case !r.Active:
-		add("fw", "Firewall", "off", false)
+		add("fw", "Firewall", "off", open)
 	default:
-		add("fw", "Firewall", "on, "+strings.TrimSuffix(firstPolicy(r.Default), " (incoming)")+" incoming", true)
+		add("fw", "Firewall", "on, "+strings.TrimSuffix(firstPolicy(r.Default), " (incoming)")+" incoming", safe)
 	}
 	if f.SSHDErr != "" {
-		add("ssh:passwords", "Password login", f.SSHDErr, true)
+		add("ssh:passwords", "Password login", f.SSHDErr, neither)
 	} else {
 		on := health.PasswordsOn(f)
-		add("ssh:passwords", "Password login", map[bool]string{true: "on", false: "off"}[on], !on)
+		add("ssh:passwords", "Password login", map[bool]string{true: "on", false: "off"}[on], closed(!on))
 		root := f.SSHD["permitrootlogin"]
-		add("ssh:root", "Root login", rootWord(root), root != "yes")
+		add("ssh:root", "Root login", rootWord(root), closed(root != "yes"))
 	}
-	add("sudo", "sudo", map[bool]string{true: "needs no password", false: "asks for a password"}[f.PasswordlessSudo], true)
+	if f.PasswordlessSudo {
+		add("sudo", "sudo", "needs no password", neither)
+	} else {
+		add("sudo", "sudo", "asks for a password", safe)
+	}
 	if f.Fail2banErr == "" {
 		switch f2b := f.Fail2ban; {
 		case f2b.Running:
@@ -257,11 +277,11 @@ func (m *Model) protectionTable() design.Table {
 			for _, j := range f2b.Jails {
 				banned += len(j.Banned)
 			}
-			add("f2b", "fail2ban", fmt.Sprintf("on, %d blocked", banned), true)
+			add("f2b", "fail2ban", fmt.Sprintf("on, %d blocked", banned), safe)
 		case f2b.Installed:
-			add("f2b", "fail2ban", "stopped", false)
+			add("f2b", "fail2ban", "stopped", open)
 		default:
-			add("f2b", "fail2ban", "not installed", true)
+			add("f2b", "fail2ban", "not installed", neither)
 		}
 	}
 	return t

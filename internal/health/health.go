@@ -51,6 +51,12 @@ type Result struct {
 	Status  Status `json:"status"`
 	Title   string `json:"title"`
 	Summary string `json:"summary,omitempty"`
+	// Says is what's wrong in a sentence of its own, for where the title and
+	// the summary aren't next to each other in a list, like an alert: "Disk /
+	// is 95% full". Over is what's said once it isn't so any more. See Sentence
+	// and Settled.
+	Says string `json:"-"`
+	Over string `json:"-"`
 	// Detail explains the result in a few sentences.
 	Detail []string `json:"detail,omitempty"`
 	Fixes  []Fix    `json:"fixes,omitempty"`
@@ -143,6 +149,11 @@ type Readings struct {
 	// Nightly is the nightly backup setup, when it's known.
 	Nightly     Nightly
 	HaveNightly bool
+	// Updates are the scheduled updates of apps, known when that is.
+	Updates Updates
+	// Saved is which backups there are, when they could be looked at.
+	Saved     Saved
+	HaveSaved bool
 	// Spending is what the services paid by use said, when they've been
 	// asked.
 	Spending Spending
@@ -186,6 +197,10 @@ func Evaluate(in Readings) []Result {
 			now = in.Facts.At
 		}
 		add(nightlyBackups(in.Nightly, now)...)
+		add(appUpdates(in.Updates, now)...)
+	}
+	if in.HaveSaved && in.HaveFacts {
+		add(unsaved(in.Facts, in.Nightly, in.Saved, in.Facts.At)...)
 	}
 	add(spending(in.Spending)...)
 	if in.HaveWatcher && in.HaveFacts {
@@ -243,11 +258,12 @@ func load(s metrics.Snapshot, t config.Thresholds) Result {
 			fmt.Sprintf("That's %.2f per core. Above %.1f per core, work starts waiting for the CPU.", perCore, t.LoadWarn),
 		},
 	}
+	r.Over = "The CPU has calmed down"
 	switch {
 	case perCore >= t.LoadCrit:
-		r.Status = Crit
+		r.Status, r.Says = Crit, "The CPU has far too much to do"
 	case perCore >= t.LoadWarn:
-		r.Status = Warn
+		r.Status, r.Says = Warn, "The CPU has too much to do"
 	}
 	return r
 }
@@ -258,6 +274,7 @@ func memory(s metrics.Snapshot, t config.Thresholds) Result {
 		Summary: fmt.Sprintf("%.0f%% used", s.Mem.Percent),
 		Detail: []string{fmt.Sprintf("%s of %s in use, %s available. Caches the kernel can free aren't counted as used.",
 			human.Bytes(s.Mem.Used), human.Bytes(s.Mem.Total), human.Bytes(s.Mem.Available))},
+		Says: fmt.Sprintf("Memory is %.0f%% full", s.Mem.Percent), Over: "Memory has room again",
 	}
 	switch {
 	case s.Mem.Percent >= t.MemoryCrit:
@@ -278,6 +295,7 @@ func swap(s metrics.Snapshot, t config.Thresholds) []Result {
 		Summary: fmt.Sprintf("%.0f%% used", s.Swap.Percent),
 		Detail: []string{fmt.Sprintf("%s of %s swap in use. Heavy swapping makes everything slow; something may be using more memory than the server has.",
 			human.Bytes(s.Swap.Used), human.Bytes(s.Swap.Total))},
+		Says: fmt.Sprintf("Swap is %.0f%% full", s.Swap.Percent), Over: "Swap has room again",
 	}}
 }
 
@@ -286,6 +304,7 @@ func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 	for _, d := range s.Stuck {
 		out = append(out, Result{
 			ID: "disk:" + d.Mount, Status: Crit, Title: "Disk " + d.Mount, Summary: d.Err,
+			Says: "Disk " + d.Mount + " " + d.Err, Over: "Disk " + d.Mount + " answers again",
 			Detail: []string{fmt.Sprintf("%s (%s) is mounted on %s, but %s.", d.Device, d.FSType, d.Mount, d.Err),
 				"That's usually a network drive whose server is gone, or a disk that's failing. Whatever uses it waits or fails until it's back or unmounted."},
 		})
@@ -297,6 +316,7 @@ func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 			Detail: []string{fmt.Sprintf("%s of %s used on %s (%s).",
 				human.Bytes(d.Used), human.Bytes(d.Total), d.Device, d.FSType)},
 			Fixes: []Fix{{Label: "Explore", Special: "explore:" + d.Mount}, {Label: "Clean up", Full: "Free up space", Special: "clean"}},
+			Says:  fmt.Sprintf("Disk %s is %.0f%% full", d.Mount, d.Percent), Over: "Disk " + d.Mount + " has room again",
 		}
 		switch {
 		case d.Percent >= t.DiskCrit:
@@ -309,6 +329,7 @@ func disks(s metrics.Snapshot, t config.Thresholds) []Result {
 		if d.InodePercent >= 90 && r.Status < Warn {
 			r.Status = Warn
 			r.Summary = fmt.Sprintf("%.0f%% of inodes", d.InodePercent)
+			r.Says = "Disk " + d.Mount + " can't take many more files"
 			what := fmt.Sprintf("%.0f%% of its inodes are used. At 100%% no new files can be made", d.InodePercent)
 			if d.InodePercent > 99.95 {
 				what = "No inodes are left, so no new files can be made"
@@ -331,7 +352,7 @@ func services(f facts.Facts) []Result {
 	var out []Result
 	for _, unit := range f.FailedUnits {
 		out = append(out, Result{
-			ID: "unit:" + unit, Status: Crit, Title: unit, Summary: "failed",
+			ID: "unit:" + unit, Status: Crit, Title: unit, Summary: "failed", Says: unit + " failed",
 			Detail: []string{
 				"This systemd unit stopped with an error.",
 				"Restarting tries it again. Reset forgets the failure without starting it, for units you don't need.",
@@ -388,6 +409,7 @@ func containers(f facts.Facts) []Result {
 		if f.DockerDown {
 			args := map[string]string{"unit": "docker.service"}
 			return []Result{{ID: "docker:down", Status: Crit, Title: "Docker", Summary: "isn't answering", Covers: covers,
+				Says: "Docker isn't answering", Over: "Docker answers again",
 				Detail: []string{"Docker is set to run here but doesn't answer, so its apps can't be checked, and may be down: " + f.DockerErr + "."},
 				Fixes: []Fix{
 					{Label: "Restart", Full: "Restart Docker", Op: "unit.restart", Args: args, Danger: true, Done: "Restarted Docker",
@@ -415,11 +437,11 @@ func containers(f facts.Facts) []Result {
 		}
 		switch {
 		case c.State == "running" && c.Health == "unhealthy":
-			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "unhealthy",
+			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "unhealthy", Says: c.Name + " is unhealthy",
 				Detail: append([]string{"The container is running but failing its health check."}, about...),
 				Fixes:  []Fix{logs, restart}})
 		case c.State == "restarting":
-			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "restart loop",
+			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "restart loop", Says: c.Name + " keeps restarting",
 				Detail: append([]string{fmt.Sprintf("The container keeps crashing and Docker keeps restarting it (%d times so far). Its logs usually say why.", c.Restarts)}, about...),
 				Fixes:  []Fix{logs, restart}})
 		case c.Crashed():
@@ -427,14 +449,14 @@ func containers(f facts.Facts) []Result {
 			if c.OOM {
 				why = "The container was killed for using too much memory."
 			}
-			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: "crashed", Alike: "containers crashed", Of: c.Name,
+			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: "crashed", Says: c.Name + " crashed", Alike: "containers crashed", Of: c.Name,
 				Detail: append([]string{why}, about...),
 				Fixes:  []Fix{logs, {Label: "Start", Op: "docker.start", Args: map[string]string{"container": c.Name}, Done: "Started " + c.Name}}})
 		case c.State == "dead":
-			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "dead",
+			out = append(out, Result{ID: "ctr:" + c.Name, Status: Crit, Title: c.Name, Summary: "dead", Says: c.Name + " is stuck",
 				Detail: append([]string{"Docker couldn't stop or remove this container cleanly."}, about...)})
 		case c.State == "running" && c.Restarts >= restartWarn:
-			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: fmt.Sprintf("restarted %d times", c.Restarts), Alike: "containers crash now and then", Of: c.Name,
+			out = append(out, Result{ID: "ctr:" + c.Name, Status: Warn, Title: c.Name, Summary: fmt.Sprintf("restarted %d times", c.Restarts), Says: c.Name + " crashes now and then", Alike: "containers crash now and then", Of: c.Name,
 				Detail: append([]string{fmt.Sprintf("Docker has restarted it %d times since it was made, so it crashes now and then. Restarting it yourself resets the count.", c.Restarts)}, about...),
 				Fixes:  []Fix{logs, restart}})
 		}
@@ -486,6 +508,7 @@ func reboot(f facts.Facts) Result {
 	}
 	return Result{
 		ID: "reboot", Status: Warn, Title: "Restart", Summary: summary, Detail: detail,
+		Says: "The server needs a restart", Over: "The server no longer needs a restart",
 		Fixes: PowerFixes(f),
 	}
 }
@@ -507,10 +530,12 @@ func sshLogin(f facts.Facts) []Result {
 			why += " Add an SSH key for " + f.User + " first (on the Security page), then passwords can be turned off without locking you out."
 		}
 		out = append(out, Result{ID: "ssh:passwords", Status: Warn, Title: "SSH allows passwords", Summary: "on",
+			Says: "SSH allows passwords", Over: "SSH no longer allows passwords",
 			Detail: append([]string{why}, detail...), Fixes: PasswordFixes(f)})
 	}
 	if rootLogin == "yes" {
 		out = append(out, Result{ID: "ssh:root", Status: Warn, Title: "SSH root password login", Summary: "allowed",
+			Says: "Root can log in with a password", Over: "Root can no longer log in with a password",
 			Detail: append([]string{"Root can log in with a password. Allowing root only with a key, or not at all, is safer."}, detail...), Fixes: RootFixes(f)})
 	}
 	if len(out) == 0 {
@@ -562,9 +587,11 @@ func firewall(f facts.Facts) Result {
 		return Result{ID: "firewall", Status: Unknown, Title: "Firewall", Summary: f.FirewallErr, Detail: []string{"The firewall couldn't be checked: " + f.FirewallErr + "."}}
 	case fw.Tool == "":
 		return Result{ID: "firewall", Status: Warn, Title: "Firewall", Summary: "none",
+			Says: "The server has no firewall", Over: "The firewall is on",
 			Detail: []string{"No firewall: every listening port can be reached from the internet."}, Fixes: FirewallFixes(f)}
 	case !fw.Active:
 		return Result{ID: "firewall", Status: Warn, Title: "Firewall", Summary: fw.Tool + " is off",
+			Says: "The firewall is off", Over: "The firewall is on",
 			Detail: []string{fw.Tool + " is installed but not active, so every listening port is reachable from the internet."}, Fixes: FirewallFixes(f)}
 	}
 	detail := []string{fmt.Sprintf("%s is active with %s.", fw.Tool, human.Plural(fw.Rules, "rule", "rules"))}
@@ -576,17 +603,17 @@ func firewall(f facts.Facts) Result {
 
 func clock(f facts.Facts) Result {
 	t := f.Time
-	r := Result{ID: "clock", Status: OK, Title: "Clock", Summary: "synced · " + t.Timezone}
+	r := Result{ID: "clock", Status: OK, Title: "Clock", Summary: "synced · " + t.Timezone, Over: "The clock is in sync again"}
 	switch {
 	case !t.Known:
 		r.Status, r.Summary = Unknown, "unknown"
 		r.Detail = []string{"timedatectl isn't available, so time sync couldn't be checked."}
 	case !t.NTP:
-		r.Status, r.Summary = Warn, "sync off"
+		r.Status, r.Summary, r.Says = Warn, "sync off", "The clock isn't kept in sync"
 		r.Detail = []string{"Network time sync is off, so the clock will drift. TLS, logs and scheduled jobs all depend on the right time."}
 		r.Fixes = []Fix{{Label: "Sync time", Full: "Turn on time sync", Op: "time.ntp-on", Done: "Time sync is on"}}
 	case !t.Synced:
-		r.Status, r.Summary = Warn, "not synced"
+		r.Status, r.Summary, r.Says = Warn, "not synced", "The clock isn't in sync"
 		r.Detail = []string{"Time sync hasn't reached a time server yet. If this lasts, check outgoing NTP (UDP 123) isn't blocked."}
 	default:
 		r.Detail = []string{"The clock is synchronized with network time. Timezone: " + t.Timezone + "."}

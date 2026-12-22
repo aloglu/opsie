@@ -34,6 +34,41 @@ func (s *series) push(v float64) {
 	}
 }
 
+// add is a reading that n beats went by for, or if that's none, a later one of
+// the last beat.
+func (s *series) add(v float64, n int) {
+	if n < 1 && len(*s) > 0 {
+		(*s)[len(*s)-1] = v
+		return
+	}
+	for range max(n, 1) {
+		s.push(v)
+	}
+}
+
+// beats counts the times readings are due: every live chart has one column for
+// each, so that a second is as wide in all of them, also when readings came
+// late or, while the window isn't looked at, less often.
+type beats struct {
+	every time.Duration
+	last  int64
+}
+
+// pass takes in that there's a reading, and returns how many beats went by
+// since the one before.
+func (b *beats) pass(now time.Time, every time.Duration) int {
+	if every <= 0 {
+		every = time.Second
+	}
+	at := now.UnixNano() / int64(every)
+	n := at - b.last
+	if b.last == 0 || b.every != every || n < 0 {
+		n = 1
+	}
+	b.every, b.last = every, at
+	return int(min(n, historyLen))
+}
+
 // Model is the dashboard.
 type Model struct {
 	env *app.Env
@@ -59,6 +94,8 @@ type Model struct {
 	mv *moveState
 	// tails are the last lines of the logs that details showed.
 	tails map[string]tailEntry
+	// valued are the settings, as last worked out.
+	valued valuesRead
 	// audit is the action log, as last read.
 	audit auditCache
 	// net is the interfaces and speed tests; agents the AI agents' usage.
@@ -110,11 +147,14 @@ type Model struct {
 	watcher     health.Watcher
 	haveWatcher bool
 	history     []watch.Event
+	past        pastState
 
 	tab   tabID
 	lists [tabCount]list
-	// moment is the time the page shows, or zero for now.
-	moment time.Time
+	// when is the time that's shown: the page's, or once you moved through
+	// time in what's open over it, that. page then is the page's own.
+	when
+	page *when
 	// menu is set while a phone's menu is open, and menuPage is the page
 	// selected in it.
 	menu     bool
@@ -156,12 +196,16 @@ type Model struct {
 	// painter draws on the terminal. Without one the view is text.
 	painter *design.Painter
 	// made is what was worked out for the frame that's being drawn: see once.
-	made map[string]any
+	made map[madeKey]any
 	// targets are what can be tapped, as last drawn.
 	targets []design.Target
-	// held is the first and the last column of the chart that's being dragged
-	// along: what's under the pointer then is of no matter.
-	held *[2]int
+	// beats counts the server's own readings, and tapes are what each app and
+	// service used at each of them.
+	beats beats
+	tapes map[string]*tape
+	// held is the chart that's being dragged along: what's under the pointer
+	// then is of no matter.
+	held *grip
 }
 
 type flashKind int
@@ -315,6 +359,11 @@ func (m *Model) refreshEvery() time.Duration {
 	return d
 }
 
+// beatEvery is how much time a column of a live chart is.
+func (m *Model) beatEvery() time.Duration {
+	return time.Duration(m.env.Config.RefreshSeconds * float64(time.Second))
+}
+
 // beat is how long until everything that's live is read next. It's the same
 // moment for all of it, so the screen changes once and not bit by bit.
 func (m *Model) beat() time.Duration {
@@ -446,7 +495,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.motion.before(msg, m.refreshEvery()) {
 		if !m.motion.again {
 			// Until it's drawn nothing changes.
-			m.made = map[string]any{}
+			m.made = map[madeKey]any{}
 			m.syncLists()
 		}
 		return m, m.motion.next()
@@ -459,6 +508,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	model, cmd := m.update(msg)
+	m.uncovered()
 	switch msg.(type) {
 	case tea.KeyPressMsg, tea.MouseMsg:
 	default:
@@ -546,16 +596,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sampleMsg:
 		s := metrics.Snapshot(msg)
 		m.snap, m.haveSnap = s, true
-		m.cpu.push(s.CPU)
-		m.mem.push(s.Mem.Percent)
-		m.swap.push(s.Swap.Percent)
+		n := m.beats.pass(time.Now(), m.beatEvery())
+		m.cpu.add(s.CPU, n)
+		m.mem.add(s.Mem.Percent, n)
+		m.swap.add(s.Swap.Percent, n)
 		if s.Net.Ready {
-			m.rx.push(s.Net.RxRate)
-			m.tx.push(s.Net.TxRate)
+			m.rx.add(s.Net.RxRate, n)
+			m.tx.add(s.Net.TxRate, n)
 		}
 		if s.IO.Ready {
-			m.rd.push(s.IO.ReadRate)
-			m.wr.push(s.IO.WriteRate)
+			m.rd.add(s.IO.ReadRate, n)
+			m.wr.add(s.IO.WriteRate, n)
 		}
 		m.evaluate()
 		return m, m.sampleLater()
@@ -627,6 +678,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.checkingOnline = false
 		f := facts.Facts(msg)
 		m.facts.Images, m.facts.Sites, m.facts.ImageChecks = f.Images, f.Sites, f.ImageChecks
+		m.skipLeft()
 		m.freshFacts()
 		m.evaluate()
 		// A check you asked for says what it found once all of it is in:
@@ -662,6 +714,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case backupsMsg:
 		m.backupsUpdated(msg)
+		m.evaluate()
 		return m, nil
 	case tailMsg:
 		m.tailRead(msg)
@@ -842,7 +895,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // evaluate reruns the checklist, keeping the same items selected.
 func (m *Model) evaluate() {
-	m.results = health.Evaluate(health.Readings{
+	m.results = health.Evaluate(m.healthReadings())
+	m.syncLists()
+}
+
+// healthReadings are what the checklist is made from.
+func (m *Model) healthReadings() health.Readings {
+	return health.Readings{
 		Snap: m.snap, HaveSnap: m.haveSnap,
 		Facts: m.facts, HaveFacts: m.haveFacts,
 		Thresholds:  m.env.Config.Thresholds,
@@ -858,9 +917,11 @@ func (m *Model) evaluate() {
 			Running: m.watcher.Running(m.now),
 		},
 		HaveNightly: m.haveWatcher,
+		Updates:     m.appUpdates(),
+		Saved:       health.Saved{Last: priv.LastOf(m.bk.b.List), Skip: m.env.Config.Backup.Skip, Keep: m.env.Config.Backup.Keep},
+		HaveSaved:   !m.bk.at.IsZero() && m.bk.err == "",
 		Spending:    m.spending(),
-	})
-	m.syncLists()
+	}
 }
 
 func (m *Model) setFlash(text string, kind flashKind, d time.Duration) tea.Cmd {

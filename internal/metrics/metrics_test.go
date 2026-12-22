@@ -15,7 +15,8 @@ func TestDiskRates(t *testing.T) {
  253       0 dm-0 100 0 2000 50 200 0 4000 90 0 1000 140 0 0 0 0 0 0
 `
 	whole := func(name string) bool { return name != "sda1" }
-	first := parseDiskstats(stats, whole)
+	first := map[string]diskCount{}
+	parseDiskstats([]byte(stats), whole, first)
 	if len(first) != 2 || first["sda"].read != 2000*512 || first["sda"].written != 4000*512 || first["nvme0n1"].busyMs != 400 {
 		t.Fatalf("partitions, loops and mapped devices aren't disks: %+v", first)
 	}

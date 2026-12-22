@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/aloglu/opsie/internal/term"
@@ -29,8 +32,6 @@ type setting struct {
 	// kind is "choice" (pick from options) or an input kind for checkInput.
 	kind    string
 	options []string
-	// integer settings are written without a decimal point.
-	integer bool
 	// boolean choices are "on" and "off", written as true and false.
 	boolean bool
 	secret  bool
@@ -50,6 +51,10 @@ type setting struct {
 	asks string
 	// says is what comes of each of its options, where their names don't.
 	says map[string]string
+	// note is said of it in its section, in a few words, where says has none.
+	note string
+	// each is what a list is of, like "app".
+	each string
 	// hidden settings are changed from another screen.
 	hidden bool
 }
@@ -64,90 +69,95 @@ type settingGroup struct {
 // sites, and a figure to warn at with the figures of the same thing.
 var settingGroups = []settingGroup{
 	{"Customize", []setting{
-		{key: "design", label: "Design", kind: "choice", options: all.Names(), help: "How everything is drawn. What's on a page, and the keys, are the same in all of them."},
+		{key: "design", note: "how everything is drawn", label: "Design", kind: "choice", options: all.Names(), help: "How everything is drawn. What's on a page, and the keys, are the same in all of them."},
 		{key: "motion", label: "Animations", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "How figures and charts go to each new reading.",
-			says: map[string]string{"on": "they glide", "off": "they jump: less CPU and less data"}},
+			says: map[string]string{"on": "they glide", "off": "they jump: less CPU and data"}},
 		{key: "graphs", label: "Graph range", kind: "choice", options: graphRanges, help: "What the graphs show. h changes it on a page.",
-			says: map[string]string{"live": "the latest readings", "12h": "the last 12 hours", "24h": "the last 24 hours"}},
-		{key: "refresh_seconds", label: "Refresh interval", kind: "number:0.5:60", unit: "second", help: "Seconds, for CPU, memory and network."},
+			says: map[string]string{"live": "the latest readings", "1h": "the last hour", "12h": "the last 12 hours", "24h": "the last 24 hours", "7d": "the last 7 days"}},
+		{key: "refresh_seconds", note: "CPU, memory and network", label: "Refresh interval", kind: "number:0.5:60", unit: "second", help: "Seconds, for CPU, memory and network."},
 	}},
 	{"Updates", []setting{
 		{key: "images.check", label: "Image checks", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Asks the registries whether your images have newer versions. Never downloads.",
 			says: map[string]string{"on": "every six hours", "off": "they aren't asked"}},
+		{key: "updates.apps", each: "app", note: "at night, after a backup", label: "Scheduled apps", full: "Scheduled updates", kind: "list", optional: true, placeholder: "sync, wiki", help: "Apps updated every night if something new is out. Each is backed up first, and goes back if the new version doesn't work."},
+		{key: "updates.at", note: "server time", label: "Update time", kind: "clock", help: "Server time. If the server was off, they run when it's back within two hours."},
 	}},
 	{thresholdsTitle, []setting{
-		{key: "thresholds.disk_warn", label: "Disk warning", kind: "number:1:100", help: "Percent used."},
-		{key: "thresholds.disk_crit", label: "Disk problem", kind: "number:1:100", help: "Percent used."},
-		{key: "thresholds.memory_warn", label: "Memory warning", kind: "number:1:100", help: "Percent in use."},
-		{key: "thresholds.memory_crit", label: "Memory problem", kind: "number:1:100", help: "Percent in use."},
-		{key: "thresholds.swap_warn", label: "Swap warning", kind: "number:1:100", help: "Percent in use."},
-		{key: "thresholds.load_warn", label: "Load warning", kind: "number:0.1:100", help: "Load per core. 1 means every core is busy."},
-		{key: "thresholds.load_crit", label: "Load problem", kind: "number:0.1:100", help: "Load per core."},
+		{key: "thresholds.disk_warn", label: "Disk warning", kind: "number:1:100", unit: "%", help: "A warning when a disk is this full."},
+		{key: "thresholds.disk_crit", label: "Disk problem", kind: "number:1:100", unit: "%", help: "A problem when a disk is this full."},
+		{key: "thresholds.memory_warn", label: "Memory warning", kind: "number:1:100", unit: "%", help: "A warning when this much memory is in use."},
+		{key: "thresholds.memory_crit", label: "Memory problem", kind: "number:1:100", unit: "%", help: "A problem when this much memory is in use."},
+		{key: "thresholds.swap_warn", label: "Swap warning", kind: "number:1:100", unit: "%", help: "A warning when this much swap is in use."},
+		{key: "thresholds.load_warn", label: "Load warning", kind: "number:0.1:100", help: "A warning at this load per core. 1 means every core is busy."},
+		{key: "thresholds.load_crit", label: "Load problem", kind: "number:0.1:100", help: "A problem at this load per core. 1 means every core is busy."},
 	}},
 	{"Rules", []setting{
 		{key: "notify.level", label: "Minimum level", full: "Minimum alert level", kind: "choice", options: []string{"warn", "crit"}, help: "What's sent.",
 			says: map[string]string{"warn": "warnings and problems", "crit": "problems only"}},
 		{key: "notify.logins", label: "SSH logins", kind: "choice", options: []string{"new", "all", "off"}, help: "Which logins are sent. An address is new if it wasn't seen in three months.",
 			says: map[string]string{"new": "from a new address", "all": "every login", "off": "none"}},
-		{key: "notify.quiet_hours", label: "Quiet hours", kind: "hours", optional: true, placeholder: "23:00-08:00", help: "Only problems are sent in these hours, server time."},
-		{key: "notify.repeat_hours", label: "Reminder interval", kind: "number:0:720", zero: "never", unit: "hour", help: "Hours before a problem that's still there is sent again. 0 never."},
-		{key: "notify.weekly", label: "Weekly summary", kind: "weekly", optional: true, placeholder: "sun 18:00", help: "When to send the week's summary, like sun 18:00. Clear it to stop."},
+		{key: "notify.quiet_hours", note: "only problems get through", label: "Quiet hours", kind: "hours", optional: true, placeholder: "23:00-08:00", help: "Only problems are sent in these hours, server time."},
+		{key: "notify.repeat_hours", note: "while it's still wrong", label: "Reminder interval", kind: "number:0:720", zero: "never", unit: "hour", help: "Hours before a problem that's still there is sent again. 0 never."},
+		{key: "notify.weekly", note: "how the week was", label: "Weekly summary", kind: "weekly", optional: true, placeholder: "sun 18:00", help: "When to send the week's summary, like sun 18:00. Clear it to stop."},
+		{key: heartbeatKey, note: "from a service outside", label: "Server-down alert", kind: "url", optional: true, placeholder: "https://hc-ping.com/your-check", help: "The ping address of a service outside this server, such as healthchecks.io. opsie asks for it every minute. When that stops, the service alerts you."},
 	}},
 	{"Channels", []setting{
-		{key: "notify.ntfy_url", label: "ntfy topic", kind: "url", optional: true, placeholder: "https://ntfy.sh/a-long-secret-name", help: "Anyone with the address can read it: make the name long and random."},
-		{key: "notify.ntfy_token", label: "ntfy token", kind: "text", secret: true, optional: true, placeholder: "tk_…", help: "Only for an ntfy server that needs a login."},
-		{key: "notify.telegram_token", label: "Telegram bot", kind: "text", secret: true, optional: true, placeholder: "123456:ABC-DEF…", help: "From @BotFather. Message the bot once so it can post to you."},
-		{key: "notify.telegram_chat", label: "Telegram chat", kind: "chat", optional: true, placeholder: "123456789", help: "Your chat's number, a group's (-100…), or @channel."},
-		{key: "notify.webhook_url", label: "Webhook", kind: "url", optional: true, placeholder: "https://example.com/hook", help: "Gets a JSON POST for every alert."},
+		{key: "notify.ntfy_url", note: "push to your phone", label: "ntfy topic", kind: "url", optional: true, placeholder: "https://ntfy.sh/a-long-secret-name", help: "Anyone with the address can read it: make the name long and random."},
+		{key: "notify.ntfy_token", note: "if the topic needs one", label: "ntfy token", kind: "text", secret: true, optional: true, placeholder: "tk_…", help: "Only for an ntfy server that needs a login."},
+		{key: "notify.telegram_token", note: "a bot of your own", label: "Telegram bot", kind: "text", secret: true, optional: true, placeholder: "123456:ABC-DEF…", help: "From @BotFather. Message the bot once so it can post to you."},
+		{key: "notify.telegram_chat", note: "where it writes to", label: "Telegram chat", kind: "chat", optional: true, placeholder: "123456789", help: "Your chat's number, a group's (-100…), or @channel."},
+		{key: "notify.webhook_url", note: "a JSON POST for each alert", label: "Webhook", kind: "url", optional: true, placeholder: "https://example.com/hook", help: "Gets a JSON POST for every alert."},
 	}},
 	{"Monitoring", []setting{
-		{key: "check_seconds", label: "Check interval", kind: "number:5:3600", unit: "second", integer: true, help: "Seconds. The background checks use it too."},
+		{key: "check_seconds", note: "also while opsie is closed", label: "Check interval", kind: "whole:5:3600", unit: "second", help: "Seconds. The background checks use it too."},
 	}},
 	{"Sites", []setting{
 		{key: "sites.check", label: "Site checks", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Visits every tunnel hostname and extra site, and warns when one is down or slow.",
 			says: map[string]string{"on": "they're visited", "off": "they aren't"}},
-		{key: "sites.extra", label: "Extra sites", kind: "urls", optional: true, placeholder: "https://example.com, https://status.example.com", help: "More addresses to check, separated by commas."},
-		{key: "sites.visit_minutes", label: "Check interval", full: "Site check interval", kind: "number:1:60", unit: "minute", integer: true, help: "Minutes, while a site is fine. A failing one is visited every minute."},
-		{key: "sites.slow_seconds", label: "Slow threshold", full: "Site slow threshold", kind: "number:0.5:60", unit: "second", help: "Seconds to answer before it's a warning."},
-		{key: "sites.alert_after_minutes", label: "Alert delay", full: "Site alert delay", kind: "number:0:30", zero: "at once", unit: "minute", integer: true, help: "Minutes a site must stay down or slow before an alert. 0 alerts at once."},
+		{key: "sites.extra", each: "site", note: "more addresses to visit", label: "Extra sites", kind: "urls", optional: true, placeholder: "https://example.com, https://status.example.com", help: "More addresses to check, separated by commas."},
+		{key: "sites.visit_minutes", note: "while a site is fine", label: "Check interval", full: "Site check interval", kind: "whole:1:60", unit: "minute", help: "Minutes, while a site is fine. A failing one is visited every minute."},
+		{key: "sites.slow_seconds", note: "then it's a warning", label: "Slow threshold", full: "Site slow threshold", kind: "number:0.5:60", unit: "second", help: "Seconds to answer before it's a warning."},
+		{key: "sites.alert_after_minutes", note: "so long it must stay down", label: "Alert delay", full: "Site alert delay", kind: "whole:0:30", zero: "at once", unit: "minute", help: "Minutes a site must stay down or slow before an alert. 0 alerts at once."},
 	}},
 	{"Backups", []setting{
-		{key: "backup.nightly", label: "Apps", full: "Scheduled backups", kind: "list", optional: true, placeholder: "sync, wiki", help: "Apps backed up on schedule, by project name."},
-		{key: "backup.every_days", label: "Interval", full: "Backup interval", kind: "number:1:30", unit: "day", integer: true, help: "1 is nightly, 7 weekly."},
-		{key: "backup.at", label: "Time", full: "Backup time", kind: "clock", help: "Server time. If the server was off, they run when it's back within two hours."},
+		{key: "backup.nightly", each: "app", note: "backed up on schedule", label: "Scheduled apps", full: "Scheduled backups", kind: "list", optional: true, placeholder: "sync, wiki", help: "Apps backed up on schedule."},
+		{key: "backup.skip", each: "app", note: "it's fine if they have none", label: "Exempt apps", kind: "list", optional: true, placeholder: "proxy, demo", help: "Apps that need no backup, so opsie doesn't warn that they have none."},
+		{key: "backup.every_days", note: "1 is nightly, 7 weekly", label: "Interval", full: "Backup interval", kind: "whole:1:30", unit: "day", help: "1 is nightly, 7 weekly."},
+		{key: "backup.at", note: "server time", label: "Time", full: "Backup time", kind: "clock", help: "Server time. If the server was off, they run when it's back within two hours."},
 		{key: "backup.stop", label: "Stop apps", full: "Stop apps for backups", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Whether an app is stopped while it's copied.",
 			says: map[string]string{"on": "databases are saved whole", "off": "only for apps that can't stop"}},
-		{key: "backup.dir", label: "Backup folder", kind: "text", optional: true, placeholder: "~/opsie-backups", help: "In your home, or under /mnt, /media, /srv or /var/backups."},
-		{key: "backup.keep", label: "Retention", full: "Backup retention", kind: "number:1:100", unit: "backup", typed: true, integer: true, help: "Per app. A new one deletes the oldest."},
+		{key: "backup.dir", note: "on this server", label: "Backup folder", kind: "text", optional: true, placeholder: "~/opsie-backups", help: "In your home, or under /mnt, /media, /srv or /var/backups."},
+		{key: "backup.keep", note: "per app, the oldest goes", label: "Retention", full: "Backup retention", kind: "whole:1:100", unit: "backup", typed: true, help: "Per app. A new one deletes the oldest."},
 		{key: "backup.encrypt_to", label: "Encryption key", kind: "agepub", optional: true, hidden: true},
 	}},
 	{"Remote", []setting{
-		{key: "backup.keep_remote", label: "Remote retention", kind: "number:0:1000", unit: "backup", zero: "every copy", typed: true, integer: true, help: "Per app; older ones are deleted. 0 keeps every copy. Only files opsie put there are deleted."},
-		{key: "backup.ssh", label: "SSH destination", kind: "sshdest", optional: true, placeholder: "backup@nas.example:/srv/backups/harbor", help: "Each backup is copied here with scp and your SSH key. Connect once yourself first so the host is known."},
-		{key: "backup.ssh_port", label: "SSH port", kind: "number:1:65535", typed: true, integer: true, optional: true, placeholder: "22", help: "Only if it isn't 22."},
+		{key: "backup.keep_remote", note: "per app", label: "Remote retention", kind: "whole:0:1000", unit: "backup", zero: "every copy", typed: true, help: "Per app; older ones are deleted. 0 keeps every copy. Only files opsie put there are deleted."},
+		{key: "backup.ssh", note: "a copy of each, over scp", label: "SSH destination", kind: "sshdest", optional: true, placeholder: "backup@nas.example:/srv/backups/harbor", help: "Each backup is copied here with scp and your SSH key. Connect once yourself first so the host is known."},
+		{key: "backup.ssh_port", note: "of the SSH destination", label: "SSH port", kind: "whole:1:65535", typed: true, optional: true, placeholder: "22", help: "Only if it isn't 22."},
 	}},
 	{"Object storage", []setting{
-		{key: "backup.s3.endpoint", label: "S3 or R2 endpoint", kind: "url", optional: true, placeholder: "https://s3.eu-central-003.backblazeb2.com", help: "S3-compatible: B2, R2, AWS, Wasabi or MinIO."},
-		{key: "backup.s3.region", label: "S3 region", kind: "text", optional: true, placeholder: "us-east-1", help: "Like eu-central-003 for B2, or auto for R2."},
-		{key: "backup.s3.bucket", label: "S3 bucket", kind: "text", optional: true, placeholder: "my-backups"},
-		{key: "backup.s3.prefix", label: "S3 folder", kind: "text", optional: true, placeholder: "harbor", help: "One per server, so they don't clear each other's copies."},
-		{key: "backup.s3.key_id", label: "S3 key ID", kind: "text", optional: true, help: "Write-only is safest. Remote retention also needs list and delete; restoring on a new server, list and read."},
-		{key: "backup.s3.secret", label: "S3 secret", kind: "text", secret: true, optional: true},
+		{key: "backup.s3.endpoint", note: "B2, R2, AWS, Wasabi, MinIO", label: "S3 or R2 endpoint", kind: "url", optional: true, placeholder: "https://s3.eu-central-003.backblazeb2.com", help: "S3-compatible: B2, R2, AWS, Wasabi or MinIO."},
+		{key: "backup.s3.region", note: "auto for R2", label: "S3 region", kind: "text", optional: true, placeholder: "us-east-1", help: "Like eu-central-003 for B2, or auto for R2."},
+		{key: "backup.s3.bucket", note: "where the copies go", label: "S3 bucket", kind: "text", optional: true, placeholder: "my-backups"},
+		{key: "backup.s3.prefix", note: "one per server", label: "S3 folder", kind: "text", optional: true, placeholder: "harbor", help: "One per server, so they don't clear each other's copies."},
+		{key: "backup.s3.key_id", note: "write-only is safest", label: "S3 key ID", kind: "text", optional: true, help: "Write-only is safest. Remote retention also needs list and delete; restoring on a new server, list and read."},
+		{key: "backup.s3.secret", note: "goes with the key ID", label: "S3 secret", kind: "text", secret: true, optional: true},
 	}},
 	{"System", []setting{
-		{key: "apps_dir", label: "Apps folder", kind: "text", placeholder: "~/apps", help: "One folder per app, each with a compose file."},
-		{key: "docker.public_ports", label: "Allowed ports", kind: "list", optional: true, placeholder: "game-server:27015/udp", help: "Ports opsie won't warn about, as container:port/protocol."},
+		{key: "apps_dir", note: "a folder for each app", label: "Apps folder", kind: "text", placeholder: "~/apps", help: "One folder per app, each with a compose file."},
+		{key: "logs.hide", each: "log", note: "left out of Everything", label: "Hidden logs", kind: "list", optional: true, placeholder: "minecraft, sudo", help: "Left out of Everything on Logs, by the name before their lines. " + hideKey + " hides one there."},
+		{key: "docker.public_ports", each: "port", note: "opsie doesn't warn of them", label: "Allowed ports", kind: "list", optional: true, placeholder: "game-server:27015/udp", help: "Ports that may be open to the internet: opsie doesn't warn about them."},
 	}},
 	{"Agents", []setting{
 		{key: "agents.claude_limits", label: "Claude plan limits", kind: "choice", options: []string{"on", "off"}, boolean: true, says: map[string]string{"on": "opsie asks for them", "off": "they aren't shown"},
 			help: "Reads Claude Code's login in ~/.claude to ask Anthropic for the plan's limits, at most every five minutes. The login is never changed, stored or sent elsewhere."},
-		{key: "agents.openrouter_key", label: "OpenRouter keys", kind: "list", secret: true, optional: true, placeholder: "sk-or-v1-…", help: "Shows each key's spending and limit; a management key also shows credits. Name one as name=key. Sent only to openrouter.ai."},
+		{key: "agents.openrouter_key", each: "key", note: "spending and limits", label: "OpenRouter keys", kind: "list", secret: true, optional: true, placeholder: "sk-or-v1-…", help: "Shows each key's spending and limit; a management key also shows credits. Name one as name=key. Sent only to openrouter.ai."},
 		{key: "agents.check", label: "Spending alerts", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Alerts when what a key can spend runs low.",
 			says: map[string]string{"on": "checks every fifteen minutes", "off": "only while Agents is open"}},
-		{key: "agents.low_percent", label: "Low balance", kind: "number:0:100", unit: "%", help: "Percent of a limit or of credits left before a warning."},
+		{key: "agents.low_percent", note: "left before a warning", label: "Low balance", kind: "number:0:100", unit: "%", help: "Percent of a limit or of credits left before a warning."},
 	}},
 	{"MCP", []setting{
-		{key: "mcp.listen", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337", help: "Loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, best for cloudflared in Docker), or a private IP:port."},
+		{key: "mcp.listen", note: "where agents connect", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337", help: "Loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, best for cloudflared in Docker), or a private IP:port."},
 		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents restart containers and services, run backups, install updates and block addresses.",
 			says: map[string]string{"on": "agents can do them", "off": "agents only look"},
 			asks: "Any AI agent that's signed in to opsie can then restart and stop apps and services, install updates, run backups and block addresses, without asking you first. What they do is in Logs."},
@@ -164,6 +174,46 @@ func (s setting) name() string {
 		return s.full
 	}
 	return s.label
+}
+
+// untouched are the settings when nothing is set.
+var untouched = sync.OnceValue(func() map[string]any { return config.Default().Values() })
+
+// tone is how a setting is, by its value and whether the file sets it: on or
+// off, not set, or something of your own.
+func (s setting) tone(value string, set bool) design.Tone {
+	switch {
+	case value == "" || value == "0" && s.optional:
+		return design.Unset
+	case s.boolean && value == "on":
+		return design.On
+	case s.kind == "choice" && value == "off":
+		return design.Off
+	case set && value != formatValue(untouched()[s.key]):
+		return design.Own
+	}
+	return design.Usual
+}
+
+// word is the tone of something that's on or off, and says so first.
+func wordTone(say string) design.Tone {
+	switch word, _, _ := strings.Cut(say, " "); word {
+	case "on":
+		return design.On
+	case "off":
+		return design.Off
+	case "not":
+		return design.Unset
+	}
+	return design.Own
+}
+
+// optionTone is the tone of one of a setting's options: how it would be.
+func optionTone(f health.Fix) design.Tone {
+	if f.Input != nil || f.Special != "config:set" && !strings.HasPrefix(f.Special, "motd:") {
+		return design.Usual
+	}
+	return map[string]design.Tone{"on": design.On, "off": design.Off, "warn": design.Careful, "crit": design.Drastic}[f.Label]
 }
 
 func settingFor(key string) (setting, bool) {
@@ -184,15 +234,10 @@ func (s setting) value(text string) (any, error) {
 		return text == "on", nil
 	case s.kind == "urls", s.kind == "list":
 		return splitList(text), nil
-	case strings.HasPrefix(s.kind, "number"):
-		n, err := strconv.ParseFloat(text, 64)
-		if err != nil {
-			return nil, err
-		}
-		if s.integer {
-			return int64(n), nil
-		}
-		return n, nil
+	case strings.HasPrefix(s.kind, "whole:"):
+		return strconv.ParseInt(text, 10, 64) // written without a decimal point
+	case strings.HasPrefix(s.kind, "number:"):
+		return strconv.ParseFloat(text, 64)
 	}
 	return text, nil
 }
@@ -227,6 +272,8 @@ func (s setting) say(v string) string {
 	switch {
 	case v == "0" && s.zero != "":
 		return s.zero
+	case s.perCore():
+		return v + " a core"
 	case s.unit == "" || v == "":
 		return v
 	case s.unit == "%":
@@ -274,14 +321,38 @@ func maskSecret(s string) string {
 	return "••••" + s[len(s)-4:]
 }
 
-// settingsState is what the tab shows: the effective values and which of
-// them the file sets.
-func (m *Model) settingValues() (effective, inFile map[string]any) {
-	return m.env.Config.Values(), config.FileValues(m.env.Paths.ConfigFile())
+// valuesRead is every setting's value, and of what: working them out takes
+// longer than all the rest of the page, and they rarely change.
+type valuesRead struct {
+	of          config.Config
+	text        []byte
+	all, inFile map[string]any
 }
 
-// settingTables are the settings by the title they're under. Where one is
-// the default, its row says so.
+// settingValues are the effective values, and those the file sets. They're
+// only for reading.
+func (m *Model) settingValues() (effective, inFile map[string]any) {
+	v := &m.valued
+	if v.all == nil || !reflect.DeepEqual(v.of, m.env.Config) {
+		v.of, v.all = m.env.Config, m.env.Config.Values()
+	}
+	text, _ := os.ReadFile(m.env.Paths.ConfigFile()) // none sets nothing
+	if v.inFile == nil || !bytes.Equal(text, v.text) {
+		v.text, v.inFile = text, config.FileValues(text)
+	}
+	return v.all, v.inFile
+}
+
+// about is what's said of it in its section: what comes of the value it has,
+// or what it's for.
+func (s setting) about(value string) string {
+	if s.note != "" {
+		return s.note
+	}
+	return s.says[value]
+}
+
+// settingTables are the settings by the title they're under.
 func (m *Model) settingTables() map[string]design.Table {
 	eff, file := m.settingValues()
 	out := map[string]design.Table{}
@@ -289,9 +360,10 @@ func (m *Model) settingTables() map[string]design.Table {
 		if g.title == thresholdsTitle {
 			continue
 		}
-		t := design.Table{Title: g.title}
+		t := design.Table{Title: g.title, Noted: true}
 		if g.title == "MCP" {
-			t.Rows = append(t.Rows, design.Line{ID: "set:mcp-service", Name: "Remote access", Text: m.mcpServiceWord()})
+			say := m.mcpServiceWord()
+			t.Rows = append(t.Rows, design.Line{ID: "set:mcp-service", Name: "Remote access", Text: say, Sub: "agents that run elsewhere", Tone: wordTone(say)})
 		}
 		for _, s := range g.settings {
 			if s.hidden || (s.key == "mcp.listen" && !mcpServiceInstalled()) {
@@ -299,28 +371,27 @@ func (m *Model) settingTables() map[string]design.Table {
 			}
 			v := formatValue(eff[s.key])
 			_, set := file[s.key]
-			row := design.Line{ID: "set:" + s.key, Name: s.label, Text: s.say(v)}
+			row := design.Line{ID: "set:" + s.key, Name: s.label, Text: s.say(v), Sub: s.about(v), Tone: s.tone(v, set)}
 			switch {
 			case s.key == "design":
 				row.Text = m.design().Name()
 			case v == "" && s.key == "backup.dir":
-				row.Text, row.Side = tildePath(m.backupDir()), "default"
+				row.Text, row.Tone = tildePath(m.backupDir()), design.Usual
 			case v == "0" && s.optional:
-				row.Text, row.Side = s.placeholder, "default"
+				row.Text, row.Tone = s.placeholder, design.Usual
 			case v == "":
 				row.Text = "not set"
 			case s.secret:
 				row.Text = maskSecrets(eff[s.key])
 			case s.key == "mcp.listen":
 				if v == mcpDefaultListen(m.facts.Tunnels) {
-					row.Side = "default"
+					row.Tone = design.Usual
 				}
-			case !set:
-				row.Side = "default"
 			}
 			t.Rows = append(t.Rows, s.turnable(row, eff))
 			if s.key == "mcp.listen" {
-				t.Rows = append(t.Rows, design.Line{ID: "set:mcp-secret", Name: "Passphrase", Text: m.mcpSecretWord()})
+				say := m.mcpSecretWord()
+				t.Rows = append(t.Rows, design.Line{ID: "set:mcp-secret", Name: "Passphrase", Text: say, Sub: "agents sign in with it", Tone: wordTone(say)})
 			}
 		}
 		switch g.title {
@@ -336,7 +407,8 @@ func (m *Model) settingTables() map[string]design.Table {
 				t.Rows = append(t.Rows, adding("set:test", "Send test"))
 			}
 		case "Backups":
-			t.Rows = append(t.Rows, design.Line{ID: "set:encryption", Name: "Encryption", Text: m.encryptionWord()},
+			say := m.encryptionWord()
+			t.Rows = append(t.Rows, design.Line{ID: "set:encryption", Name: "Encryption", Text: say, Sub: "with a key only you have", Tone: wordTone(say)},
 				adding("set:packall", "Back up all"), adding("set:restoreall", "Restore"))
 		}
 		out[g.title] = t
@@ -347,7 +419,7 @@ func (m *Model) settingTables() map[string]design.Table {
 // serverTable is the server itself, with what there is to set about it.
 func (m *Model) serverTable(t design.Table) design.Table {
 	if tm := m.facts.Time; tm.Known {
-		t.Rows = append(t.Rows, design.Line{ID: "clock", Name: "Clock", Text: tm.Timezone})
+		t.Rows = append(t.Rows, design.Line{ID: "clock", Name: "Clock", Text: tm.Timezone, Sub: "the time zone here"})
 	}
 	t.Rows = append(t.Rows, m.powerRow())
 	return t
@@ -358,27 +430,31 @@ func (m *Model) backgroundRow() design.Line {
 	if !m.haveWatcher {
 		return design.Line{}
 	}
-	word := "off"
+	row := design.Line{ID: "result:watcher", Name: "Background checks", Text: "off", Sub: "while opsie is closed", Tone: design.Off}
 	for _, r := range m.results {
-		if r.ID == "watcher" {
-			word = r.Summary
+		if r.ID != "watcher" {
+			continue
+		}
+		row.Text, row.Level, row.Tone = r.Summary, levelOf(r.Status), design.Usual
+		if r.Status == health.OK {
+			row.Tone = design.On
 		}
 	}
-	return design.Line{ID: "result:watcher", Name: "Background checks", Text: word}
+	return row
 }
 
 // customTable is how opsie itself is.
 func (m *Model) customTable(t design.Table) design.Table {
 	if m.haveWatcher && !m.env.Dev {
-		t.Rows = append(t.Rows, design.Line{ID: "set:motd", Name: "Login summary", Text: map[bool]string{true: "on", false: "off"}[m.watcher.Motd],
-			Turns: true, Less: true, More: true})
+		say := formatValue(m.watcher.Motd)
+		t.Rows = append(t.Rows, design.Line{ID: "set:motd", Name: "Login summary", Text: say, Sub: "when you log in over SSH", Tone: wordTone(say), Turns: true, Less: true, More: true})
 	}
 	return t
 }
 
 // lastBackups is each app's last backup.
 func (m *Model) lastBackups() design.Table {
-	t := design.Table{Title: "History"}
+	t := design.Table{Title: "History", Noted: true}
 	away := offsite.Configured(m.env.Config.Backup)
 	for _, p := range m.projects() {
 		if p.name == "" {
@@ -412,36 +488,59 @@ const thresholdsTitle = "Thresholds"
 // thresholds are the readings opsie warns about, with what each is now.
 func (m *Model) thresholdsTable() design.Table {
 	t := design.Table{Title: thresholdsTitle, Cols: []string{"Over", "", "Now"}}
-	eff, _ := m.settingValues()
+	eff, file := m.settingValues()
 	for _, g := range settingGroups {
 		if g.title != thresholdsTitle {
 			continue
 		}
 		for _, s := range g.settings {
 			v, _ := eff[s.key].(float64)
-			name, _, _ := strings.Cut(strings.TrimPrefix(s.key, "thresholds."), "_")
-			a := &design.Amount{Kind: design.Memory, Value: trimFloat(v) + "%", Part: design.Clamp(v / 100)}
-			now := m.snap.Mem.Percent
-			switch name {
-			case "disk":
-				a.Kind, now = design.Disk, mainDisk(m.snap.Disks).Percent
-			case "swap":
-				now = m.snap.Swap.Percent
-			case "load":
-				now = m.snap.Load[0] / float64(max(m.snap.Cores, 1))
-				a.Kind, a.Value, a.Part = design.CPU, trimFloat(v)+" a core", design.Clamp(v/loadFull)
+			_, set := file[s.key]
+			a := &design.Amount{Kind: design.Memory, Value: s.say(trimFloat(v)), Part: design.Clamp(v / 100)}
+			switch {
+			case strings.HasPrefix(s.key, "thresholds.disk"):
+				a.Kind = design.Disk
+			case s.perCore():
+				a.Kind, a.Part = design.CPU, design.Clamp(v/loadFull)
 			}
-			row := design.Line{ID: "set:" + s.key, Name: s.label, Main: a, Wide: true}
+			row := design.Line{ID: "set:" + s.key, Name: s.label, Main: a, Wide: true, Tone: s.tone(trimFloat(v), set)}
 			if m.haveSnap {
-				row.Side = percent(now)
-				if name == "load" {
-					row.Side = fmt.Sprintf("%.1f", now)
+				if row.Side, row.Level = m.overNow(s, v); row.Level != design.Calm {
+					row.Tag = design.Note{Text: row.Side, Level: row.Level}
 				}
 			}
 			t.Rows = append(t.Rows, s.turnable(row, eff))
 		}
 	}
 	return t
+}
+
+// perCore reports whether a threshold is of the load.
+func (s setting) perCore() bool { return strings.HasPrefix(s.key, "thresholds.load") }
+
+// overNow is what a threshold is about as it is now, and how bad that is if
+// it's over it.
+func (m *Model) overNow(s setting, limit float64) (say string, l design.Level) {
+	now := m.snap.Mem.Percent
+	switch {
+	case strings.HasPrefix(s.key, "thresholds.disk"):
+		now = mainDisk(m.snap.Disks).Percent
+	case strings.HasPrefix(s.key, "thresholds.swap"):
+		now = m.snap.Swap.Percent
+	case s.perCore():
+		now = m.snap.Load[0] / float64(max(m.snap.Cores, 1))
+	}
+	if say = percent(now); s.perCore() {
+		say = fmt.Sprintf("%.1f", now)
+	}
+	switch {
+	case now < limit:
+	case strings.HasSuffix(s.key, "_crit"):
+		l = design.Bad
+	default:
+		l = design.Warn
+	}
+	return say, l
 }
 
 // loadFull is the load a core that fills a threshold's bar.
@@ -503,21 +602,6 @@ func (s setting) turnable(row design.Line, values map[string]any) design.Line {
 	return row
 }
 
-// selectedSetting is the selected row of Settings.
-func (m *Model) selectedSetting() design.Line {
-	if m.tab == tabSettings {
-		id := m.selectedID()
-		for _, t := range m.tables(tabSettings) {
-			for _, r := range t.Rows {
-				if r.ID == id {
-					return r
-				}
-			}
-		}
-	}
-	return design.Line{}
-}
-
 // turn changes a setting to the value before or after, as choosing that in
 // its details does.
 func (m *Model) turn(id string, step int) tea.Cmd {
@@ -526,7 +610,8 @@ func (m *Model) turn(id string, step int) tea.Cmd {
 		return m.loginSummary(!m.watcher.Motd)
 	}
 	s, _ := settingFor(key)
-	value, ok := s.beside(m.env.Config.Values(), step)
+	eff, _ := m.settingValues()
+	value, ok := s.beside(eff, step)
 	if !ok {
 		return nil
 	}
@@ -566,14 +651,10 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	case "mcp-service":
 		return m.mcpServiceDetail(b)
 	case "motd":
-		if m.watcher.Motd {
-			b.text("A short summary of the server shows each time you log in over SSH.", plain)
-			return detail{title: "Login summary", headline: headline(t, health.OK, "on", ""), body: b.body,
-				fixes: []health.Fix{{Label: "Hide at login", Say: "nothing shows any more", Special: "motd:off"}}}
-		}
-		b.text("A short summary of the server each time you log in over SSH.", plain)
-		return detail{title: "Login summary", headline: headline(t, health.Info, "off", ""), body: b.body,
-			fixes: []health.Fix{{Label: "Show at login", Say: "each time you log in", Special: "motd:on"}}}
+		b.text("A short summary of the server when you log in over SSH.", plain)
+		return detail{title: "Login summary", headline: m.settingHead(wordTone(formatValue(m.watcher.Motd)), formatValue(m.watcher.Motd), false), body: b.body,
+			fixes: []health.Fix{{Label: "on", Full: "Show at login", Say: "each time you log in", Current: m.watcher.Motd, Special: "motd:on"},
+				{Label: "off", Full: "Hide at login", Say: "nothing shows", Current: !m.watcher.Motd, Special: "motd:off"}}}
 	}
 	s, ok := settingFor(key)
 	if !ok {
@@ -586,27 +667,50 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 	if s.help != "" {
 		b.text(s.help, plain)
 	}
-	shown := cur
+	tone, isDefault, shown := s.tone(cur, set), !set, s.say(cur)
 	switch {
-	case cur == "":
-		shown = t.dim.Render("not set")
-	case s.secret && s.kind == "list":
+	case s.key == "design":
+		shown = m.design().Name()
+	case s.key == "mcp.listen":
+		if isDefault = cur == mcpDefaultListen(m.facts.Tunnels); isDefault {
+			tone = design.Usual
+		}
+	case cur == "" && s.key == "backup.dir":
+		tone, shown = design.Usual, tildePath(m.backupDir())
+	case cur == "0" && s.optional:
+		tone, shown = design.Usual, s.placeholder
+	case s.secret && s.kind == "list" && cur != "":
 		list, _ := eff[s.key].([]any)
-		shown = strconv.Itoa(len(list)) + " set"
+		shown = human.Plural(len(list), "key", "keys")
 	case s.secret:
 		shown = maskSecret(cur)
-	case s.key == "mcp.listen":
-		if cur == mcpDefaultListen(m.facts.Tunnels) {
-			shown += t.dim.Render(" · default")
+	}
+	if s.picks() {
+		return m.pickDetail(s, b)
+	}
+	head := m.settingHead(tone, shown, isDefault)
+	if s.kind == "text" || s.kind == "url" || s.kind == "urls" || s.kind == "sshdest" || s.kind == "loopback" {
+		// Too long to be in the head.
+		if head.text = "set"; tone == design.Usual {
+			head.text = "default"
+		} else if tone == design.Unset {
+			head.text = "not set"
 		}
-	case !set:
-		shown += t.dim.Render(" · default")
+		switch tone {
+		case design.Own:
+			b.kv("Now", t.yours.Render(shown))
+		case design.Usual:
+			b.kv("Now", shown)
+		}
 	}
-	if s.key == "design" {
-		shown = m.design().Name()
+	if v, ok := eff[s.key].(float64); ok && strings.HasPrefix(s.key, "thresholds.") && m.haveSnap {
+		say, l := m.overNow(s, v)
+		b.kv("Now", [...]tea.Style{plain, t.warnText, t.dangerText}[l].Render(say))
 	}
-	b.kv("Now", shown)
 	b.kv("In file", s.key)
+	if s.key == heartbeatKey && cur != "" {
+		m.heartbeatSays(b)
+	}
 	args := func(extra ...string) map[string]string {
 		a := map[string]string{"key": s.key}
 		for i := 0; i+1 < len(extra); i += 2 {
@@ -626,7 +730,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 			}
 			fixes = append(fixes, f)
 		}
-		return detail{title: s.name(), body: b.body, fixes: fixes}
+		return detail{title: s.name(), headline: head, body: b.body, fixes: fixes}
 	}
 	if s.secret && s.kind == "list" {
 		// Secrets can't be shown to be edited, so they're added and
@@ -641,7 +745,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 					Danger: true, Confirm: "Stop showing the key " + maskKey(k) + "? opsie forgets it; the key itself keeps working."})
 			}
 		}
-		return detail{title: s.name(), body: b.body, fixes: fixes}
+		return detail{title: s.name(), headline: head, body: b.body, fixes: fixes}
 	}
 	label := "Change"
 	if cur == "" {
@@ -664,13 +768,27 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 			fixes = append(fixes, health.Fix{Label: "Reset", Say: backTo(def), Special: "config:set", Args: args("value", def)})
 		}
 	} else if set && (s.optional || cur != "") {
-		clear, to := "Reset", backTo(s.say(formatValue(config.Default().Values()[s.key])))
+		clear, to := "Reset", backTo(s.say(formatValue(untouched()[s.key])))
 		if s.optional {
 			clear, to = "Clear", "as if it was never set"
 		}
 		fixes = append(fixes, health.Fix{Label: clear, Say: to, Special: "config:unset", Args: args()})
 	}
-	return detail{title: s.name(), body: b.body, fixes: fixes}
+	if s.key == heartbeatKey && cur != "" {
+		fixes = append(fixes, health.Fix{Label: "Send test", Full: "Send a test ping", Say: "one ping, now", Special: "notify:ping"})
+	}
+	return detail{title: s.name(), headline: head, body: b.body, fixes: fixes}
+}
+
+// settingHead is how a setting is, for the head of its details.
+func (m *Model) settingHead(tone design.Tone, value string, isDefault bool) state {
+	switch {
+	case tone == design.Unset:
+		value = "not set"
+	case isDefault:
+		value += " · default"
+	}
+	return state{status: health.Info, text: value, tone: tone}
 }
 
 // saveSetting writes a setting and starts using it right away.
@@ -699,13 +817,19 @@ func (m *Model) saveSetting(f health.Fix) tea.Cmd {
 			}
 		} else {
 			// Several can be typed or pasted at once.
-			for _, x := range splitList(f.Args["value"]) {
+			add := strings.Split(f.Args["value"], "\n")
+			if f.Input != nil {
+				add = splitList(f.Args["value"])
+			}
+			for _, x := range add {
 				if !slices.Contains(list, x) {
 					list = append(list, x)
 				}
 			}
 		}
 		v = list
+	} else if f.Special == "config:pick" {
+		v = strings.Split(f.Args["value"], "\n")
 	} else if f.Special == "config:set" {
 		var err error
 		if v, err = s.value(strings.TrimSpace(f.Args["value"])); err != nil {
@@ -803,9 +927,9 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"PgUp PgDn", "fifteen rows (space goes down too)"},
 		{"g  G", "the first, the last (home, end)"},
 		{"⏎", "open what's selected"},
-		{"← →", "move through time; on Settings, change what's selected"},
+		{"← →", "move through time, or to the tile beside it"},
 		{"[  ]", "the event before, or the next"},
-		{"h", "what the graphs show: live, 12 or 24 hours"},
+		{"h", "what the graphs show: live, 1, 12 or 24 hours, or 7 days"},
 		{"esc", "back to now"},
 		{"l", "the log of what's selected"},
 		{"m", "on a phone, the menu"},
@@ -814,6 +938,7 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"↑ ↓  tab", "choose what to do, or something that opens"},
 		{"⏎  space", "do it, or open it"},
 		{"a letter", "do what has that letter; what changes the server asks first"},
+		{"← →", "in a section of Settings, change what's selected"},
 		{"d", "its details"},
 		{"h", "in details, what the charts show"},
 		{"[  ]", "the item before, or the one after"},
@@ -833,7 +958,8 @@ func (m *Model) keysDetail(b *detailBuilder) detail {
 		{"e  E", "the next error down, or up; [ ] the one before, or after"},
 		{"← →", "along the chart"},
 		{"o", "what was done from opsie"},
-		{"s", "all the logs, to open another"},
+		{"s", "all the logs, to open another, or to show one that's hidden"},
+		{hideKey, "hide who wrote the line"},
 		{"⏎", "open what wrote the line"},
 		{"g", "follow the newest"},
 		{"esc", "show all lines again, and then everything"},

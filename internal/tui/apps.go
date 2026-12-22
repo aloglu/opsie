@@ -229,42 +229,53 @@ func (m *Model) sumDetail(key string, b *detailBuilder) detail {
 	return detail{title: "All apps", headline: state{text: human.Plural(len(list), "app", "apps")}, body: b.body, tables: []design.Table{t}}
 }
 
+// grid is where a page has tiles among its items: n of them from the item
+// from on, and cols beside each other. That's 1 where a design has them as a
+// list, which then is like any other.
+type grid struct{ from, n, cols int }
+
+func (m *Model) tileGrid() grid {
+	if list := m.sectionsOn(m.tab); len(list) > 0 {
+		return grid{len(m.needsOn(m.tab)), len(list), len(design.SectionRows(m.design(), m.width, drawn(list))[0])}
+	}
+	rows := design.TileRows(m.design(), m.width, m.tiles(m.tab))
+	if len(rows) == 0 {
+		return grid{}
+	}
+	return grid{0, len(m.tiles(m.tab)), len(rows[0])}
+}
+
 // alongTiles selects the next tile, or the one before. It stops at the
 // first and the last.
 func (m *Model) alongTiles(step int) {
-	n := len(m.tiles(m.tab))
-	at := m.lists[m.tab].sel
-	if to := at + step; at < n && to >= 0 && to < n {
+	g := m.tileGrid()
+	at := m.lists[m.tab].sel - g.from
+	if to := at + step; at >= 0 && at < g.n && to >= 0 && to < g.n {
 		m.move(step)
 	}
-}
-
-// tileCols is how many tiles are beside each other: 1 where a design has them
-// as a list, which then is like any other.
-func (m *Model) tileCols() int {
-	rows := design.TileRows(m.design(), m.width, m.tiles(m.tab))
-	if len(rows) == 0 {
-		return 0
-	}
-	return len(rows[0])
 }
 
 // rowOfTiles is how many items ↑ or ↓ goes: among tiles it's to the one
 // above or below, and everywhere else to the next.
 func (m *Model) rowOfTiles(down bool) int {
-	tiles := m.tiles(m.tab)
-	n, at := len(tiles), m.lists[m.tab].sel
-	if n == 0 || at < 0 || at > n || at == n && down {
+	g := m.tileGrid()
+	at := m.lists[m.tab].sel - g.from
+	if g.n == 0 || at < 0 || at > g.n || at == g.n && down {
 		return 1
 	}
-	cols := m.tileCols()
 	switch {
+	case down && at+g.cols < g.n:
+		return g.cols
+	case down && g.from+g.n < len(m.items(m.tab)):
+		return g.n - at // past the last row it's the list under them
 	case down:
-		return min(cols, n-at) // past the last row it's the list under them
-	case at < cols:
+		return 0
+	case at < g.cols && g.from > 0:
+		return at + 1 // over the first row it's the one above them all
+	case at < g.cols:
 		return 0
 	}
-	return cols
+	return g.cols
 }
 
 // biggest is a chart with a bar for each of the biggest in a list, and one

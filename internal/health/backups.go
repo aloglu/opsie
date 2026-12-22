@@ -1,6 +1,7 @@
 package health
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -48,10 +49,10 @@ func nightlyBackups(n Nightly, now time.Time) []Result {
 	if len(n.Apps) == 0 {
 		return nil
 	}
-	r := Result{ID: "backups", Title: "Scheduled backups", Status: OK}
+	r := Result{ID: "backups", Title: "Scheduled backups", Status: OK, Over: "Scheduled backups work again"}
 	fix := Fix{Label: "Background checks", Say: "what makes the backups", Special: "open:settings:result:watcher"}
 	if !n.Running {
-		r.Status, r.Summary = Warn, "not running"
+		r.Status, r.Summary, r.Says = Warn, "not running", "Scheduled backups aren't being made"
 		r.Detail = []string{"Scheduled backups of " + strings.Join(n.Apps, ", ") + " are run by the background checks, which aren't running, so none are being made."}
 		r.Fixes = []Fix{fix}
 		return []Result{r}
@@ -76,16 +77,17 @@ func nightlyBackups(n Nightly, now time.Time) []Result {
 	switch {
 	case len(failed) > 0:
 		r.Status, r.Summary = Crit, human.Plural(len(failed), "failed", "failed")
+		r.Says = theBackups(failed, "failed", "failed")
 		r.Detail = append(r.Detail, "The last scheduled backup failed for "+strings.Join(failed, ", ")+". Open the app's backups to try again.")
 	case len(stale) > 0:
-		r.Status, r.Summary = Warn, "missed"
+		r.Status, r.Summary, r.Says = Warn, "missed", theBackups(stale, "was missed", "were missed")
 		over := "over a day"
 		if n.Every > 1 {
 			over = "over " + human.Plural(n.Every, "day", "days")
 		}
 		r.Detail = append(r.Detail, "No backup in "+over+" for "+strings.Join(stale, ", ")+". The server may have been off or busy at "+n.At+"; a backup is only started within two hours of that time.")
 	case len(uncopied) > 0:
-		r.Status, r.Summary = Warn, "not copied off"
+		r.Status, r.Summary, r.Says = Warn, "not copied off", theBackups(uncopied, "wasn't copied off the server", "weren't copied off the server")
 		r.Detail = append(r.Detail, "The backups were made, but copying them off the server failed for "+strings.Join(uncopied, ", ")+". If this server is lost, so are they.")
 	case len(good) == 0:
 		r.Status, r.Summary = Info, "first at "+n.At
@@ -124,4 +126,14 @@ func nightlyBackups(n Nightly, now time.Time) []Result {
 		r.Fixes = append(r.Fixes, Fix{Label: "Backups of " + app, Special: "backup:" + app})
 	}
 	return []Result{r}
+}
+
+// theBackups is a sentence about the backups of some apps, each with more
+// about it in brackets.
+func theBackups(apps []string, one, more string) string {
+	if len(apps) == 1 {
+		app, _, _ := strings.Cut(apps[0], " (")
+		return "The backup of " + app + " " + one
+	}
+	return fmt.Sprintf("%d backups %s", len(apps), more)
 }

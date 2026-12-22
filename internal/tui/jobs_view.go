@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ func drawnStep(s *jobStep, j *job) design.Step {
 	case stepNow:
 		out.State, out.Took = design.Running, clock(time.Since(s.started))
 	case stepFailed:
-		out.State, out.About = design.Failed, capitalize(j.err)
+		out.State, out.About = design.Failed, human.Capitalize(j.err)
 	case stepSkipped:
 		out.State = design.Skipped
 	}
@@ -218,6 +219,7 @@ func (m *Model) withJobs(key string, d detail) detail {
 	case runFailed:
 		if back != "" {
 			fixes = append(fixes, health.Fix{Label: "Roll back", Special: "job:back:" + sid})
+			d.fixes = slices.DeleteFunc(slices.Clone(d.fixes), func(f health.Fix) bool { return f.Op == "compose.rollback" }) // it's the same
 		}
 		if !once {
 			fixes = append(fixes, health.Fix{Label: "Retry", Special: "job:retry:" + sid})

@@ -30,7 +30,7 @@ type Config struct {
 	// once, which takes less of the CPU and sends less.
 	Motion bool `toml:"motion"`
 	// Graphs is what the graphs show: "live" for the latest readings, which
-	// move over with each new one, or the last "12h" or "24h".
+	// move over with each new one, or the last "1h", "12h", "24h" or "7d".
 	Graphs string `toml:"graphs"`
 	// AppsDir is where your apps' folders are, each with a compose file.
 	// "~" is your home.
@@ -40,11 +40,13 @@ type Config struct {
 	Sites      Sites      `toml:"sites"`
 	Images     Images     `toml:"images"`
 	Backup     Backup     `toml:"backup"`
+	Updates    Updates    `toml:"updates"`
 	Docker     Docker     `toml:"docker"`
+	Logs       Logs       `toml:"logs"`
 	Agents     Agents     `toml:"agents"`
 	MCP        MCP        `toml:"mcp"`
 
-	badAt string
+	badAt, badUpdatesAt string
 }
 
 // Apps is AppsDir with "~" expanded to home.
@@ -141,6 +143,13 @@ type Docker struct {
 	PublicPorts []string `toml:"public_ports"`
 }
 
+// Logs holds settings about the Logs page.
+type Logs struct {
+	// Hide are those whose lines are left out where all logs are together,
+	// by the name that's before a line there, like "minecraft" or "sudo".
+	Hide []string `toml:"hide"`
+}
+
 // Backup is where app backups go and how they're kept.
 type Backup struct {
 	// Dir is the folder for backups; "" is ~/opsie-backups. "~" is your
@@ -155,8 +164,11 @@ type Backup struct {
 	// up every night at At, a time like "03:30". Stop stops each app while
 	// it's copied, so databases are saved whole.
 	Nightly []string `toml:"nightly"`
-	At      string   `toml:"at"`
-	Stop    bool     `toml:"stop"`
+	// Skip are the apps that need no backup, so opsie doesn't warn that they
+	// have none.
+	Skip []string `toml:"skip"`
+	At   string   `toml:"at"`
+	Stop bool     `toml:"stop"`
 	// EveryDays is how many days apart those backups are: 1 is every
 	// night, 7 once a week.
 	EveryDays int `toml:"every_days"`
@@ -170,6 +182,16 @@ type Backup struct {
 	SSHPort int    `toml:"ssh_port"`
 	// S3 copies each backup to S3-compatible storage.
 	S3 S3 `toml:"s3"`
+}
+
+// Updates are the apps that are updated on schedule.
+type Updates struct {
+	// Apps (compose projects) are updated by the background service every
+	// night at At, a time like "04:30", if there are newer images of them.
+	// Each is backed up first, and goes back to what it ran if the new one
+	// doesn't work.
+	Apps []string `toml:"apps"`
+	At   string   `toml:"at"`
 }
 
 // S3 is a bucket on S3-compatible storage: AWS, Backblaze B2, Cloudflare
@@ -250,6 +272,9 @@ type Notify struct {
 	TelegramChat  string `toml:"telegram_chat"`
 	// WebhookURL gets a JSON POST for every alert.
 	WebhookURL string `toml:"webhook_url"`
+	// HeartbeatURL is asked for every minute. The service behind it, which
+	// isn't on this server, alerts when that stops.
+	HeartbeatURL string `toml:"heartbeat_url"`
 	// Level is the least serious status that's sent: "warn" or "crit".
 	Level string `toml:"level"`
 	// QuietHours, like "23:00-08:00", holds back everything but problems.
@@ -328,7 +353,7 @@ type MCP struct {
 // Default returns the settings used when config.toml doesn't say otherwise.
 func Default() Config {
 	return Config{
-		RefreshSeconds: 1, Motion: true, Graphs: "live",
+		RefreshSeconds: 1, Motion: true, Graphs: "1h",
 		CheckSeconds: 30,
 		Thresholds: Thresholds{
 			DiskWarn: 85, DiskCrit: 95,
@@ -342,6 +367,7 @@ func Default() Config {
 		Agents:  Agents{Check: true, LowPercent: 10},
 		AppsDir: "~/apps",
 		Backup:  Backup{Keep: 5, At: "03:30", Stop: true, EveryDays: 1},
+		Updates: Updates{At: "04:30"},
 		MCP:     MCP{Listen: "127.0.0.1:7337"},
 	}
 }
@@ -361,16 +387,18 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// clamp puts what can't be right back to its default. A file can say nan,
+// which is neither under nor over anything.
 func (c *Config) clamp() {
 	d := Default()
-	if c.RefreshSeconds < 0.5 || c.RefreshSeconds > 60 {
+	if !(c.RefreshSeconds >= 0.5 && c.RefreshSeconds <= 60) {
 		c.RefreshSeconds = d.RefreshSeconds
 	}
 	if c.CheckSeconds < 5 || c.CheckSeconds > 3600 {
 		c.CheckSeconds = d.CheckSeconds
 	}
 	fix := func(v *float64, def float64) {
-		if *v <= 0 {
+		if !(*v > 0) {
 			*v = def
 		}
 	}
@@ -397,7 +425,10 @@ func (c *Config) clamp() {
 	if _, err := time.Parse("15:04", c.Backup.At); err != nil {
 		c.badAt, c.Backup.At = c.Backup.At, d.Backup.At
 	}
-	if c.Sites.SlowSeconds < 0.5 || c.Sites.SlowSeconds > 60 {
+	if _, err := time.Parse("15:04", c.Updates.At); err != nil {
+		c.badUpdatesAt, c.Updates.At = c.Updates.At, d.Updates.At
+	}
+	if !(c.Sites.SlowSeconds >= 0.5 && c.Sites.SlowSeconds <= 60) {
 		c.Sites.SlowSeconds = d.Sites.SlowSeconds
 	}
 	if c.Sites.VisitMinutes < 1 || c.Sites.VisitMinutes > 60 {
@@ -406,12 +437,12 @@ func (c *Config) clamp() {
 	if c.Sites.AlertAfterMinutes < 0 || c.Sites.AlertAfterMinutes > 30 {
 		c.Sites.AlertAfterMinutes = d.Sites.AlertAfterMinutes
 	}
-	if c.Agents.LowPercent < 0 || c.Agents.LowPercent > 100 {
+	if !(c.Agents.LowPercent >= 0 && c.Agents.LowPercent <= 100) {
 		c.Agents.LowPercent = d.Agents.LowPercent
 	}
 	n := &c.Notify
-	if c.Graphs != "12h" && c.Graphs != "24h" {
-		c.Graphs = "live"
+	if !slices.Contains([]string{"live", "1h", "12h", "24h", "7d"}, c.Graphs) {
+		c.Graphs = d.Graphs
 	}
 	if n.Level != "warn" && n.Level != "crit" {
 		n.Level = "warn"
@@ -419,7 +450,7 @@ func (c *Config) clamp() {
 	if n.Logins != "all" && n.Logins != "off" {
 		n.Logins = "new"
 	}
-	if n.RepeatHours < 0 || n.RepeatHours > 24*30 {
+	if !(n.RepeatHours >= 0 && n.RepeatHours <= 24*30) {
 		n.RepeatHours = 12
 	}
 }
@@ -429,6 +460,9 @@ func (c Config) Problems() []string {
 	var out []string
 	if c.badAt != "" {
 		out = append(out, fmt.Sprintf("backup at %q should be a time like \"03:30\"", c.badAt))
+	}
+	if c.badUpdatesAt != "" {
+		out = append(out, fmt.Sprintf("updates at %q should be a time like \"04:30\"", c.badUpdatesAt))
 	}
 	if w := strings.TrimSpace(c.Notify.Weekly); w != "" && !validWeekly(w) {
 		out = append(out, fmt.Sprintf("weekly %q should be a day and time, like \"sun 18:00\"", c.Notify.Weekly))

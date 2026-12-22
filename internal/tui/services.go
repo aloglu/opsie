@@ -95,6 +95,7 @@ func (m *Model) servicesUpdated(msg servicesMsg) tea.Cmd {
 		// tell, or while systemd was being asked.
 		if took := msg.at.Sub(s.at); s.cpu == nil || took > m.refreshEvery()/2 {
 			s.use(cpuBetween(s.units, msg.units, took))
+			defer m.recordUnits()
 		}
 		s.err, s.units, s.timers, s.at = "", msg.units, msg.timers, msg.at
 	}
@@ -148,6 +149,7 @@ func (m *Model) usesUpdated(msg usesMsg) tea.Cmd {
 		}
 		s.use(cpuBetween(s.units, units, took))
 		s.units, s.at = units, msg.at
+		m.recordUnits()
 		m.syncLists()
 	}
 	if len(msg.uses) == 0 {
@@ -284,8 +286,9 @@ func (m *Model) unitsTables() []design.Table {
 			stopped.Rows = append(stopped.Rows, row)
 		}
 	}
+	t.Fine = m.live()
 	if n := len(failed) + above; n > 0 {
-		t.Note = fmt.Sprintf("%d failed", n)
+		t.Note, t.Level = fmt.Sprintf("%d failed", n), design.Bad
 	}
 	t.Cols = []string{"CPU", "Memory"}
 	t.Rows = append(failed, rows...)
@@ -384,11 +387,12 @@ func (m *Model) unitDetail(name string, b *detailBuilder) detail {
 	if priv.Vital(u.Name) {
 		b.text("The server needs this to stay reachable, so opsie only offers to restart it.", t.subtle)
 	}
+	fixes := unitFixes(u)
 	if u.Running() {
-		m.usedCharts(m.hist.services, u.Short(), b)
+		fixes = append(fixes, m.usedCharts(unitTape, m.hist.services, u.Short(), b)...)
 	}
 	m.tail("unit:"+u.Name, b)
-	return detail{title: u.Short(), headline: headline(t, st, word, summary), body: b.body, fixes: unitFixes(u)}
+	return detail{title: u.Short(), headline: headline(t, st, word, summary), body: b.body, fixes: fixes}
 }
 
 func fileStateWord(s string) string {

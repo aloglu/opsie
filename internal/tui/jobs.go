@@ -18,7 +18,6 @@ import (
 	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
-	"github.com/aloglu/opsie/internal/sites"
 )
 
 // Every action is a job: the steps it takes, done one after the other,
@@ -598,8 +597,10 @@ func (m *Model) retry(j *job) tea.Cmd {
 		return m.startJob(m.retryJob(j))
 	}
 	// It's done by opsie itself, with the settings as they are now.
+	last := m.jobs[len(m.jobs)-1]
 	cmd := m.runFix(j.fix)
-	if again := m.jobs[len(m.jobs)-1]; again.state == runHeld {
+	// Where it couldn't be started, what's last still waits for you.
+	if again := m.jobs[len(m.jobs)-1]; again != last && again.state == runHeld {
 		again.state = runQueued
 		cmd = tea.Batch(cmd, m.runNext())
 	}
@@ -751,7 +752,7 @@ func (m *Model) modalKeys() []string {
 // meanOut says what goes out of service with a container or an app: the
 // sites behind it, or behind the tunnel it is.
 func (m *Model) meanOut(j *job, project, container, lead string) {
-	urls := m.sitesBehind(project, container)
+	urls := m.facts.SitesBehind(project, container)
 	j.sites = len(urls)
 	switch len(urls) {
 	case 0:
@@ -776,44 +777,6 @@ func hostOf(u string) string {
 	return strings.TrimSuffix(u, "/")
 }
 
-// sitesBehind are the addresses that stop answering when a container or
-// app goes out: all of a tunnel's, when it's the tunnel.
-func (m *Model) sitesBehind(project, container string) []string {
-	var urls []string
-	add := func(r priv.Route) {
-		if strings.Contains(r.Host, "*") {
-			return
-		}
-		u := "https://" + r.Host + r.Path
-		if !slices.Contains(urls, u) {
-			urls = append(urls, u)
-		}
-	}
-	for _, t := range m.facts.Tunnels {
-		if t.Kind == "container" && (t.Name == container || (project != "" && t.Project == project)) {
-			for _, r := range t.Routes {
-				add(r)
-			}
-		}
-	}
-	routes := m.routesTo(project, container)
-	for _, r := range routes {
-		add(r)
-	}
-	slices.Sort(urls)
-	return urls
-}
-
-// tunnelIn is the tunnel connector among a container or app, if one is.
-func (m *Model) tunnelIn(project, container string) string {
-	for _, t := range m.facts.Tunnels {
-		if t.Kind == "container" && (t.Name == container || (project != "" && t.Project == project)) {
-			return t.Name
-		}
-	}
-	return ""
-}
-
 // updatePlan is an app update's steps: back it up if asked, fetch the new
 // images, start it on them, and see that it works.
 func (m *Model) updatePlan(j *job) {
@@ -826,7 +789,6 @@ func (m *Model) updatePlan(j *job) {
 		}
 	}
 	stop, n := "", 0
-	var back []string
 	var was string
 	for _, c := range m.facts.Containers {
 		if c.Project != project {
@@ -836,15 +798,13 @@ func (m *Model) updatePlan(j *job) {
 		if c.State == "running" {
 			stop = "1"
 		}
-		if c.ImageID != "" && !strings.Contains(c.Image, "@") {
-			pair := c.Image + "=" + c.ImageID
-			if !slices.Contains(back, pair) {
-				back = append(back, pair)
-			}
-		}
 		if was == "" && c.Version != "" {
 			was = c.Version
 		}
+	}
+	var back []string
+	for _, i := range ops.ImagesOf(m.facts.Containers, project) {
+		back = append(back, i.Ref+"="+i.ID)
 	}
 	j.back, j.backTo = strings.Join(back, " "), was
 	if f.Args[withBackup] != "" {
@@ -889,7 +849,7 @@ func (m *Model) rollbackJob(failed *job) *job {
 	if failed.backTo != "" {
 		full += " to " + failed.backTo
 	}
-	return m.jobFor(health.Fix{Label: "Roll back", Full: full, Op: "compose.rollback", Args: map[string]string{"project": project, "images": failed.back},
+	return m.jobFor(health.Fix{Label: "Roll back", Full: full, Op: "compose.rollback", Args: map[string]string{"project": project, "images": failed.back, "left": m.leaving(project)},
 		Done: did(full)}, failed.keys)
 }
 
@@ -940,8 +900,8 @@ func (m *Model) checkStep(project, container string) *jobStep {
 			}
 		}
 	}
-	tunnel := m.tunnelIn(project, container)
-	urls := m.sitesBehind(project, container)
+	tunnel := m.facts.TunnelIn(project, container)
+	urls := m.facts.SitesBehind(project, container)
 	about := "running"
 	if tunnel != "" {
 		about += ", tunnel connected"
@@ -953,12 +913,12 @@ func (m *Model) checkStep(project, container string) *jobStep {
 		var found []string
 		// Running, and healthy if it has a check.
 		if project != "" && len(up) > 0 {
-			if err := waitUp(ctx, admin, project, up, j.finds()); err != nil {
+			if err := ops.WaitUp(ctx, admin, project, up, ops.UpWithin, j.finds()); err != nil {
 				printLast(ctx, j, runner, project, container, admin)
 				return err
 			}
 		} else if container != "" {
-			if err := waitContainer(ctx, admin, container, j.finds()); err != nil {
+			if err := ops.WaitContainer(ctx, admin, container, j.finds()); err != nil {
 				printLast(ctx, j, runner, "", container, admin)
 				return err
 			}
@@ -968,7 +928,7 @@ func (m *Model) checkStep(project, container string) *jobStep {
 		j.mu.Unlock()
 		found = append(found, "running")
 		if tunnel != "" {
-			n, err := waitTunnel(ctx, admin, tunnel, j.finds())
+			n, err := ops.WaitTunnel(ctx, admin, tunnel, j.finds())
 			if err != nil {
 				return err
 			}
@@ -977,7 +937,7 @@ func (m *Model) checkStep(project, container string) *jobStep {
 			}
 		}
 		if len(urls) > 0 {
-			ok, bad, err := waitSites(ctx, urls, j.finds())
+			ok, bad, err := ops.WaitSites(ctx, urls, ops.AnswersWithin, j.finds())
 			if err != nil {
 				return err
 			}
@@ -1057,107 +1017,6 @@ func unitState(show string) (state string, ran bool) {
 	}
 	state = is["ActiveState"]
 	return state, is["Type"] == "oneshot" && state == "inactive" && is["Result"] == "success"
-}
-
-// waitContainer waits for a container to be running, and healthy when it
-// has a check.
-func waitContainer(ctx context.Context, admin priv.Caller, name string, say func(string)) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	last := name + " didn't start"
-	for {
-		var list []priv.Container
-		if err := admin.Call(ctx, "docker.list", nil, &list); err == nil {
-			last = name + " has no container"
-			for _, c := range list {
-				if c.Name != name {
-					continue
-				}
-				switch {
-				case c.State != "running":
-					last = name + " isn't running"
-				case c.Health != "" && c.Health != "healthy":
-					last = name + " is " + c.Health
-				default:
-					say(name + " is " + cmp.Or(c.Health, "running"))
-					return nil
-				}
-			}
-			say(last)
-		}
-		select {
-		case <-ctx.Done():
-			return errors.New(last + ". Its log usually says why")
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
-
-// waitTunnel waits for a tunnel connector to be connected to Cloudflare,
-// and says on how many connections.
-func waitTunnel(ctx context.Context, admin priv.Caller, name string, say func(string)) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	for {
-		var list []priv.Tunnel
-		if err := admin.Call(ctx, "tunnel.status", nil, &list); err == nil {
-			for _, t := range list {
-				if t.Name != name {
-					continue
-				}
-				if !t.HaveReady {
-					// Its status page isn't open: running is all there is to see.
-					return 0, nil
-				}
-				if t.Ready > 0 {
-					say(name + " has " + human.Plural(t.Ready, "connection", "connections") + " to Cloudflare")
-					return t.Ready, nil
-				}
-				say(name + " isn't connected to Cloudflare yet")
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return 0, errors.New("it's running, but the tunnel didn't connect to Cloudflare")
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
-
-// waitSites visits each address until they all answer, or a minute is
-// up, and says how many did and what's wrong with the rest.
-func waitSites(ctx context.Context, urls []string, say func(string)) (ok int, bad []string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	targets := make([]sites.Target, len(urls))
-	for i, u := range urls {
-		targets[i] = sites.Target{URL: u, Route: true}
-	}
-	for {
-		results := sites.Check(ctx, targets, sites.Options{})
-		ok, bad = 0, nil
-		for _, r := range results {
-			if r.Up() {
-				ok++
-			} else {
-				bad = append(bad, r.Host+" ("+r.Problem()+")")
-			}
-		}
-		if len(bad) == 0 {
-			if len(urls) == 1 {
-				say(hostOf(urls[0]) + " answers")
-			} else {
-				say(fmt.Sprintf("all %d sites answer", ok))
-			}
-			return ok, nil, nil
-		}
-		say("no answer yet: " + strings.Join(bad, ", "))
-		select {
-		case <-ctx.Done():
-			return ok, bad, nil
-		case <-time.After(3 * time.Second):
-		}
-	}
 }
 
 // lastWordsOf is the last few lines a container that didn't come up

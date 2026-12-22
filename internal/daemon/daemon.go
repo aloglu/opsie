@@ -50,6 +50,10 @@ type Status struct {
 	Problems  []string  `json:"problems,omitempty"` // config mistakes
 	SendError string    `json:"send_error,omitempty"`
 	LastSent  time.Time `json:"last_sent,omitzero"`
+	// Heartbeat is when the service that alerts when the server is down was
+	// last told that it's up, and HeartbeatError why not since.
+	Heartbeat      time.Time `json:"heartbeat,omitzero"`
+	HeartbeatError string    `json:"heartbeat_error,omitempty"`
 	// Issues are the results that need attention, worst first, for the
 	// login summary.
 	Issues []Issue `json:"issues,omitempty"`
@@ -101,11 +105,18 @@ func Run(ctx context.Context, opt Options) error {
 	apps, services, visits := history.Apps(opt.StateDir), history.Services(opt.StateDir), history.Sites(opt.StateDir)
 	logf("opsie %s watching, state in %s", opt.Version, opt.StateDir)
 	nb := &nightly{opt: opt, call: priv.Local{}.Call, logf: logf}
+	nb.updates = newUpdates(opt, nb, logf)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		nb.loop(ctx)
+	}()
+	hb := newHeartbeat(logf)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		hb.loop(ctx)
 	}()
 	defer wg.Wait()
 	sp := &SpendWatch{}
@@ -123,8 +134,12 @@ func Run(ctx context.Context, opt Options) error {
 		if cfgErr != nil {
 			st.Problems = append([]string{cfgErr.Error()}, st.Problems...)
 		}
+		if cfgErr == nil {
+			hb.to(cfg.Notify.HeartbeatURL)
+		}
 		now := time.Now()
-		results, snap, f := check(ctx, collector, cfg, opt.User, ReadBackups(opt.StateDir), sp.Read(ctx, cfg.Agents, now))
+		saved := health.Saved{Last: priv.LastBackups(BackupsDir(cfg, opt.User, opt.Dev)), Skip: cfg.Backup.Skip, Keep: cfg.Backup.Keep}
+		results, snap, f := check(ctx, collector, cfg, opt, saved, sp.Read(ctx, cfg.Agents, now))
 		if err := rec.Add(history.FromSnapshot(snap)); err != nil {
 			logf("couldn't record the history: %v", err)
 		}
@@ -145,20 +160,24 @@ func Run(ctx context.Context, opt Options) error {
 		msg, alerts, events := state.Step(results, now, cfg.Notify)
 		st.Targets = cfg.Notify.Targets()
 		if msg != nil {
-			logf("%s", strings.ReplaceAll(msg.Text(), "\n", " · "))
+			logf("%s", msg.Log())
 		}
 		for i := range alerts {
-			alerts[i].Message.Title = watch.Title(snap.Host.Hostname)
+			alerts[i].Message.Host = snap.Host.Hostname
 		}
 		out.flush(ctx, cfg.Notify, now)
 		out.alerts(ctx, cfg.Notify, alerts)
 		if f.FailuresErr == "" {
 			msgs, saveLogins := loginAlerts(opt.StateDir, f, cfg.Notify, snap.Host.Hostname, now)
 			for _, m := range msgs {
-				logf("%s", strings.ReplaceAll(m.Text(), "\n", " · "))
+				logf("%s", m.Log())
 				out.tell(ctx, cfg.Notify, m, now)
 			}
 			saveLogins()
+		}
+		if m := nb.updates.message(cfg.Notify, snap.Host.Hostname, now); m != nil {
+			logf("%s", m.Log())
+			out.tell(ctx, cfg.Notify, *m, now)
 		}
 		appendHistory(filepath.Join(opt.StateDir, historyFile), events)
 		if st.Targets && cfg.Notify.Weekly != "" {
@@ -168,6 +187,7 @@ func Run(ctx context.Context, opt Options) error {
 			}, func(m notify.Message) { out.tell(ctx, cfg.Notify, m, now) })
 		}
 		out.round(&st, now)
+		hb.say(&st)
 		if raw, err := json.MarshalIndent(state, "", "  "); err == nil && !bytes.Equal(raw, lastStateRaw) {
 			writeAtomic(filepath.Join(opt.StateDir, stateFile), raw, 0o600)
 			lastStateRaw = raw
@@ -190,14 +210,16 @@ func Run(ctx context.Context, opt Options) error {
 	}
 }
 
-func check(ctx context.Context, c *metrics.Collector, cfg config.Config, user string, runs []health.BackupRun, spend health.Spending) ([]health.Result, metrics.Snapshot, facts.Facts) {
+func check(ctx context.Context, c *metrics.Collector, cfg config.Config, opt Options, saved health.Saved, spend health.Spending) ([]health.Result, metrics.Snapshot, facts.Facts) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	snap := c.Collect(ctx)
-	f := facts.GatherFor(ctx, priv.Local{}, nil, user)
+	f := facts.GatherFor(ctx, priv.Local{}, nil, opt.User)
 	f.CheckOnline(ctx, cfg)
 	return health.Evaluate(health.Readings{Snap: snap, HaveSnap: true, Facts: f, HaveFacts: true, Thresholds: cfg.Thresholds, Sites: cfg.Sites, PublicPorts: cfg.Docker.PublicPorts,
-		Nightly: health.Nightly{Apps: cfg.Backup.Nightly, At: cfg.Backup.At, Every: cfg.Backup.EveryDays, Runs: runs, Running: true}, HaveNightly: true, Spending: spend}), snap, f
+		Nightly: health.Nightly{Apps: cfg.Backup.Nightly, At: cfg.Backup.At, Every: cfg.Backup.EveryDays, Runs: ReadBackups(opt.StateDir), Running: true}, HaveNightly: true,
+		Updates: health.Updates{Apps: cfg.Updates.Apps, At: cfg.Updates.At, Runs: ReadUpdates(opt.StateDir), Running: true},
+		Saved:   saved, HaveSaved: true, Spending: spend}), snap, f
 }
 
 // appUse is what each running container has used, by ID, with the app it's

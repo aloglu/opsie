@@ -31,7 +31,7 @@ func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 		on := p.Item(n.ID, 0, y, p.W, h)
 		if on {
 			lit(p, 0, y, p.W, h)
-			name, more = ink, ink
+			name, more = onLit(name), ink
 		} else {
 			wash(p, 0, y, p.W, h, panel, color, alert)
 		}
@@ -114,7 +114,7 @@ func (Design) Below(p *design.Pen, y int, o *design.Overview) int {
 		on := p.Item(r.ID, s.x, row, s.w, 1)
 		if on {
 			s.lit(p, row)
-			name, say = ink, ink
+			name, say = onLit(name), ink
 		}
 		// The name comes first, and what's said gets the room it leaves.
 		text := design.Fit(r.Say, max(s.w-design.Width(r.Name)-2, s.w/3))
@@ -143,7 +143,7 @@ func ranking(p *design.Pen, s section, y int, r design.Ranking, o *design.Overvi
 		name := said(a.Level, ink)
 		if on {
 			s.lit(p, y)
-			name = ink
+			name = onLit(name)
 		}
 		p.Text(s.x, y, design.Fit(a.Name, nameW-1), name, on)
 		p.Right(s.x+nameW+figure, y, a.Value, ink, true)
@@ -154,24 +154,25 @@ func ranking(p *design.Pen, s section, y int, r design.Ranking, o *design.Overvi
 }
 
 func events(p *design.Pen, s section, y int, o *design.Overview) int {
-	p.Text(s.x, y, "Last 24 hours", cream, true)
+	p.Text(s.x, y, o.Lately, cream, true)
 	y++
 	if len(o.Events) == 0 {
 		return p.Wrapped(s.x, y, s.w, "Nothing happened.", soft)
 	}
+	at := o.EventsAt()
 	for _, e := range o.Events {
 		when, say := soft, said(e.Level, idle)
 		on := p.Item(e.ID, s.x, y, s.w, 1)
 		switch {
 		case on:
 			s.lit(p, y)
-			when, say = ink, ink
+			when, say = ink, onLit(said(e.Level, ink))
 		case e.Here:
 			p.Rect(s.x-1, y, s.w+2, 1, button)
 			when, say = ink, said(e.Level, ink)
 		}
 		p.Text(s.x, y, e.When, when, false)
-		p.Text(s.x+7, y, design.Fit(e.Say, s.w-7), say, on || e.Here)
+		p.Text(s.x+at, y, design.Fit(e.Say, s.w-at), say, on || e.Here)
 		y++
 	}
 	return y
@@ -296,7 +297,7 @@ type ridge struct {
 func (r ridge) draw(p *design.Pen, y int, t *design.Tile, color design.RGB, on bool) {
 	name, quiet := color, soft
 	if on {
-		name, quiet = ink, ink
+		name, quiet = onLit(color), ink
 	}
 	p.Text(margin, y, design.Fit(t.Name, r.sky-margin-1), name, true)
 	if room := r.sky - margin - 1; t.Now != nil {
@@ -307,7 +308,11 @@ func (r ridge) draw(p *design.Pen, y int, t *design.Tile, color design.RGB, on b
 		}
 		p.Text(margin, y+1, design.Fit(say, room), ink, true)
 	} else {
-		p.Text(margin, y+1, design.Fit(t.State, room), said(t.Level, quiet), t.Level != design.Calm)
+		state := said(t.Level, quiet)
+		if on {
+			state = onLit(state)
+		}
+		p.Text(margin, y+1, design.Fit(t.State, room), state, t.Level != design.Calm)
 	}
 
 	if r.w > 0 {
@@ -355,6 +360,73 @@ func idleOr(on bool) design.RGB {
 	return idle
 }
 
+// --- sections ---
+
+// dawn is the light of a section's own color over back: as much of it as a
+// light name can have behind it, so that they're all light. It returns that
+// too.
+func dawn(c, back design.RGB) (light float64, name design.RGB) {
+	light, name = .42, design.Mix(c, ink, .5)
+	for light > .1 && design.Contrast(name, design.Mix(back, c, light)) < design.Legible {
+		light -= .02
+	}
+	return light, name
+}
+
+// SectionWidth is the names and the values beside each other, with what's
+// free around them.
+func (Design) SectionWidth(_ int, list []design.Section) int {
+	return margin + design.SectionNames(list) + 1 + design.SectionSay + 2
+}
+
+// Sections are each in the light of a color of their own, which falls in
+// from the left over the name and fades on the way down over what's in them.
+func (Design) Sections(p *design.Pen, y int, rows [][]design.Section) int {
+	at := margin + design.SectionNames(slices.Concat(rows...)) + 1
+	for _, row := range rows {
+		most := 0
+		for _, s := range row {
+			most = max(most, len(s.Lines(false)))
+		}
+		for j := range row {
+			s := &row[j]
+			x, w := design.TileSpan(p.W+1, len(row), j)
+			w-- // between two of them it's dark
+			title, calm, back := ink, idle, ground
+			on := p.Item(s.ID, x, y, w, 1+most)
+			c, colored := s.Color(own)
+			light := 0.
+			if colored {
+				light, title = dawn(c, ground)
+			}
+			if on {
+				lit(p, x, y, w, 1+most)
+				title, calm, back = onLit(title), ink, design.Mix(button, cream, glow)
+			} else if colored {
+				back = design.Mix(ground, c, light*.4)
+				for i := range 1 + most {
+					down := light
+					if i > 0 {
+						down *= .4 * (1 - float64(i-1)/float64(most))
+					}
+					// Two columns at a time: it's a lot of colors to send, and as
+					// many as can be seen.
+					for k := 0; k < w; k += 2 {
+						far := 1 - float64(k)/float64(w)
+						p.Rect(x+k, y+i, min(2, w-k), 1, design.Mix(ground, c, down*far*far))
+					}
+				}
+			}
+			value := x + max(at, w/2)
+			end := p.Text(x+margin, y, design.Fit(s.Name, w-margin-1), title, true)
+			p.Text(max(value, end+2), y, design.Fit(s.Say, x+w-1-max(value, end+2)), calm, false)
+			p.Settings(x+margin, value, x+w-1, y+1, s.Lines(false), ink, calm, back, on)
+		}
+		y += 1 + most + 1
+	}
+	return y
+}
+
 // --- tables ---
 
 // places are where a table's parts are: each is where it ends, or where the
@@ -377,11 +449,12 @@ const wide = 100
 func columnsOf(p *design.Pen, t *design.Table) places {
 	var c places
 	longest := t.Names
-	second, side := false, t.Sides
+	second, side, boxes := false, t.Sides, false
 	for _, r := range t.Rows {
 		if !r.Add {
-			longest = max(longest, design.Width(r.Name))
+			longest = max(longest, r.NameWidth())
 		}
+		boxes = boxes || r.Box != design.NoBox
 		second = second || r.Also != nil || r.Wide
 		side = max(side, design.Width(r.Side), design.Width(r.Tag.Text))
 	}
@@ -402,8 +475,17 @@ func columnsOf(p *design.Pen, t *design.Table) places {
 	}
 	const figures, step = 10, 4
 	c.name = 22
-	for c.name < longest+margin+3 && c.name+step <= p.W/3 {
+	most := p.W / 3
+	if boxes {
+		most = p.W / 2 // what's chosen here are the names
+	}
+	for c.name < longest+margin+3 && c.name+step <= most {
 		c.name += step
+	}
+	if t.Noted {
+		c.about = c.name + design.NotedText
+		c.main, c.also, c.side = c.about, c.about, c.about
+		return c
 	}
 	if side > 0 {
 		c.sideW = min(max(side, design.Width(t.Col(2)), 12), 22)
@@ -426,21 +508,6 @@ func columnsOf(p *design.Pen, t *design.Table) places {
 	return c
 }
 
-// named is the name of a part of the page, on a bar over the whole width, so
-// that it's over the titles of its tables.
-func named(p *design.Pen, y int, t *design.Table, at int) {
-	strip(p, 0, y, p.W, 1, design.Calm)
-	room := p.W - margin
-	if note := t.Note; t.Title == "" && note != "" && at+design.Width(t.Section.Say)+2+design.Width(note) < room {
-		p.Right(room, y, note, idle, false)
-		room -= design.Width(note) + 2
-	}
-	end := p.Text(margin, y, design.Fit(t.Section.Name, room-margin), ink, true)
-	if x := max(at, end+2); x < room {
-		p.Text(x, y, design.Fit(t.Section.Say, room-x), idle, false)
-	}
-}
-
 func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 	if slices.ContainsFunc(t.Rows, func(r design.Line) bool { return len(r.Limits) > 0 }) {
 		return limits(p, y, t)
@@ -461,17 +528,13 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 	}
 	days = days && measured
 
-	if y++; t.Section != nil {
-		named(p, y, t, c.name)
-		if y++; t.Title != "" {
-			y++
-		}
-	}
-	if t.Title != "" || t.Section == nil && t.Note != "" || len(t.Cols) > 0 {
+	y++
+	if t.Title != "" || t.Note != "" || len(t.Cols) > 0 {
 		free := p.Text(margin, y, design.Fit(t.Title, p.W-2*margin), cream, true) + 2
+		tint := soft
 		say := func(x int, s string) {
 			if s != "" && x >= free && x+design.Width(s) <= p.W-margin+1 {
-				free = p.Text(x, y, s, soft, false) + 2
+				free = p.Text(x, y, s, tint, false) + 2
 			}
 		}
 		if days && c.line > 12 {
@@ -488,6 +551,7 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 		if !p.Phone {
 			say(c.side, t.Col(2))
 		}
+		tint = p.Said(t.Level, t.Fine, soft)
 		say(p.W-margin-design.Width(t.Note), t.Note)
 		y++
 	}
@@ -495,7 +559,7 @@ func (Design) Table(p *design.Pen, y int, t *design.Table) int {
 		return p.Wrapped(margin, y, p.W-2*margin, t.Empty, soft)
 	}
 	// What a told row says keeps to the columns if all of them do.
-	kept := !p.Phone && (measured || p.W >= wide) && told <= c.side-c.name-2
+	kept := !p.Phone && (measured || p.W >= wide) && told <= c.side-c.name-2 && !t.Noted
 	for i := range t.Rows {
 		r := &t.Rows[i]
 		h := 1
@@ -520,30 +584,35 @@ func row(p *design.Pen, y int, c places, r *design.Line, kept, days, on bool) {
 		p.Text(margin, y, design.Fit("+ "+r.Name, p.W-2*margin), idleOr(on), false)
 		return
 	}
-	name := said(r.Level, ink)
+	name, back := said(r.Level, ink), ground
 	if r.New {
 		name = cream
 	}
 	if on {
-		name = ink
+		name, back = onLit(name), design.Mix(button, cream, glow)
 	}
-	p.Text(margin, y, design.Fit(r.Name, c.name-margin-3), name, on || r.Level != design.Calm || r.New)
+	p.Name(margin, y, c.name-margin-3, r, name, back, on || r.Level != design.Calm || r.New)
 	if on && r.Turns {
 		turns(p, y, c, r)
 	}
 	side, color := r.Side, soft
 	if r.Tag.Text != "" {
-		if side, color = r.Tag.Text, cream; r.Tag.Level == design.Bad {
-			color = bad
-		}
+		side, color = r.Tag.Text, said(r.Tag.Level, cream)
 	}
 	if on {
-		color = ink
+		if r.Tag.Text == "" {
+			color = ink
+		}
+		color = onLit(color)
 	}
 	end := p.W - margin
 	if r.Main == nil {
 		room := end - c.name
 		switch n := design.Width(side); {
+		case c.about < p.W && c.sideW == 0: // a note has the place of that
+			if r.Sub != "" {
+				room = design.NotedText - 2
+			}
 		case kept:
 			room = c.side - c.name - 2
 			p.Text(c.side, y, design.Fit(side, c.sideW), color, r.Tag.Text != "")
@@ -551,15 +620,21 @@ func row(p *design.Pen, y int, c places, r *design.Line, kept, days, on bool) {
 			p.Right(end, y, side, color, r.Tag.Text != "")
 			room -= n + 2
 		}
-		p.Text(c.name, y, design.Fit(r.Text, room), idleOr(on), false)
+		say := p.Said(design.Calm, r.Fine, p.Value(r.Tone, idleOr(on)))
+		if on {
+			say = onLit(say)
+		}
+		p.Text(c.name, y, design.Fit(r.Text, room), say, on && say != ink && r.Tone != design.Unset)
 	} else {
 		at := c.main
 		if r.Wide {
 			at = c.also
 		}
 		main := ink
-		if r.Main.Off && !on {
-			main = bad
+		if r.Main.Off {
+			if main = bad; on {
+				main = onLit(main)
+			}
 		}
 		value := design.Fit(r.Main.Value, at-c.name)
 		p.Right(at, y, value, main, true)
@@ -670,7 +745,7 @@ func limits(p *design.Pen, y int, t *design.Table) int {
 		name, quiet := said(worst, ink), soft
 		if on {
 			lit(p, 0, y, p.W, h)
-			name, quiet = ink, ink
+			name, quiet = onLit(name), ink
 		}
 		bold := on || worst != design.Calm
 		if stacked {
@@ -713,7 +788,7 @@ func limits(p *design.Pen, y int, t *design.Table) int {
 func limit(p *design.Pen, x, y, w, figure, tillW int, l design.Limit, on bool) {
 	color, quiet := said(l.Level, ink), soft
 	if on {
-		color, quiet = ink, ink
+		color, quiet = onLit(color), ink
 	}
 	p.Right(x+figure, y, l.Value, color, true)
 	meter(p, x+figure+1, y, max(w-figure-2-tillW, 0), l.Kind, l.Level, l.Value, l.Part, on)

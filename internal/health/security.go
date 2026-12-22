@@ -296,10 +296,11 @@ func updates(f facts.Facts, now time.Time) []Result {
 			sec++
 		}
 	}
-	tab := Fix{Label: "See them", Say: "each update, on Settings", Special: "open:settings:apt:all"}
+	tab := Fix{Label: "See them", Say: "each update, in Settings", Special: "open:settings:apt:all"}
 	switch {
 	case sec > 0:
 		out = append(out, Result{ID: "updates", Status: Warn, Title: "Security updates", Summary: fmt.Sprintf("%d waiting", sec),
+			Says: human.Plural(sec, "security update is", "security updates are") + " waiting", Over: "The security updates are in",
 			Detail: []string{fmt.Sprintf("%s fix security problems, and %s waiting in total.", human.Plural(sec, "update", "updates"), human.Plural(len(a.Packages), "is", "are")),
 				"Install them soon; most take effect right away, a kernel update after a restart."},
 			Fixes: append(InstallAllFix(f), tab)})
@@ -315,11 +316,13 @@ func updates(f facts.Facts, now time.Time) []Result {
 		check := CheckFix()
 		check.Wanted = true
 		out = append(out, Result{ID: "updates:lists", Status: Warn, Title: "Package lists", Summary: human.Duration(now.Sub(a.ListsAt)) + " old",
+			Says: "Nothing has checked for updates in " + human.Duration(now.Sub(a.ListsAt)), Over: "Updates are checked for again",
 			Detail: []string{"apt hasn't checked for updates in " + human.Duration(now.Sub(a.ListsAt)) + ", so new security fixes won't show up."},
 			Fixes:  []Fix{check}})
 	}
 	if !a.AutoOn {
 		out = append(out, Result{ID: "updates:auto", Status: Warn, Title: "Automatic updates", Summary: "off",
+			Says: "Automatic updates are off", Over: "Automatic updates are on",
 			Detail: []string{"Security fixes only install when you do it. Turned on, they install every day on their own, without restarting the server."},
 			Fixes:  AutoFixes(f)})
 	}
@@ -331,7 +334,7 @@ func updates(f facts.Facts, now time.Time) []Result {
 		out = append(out, Result{ID: "updates:stale", Status: Info, Title: "Services to restart", Summary: strconv.Itoa(n),
 			Detail: []string{"These still run code from before an update replaced it, so they don't have its fixes yet: " + strings.Join(units, ", ") + ".",
 				"Restart them on the Settings page, or restart the server."},
-			Fixes: []Fix{{Label: "See them", Say: "and restart them, on Settings", Special: "open:settings:stale:all"}}})
+			Fixes: []Fix{{Label: "See them", Say: "and restart them, in Settings", Special: "open:settings:stale:all"}}})
 	}
 	return out
 }
@@ -353,7 +356,7 @@ func logins(f facts.Facts) []Result {
 			human.Plural(n, "attempt", "attempts"), human.Plural(f.Failures.IPs, "address", "addresses"))}
 		r.Fixes = []Fix{tab}
 		if PasswordsOn(f) && !f.Fail2ban.Running {
-			r.Status = Warn
+			r.Status, r.Says, r.Over = Warn, "Nothing stops password guessing over SSH", "SSH logins are fine again"
 			r.Detail = append(r.Detail, "Password login is on and nothing slows guessing. Turn passwords off, or install fail2ban.")
 			r.Fixes = append(append(PasswordFixes(f), Fail2banFixes(f)...), tab)
 		} else if PasswordsOn(f) {
@@ -448,7 +451,8 @@ func dockerPorts(f facts.Facts, ok []string) []Result {
 			}
 		}
 		// The first paragraph is all there is on its card.
-		r := Result{ID: "ports:" + c.Name, Status: Warn, Title: c.Name + " is open to the internet", Summary: strings.Join(names, ", ")}
+		r := Result{ID: "ports:" + c.Name, Status: Warn, Title: c.Name + " is open to the internet", Summary: strings.Join(names, ", "),
+			Says: c.Name + " is open to the internet", Over: c.Name + " is no longer open to the internet"}
 		which := "port " + open[0].HostPort
 		if len(open) > 1 {
 			which = "ports " + strings.Join(names, ", ")
@@ -530,6 +534,7 @@ func dockerLogs(f facts.Facts) []Result {
 	if len(big) > 0 && big[0].LogSize >= bigLog || total >= bigLogTotal {
 		r.Status = Warn
 		r.Summary = human.Bytes(total) + " and growing"
+		r.Says, r.Over = "Container logs take up "+human.Bytes(total), "Container logs are small again"
 	} else if len(unlimited) > 0 {
 		r.Summary = "no size limit"
 	}

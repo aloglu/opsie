@@ -575,9 +575,6 @@ func (m *Model) serviceDetail(ref string, b *detailBuilder) detail {
 		}
 		name := health.Fix{Label: "Rename", Say: "what the key is called here", Special: "config:name", Args: map[string]string{"key": "agents." + id + "_key", "entry": keys[s.N]}, Done: "Named the key {value}",
 			Input: &health.Input{Prompt: "A name for this key", Arg: "value", Placeholder: "work", Kind: "text", Value: s.KeyName}}
-		if s.KeyName != "" {
-			name.Label = "Rename"
-		}
 		manage := []health.Fix{
 			name,
 			{Label: "Add key", Say: "another one to show", Special: "link:set:agents." + id + "_key"},

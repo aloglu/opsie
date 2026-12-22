@@ -14,6 +14,9 @@ const (
 	maxPaste   = 1 << 20 // cap single bracketed paste at 1 MiB
 )
 
+// fineMsg is the terminal's answer to "\x1b[5n".
+type fineMsg struct{}
+
 // parser decodes a stream of terminal input bytes into Msg values.
 type parser struct {
 	buf       []byte
@@ -285,6 +288,11 @@ func (p *parser) parseCSI(flush bool) (msg Msg, consumed int, needMore bool) {
 			}
 		}
 		return nil, consumed, false
+	}
+
+	// Device status report: ESC [ 0 n
+	if final == 'n' {
+		return fineMsg{}, consumed, false
 	}
 
 	// Kitty keyboard protocol: CSI <codepoint>[:...][;<mod>[:...]] u

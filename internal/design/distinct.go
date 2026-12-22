@@ -53,17 +53,20 @@ func (c RGB) light() [3]float64 {
 	return [3]float64{screenLight[c[0]], screenLight[c[1]], screenLight[c[2]]}
 }
 
+// lab is a color in OKLab: its lightness, and how much red and yellow is in
+// it, where less than 0 is green and blue.
+func (c RGB) lab() [3]float64 {
+	v := c.light()
+	l := math.Cbrt(.4122214708*v[0] + .5363325363*v[1] + .0514459929*v[2])
+	m := math.Cbrt(.2119034982*v[0] + .6806995451*v[1] + .1073969566*v[2])
+	s := math.Cbrt(.0883024619*v[0] + .2817188376*v[1] + .6299787005*v[2])
+	return [3]float64{.2104542553*l + .7936177850*m - .0040720468*s, 1.9779984951*l - 2.4285922050*m + .4505937099*s, .0259040371*l + .7827717662*m - .8086757660*s}
+}
+
 // Apart is how different two colors look: 0 is the same, .05 is told apart
 // side by side, and black and white are 1.
 func Apart(a, b RGB) float64 {
-	lab := func(c RGB) [3]float64 {
-		v := c.light()
-		l := math.Cbrt(.4122214708*v[0] + .5363325363*v[1] + .0514459929*v[2])
-		m := math.Cbrt(.2119034982*v[0] + .6806995451*v[1] + .1073969566*v[2])
-		s := math.Cbrt(.0883024619*v[0] + .2817188376*v[1] + .6299787005*v[2])
-		return [3]float64{.2104542553*l + .7936177850*m - .0040720468*s, 1.9779984951*l - 2.4285922050*m + .4505937099*s, .0259040371*l + .7827717662*m - .8086757660*s}
-	}
-	x, y := lab(a), lab(b)
+	x, y := a.lab(), b.lab()
 	return math.Sqrt((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2]))
 }
 
@@ -77,6 +80,55 @@ func Contrast(a, b RGB) float64 {
 	x, y := shine(a), shine(b)
 	return (max(x, y) + .05) / (min(x, y) + .05)
 }
+
+// Legible is the contrast text needs to be read with ease.
+const Legible = 4.5
+
+// Readable is a color as text on another: the color itself if it can be read
+// there, or else as much darker or lighter as it takes, with as much color in
+// it as there can be. So what has a color on the page keeps it on what's
+// selected. A pale color that's only made darker looks gray there: dark green
+// and brown have less room for color than what's a little beside them, so the
+// hue may turn a little for more.
+func Readable(c, back RGB) RGB {
+	if Contrast(c, back) >= Legible {
+		return c
+	}
+	key := [2]RGB{c, back}
+	if out, ok := readable.Load(key); ok {
+		return out.(RGB)
+	}
+	v := c.lab()
+	much, hue := math.Hypot(v[1], v[2]), math.Atan2(v[2], v[1])*180/math.Pi
+	step, turn := .01, 0.
+	if InkOn(back, RGB{}, RGB{255, 255, 255}) == (RGB{}) {
+		step = -step
+	}
+	if much > .085 { // a gray, even one with some color in it, stays one
+		much = max(much, .22)
+		if step < 0 {
+			turn = 25
+		}
+	}
+	best, most := c, math.Inf(-1)
+	for by := -turn; by <= turn; by += 5 {
+		out := c
+		for l := v[0]; l > 0 && l < 1 && Contrast(out, back) < Legible+.1; {
+			l += step
+			out = LCH(Clamp(l), much, hue+by)
+		}
+		has := out.lab()
+		if has := math.Hypot(has[1], has[2]) - math.Abs(by)*.0004; has > most {
+			best, most = out, has
+		}
+	}
+	readable.Store(key, best)
+	return best
+}
+
+// readable are the answers so far: there are only as many as there are
+// colors for text, and every frame asks for the same.
+var readable sync.Map
 
 // InkOn is the one of some colors that reads best on another.
 func InkOn(back RGB, inks ...RGB) RGB {
@@ -100,6 +152,15 @@ func Distinct(names []string, from []RGB) map[string]RGB {
 		given.names, given.from, given.out = names, slices.Clone(from), distinct(slices.Clone(names), from)
 	}
 	return given.out
+}
+
+// Color is a section's own, of those in from, if it's one of several.
+func (s *Section) Color(from []RGB) (RGB, bool) {
+	if s == nil {
+		return RGB{}, false
+	}
+	c, ok := Distinct(s.All, from)[s.Name]
+	return c, ok
 }
 
 var given struct {

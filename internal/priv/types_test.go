@@ -218,3 +218,32 @@ func TestCutShortMeasuringIsAnError(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Which of a process's files were replaced under it.
+func TestDeletedLibs(t *testing.T) {
+	maps := filepath.Join(t.TempDir(), "maps")
+	if err := os.WriteFile(maps, []byte(`7f00-7f10 r-xp 00000000 08:01 12 /usr/lib/x86_64-linux-gnu/libssl.so.3 (deleted)
+7f10-7f20 r--p 00010000 08:01 12 /usr/lib/x86_64-linux-gnu/libssl.so.3 (deleted)
+7f20-7f30 r-xp 00000000 08:01 13 /usr/lib/x86_64-linux-gnu/libc.so.6
+7f30-7f40 rw-s 00000000 00:01 14 /memfd:pulseaudio (deleted)
+7f40-7f50 rw-p 00000000 00:00 0 [heap]
+7f50-7f60 rw-s 00000000 00:01 15 /tmp/cache (deleted)
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := deletedLibs(maps); len(got) != 1 || got[0] != "/usr/lib/x86_64-linux-gnu/libssl.so.3" {
+		t.Errorf("%q", got)
+	}
+	if got := deletedLibs(maps + "-gone"); got != nil {
+		t.Errorf("of nothing: %q", got)
+	}
+}
+
+// What compose says at the end is one line.
+func TestLastLines(t *testing.T) {
+	for in, want := range map[string]string{"": "", "\n\n": "", "one\n": "one", "one\ntwo\nthree\n": "two · three"} {
+		if got := lastLines(in, 2); got != want {
+			t.Errorf("%q is %q", in, got)
+		}
+	}
+}

@@ -17,7 +17,7 @@ import (
 // apps' images and the system's packages, and what still runs old code.
 func (m *Model) updatesTable() design.Table {
 	f := m.facts
-	t := design.Table{Title: "Updates"}
+	t := design.Table{Title: "Updates", Noted: true}
 	add := func(r design.Line) { t.Rows = append(t.Rows, r) }
 	version, newer := m.versionWord()
 	add(design.Line{ID: "set:version", Name: "opsie", Text: version, New: newer})
@@ -51,7 +51,7 @@ func (m *Model) updatesTable() design.Table {
 	case f.AptErr != "":
 		add(design.Line{ID: "apt:lists", Name: "System packages", Text: f.AptErr})
 	case len(a.Packages) == 0:
-		add(design.Line{ID: "apt:lists", Name: "System packages", Text: "all the newest", Side: checked})
+		add(design.Line{ID: "apt:lists", Name: "System packages", Text: "all the newest", Fine: true, Side: checked})
 	default:
 		row := design.Line{ID: "apt:all", Name: "System packages", Text: human.Plural(len(a.Packages), "update", "updates"), New: true}
 		if sec > 0 {
@@ -64,7 +64,7 @@ func (m *Model) updatesTable() design.Table {
 	if f.AptErr == "" {
 		row := design.Line{ID: "auto", Name: "Automatic updates", Text: "off", Level: design.Warn}
 		if a.AutoOn {
-			row.Text, row.Level = "on, security only", design.Calm
+			row.Text, row.Level, row.Fine = "on, security only", design.Calm, true
 			if !a.AutoAt.IsZero() {
 				row.Side = "ran " + human.Duration(m.now.Sub(a.AutoAt)) + " ago"
 			}

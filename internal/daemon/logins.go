@@ -59,12 +59,12 @@ func loginAlerts(dir string, f facts.Facts, n config.Notify, host string, now ti
 		if with == "" {
 			with = a.Method
 		}
-		m := notify.Message{Title: watch.Title(host), Level: notify.LevelInfo,
-			Lines: []string{"SSH login: " + a.User + " from " + a.From + " with " + with + " at " + a.At.Local().Format("15:04") + "."}}
+		m := notify.Message{Title: a.User + " logged in", Level: notify.LevelInfo, About: notify.AboutLogin, Host: host,
+			Lines: []string{"From " + a.From + " at " + a.At.Local().Format("15:04") + ", with " + with + "."}}
 		if first[i] {
-			m.Level = notify.LevelWarn
-			m.Lines[0] = "New SSH login: " + a.User + " from " + a.From + ", an address opsie hasn't seen before, with " + with + " at " + a.At.Local().Format("15:04") + "."
-			m.Lines = append(m.Lines, "If it wasn't you, end the session in opsie's Security page and remove that key.")
+			m.Title, m.Level = a.User+" logged in from a new address", notify.LevelWarn
+			m.More = []string{"opsie hasn't seen a login from there before.",
+				"If it wasn't you, end the session on opsie's Security page and remove that key."}
 		}
 		out = append(out, m)
 	}

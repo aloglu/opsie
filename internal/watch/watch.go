@@ -11,7 +11,6 @@ import (
 
 	"github.com/aloglu/opsie/internal/config"
 	"github.com/aloglu/opsie/internal/health"
-	"github.com/aloglu/opsie/internal/human"
 	"github.com/aloglu/opsie/internal/notify"
 )
 
@@ -45,6 +44,12 @@ type Track struct {
 	Eased int `json:"eased,omitempty"`
 	// Missing counts checks it wasn't in the results at all.
 	Missing int `json:"missing,omitempty"`
+	// Since is when it went wrong and Until when it was over, which may be
+	// told later. Says and Over are what's said of it then.
+	Since time.Time `json:"since,omitzero"`
+	Until time.Time `json:"until,omitzero"`
+	Says  string    `json:"says,omitempty"`
+	Over  string    `json:"over,omitempty"`
 }
 
 // Event is something worth keeping in the history.
@@ -56,9 +61,11 @@ type Event struct {
 	Status  health.Status `json:"status"`
 	// Kind is "problem", "still", "recovered" or "watching".
 	Kind string `json:"kind"`
+	// Says is a problem that's over, in a sentence.
+	Says string `json:"says,omitempty"`
 }
 
-// Line is the event as one line of an alert.
+// Line is the event as one line of the history.
 func (e Event) Line() string {
 	text := e.Title
 	if e.Summary != "" {
@@ -66,6 +73,9 @@ func (e Event) Line() string {
 	}
 	switch e.Kind {
 	case "recovered":
+		if e.Says != "" {
+			return "✓ " + e.Says
+		}
 		return "✓ " + e.Title + " is fine again"
 	case "still":
 		return icon(e.Status) + " still: " + text
@@ -83,8 +93,9 @@ func icon(s health.Status) string {
 	return "●"
 }
 
-// skip are results that only mean something to someone at the dashboard.
-var skip = map[string]bool{"admin": true, "update": true}
+// skip are results that only mean something to someone at the dashboard, or
+// that didn't happen but are still to be set up.
+var skip = map[string]bool{"admin": true, "update": true, health.UnsavedID: true}
 
 // Step takes one round of results and returns what to send, if anything,
 // and what happened. The caller keeps the state only once the message is
@@ -101,6 +112,11 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 	allowed := func(st health.Status) bool { return !quiet || st >= health.Crit }
 	repeat := time.Duration(n.RepeatHours * float64(time.Hour))
 
+	var list []notify.Message
+	tell := func(ev Event, m notify.Message) {
+		events = append(events, ev)
+		list = append(list, m)
+	}
 	seen := map[string]bool{}
 	var covers []string
 	for _, r := range results {
@@ -125,6 +141,14 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			t.Status, t.Streak = r.Status, 1
 		}
 		t.Title, t.Summary = r.Title, r.Summary
+		if r.Status >= min {
+			if t.Since.IsZero() {
+				t.Since = now
+			}
+			t.Says, t.Over, t.Until = r.Sentence(), r.Settled(), time.Time{}
+		} else {
+			t.over(min, now)
+		}
 		ev := Event{At: now, ID: r.ID, Title: r.Title, Summary: r.Summary, Status: r.Status}
 
 		if !s.Started {
@@ -134,7 +158,7 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			if r.Status >= min {
 				t.Told, t.SentAt = r.Status, now
 				ev.Kind = "watching"
-				events = append(events, ev)
+				tell(ev, problem(r, t, now))
 			}
 			continue
 		}
@@ -149,15 +173,16 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 		case bad && t.Streak >= settle && r.Status > t.Told && allowed(r.Status):
 			t.Told, t.SentAt = r.Status, now
 			ev.Kind = "problem"
-			events = append(events, ev)
+			tell(ev, problem(r, t, now))
 		case bad && t.Told >= min && repeat > 0 && now.Sub(t.SentAt) >= repeat && allowed(r.Status):
 			t.Told, t.SentAt = r.Status, now
 			ev.Kind = "still"
-			events = append(events, ev)
+			tell(ev, still(r, t, now))
 		case !bad && t.Told >= min && t.Streak >= settle && (allowed(t.Told)):
+			ev.Kind, ev.Says = "recovered", t.Over
+			tell(ev, recovered(r.ID, t, now))
 			t.Told, t.SentAt = health.OK, now
-			ev.Kind = "recovered"
-			events = append(events, ev)
+			t.over(min, now)
 		}
 	}
 	// A result that's gone, like a removed container's, is fine now, unless
@@ -167,6 +192,7 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			continue
 		}
 		t.Missing++
+		t.over(min, now)
 		if t.Missing < settle {
 			continue
 		}
@@ -174,33 +200,35 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			if !allowed(t.Told) {
 				continue // said once the quiet hours are over
 			}
-			events = append(events, Event{At: now, ID: id, Title: t.Title, Status: health.OK, Kind: "recovered"})
+			tell(Event{At: now, ID: id, Title: t.Title, Status: health.OK, Kind: "recovered", Says: t.Over}, recovered(id, t, now))
 		}
 		delete(s.Tracks, id)
 	}
 	first := !s.Started
 	s.Started = true
 
-	if len(events) == 0 {
-		if first {
-			return &notify.Message{Lines: []string{"✓ Watching. Nothing needs attention."}, Level: notify.LevelOK}, []Event{{At: now, Kind: "watching", Title: "Watching", Status: health.OK}}
+	if first {
+		m := watching(list)
+		if len(events) == 0 {
+			events = []Event{{At: now, Kind: "watching", Title: "Watching", Status: health.OK}}
 		}
+		return &m, events
+	}
+	if len(list) == 0 {
 		return nil, nil
 	}
-	m := &notify.Message{Level: notify.LevelOK}
-	if first {
-		m.Lines = append(m.Lines, fmt.Sprintf("Watching. %s:", human.Plural(len(events), "thing needs", "things need")+" attention"))
+	m := notify.Join(list, fmt.Sprintf("%d problems are over", len(list)))
+	return &m, events
+}
+
+// over keeps when a problem ended, or forgets it once that's been told.
+func (t *Track) over(min health.Status, now time.Time) {
+	switch {
+	case t.Told < min:
+		t.Since, t.Until = time.Time{}, time.Time{}
+	case t.Until.IsZero():
+		t.Until = now
 	}
-	for _, e := range events {
-		m.Lines = append(m.Lines, e.Line())
-		switch {
-		case e.Kind != "recovered" && e.Status >= health.Crit:
-			m.Level = notify.LevelCrit
-		case e.Kind != "recovered" && e.Status >= health.Warn && m.Level < notify.LevelWarn:
-			m.Level = notify.LevelWarn
-		}
-	}
-	return m, events
 }
 
 // covered reports whether one of the results stands in for id.
@@ -218,10 +246,4 @@ func (s *State) Clone() *State {
 		c.Tracks[id] = &cp
 	}
 	return c
-}
-
-// Title is an alert's title for a server.
-func Title(host string) string {
-	host, _, _ = strings.Cut(host, ".")
-	return "opsie · " + host
 }

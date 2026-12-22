@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/aloglu/opsie/internal/audit"
@@ -49,6 +51,8 @@ type Runner struct {
 	Caller   priv.Caller
 	AuditLog string
 	Policy   Policy
+	// By is who does it, if it's opsie by itself: audit.Schedule.
+	By string
 }
 
 // Run checks Policy, logs the request and outcome to AuditLog (if non-empty)
@@ -65,18 +69,47 @@ func (r Runner) Run(ctx context.Context, op string, args map[string]string, out 
 		return priv.ErrHelperGone
 	}
 	shouldAudit := r.AuditLog != "" && access != priv.AccessRead
+	var was []audit.Image
 	if shouldAudit {
-		_ = audit.Log(r.AuditLog, audit.Entry{Action: op, Args: args, Result: "requested"})
+		if op == "compose.update" && args["stage"] != "start" {
+			was = r.runs(ctx, args["project"])
+		}
+		_ = audit.Log(r.AuditLog, audit.Entry{Action: op, Args: args, Result: "requested", Was: was, By: r.By})
 	}
 	runCtx, cancel := context.WithTimeout(ctx, priv.Timeout(op)+Grace)
 	defer cancel()
 	err := r.Caller.Call(runCtx, op, args, out)
 	if shouldAudit {
-		entry := audit.Entry{Action: op, Args: args, Result: "ok"}
+		entry := audit.Entry{Action: op, Args: args, Result: "ok", Was: was, By: r.By}
 		if err != nil {
 			entry.Result, entry.Error = "failed", err.Error()
 		}
 		_ = audit.Log(r.AuditLog, entry)
 	}
 	return err
+}
+
+// runs are the images an app runs now, to go back to after an update. They're
+// written down here, so it doesn't matter who updates it.
+func (r Runner) runs(ctx context.Context, project string) []audit.Image {
+	var list []priv.Container
+	ctx, cancel := context.WithTimeout(ctx, priv.Timeout("docker.list"))
+	defer cancel()
+	if project == "" || r.Caller.Call(ctx, "docker.list", nil, &list) != nil {
+		return nil
+	}
+	return ImagesOf(list, project)
+}
+
+// ImagesOf are the images an app's containers run. One that's named by its
+// digest is always the same, so it's left out.
+func ImagesOf(list []priv.Container, project string) []audit.Image {
+	var out []audit.Image
+	for _, c := range list {
+		is := audit.Image{Ref: c.Image, ID: c.ImageID, Version: c.Version}
+		if c.Project == project && c.ImageID != "" && !strings.Contains(c.Image, "@") && !slices.Contains(out, is) {
+			out = append(out, is)
+		}
+	}
+	return out
 }

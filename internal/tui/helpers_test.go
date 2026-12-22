@@ -83,13 +83,37 @@ func rowOf(m *Model, tab tabID, id string) (design.Line, bool) {
 	return design.Line{}, false
 }
 
-// settingRows are the rows of Settings, in order.
+// settingTables are the tables of all sections of Settings, in order.
+func settingTables(m *Model) []design.Table {
+	var out []design.Table
+	for _, s := range m.sections() {
+		out = append(out, s.tables...)
+	}
+	return out
+}
+
+// settingRows are the rows of those.
 func settingRows(m *Model) []design.Line {
 	var out []design.Line
-	for _, t := range m.tables(tabSettings) {
+	for _, t := range settingTables(m) {
 		out = append(out, t.Rows...)
 	}
 	return out
+}
+
+// atSetting opens the section something is in, with its row lit.
+func atSetting(t *testing.T, m *Model, id string) {
+	t.Helper()
+	if m.modal = nil; m.tab != tabSettings {
+		m.switchTab(tabSettings)
+	}
+	in, ok := m.inSection(tabSettings, id)
+	if !ok {
+		t.Fatalf("%s is in no section", id)
+	}
+	m.lists[tabSettings].pick(in.key, m.items(tabSettings))
+	m.modal = in
+	m.render()
 }
 
 func settingItems(m *Model) []string {

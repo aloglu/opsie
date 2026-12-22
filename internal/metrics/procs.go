@@ -291,7 +291,7 @@ func (s *ProcSampler) read(pid int, was procTime, known bool) (Proc, uint64, boo
 	if known {
 		oldName = was.proc.Name
 	}
-	p, ticks, ok := parseStatInto(stat, oldName)
+	p, ticks, ok := parseStat(stat, oldName)
 	if !ok || p.PID != pid {
 		return Proc{}, 0, false
 	}
@@ -377,15 +377,10 @@ func parseIntBytes(b []byte) int {
 	return v
 }
 
-// ParseStat reads /proc/PID/stat. ticks is user plus system CPU time. RSS
-// is in pages.
-func ParseStat(data []byte) (Proc, uint64, bool) {
-	return parseStatInto(data, "")
-}
-
-// parseStatInto parses /proc/PID/stat directly on bytes, reusing oldName when
-// unchanged to avoid string allocations on known processes.
-func parseStatInto(data []byte, oldName string) (Proc, uint64, bool) {
+// parseStat reads /proc/PID/stat. ticks is user plus system CPU time, and RSS
+// is in pages. It keeps oldName while that's the name, so that a process it
+// knows costs no new string.
+func parseStat(data []byte, oldName string) (Proc, uint64, bool) {
 	open := bytes.IndexByte(data, '(')
 	close := bytes.LastIndexByte(data, ')')
 	if open < 0 || close < open {

@@ -54,6 +54,8 @@ const (
 
 // opLogsRead reads the last lines of the log in args["of"], or of the
 // journal and every container's together, since a moment if there's one.
+// All together, args["hide"] are the names, one a line, of those that are
+// left out, so that as many lines go further back.
 func opLogsRead(ctx context.Context, args map[string]string) (any, error) {
 	lines, err := strconv.Atoi(args["lines"])
 	if err != nil || lines <= 0 || lines > MaxLogEntries {
@@ -86,6 +88,10 @@ func opLogsRead(ctx context.Context, args map[string]string) (any, error) {
 		return nil, fmt.Errorf("%q isn't a log", args["of"])
 	}
 
+	var hide []string
+	if args["hide"] != "" {
+		hide = strings.Split(args["hide"], "\n")
+	}
 	var (
 		logs    [][]LogEntry
 		missing []string
@@ -113,7 +119,7 @@ func opLogsRead(ctx context.Context, args map[string]string) (any, error) {
 			full, from = true, list[0].At
 			mu.Unlock()
 		}
-		return list, err
+		return slices.DeleteFunc(list, func(e LogEntry) bool { return slices.Contains(hide, e.Who) }), err
 	})
 	names, err := containerNames(ctx)
 	if err != nil {
@@ -122,6 +128,9 @@ func opLogsRead(ctx context.Context, args map[string]string) (any, error) {
 		mu.Unlock()
 	}
 	for _, name := range names {
+		if slices.Contains(hide, name) {
+			continue
+		}
 		read(name+"'s", func() ([]LogEntry, error) { return containerLog(ctx, name, lines, since) })
 	}
 	wg.Wait()
@@ -182,9 +191,22 @@ func journal(ctx context.Context, unit string, lines int, since time.Time) (list
 	return ParseJournal(out, unit), bytes.Count(out, []byte("\n")) >= lines, nil
 }
 
+// ownSudo reports whether what sudo wrote is about opsie: that it started its
+// helper, or looked whether sudo asks for a password, which it does by
+// running true. What the helper changes is in opsie's own log.
+func ownSudo(text string) bool {
+	_, ran, _ := strings.Cut(text, " ; USER=root ; ")
+	_, ran, ok := strings.Cut(ran, "COMMAND=")
+	if !ok {
+		return false
+	}
+	return ran == "/usr/bin/true" || ran == "/bin/true" || strings.HasSuffix(ran, "/opsie helper") && !strings.ContainsRune(strings.TrimSuffix(ran, " helper"), ' ')
+}
+
 // ParseJournal reads journalctl's JSON. unit is the one it's of, if it's of
-// one. Left out are the lines that are in a container's log too, and those
-// of sudo that only say again that a command it wrote about ran.
+// one. Left out are the lines that are in a container's log too, those of
+// sudo that only say again that a command it wrote about ran, and those about
+// opsie's own way in: see ownSudo.
 func ParseJournal(out []byte, unit string) []LogEntry {
 	list := make([]LogEntry, 0, bytes.Count(out, []byte{'\n'}))
 	unitOf, unitWho := "", ""
@@ -225,7 +247,7 @@ func ParseJournal(out []byte, unit string) []LogEntry {
 			continue
 		}
 		text := journalMessage(e.Message)
-		if e.Name == "sudo" && strings.HasPrefix(text, "pam_unix(sudo:session)") {
+		if e.Name == "sudo" && (strings.HasPrefix(text, "pam_unix(sudo:session)") || ownSudo(text)) {
 			continue
 		}
 		micros, _ := strconv.ParseInt(e.Time, 10, 64)

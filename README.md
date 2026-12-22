@@ -38,9 +38,9 @@ opsie includes three visual designs. Every design shows the same data and uses t
 ## Features
 
 - **Problem-first overview:** Failed services, unhealthy containers, full disks, pending restarts, and down sites appear at the top with plain explanations and fix actions.
-- **Time travel:** Move or drag along charts to inspect CPU, memory, network, disk, and per-app spikes over the last 24 hours.
+- **Time travel:** Move or drag along charts to inspect CPU, memory, network, disk, and per-app spikes over the last 7 days (24 hours per app).
 - **Fast search:** Press `/` on any page to find any app, service, action, log, or setting.
-- **Docker apps:** View live stats and logs, open a container shell, clean unused images, and run updates that back up the app first and verify health after restart.
+- **Docker apps:** View live stats and logs, open a container shell, clean unused images, and run updates that back up the app first and verify health after restart, by hand or every night.
 - **Backups and migration:** Back up Docker apps manually or on a schedule, encrypt with `age`, verify archives, copy to SSH or S3-compatible storage, and restore a single app or a full server.
 - **Services and processes:** Manage systemd units, timers, and cron jobs, inspect logs, and stop or lower the priority of runaway processes.
 - **Storage and network:** Explore folder sizes, free safe disk space, track public sites and Cloudflare Tunnels, inspect open ports, and run a speed test.

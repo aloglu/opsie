@@ -549,8 +549,7 @@ func isRealStorageMount(dev []byte, fs string) bool {
 	return realStorageFS[fs] || kernelBlockFS()[fs]
 }
 
-// refreshMounts reads /proc/self/mounts once every 5 seconds and extracts both
-// physical mounts and tmpfs mounts in a single pass.
+// refreshMounts reads /proc/self/mounts once every 5 seconds.
 func (c *Collector) refreshMounts(now time.Time) {
 	if !c.mountsAt.IsZero() && now.Sub(c.mountsAt) < 5*time.Second {
 		return
@@ -560,8 +559,12 @@ func (c *Collector) refreshMounts(now time.Time) {
 		return
 	}
 	c.mountsAt = now
-	c.realMounts = c.realMounts[:0]
-	c.tmpMounts = c.tmpMounts[:0]
+	c.realMounts, c.tmpMounts = parseMounts(data, c.realMounts[:0], c.tmpMounts[:0])
+}
+
+// parseMounts reads a mounts file: the disks, the main one first and each
+// device once, and the folders that are kept in memory.
+func parseMounts(data []byte, disks []mountSpec, inMemory []string) ([]mountSpec, []string) {
 	seenDev := make(map[string]bool, 8)
 	seenTmp := make(map[string]bool, 8)
 	for len(data) > 0 {
@@ -590,7 +593,7 @@ func (c *Collector) refreshMounts(now time.Time) {
 				if strings.Contains(mnt, `\040`) {
 					mnt = strings.ReplaceAll(mnt, `\040`, " ")
 				}
-				c.tmpMounts = append(c.tmpMounts, mnt)
+				inMemory = append(inMemory, mnt)
 			}
 			continue
 		}
@@ -607,14 +610,15 @@ func (c *Collector) refreshMounts(now time.Time) {
 			continue
 		}
 		seenDev[dev] = true
-		c.realMounts = append(c.realMounts, mountSpec{device: dev, mount: mnt, fstype: fs})
+		disks = append(disks, mountSpec{device: dev, mount: mnt, fstype: fs})
 	}
-	sort.SliceStable(c.realMounts, func(i, j int) bool {
-		if c.realMounts[i].mount == "/" || c.realMounts[j].mount == "/" {
-			return c.realMounts[i].mount == "/"
+	sort.SliceStable(disks, func(i, j int) bool {
+		if disks[i].mount == "/" || disks[j].mount == "/" {
+			return disks[i].mount == "/"
 		}
-		return c.realMounts[i].mount < c.realMounts[j].mount
+		return disks[i].mount < disks[j].mount
 	})
+	return disks, inMemory
 }
 
 // statfs is how a filesystem is asked; tests replace it.
@@ -756,15 +760,9 @@ func stackedDiskBytes(name []byte) bool {
 	return false
 }
 
-// parseDiskstats reads /proc/diskstats, keeping the devices whole says
+// parseDiskstats reads /proc/diskstats into out, keeping the devices whole says
 // are disks rather than partitions of one.
-func parseDiskstats(data string, whole func(name string) bool) map[string]diskCount {
-	out := map[string]diskCount{}
-	parseDiskstatsBytes([]byte(data), whole, out)
-	return out
-}
-
-func parseDiskstatsBytes(data []byte, whole func(name string) bool, out map[string]diskCount) {
+func parseDiskstats(data []byte, whole func(name string) bool, out map[string]diskCount) {
 	for len(data) > 0 {
 		line := data
 		if nl := bytes.IndexByte(data, '\n'); nl >= 0 {
@@ -834,7 +832,7 @@ func (c *Collector) diskIO(now time.Time) DiskIO {
 	} else {
 		clear(c.nextIO)
 	}
-	parseDiskstatsBytes(data, c.isWholeDisk, c.nextIO)
+	parseDiskstats(data, c.isWholeDisk, c.nextIO)
 	io := rates(c.prevIO, c.nextIO, now.Sub(c.prevIOAt))
 	c.prevIO, c.nextIO = c.nextIO, c.prevIO
 	c.prevIOAt = now

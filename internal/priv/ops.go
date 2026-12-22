@@ -515,6 +515,14 @@ func opPreflight(ctx context.Context, args map[string]string) (any, error) {
 		return nil, err
 	}
 	p := Preflight{Free: fs.Bavail * uint64(fs.Bsize)}
+	for _, id := range strings.Fields(args["images"]) {
+		if !imageIDRe.MatchString(id) {
+			return nil, fmt.Errorf("%q isn't an image", id)
+		}
+		if _, err := output(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", id); err != nil {
+			p.Missing = append(p.Missing, id)
+		}
+	}
 
 	images, err := output(ctx, "docker", "ps", "-a", "--filter", "label=com.docker.compose.project="+project, "--format", "{{.Image}}")
 	if err != nil {

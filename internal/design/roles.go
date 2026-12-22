@@ -28,6 +28,8 @@ const (
 	Good
 	Caution
 	Trouble
+	// Chosen is a value of your own, in place of the one opsie has.
+	Chosen
 	// Of is the first of the kinds: Of + Role(CPU) and so on.
 	Of
 )
@@ -63,6 +65,8 @@ func (p Palette) role(r Role) RGB {
 		return p.WarnText
 	case Trouble:
 		return p.BadText
+	case Chosen:
+		return p.Own
 	}
 	if k := Kind(r - Of); k >= 0 && k < Kinds {
 		return p.Kinds[k]
@@ -73,10 +77,13 @@ func (p Palette) role(r Role) RGB {
 // Styled writes text that has roles in it, and returns where it ended. All
 // other escape codes are left out.
 func (p *Pen) Styled(x, y int, s string) int {
-	return p.styled(x, y, s, Plain)
+	return p.styled(x, y, s, Plain, nil)
 }
 
-func (p *Pen) styled(x, y int, s string, plain Role) int {
+// styled is Styled with text that isn't in a role in the plain one. On what's
+// selected, which is lit in a color, all of it is bold and in shades that can
+// be read there.
+func (p *Pen) styled(x, y int, s string, plain Role, lit *RGB) int {
 	role, bold := plain, false
 	for s != "" {
 		i := strings.IndexByte(s, 0x1b)
@@ -84,7 +91,11 @@ func (p *Pen) styled(x, y int, s string, plain Role) int {
 			if i < 0 {
 				i = len(s)
 			}
-			x = p.Text(x, y, s[:i], p.pal.role(role), bold || role == Key)
+			ink := p.pal.role(role)
+			if lit != nil {
+				ink = Readable(ink, *lit)
+			}
+			x = p.Text(x, y, s[:i], ink, bold || role == Key || lit != nil)
 			s = s[i:]
 			continue
 		}

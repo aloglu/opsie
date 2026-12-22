@@ -94,7 +94,7 @@ func (m *Model) compose() *design.Canvas {
 	}
 	s := m.motion.content(time.Now(), m.screen)
 	l := &m.lists[m.tab]
-	v := design.View{Scroll: l.scroll, Follow: l.follow, Top: l.top, Targets: m.targets}
+	v := design.View{Scroll: l.scroll, Follow: l.follow, Targets: m.targets}
 	if !l.moved && m.firstItem(m.tab) > 0 {
 		// What's lit first is under the tiles, perhaps out of sight. The page
 		// starts at its top all the same.
@@ -145,19 +145,9 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 			m.logTravel(t.At)
 			return nil
 		}
-		s := m.span()
-		if m.modal != nil {
-			if m.modal.span != (span{}) {
-				return nil
-			}
-			s = m.detailFor(m.modal.key).body.span
-		}
-		if s.d > 0 {
-			from, _ := m.spanAt(s)
-			m.travelTo(from.Add(time.Duration(t.At*float64(s.steps()-1)+.5) * s.step))
-		}
+		m.travelAlong(t.At)
 	case design.Now:
-		m.travel(m.lastStep())
+		m.toNow()
 	case design.OpenMenu:
 		return m.toggleMenu()
 	case design.OpenAct:
@@ -225,7 +215,7 @@ func (m *Model) goPage(id string) tea.Cmd {
 
 func (m *Model) screen() *design.Screen {
 	if m.made == nil {
-		m.made = make(map[string]any, 4)
+		m.made = make(map[madeKey]any, 8)
 		defer func() { m.made = nil }()
 	}
 	host, _, _ := strings.Cut(m.snap.Host.Hostname, ".")
@@ -247,14 +237,17 @@ func (m *Model) screen() *design.Screen {
 		}
 	}
 
-	switch m.tab {
-	case tabNow:
-		s.Overview = m.overview()
-	case tabLogs:
-		s.Log = m.logPage()
-	default:
-		s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), TilesTitle: "Apps", Moment: m.pageMoment(), Note: m.pageNote(), Needs: m.needsOn(m.tab), Tables: m.tables(m.tab)}
-	}
+	onPage(m, func() bool {
+		switch m.tab {
+		case tabNow:
+			s.Overview = m.overview()
+		case tabLogs:
+			s.Log = m.logPage()
+		default:
+			s.Sheet = &design.Sheet{Charts: m.pageCharts(), Tiles: m.tiles(m.tab), TilesTitle: "Apps", Moment: m.pageMoment(), Note: m.pageNote(), Needs: m.needsOn(m.tab), Sections: drawn(m.sectionsOn(m.tab)), Tables: m.tables(m.tab)}
+		}
+		return true
+	})
 	switch d := m.modal; {
 	case d == nil:
 	case d.stage == stageView:
@@ -364,11 +357,21 @@ func (m *Model) drawnDetail(d *modal) *design.Detail {
 	d.arrive(c, m.phone())
 	out := &design.Detail{ID: d.key, Title: design.Clean(c.title), State: design.Clean(c.headline.text), Level: levelOf(c.headline.status),
 		Place: m.place(d),
-		Back:  c.deep || d.prev != nil || m.from != nil,
+		Back:  c.deep || m.goesBack(d),
 		Brief: c.brief,
 		About: slices.Concat(c.body.news, c.body.about), Charts: c.body.charts, Moment: c.body.moment, Facts: c.body.facts,
-		Text:   c.body.more,
-		Tables: c.tables, LinksTitle: c.linksTitle, Lit: d.link, LogTitle: c.body.logTitle, Log: c.body.log, Picked: d.focus}
+		Text:    c.body.more,
+		Section: c.section, Tables: c.tables, LinksTitle: c.linksTitle, Lit: d.link, LogTitle: c.body.logTitle, Log: c.body.log, Picked: d.focus}
+	if !c.deep {
+		out.Tone = c.headline.tone
+	}
+	if at := out.Moment; !c.brief && len(out.Charts) > 0 && at.Range != "" {
+		// What its charts show, as a page says under its own.
+		if !at.Live {
+			out.State += " · at " + at.When
+		}
+		out.State += " · " + strings.ToLower(at.Range)
+	}
 	if d.err != "" {
 		out.About = append([]string{m.th.dangerText.Render("✗ " + d.err), ""}, out.About...)
 	}
@@ -512,10 +515,18 @@ func (m *Model) hints() []hint {
 			out = append(out, hint{key: "↑↓", label: "scroll"})
 		}
 		if m.modal.link != "" && len(out) > 1 {
-			out[1].label = "open"
+			if out[1].label = "open"; strings.HasPrefix(m.modal.link, pickRow) {
+				out[1].label = "tick"
+			}
 		}
 		if m.modal.most > 0 && len(out) > 1 {
 			out = append(out, hint{key: "PgUp PgDn", label: "scroll"})
+		}
+		switch {
+		case m.turnsTime(c):
+			out = append(out, hint{key: "←→", label: "move in time"})
+		case c.row(m.modal.link).Turns:
+			out = append(out, hint{key: "←→", label: "change"})
 		}
 		if c.span != nil {
 			out = append(out, hint{key: design.SpanKey, label: "range", press: func(m *Model) tea.Cmd { return m.chooseFix(*c.span) }})
@@ -524,7 +535,7 @@ func (m *Model) hints() []hint {
 			out = append(out, hint{key: "[ ]", label: "previous, next"})
 		}
 		label := "close"
-		if c.deep || m.modal.prev != nil || m.from != nil {
+		if c.deep || m.goesBack(m.modal) {
 			label = "back"
 		}
 		return append(out, hint{key: "esc", label: label, press: func(m *Model) tea.Cmd { m.stepBack(); return nil }}, find, keys)
@@ -534,15 +545,12 @@ func (m *Model) hints() []hint {
 		return append(m.logsHints(), find, keys)
 	}
 	arrows := "↑↓"
-	if m.tileCols() > 1 {
+	if m.tileGrid().cols > 1 {
 		arrows = "↑↓←→"
 	}
 	out := []hint{
 		{key: arrows, label: "select"},
 		{key: "⏎", label: "open", press: func(m *Model) tea.Cmd { return m.openSelected() }},
-	}
-	if row := m.selectedSetting(); row.Turns {
-		out = append(out, hint{key: "←→", label: "change"})
 	}
 	if m.timed() {
 		out = append(out, hint{key: "←→", label: "move in time"}, hint{key: "[ ]", label: "events"})
@@ -551,7 +559,7 @@ func (m *Model) hints() []hint {
 		out = append(out, hint{key: "h", label: "range", press: func(m *Model) tea.Cmd { return m.nextRange() }})
 	}
 	if !m.live() {
-		out = append(out, hint{key: "esc", label: "now", press: func(m *Model) tea.Cmd { m.travel(m.lastStep()); return nil }})
+		out = append(out, hint{key: "esc", label: "now", press: func(m *Model) tea.Cmd { m.toNow(); return nil }})
 	}
 	if m.logOf(m.selectedID()) != nil {
 		out = append(out, hint{key: "l", label: "log", press: func(m *Model) tea.Cmd { return m.openLogOf(m.selectedID()) }})

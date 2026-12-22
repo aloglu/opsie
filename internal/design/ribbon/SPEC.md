@@ -85,21 +85,27 @@ A bar is a row of `▰`. Those up to the part (at least one, if it isn't nothing
 
 ## Selected
 
-A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), .5)`, from the left to the right end. All text on it is ink; pips keep their colours.
+A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), .2)`, from the left to the right end. Text on it is ink, and what has a colour keeps it, lighter until it reads (`onGlow`); pips keep theirs. It was .5: coloured text didn't read on that.
 
 ## What needs you
 
 On Overview and on the page it's about, the same. A heading `Needs you` in hot, or amber if they're only warnings, with how many at its right. Then a row each: `●` in its level's colour; the name in the same, bold; what's wrong in ink; more about it in *soft*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one. On a phone the name, and under it the rest with ` · ` between, both wrapped (`Need.Lines`). The glow is behind all of it.
 
+## Sections
+
+On Settings, side by side in rows that are all full (`SectionRows`), 2 columns between them and an empty row under each row of them. Each has a heading over its whole width: the name on a label in a colour of its own (`design.Distinct`) that gets lighter to the right (`tails`), hatching in the same, and how things are in it in *idle* at the end. Under it its rows, 1 column in: names in ink, and what they are from the middle on. A phone has them under each other. The selected one has the glow behind its rows, and keeps its heading.
+
+An open section has that ramp across the head of the popup, in place of the pink one.
+
 ## Tables
 
-**Sections** (`Table.Section`, on Settings): a row like the pages' names, `mix(ground, pink(x/w), .28)` over the whole width, with the section's name in ink, bold, and how things are in it in *idle* where the values start. An empty row, then its tables' headings. A lit row that `Turns` has `<` and `>` around its value, in ink and bold, or *soft* where it can't go further.
+A lit row that `Turns` has `<` and `>` around its value, in ink and bold, or *soft* where it can't go further. In a table that's **noted** (an open section of Settings) the text has 23 columns, and the rest is for the note, in *soft*. What has no note has all of it.
 
 A heading, pink if any row has an amount and Network's if they only tell, with the names of the columns in its hatching. Then, in columns that are the same for all tables of a page (`TestTablesLineUp`):
 
 | | Columns |
 |---|---|
-| `●` one column in from the heading (a phone: none). Green for what's measured and well; bad, warn or mint (something new); *dim* for what only tells something, a setting, and what's counted: nothing says those are well. `+` in soft on rows that add | 1 |
+| `●` one column in from the heading (a phone: none). Green for what's measured and well; bad, warn or mint (something new); *dim* for what only tells something, a setting, and what's counted: nothing says those are well. What a setting is (`Line.Tone`) is the colour of its value: good for on, bad for off, rose (`#ff9ecb`) for a value of your own, soft for not set. `+` in soft on rows that add | 1 |
 | name, in ink, bold, under the text of the heading's label | up to 26 (24 under 100 columns), and 6 more at a time for long names, up to a quarter of the width |
 | the main value, right-aligned, in `f(.3 + .7 × part)`, bold; *soft* for nothing | the widest, at least 6 |
 | its pips; none for nothing | what's left, shared evenly by the two |
@@ -107,7 +113,7 @@ A heading, pink if any row has an amount and Network's if they only tell, with t
 | tag or side | 14 to 24 |
 | from 100 columns, more about it (`Sub`), in *soft* | the rest; the amounts then have 55% of the width |
 
-A tag is a filled label: ground, bold, on bad or on mint. Side text is *idle*. On a *Wide* row the pips take the room of both. A value that's a failure ("no answer") is bad, bold, with no pips. Under 100 columns the sub text is under the selected row, in ink. Only a phone has no sides.
+A tag is a filled label: ground, bold, on bad, on warn or on mint. Side text is *idle*. On a *Wide* row the pips take the room of both. A value that's a failure ("no answer") is bad, bold, with no pips. Under 100 columns the sub text is under the selected row, in ink. Only a phone has no sides.
 
 **Limits** (`Line.Limits`): a column for each: the value, pips, and when it starts over in *soft*; amber or hot by its level. Where they don't fit, each limit has a row under the name.
 
@@ -123,7 +129,7 @@ On the ground, quiet. Time in *dim*, source in *soft*, text in ink. A warning or
 
 What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.md#what-opens).
 
-A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
+A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. How it is, where that has a colour (`Word`), is a label cut out of it, bold on ground, as colours are lost on pink: good for what's fine or on, bad for off, rose for a value of your own. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
 
 **A card's readings** (`Design.Figures`) are on *panel*, with nothing filled behind them. Each has a ribbon over it as a heading has: its name filled with its kind's ramp, amber or hot by its level, and then the hatching. The note is at the end of it only if there's one reading; beside each other they'd be taken for the next one's. The figure is in big digits, in ink or its level's colour, under the name, and a row apart from it where there's room.
 
@@ -158,7 +164,7 @@ Don't fill anything big with the gradient: the head of an action (5 rows, a phon
 
 ## What the graphs show
 
-Live, 12 or 24 hours: [docs/behaviour.md](../../../docs/behaviour.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.
+What the graphs show: [docs/behaviour.md](../../../docs/behaviour.md#what-the-graphs-show), decided after this was drawn. `Moment.Range` has the word; put it in *soft* at the right of the line that says how things are, with a `design.Range` tap. A live chart (`Chart.Rolling`) has no times and no `Timeline`.
 
 ## Different from the reference
 

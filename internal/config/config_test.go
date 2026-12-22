@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -162,6 +164,60 @@ func TestConfigProblemsChecksMCPListen(t *testing.T) {
 		cfg.MCP.Listen = good
 		if probs := cfg.Problems(); len(probs) != 0 {
 			t.Fatalf("unexpected problems for valid mcp.listen %q: %v", good, probs)
+		}
+	}
+}
+
+// What a file says that can't be right goes back to how it comes.
+func TestImpossibleSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	d := Default()
+	for _, v := range []string{"nan", "-5.0", "inf", "1e300"} {
+		text := "refresh_seconds = " + v + "\n[sites]\nslow_seconds = " + v + "\n[agents]\nlow_percent = " + v + "\n[notify]\nrepeat_hours = " + v + "\n"
+		if v == "nan" || v == "-5.0" {
+			text += "[thresholds]\ndisk_warn = " + v + "\nload_crit = " + v + "\n"
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.RefreshSeconds != d.RefreshSeconds || c.Sites.SlowSeconds != d.Sites.SlowSeconds || c.Agents.LowPercent != d.Agents.LowPercent || c.Notify.RepeatHours != 12 || c.Thresholds != d.Thresholds {
+			t.Errorf("with %s it's %v, %v, %v, %v, %+v", v, c.RefreshSeconds, c.Sites.SlowSeconds, c.Agents.LowPercent, c.Notify.RepeatHours, c.Thresholds)
+		}
+	}
+}
+
+// The guides have every setting, and as it comes.
+func TestTheGuidesHaveEverySetting(t *testing.T) {
+	var text string
+	for _, name := range []string{"configuration.md", "background-checks.md"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, block, _ := strings.Cut(string(data), "```toml\n")
+		block, _, _ = strings.Cut(block, "```")
+		text += block + "\n"
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, comes := c.Values(), Default().Values()
+	examples := map[string]bool{"backup.ssh_port": true, "backup.dir": true, "design": true, "notify.ntfy_url": true} // what it is without one, or an example
+	for key, v := range comes {
+		name := key[strings.LastIndex(key, ".")+1:]
+		if !regexp.MustCompile(`(?m)^` + name + ` = `).MatchString(text) {
+			t.Errorf("%s isn't in the guides", key)
+		} else if !examples[key] && !reflect.DeepEqual(said[key], v) {
+			t.Errorf("%s is %#v, and the guides say %#v", key, v, said[key])
 		}
 	}
 }

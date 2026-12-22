@@ -2,7 +2,7 @@
 
 ## CPU
 
-The **CPU** page shows processor utilization (live, `12h`, or `24h` with `h`) and system load.
+The **CPU** page shows processor utilization (press `h` to change the range) and system load.
 
 - **Cores:** Displays each CPU core's current usage. On servers with more than 8 cores, it shows the busiest cores.
 - **Processes:** Lists the 20 busiest processes by CPU, with memory usage and the systemd service or Docker container each belongs to. Open **N more** to view the rest.

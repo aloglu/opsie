@@ -10,9 +10,9 @@ Each guide covers one area of opsie.
 
 ## Dashboard pages
 
-- [Overview](overview.md) — Problem summary, 24-hour charts, events, and all health checks.
+- [Overview](overview.md) — Problem summary, charts, events, and all health checks.
 - [CPU, memory, and services](services-and-processes.md) — Processes, memory breakdown, out-of-memory kills, systemd units, scheduled jobs, and server power controls.
-- [Apps (Docker)](docker.md) — Docker Compose projects, containers, shells, logs, safe updates, public ports, and cleanup.
+- [Apps (Docker)](docker.md) — Docker Compose projects, containers, shells, logs, safe and scheduled updates, public ports, and cleanup.
 - [Storage](storage.md) — 7-day disk trends, folder usage explorer, safe space cleanup, and Docker disk usage.
 - [Network](network.md) — Traffic charts, container bandwidth, website monitoring, Cloudflare Tunnel status, and speed tests.
 - [Security and updates](security-and-updates.md) — Failed logins, SSH sessions and keys, firewall rules, open ports, and system updates.

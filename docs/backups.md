@@ -23,7 +23,21 @@ Backups are saved to `~/opsie-backups` (configurable to any path under your home
 
 No apps are backed up automatically until you schedule them.
 
-Turn on **Schedule** for an app (or add its name to `[backup] nightly` in `config.toml`). The [background service](background-checks.md) then runs at `at` (default: `03:30`) every `every_days` (default: `1` for nightly, `7` for weekly), verifies each archive, and uploads copies to configured remote storage. Missed or failed backups appear in the health checklist and trigger alerts.
+To schedule several apps at once, open **Settings → Backups → Scheduled apps** and tick them. For one app, you can also turn on **Schedule** on its Backups screen. opsie keeps the list under `[backup] nightly` in `config.toml`.
+
+The [background service](background-checks.md) then runs at `at` (default: `03:30`) every `every_days` (default: `1` for nightly, `7` for weekly), verifies each archive, and uploads copies to configured remote storage. Missed or failed backups appear in the health checklist and trigger alerts.
+
+[Scheduled updates](docker.md#scheduled-updates) also back up an app right before they update it.
+
+### Apps without a backup
+
+opsie warns you about each Compose app that is not on the schedule and has no backup from the last 30 days. All these apps are in one warning on **Overview**. Open it to see them:
+
+- Select an app to open its Backups screen. There you can schedule backups or make one.
+- **Schedule all** adds all the apps to the schedule.
+- **Don't warn** is for apps that need no backup, such as a proxy without data. Use it on the Backups screen for one app, or on the warning for all of them. **Warn again** on the Backups screen takes it back.
+
+opsie keeps these apps in `[backup] skip`. This warning does not send an alert, but the weekly summary includes it.
 
 ### Disk space estimates
 

@@ -102,8 +102,20 @@ type Overview struct {
 	Moment Moment
 	// Behind is what used the most at the moment shown, a list a reading.
 	Behind []Ranking
+	// Events are what happened, and Lately in what time: "Last 24 hours".
+	Lately string
 	Events []Event
 	Also   []Row
+}
+
+// EventsAt is where along a row what happened starts: after the longest of
+// the times.
+func (o *Overview) EventsAt() int {
+	w := 0
+	for _, e := range o.Events {
+		w = max(w, Width(e.When))
+	}
+	return w + 2
 }
 
 // Need is something that needs you.
@@ -143,8 +155,10 @@ type Chart struct {
 	// Level is how bad the reading is at the moment shown.
 	Level Level
 	// Values are the day, oldest first, from 0 to 1. Past Warn and Bad, if
-	// they aren't 0, is trouble.
+	// they aren't 0, is trouble. First is the number the first one has of all
+	// there ever were: when there's a new one, the others move over by it.
 	Values    []float64
+	First     int64
 	Warn, Bad float64
 	// Live is set when the last column is of now: Now is the reading itself,
 	// where the others are the highest of their stretch. See Columns.
@@ -166,37 +180,6 @@ type Chart struct {
 	// Parts are drawn in place of Values, if there are any: what something
 	// is made of now, such as the CPU's cores.
 	Parts []Part
-}
-
-// Columns brings the chart to n columns, each the highest of its stretch.
-// The last one of a live chart is the reading now, which goes up and down
-// with the figure. The day is in the ones before it, whole.
-func (c Chart) Columns(n int) []float64 {
-	return c.ColumnsInto(nil, n)
-}
-
-// ColumnsInto is Columns reusing dst when it has capacity >= n.
-func (c Chart) ColumnsInto(dst []float64, n int) []float64 {
-	if n <= 0 {
-		return nil
-	}
-	if c.Rolling {
-		var out []float64
-		if cap(dst) >= n {
-			out = dst[:n]
-			clear(out)
-		} else {
-			out = make([]float64, n)
-		}
-		k := min(len(out), len(c.Values))
-		copy(out[len(out)-k:], c.Values[len(c.Values)-k:])
-		return out
-	}
-	if !c.Live || n < 2 {
-		return ColumnsInto(dst, c.Values, n)
-	}
-	out := ColumnsInto(dst, c.Values, n-1)
-	return append(out, c.Now)
 }
 
 // Part is one bar of a chart that isn't of a time. Part is 0 to 1.
@@ -253,7 +236,7 @@ type Share struct {
 	Level           Level
 }
 
-// Event is something that happened in the last 24 hours.
+// Event is something that happened lately.
 type Event struct {
 	ID, When, Say string
 	Level         Level
@@ -267,7 +250,8 @@ type Row struct {
 	Level         Level
 }
 
-// Sheet is a page of tables, under its charts or its tiles.
+// Sheet is a page of tables, under its charts or its tiles, or a page of
+// sections.
 type Sheet struct {
 	Charts []Chart
 	// Tiles are items side by side, in rows that are all full: see TileRows.
@@ -278,8 +262,21 @@ type Sheet struct {
 	// Note is the one thing to know about the page, or "".
 	Note Note
 	// Needs is what needs you that the page is about.
-	Needs  []Need
-	Tables []Table
+	Needs []Need
+	// Sections are parts of the page that are opened, side by side in rows that
+	// are all full: see SectionRows.
+	Sections []Section
+	Tables   []Table
+}
+
+// Section is a part of a page that's opened for all that's in it: its name,
+// how things are in it in a few words, or "", and the first of what it has.
+// All are the names of the page's sections, as each has a color of its own:
+// see Color.
+type Section struct {
+	ID, Name, Say string
+	Rows          []Line
+	All           []string
 }
 
 // Tile is one of many things alike, such as an app, with what it uses now.
@@ -310,17 +307,21 @@ type Tile struct {
 
 // Table is a title and the rows under it.
 type Table struct {
-	// Section is set on the first table of a section of the page, which can have
-	// several: its name is over them. A table without a title of its own is
-	// right under that, with its note beside the name if there's room.
-	Section     *Section
 	Title, Note string
+	// Level is how bad what the note says is, and Fine is set when it's good
+	// news.
+	Level Level
+	Fine  bool
 	// Cols name the main amount, the second one and the side; "" or
 	// missing for none.
 	Cols []string
 	Rows []Line
 	// Empty is what to say when there are no rows.
 	Empty string
+	// Noted is set where the Sub of its rows is a short note on each. It has a
+	// column, with the side in it where a row has that, and where there's no
+	// room for one it isn't shown.
+	Noted bool
 	// Names and Sides are how wide the longest name and side are of all the
 	// tables it's drawn with. The frame sets them.
 	Names, Sides int
@@ -334,10 +335,6 @@ func (t Table) Col(i int) string {
 	return ""
 }
 
-// Section is a part of a page with many tables, and how things are in it, if
-// there's something to say.
-type Section struct{ Name, Say string }
-
 // Line is a row of a table. It's either measured, with a Main amount and
 // maybe a second one, or told, with a Text.
 type Line struct {
@@ -347,8 +344,17 @@ type Line struct {
 	// Wide gives Main the place of both amounts.
 	Wide bool
 	Text string
+	// Fine is set when the text is good news, not only calm.
+	Fine bool
 	// New marks a told row that says something is new.
 	New bool
+	// Tone is how a setting is: it colors the value.
+	Tone Tone
+	// Box is a box before the name of what can be chosen, several at once.
+	Box Box
+	// Said is set on a row of a Section that's the same as what it says of how
+	// things are. A design has one or the other.
+	Said bool
 	// Side only tells; Tag, in its place, is about something to do.
 	Side string
 	Tag  Note
@@ -394,14 +400,19 @@ type Amount struct {
 // can be done about it, or all there is to say about it.
 type Detail struct {
 	ID string
-	// State is how it is in a word or two.
+	// State is how it is in a word or two, and Tone the color of the first:
+	// On is good news, not only calm.
 	Title, State string
 	Level        Level
+	Tone         Tone
 	// Place is where it is in the list it was opened from, like "3 of 13",
 	// when there are others to go to; or "".
 	Place string
 	// Back is set when closing it goes back to something else.
 	Back bool
+	// Section is set when it's one of a page, and its head has the color of
+	// that.
+	Section *Section
 	// Brief is a card. Its charts are only their readings.
 	Brief bool
 
@@ -439,11 +450,12 @@ type Fact struct {
 	Part            float64
 }
 
-// Tone is what the color at the edge of a choice says about what it does.
+// Tone is what a color says: of a choice what it does, at its edge, and of a
+// setting how it is, in its value.
 type Tone int
 
 const (
-	// Usual is a choice like any other, which has none.
+	// Usual is like any other, which has none.
 	Usual Tone = iota
 	// Main is what's called for now.
 	Main
@@ -451,6 +463,21 @@ const (
 	// Drastic what ends something or can't be undone.
 	Careful
 	Drastic
+	// On is what's on, and Off what isn't: green and red. Own is a value of
+	// your own, where opsie has one too, and Unset is where there's none.
+	On
+	Off
+	Own
+	Unset
+)
+
+// Box is whether something is chosen, where several can be.
+type Box int
+
+const (
+	NoBox Box = iota
+	Empty
+	Ticked
 )
 
 // Act is an action on one screen, from the question before it to how it

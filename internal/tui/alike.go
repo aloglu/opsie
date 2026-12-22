@@ -6,6 +6,7 @@ import (
 
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
+	"github.com/aloglu/opsie/internal/human"
 )
 
 // Warnings that say the same of several things, such as three containers
@@ -96,29 +97,35 @@ func (a asRow) need(prefix string) design.Need {
 // rowWith is the item of a page that has what a detail view is about: the
 // row it's in, when it hasn't one of its own.
 func (m *Model) rowWith(tab tabID, key string) string {
+	id, _ := m.rowAmong(m.items(tab), key)
+	return id
+}
+
+// rowAmong is rowWith in any list. ok is false if it isn't there.
+func (m *Model) rowAmong(list []string, key string) (id string, ok bool) {
 	ids := map[string]bool{}
-	for _, id := range m.items(tab) {
+	for _, id := range list {
 		ids[id] = true
 	}
 	if ids[key] {
-		return key
+		return key, true
 	}
 	if ids["result:"+key] {
-		return "result:" + key // a failed service: see unitsTables
+		return "result:" + key, true // a failed service: see unitsTables
 	}
 	for _, r := range m.results {
 		if id := "result:" + alikeID(r); "result:"+r.ID == key && ids[id] {
-			return id
+			return id, true
 		}
 	}
-	return key
+	return key, false
 }
 
 // alikeDetail is what a row of several opens: which ones, each opening its
 // own details, and putting them all off at once.
 func (m *Model) alikeDetail(id string, list []health.Result, b *detailBuilder) detail {
 	kind, _, _ := strings.Cut(list[0].Alike, " ")
-	d := detail{list: true, title: asRow(list).name(), headline: headline(m.th, health.Warn, statusWord(health.Warn), ""), linksTitle: capitalize(kind)}
+	d := detail{list: true, title: asRow(list).name(), headline: headline(m.th, health.Warn, statusWord(health.Warn), ""), linksTitle: human.Capitalize(kind)}
 	off := 0
 	for _, r := range list {
 		l := link{key: "result:" + r.ID, name: r.Of, say: r.Summary, status: r.Status}

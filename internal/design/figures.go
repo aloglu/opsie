@@ -4,13 +4,6 @@ package design
 // parts of its width. How they look is the design's; where they are is the
 // same in all of them.
 
-// Beside is where the i-th of n things that share w columns starts, and how
-// wide it is.
-func Beside(i, n, w int) (x, wide int) {
-	x = i * w / n
-	return x, (i+1)*w/n - x
-}
-
 // Margin is what's free on both sides of what details say, and so on the
 // left of each reading over them.
 func (p *Pen) Margin() int {

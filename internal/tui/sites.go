@@ -2,9 +2,11 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/aloglu/opsie/internal/design"
+	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
 	"github.com/aloglu/opsie/internal/sites"
 )
@@ -21,8 +23,7 @@ func (m *Model) visitHold() time.Duration {
 // sitesThen is how each site was at the moment shown: the worst of its step's
 // visits, or the last one before it.
 func (m *Model) sitesThen() map[string]sites.Result {
-	start := m.moment
-	end := start.Add(daySpan.step)
+	start, end := m.notchAt(m.span())
 	out := map[string]sites.Result{}
 	for _, s := range m.hist.sites {
 		if s.At.Before(start.Add(-m.visitHold())) || !s.At.Before(end) {
@@ -52,16 +53,17 @@ func answerTime(v float64) string {
 	return ms(time.Duration(v * float64(time.Millisecond)))
 }
 
-// siteChart charts how fast a site answered over the last day, and when it
-// didn't.
-func (m *Model) siteChart(site sites.Result, b *detailBuilder) {
+// siteChart charts how fast a site answered, and when it didn't. It's scaled
+// by what the chart shows.
+func (m *Model) siteChart(site sites.Result, b *detailBuilder) []health.Fix {
 	if m.hist.at.IsZero() || !m.haveDay() {
-		return
+		return nil
 	}
-	r := reading{name: "Answers in", kind: design.Network, show: answerTime, hold: int(m.visitHold() / daySpan.step),
+	in := m.rangeIn(daySpans)
+	r := reading{name: "Answers in", kind: design.Network, show: answerTime, hold: int(m.visitHold() / in.step),
 		pick: func(s history.Sample) (float64, bool) { return s.CPU, true }}
-	from, _ := m.spanAt(daySpan)
-	errs := make([]float64, daySpan.steps())
+	from, to := m.spanAt(in)
+	errs := make([]float64, in.steps())
 	times, visits := 0, 0
 	var downAt time.Time
 	// It was down from a visit that found it so until the next one.
@@ -72,13 +74,13 @@ func (m *Model) siteChart(site sites.Result, b *detailBuilder) {
 		if last := downAt.Add(m.visitHold()); at.After(last) {
 			at = last
 		}
-		first, last := int(downAt.Sub(from)/daySpan.step), int(at.Sub(from)/daySpan.step)
+		first, last := int(downAt.Sub(from)/in.step), int(at.Sub(from)/in.step)
 		for i := first; i <= min(last, len(errs)-1); i++ {
 			errs[i] = 1
 		}
 	}
 	for _, s := range m.hist.sites {
-		if s.At.Before(from) {
+		if s.At.Before(from) || !s.At.Before(to) {
 			continue
 		}
 		if v, ok := s.Took[site.URL]; ok {
@@ -98,12 +100,12 @@ func (m *Model) siteChart(site sites.Result, b *detailBuilder) {
 	until(m.now)
 	if visits == 0 {
 		b.text("How fast it answers is recorded while the background checks are on.", m.th.dim)
-		return
+		return nil
 	}
 	if r.samples == nil {
 		r.samples = []history.Sample{} // its own, though there are none
 	}
-	avg, high, _, _ := peak(r.samples, from, r.pick)
+	avg, high, _, _ := peak(r.samples, from, to, r.pick)
 	if site.Up() {
 		r.last = float64(site.Took) / float64(time.Millisecond)
 	}
@@ -113,7 +115,7 @@ func (m *Model) siteChart(site sites.Result, b *detailBuilder) {
 	}
 	switch {
 	case times == 0:
-		r.note = m.averages(r, daySpan)
+		r.note = m.averages(r, in)
 	case len(r.samples) == 0:
 		r.note = "never answered"
 	case times == 1:
@@ -121,14 +123,11 @@ func (m *Model) siteChart(site sites.Result, b *detailBuilder) {
 	default:
 		r.note = fmt.Sprintf("avg %s · down %d times", answerTime(avg), times)
 	}
-	c := m.chart(r, daySpan)
-	at := len(errs) - 1
+	c := m.chart(r, in)
+	down := !site.Up()
 	if !m.live() {
-		at = min(max(int(m.moment.Sub(from)/daySpan.step), 0), at)
-	}
-	down := errs[at] > 0
-	if m.live() {
-		down = !site.Up()
+		first, last := m.thenSteps(in)
+		down = slices.Max(errs[first:last+1]) > 0
 	}
 	if down {
 		c.Figure, c.Unit, c.Level = "", "down", design.Bad
@@ -137,6 +136,7 @@ func (m *Model) siteChart(site sites.Result, b *detailBuilder) {
 		// Where it was down there's no time to draw, only that it was.
 		c.Errors = errs
 	}
-	b.body.moment, b.body.span = m.momentIn(daySpan), daySpan
+	m.ofSpan(in, daySpans, b)
 	b.chart(c)
+	return []health.Fix{spanFix(in, daySpans)}
 }

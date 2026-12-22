@@ -12,9 +12,11 @@ import (
 
 	tea "github.com/aloglu/opsie/internal/term"
 
+	"github.com/aloglu/opsie/internal/audit"
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/human"
+	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
 	"github.com/aloglu/opsie/internal/registry"
 )
@@ -180,6 +182,7 @@ func (m *Model) statsUpdated(msg statsMsg) tea.Cmd {
 		}
 		d.statsAt = time.Now()
 		d.trackNet(msg.list, d.statsAt)
+		m.recordApps()
 	}
 	every := m.nextReading(m.wantsDocker())
 	for _, s := range msg.list {
@@ -217,36 +220,15 @@ func (m *Model) preflight(project string) tea.Cmd {
 	}
 	m.dock.preflight[project] = preflightState{loading: true}
 	admin := m.admin
+	w, _ := m.wayBackOf(project)
+	args := map[string]string{"project": project, "images": strings.Join(w.ids(), " ")}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var p priv.Preflight
-		err := admin.Call(ctx, "docker.preflight", map[string]string{"project": project}, &p)
+		err := admin.Call(ctx, "docker.preflight", args, &p)
 		return preflightMsg{project: project, p: p, err: err}
 	}
-}
-
-// room says whether there's space to pull or build a project's images.
-// blocked means it would almost certainly fail; warn means it might.
-func room(p priv.Preflight, build bool) (blocked, warn string) {
-	const gib = 1 << 30
-	free, images := human.Bytes(p.Free), human.Bytes(p.Images)
-	switch {
-	case p.Free < p.Images+gib:
-		blocked = fmt.Sprintf("Only %s is free where Docker keeps images, and this project's images take %s; updating needs about that much again. Free some space first.", free, images)
-	case p.Free < 2*p.Images+2*gib:
-		warn = fmt.Sprintf("Space is tight: %s free, and this project's images take %s.", free, images)
-	}
-	if build && blocked == "" && p.MemAvailable > 0 {
-		mem := human.Bytes(p.MemAvailable)
-		switch {
-		case p.MemAvailable < 512<<20:
-			blocked = "Only " + mem + " of memory is available. Building would likely fail or push the server into swapping."
-		case p.MemAvailable < 1536<<20:
-			warn = strings.TrimSpace(warn + " Only " + mem + " of memory is available, which may not be enough to build.")
-		}
-	}
-	return blocked, warn
 }
 
 // --- grouping ---
@@ -348,15 +330,6 @@ func (d *dockerState) trackNet(list []priv.Stats, now time.Time) {
 	}
 }
 
-// netSpeed is a container's speed as "↓ in ↑ out", or "".
-func (m *Model) netSpeed(name string) string {
-	n, ok := m.dock.net[name]
-	if !ok || !n.ready {
-		return ""
-	}
-	return "↓" + human.Rate(n.rxRate) + " ↑" + human.Rate(n.txRate)
-}
-
 // --- details ---
 
 func (m *Model) containerDetail(name string, b *detailBuilder) detail {
@@ -371,13 +344,14 @@ func (m *Model) containerDetail(name string, b *detailBuilder) detail {
 	if n, ok := m.newImage(c.Name); ok {
 		b.text("A newer "+n.Ref+" is out. Update on its app installs it.", t.infoText)
 	}
+	var ranges []health.Fix
 	if c.Project == "" {
-		m.usedCharts(m.hist.apps, c.Name, b)
+		ranges = m.usedCharts(appTape, m.hist.apps, c.Name, b)
 	}
 	m.usedNow([]priv.Container{c}, b)
 	m.tail("ctr:"+c.Name, b)
 	lvl, _ := m.containerLook(c)
-	fixes := containerFixes(c)
+	fixes := append(containerFixes(c), ranges...)
 	return detail{title: c.Name, headline: headline(t, lvl, word, summary), body: b.body, fixes: fixes}
 }
 
@@ -531,16 +505,17 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 		b.body.facts = slices.DeleteFunc(b.body.facts, func(f design.Fact) bool { return f.ID == "proj:"+name }) // that's here
 		m.tail("proj:"+name, b)
 	}
-	m.usedCharts(m.hist.apps, name, b)
+	ranges := m.usedCharts(appTape, m.hist.apps, name, b)
 	m.usedNow(p.containers, b)
 	if !p.single() {
 		links = m.containerLinks(p)
 	}
 	m.lastBackup(name, b)
+	m.scheduleSays(name, b)
 
 	args := map[string]string{"project": name}
 	action := func(a string) map[string]string { return map[string]string{"project": name, "action": a} }
-	var fixes, last []health.Fix
+	fixes, last := ranges, []health.Fix(nil)
 	if p.single() {
 		// The container's own actions, with stopping or removing it last.
 		for _, f := range containerFixes(first) {
@@ -572,8 +547,8 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 			b.text("Couldn't check free space ("+pf.err+"); updating may run out of room.", t.warnText)
 			fixes = append(fixes, m.updateFixes(name, args, "", "")...)
 		default:
-			pullBlocked, pullWarn := room(pf.p, false)
-			buildBlocked, buildWarn := room(pf.p, true)
+			pullBlocked, pullWarn := ops.Room(pf.p, false)
+			buildBlocked, buildWarn := ops.Room(pf.p, true)
 			if pullBlocked != "" {
 				b.text(pullBlocked, t.dangerText)
 				fixes = append(fixes, health.Fix{Label: "Clean up", Full: "Free up space", Say: "there's no room to update now", Special: "open:prune"})
@@ -589,8 +564,30 @@ func (m *Model) projectDetail(name string, b *detailBuilder) detail {
 			}
 		}
 	}
+	if back, ok := m.wentBack(name); ok {
+		at := back.Time.Local().Format("2 Jan 15:04")
+		say := "You rolled it back on " + at + "."
+		if back.By == audit.Schedule {
+			say = "Its scheduled update on " + at + " didn't work, so opsie rolled it back."
+		}
+		if len(m.newIn(name)) == 0 {
+			say += " opsie suggests the next new image, not the one you left."
+		}
+		b.text(say, t.subtle)
+	}
+	if pf := m.dock.preflight[name]; !pf.loading && pf.err == "" && first.ConfigFiles != "" {
+		// The images from before are gone after a clean-up.
+		if w, _ := m.wayBackOf(name); !slices.ContainsFunc(w.ids(), func(id string) bool { return slices.Contains(pf.p.Missing, id) }) {
+			if back := m.rollBackFix(name); back != nil {
+				fixes = append(fixes, *back)
+			}
+		}
+	}
 	if first.WorkingDir != "" {
 		fixes = append(fixes, folderFix(first.WorkingDir), health.Fix{Label: "Backups", Special: "backup:" + name})
+		if first.ConfigFiles != "" {
+			fixes = append(fixes, m.scheduleUpdates(name, p.containers)...)
+		}
 	}
 	if p.single() {
 		return detail{title: name, headline: headline(t, worst, word, summary), body: b.body, fixes: append(fixes, last...)}
@@ -715,6 +712,9 @@ func (m *Model) pruneDetail(b *detailBuilder) detail {
 		deepConfirm = "Remove every unused image, the whole build cache, unused networks and these stopped containers: " + strings.Join(stopped, ", ") + "?"
 	}
 	b.text(deep+" Volumes are never touched.", plain)
+	if apps := m.onlyBackBy(m.dock.unused); len(apps) > 0 {
+		b.text("Any of these also removes the images from before an update, so you can't roll back anymore: "+strings.Join(apps, ", ")+".", t.warnText)
+	}
 	fixes = append(fixes, health.Fix{Label: "Deep clean", Full: "Deep clean Docker", Op: "docker.prune", Args: map[string]string{"mode": "all"}, Danger: true, Confirm: deepConfirm, Done: "Cleaned up"})
 	return detail{title: "Docker disk space", body: b.body, fixes: fixes, within: "the images, and what each removes"}
 }
