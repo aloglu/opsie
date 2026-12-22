@@ -8,8 +8,8 @@ The top chart shows failed SSH login attempts over the last 24 hours. The summar
 
 ### Sections
 
-- **Who's trying:** IP addresses with the most failed login attempts, showing count (each attempt counts once), last attempt, and target usernames. Open an address to block it in the firewall.
-- **Who got in:** Currently active sessions with source IP addresses, followed by recent SSH logins and the key each used. You can terminate any active session except your own.
+- **Top addresses:** IP addresses with the most failed login attempts, showing count (each attempt counts once), last attempt, and target usernames. Open an address to block it in the firewall.
+- **Logins:** Currently active sessions with source IP addresses, followed by recent SSH logins and the key each used. You can terminate any active session except your own.
 - **Keys:** Authorized SSH public keys, showing last-used time and marking the key for your current session. Paste a public key to add it (opsie validates the key and displays its fingerprint before saving). You can remove any key except the one you are logged in with.
 - **Protection:** Toggle key hardening settings directly:
   - Disable SSH password authentication (available only after at least one SSH key is installed, preventing lockout).

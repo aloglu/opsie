@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
@@ -29,8 +28,6 @@ const (
 	authCodeTTL     = 2 * time.Minute
 	csrfTTL         = 10 * time.Minute
 
-	authFailLimit   = 5
-	authFailWindow  = 15 * time.Minute
 	regRateLimit    = 20
 	regRateWindow   = time.Hour
 	maxClients      = 512
@@ -43,18 +40,20 @@ const (
 )
 
 // oauthServer implements MCP OAuth 2.1 (RFC 9728, RFC 8414, RFC 7591, PKCE S256)
-// backed by a single server passphrase ([mcp].secret). Access and refresh tokens
-// are HMAC-SHA256 signed with keys derived from that secret, so tokens survive
-// service restarts and rotating or clearing the secret immediately revokes all tokens.
+// where the owner lets each app in with a passkey. Access and refresh tokens
+// are HMAC-SHA256 signed with keys derived from the seal kept with the passkeys,
+// so they survive service restarts, and a new seal ends them all at once.
 type oauthServer struct {
-	secretFn func() string
-	policy   ops.Policy
+	policy ops.Policy
+	// passkeys are the owner's: the only way in.
+	passkeys func() (Passkeys, error)
+	// connected is told of every app that got in.
+	connected func(name, to string)
 
 	mu          sync.Mutex
 	clients     map[string]oauthClient
 	clientOrder []string
 	codes       map[string]authCode
-	attempts    hits
 	regHits     hits
 
 	// formKey signs the sign-in form's tokens. It's another one each time
@@ -73,50 +72,30 @@ type authCode struct {
 	RedirectURI   string
 	CodeChallenge string
 	ExpiresAt     time.Time
+	Name          string
+	// Key is what tokens were signed with then. With another one now, every
+	// app was disconnected since, and this one doesn't get in either.
+	Key string
 }
 
 type tokenClaims struct {
 	Kind string `json:"k"` // "at" or "rt"
 	CID  string `json:"cid"`
 	Exp  int64  `json:"exp"`
+	// Name is what the app calls itself.
+	Name string `json:"n,omitempty"`
 }
 
-func newOAuthServer(secretFn func() string, policy ops.Policy) *oauthServer {
+func newOAuthServer(passkeys func() (Passkeys, error), policy ops.Policy) *oauthServer {
 	return &oauthServer{
-		secretFn: secretFn,
-		policy:   policy,
-		clients:  map[string]oauthClient{},
-		codes:    map[string]authCode{},
-		attempts: hits{},
-		regHits:  hits{},
-		formKey:  []byte(randomID(32)),
+		policy:    policy,
+		passkeys:  passkeys,
+		connected: func(string, string) {},
+		clients:   map[string]oauthClient{},
+		codes:     map[string]authCode{},
+		regHits:   hits{},
+		formKey:   []byte(randomID(32)),
 	}
-}
-
-func (o *oauthServer) currentSecret() string {
-	if o.secretFn == nil {
-		return ""
-	}
-	return strings.TrimSpace(o.secretFn())
-}
-
-// MinSecretLength is the minimum length for a custom MCP OAuth passphrase.
-const MinSecretLength = 16
-
-// GenerateSecret creates a cryptographically random 6-word hyphenated
-// passphrase (e.g. "amber-creek-fossil-orbit-velvet-cedar") for OAuth login.
-func GenerateSecret() (string, error) {
-	const numWords = 6
-	limit := big.NewInt(int64(len(passphraseWords)))
-	words := make([]string, numWords)
-	for i := range words {
-		n, err := rand.Int(rand.Reader, limit)
-		if err != nil {
-			return "", err
-		}
-		words[i] = passphraseWords[n.Int64()]
-	}
-	return strings.Join(words, "-"), nil
 }
 
 func randomID(n int) string {
@@ -130,10 +109,20 @@ func (o *oauthServer) deriveKey(purpose, secret string) []byte {
 	return h[:]
 }
 
+// tokenKey is what tokens are signed with. It's kept with the passkeys, so
+// without any, or if they can't be read, there's none and no token is good.
+func (o *oauthServer) tokenKey() string {
+	keys, err := o.passkeys()
+	if err != nil || len(keys.Keys) == 0 {
+		return ""
+	}
+	return string(keys.Seal)
+}
+
 func (o *oauthServer) signToken(c tokenClaims) (string, error) {
-	sec := o.currentSecret()
+	sec := o.tokenKey()
 	if sec == "" {
-		return "", errors.New("OAuth passphrase is not configured")
+		return "", errors.New("there are no passkeys")
 	}
 	payload, err := json.Marshal(c)
 	if err != nil {
@@ -148,9 +137,9 @@ func (o *oauthServer) signToken(c tokenClaims) (string, error) {
 
 func (o *oauthServer) verifyToken(raw, wantKind string) (tokenClaims, error) {
 	var c tokenClaims
-	sec := o.currentSecret()
+	sec := o.tokenKey()
 	if sec == "" {
-		return c, errors.New("OAuth passphrase is not configured")
+		return c, errors.New("there are no passkeys")
 	}
 	parts := strings.Split(raw, ".")
 	if len(parts) != 3 || parts[0] != "opsie_"+wantKind {
@@ -192,12 +181,17 @@ func (o *oauthServer) formToken(exp int64, parts ...string) string {
 }
 
 func (o *oauthServer) validCSRF(tok, clientID, redirectURI, challenge, state string) bool {
+	return o.validForm(tok, clientID, redirectURI, challenge, state)
+}
+
+// validForm reports whether a form's token is for this, and still good.
+func (o *oauthServer) validForm(tok string, parts ...string) bool {
 	at, _, _ := strings.Cut(tok, ".")
 	exp, err := strconv.ParseInt(at, 10, 64)
 	if err != nil || time.Now().Unix() > exp {
 		return false
 	}
-	return hmac.Equal([]byte(tok), []byte(o.formToken(exp, clientID, redirectURI, challenge, state)))
+	return hmac.Equal([]byte(tok), []byte(o.formToken(exp, parts...)))
 }
 
 // clientIP is who the attempts are counted for: the address the last proxy was
@@ -269,20 +263,6 @@ func (h hits) take(ip string, limit int, window time.Duration, now time.Time) bo
 
 func pruneHits(hits []time.Time, cutoff time.Time) []time.Time {
 	return slices.DeleteFunc(hits, func(t time.Time) bool { return !t.After(cutoff) })
-}
-
-// allowAttempt counts a passphrase before it's looked at, so that many sent
-// at once don't all get in before the first is counted as wrong.
-func (o *oauthServer) allowAttempt(ip string, now time.Time) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.attempts.take(ip, authFailLimit, authFailWindow, now)
-}
-
-func (o *oauthServer) clearAttempts(ip string) {
-	o.mu.Lock()
-	delete(o.attempts, ip)
-	o.mu.Unlock()
 }
 
 func (o *oauthServer) allowRegister(ip string, now time.Time) bool {
@@ -522,7 +502,6 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		challenge := r.FormValue("code_challenge")
 		state := r.FormValue("state")
 		csrf := r.FormValue("csrf")
-		passphrase := strings.TrimSpace(r.FormValue("secret"))
 
 		client, ok := o.lookupClient(clientID, redirectURI)
 		if !ok || challenge == "" {
@@ -533,24 +512,16 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			o.renderNotice(w, http.StatusBadRequest, "This page has expired", "Nothing was approved. Go back to the app and connect again.")
 			return
 		}
-		sec := o.currentSecret()
-		if sec == "" {
-			o.renderNotice(w, http.StatusServiceUnavailable, "There's no passphrase yet", "Set one in opsie, under Settings, MCP. Then go back to the app and connect again.")
+		keys, ok := o.havePasskeys(w)
+		if !ok {
 			return
 		}
-		ip := clientIP(r)
-		now := time.Now()
-		if !o.allowAttempt(ip, now) {
-			w.Header().Set("Retry-After", "900")
-			o.renderConsentStatus(w, http.StatusTooManyRequests, client, redirectURI, challenge, state, "Too many wrong tries. Try again in 15 minutes.")
+		if keys.check(csrf, r.PostFormValue("credential")) != nil {
+			o.renderConsent(w, client, redirectURI, challenge, state, "That passkey isn't one of opsie's.")
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(passphrase), []byte(sec)) != 1 {
-			o.renderConsent(w, client, redirectURI, challenge, state, "That's not the passphrase.")
-			return
-		}
-		o.clearAttempts(ip)
 
+		now := time.Now()
 		code := randomID(32)
 		o.mu.Lock()
 		for k, v := range o.codes {
@@ -563,6 +534,8 @@ func (o *oauthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			RedirectURI:   redirectURI,
 			CodeChallenge: challenge,
 			ExpiresAt:     now.Add(authCodeTTL),
+			Name:          client.ClientName,
+			Key:           string(keys.Seal),
 		}
 		o.mu.Unlock()
 
@@ -633,7 +606,17 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
 			return
 		}
-		o.issueTokenPair(w, clientID)
+		if o.tokenKey() != ac.Key {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "authorization code is invalid or expired")
+			return
+		}
+		to := ac.RedirectURI
+		if u, err := url.Parse(to); err == nil {
+			to = u.Scheme + "://" + u.Host
+		}
+		// Before it can do anything, like stop what sends the message.
+		o.connected(ac.Name, to)
+		o.issueTokenPair(w, clientID, ac.Name)
 
 	case "refresh_token":
 		rt := r.FormValue("refresh_token")
@@ -646,21 +629,21 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "client_id mismatch")
 			return
 		}
-		o.issueTokenPair(w, claims.CID)
+		o.issueTokenPair(w, claims.CID, claims.Name)
 
 	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and refresh_token are supported")
 	}
 }
 
-func (o *oauthServer) issueTokenPair(w http.ResponseWriter, clientID string) {
+func (o *oauthServer) issueTokenPair(w http.ResponseWriter, clientID, name string) {
 	now := time.Now()
-	at, err := o.signToken(tokenClaims{Kind: "at", CID: clientID, Exp: now.Add(accessTokenTTL).Unix()})
+	at, err := o.signToken(tokenClaims{Kind: "at", CID: clientID, Exp: now.Add(accessTokenTTL).Unix(), Name: name})
 	if err != nil {
 		oauthError(w, http.StatusInternalServerError, "server_error", "failed to sign token")
 		return
 	}
-	rt, err := o.signToken(tokenClaims{Kind: "rt", CID: clientID, Exp: now.Add(refreshTokenTTL).Unix()})
+	rt, err := o.signToken(tokenClaims{Kind: "rt", CID: clientID, Exp: now.Add(refreshTokenTTL).Unix(), Name: name})
 	if err != nil {
 		oauthError(w, http.StatusInternalServerError, "server_error", "failed to sign refresh token")
 		return

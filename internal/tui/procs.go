@@ -254,9 +254,9 @@ func (m *Model) memoryCharts() []design.Chart {
 	if total == 0 {
 		return out
 	}
-	c := design.Chart{Kind: design.Memory, Name: "Where it is"}
+	c := design.Chart{Kind: design.Memory, Name: "Breakdown"}
 	if !m.live() {
-		c.Name = "Where it is now"
+		c.Name = "Breakdown now"
 	}
 	add := func(name string, size uint64) {
 		c.Parts = append(c.Parts, design.Part{Name: name, Value: human.Bytes(size), Part: float64(size) / total})
@@ -289,7 +289,7 @@ func (m *Model) memoryTables() []design.Table {
 	for _, f := range m.snap.MemParts.InMemory {
 		biggest = max(biggest, f.Used)
 	}
-	t := design.Table{Title: "Folders kept in memory", Note: m.asItIsNow("until they're emptied, or a restart"), Cols: []string{"Memory"}}
+	t := design.Table{Title: "Folders in memory", Note: m.asItIsNow("until they're emptied, or a restart"), Cols: []string{"Memory"}}
 	for _, f := range m.snap.MemParts.InMemory {
 		if f.Used >= 1<<20 {
 			t.Rows = append(t.Rows, design.Line{ID: "du:" + f.Mount, Name: f.Mount, Wide: true, Main: memAmount(f.Used, scaled(memFloor, float64(biggest)))})

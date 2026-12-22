@@ -79,7 +79,7 @@ func (m *Model) listSections() []section {
 			first:  firstOf("set:agents.check", "set:agents.low_percent", "set:agents.claude_limits", "set:agents.openrouter_key")},
 		{id: "mcp", name: "MCP", about: "what AI agents may do here",
 			tables: []design.Table{groups["MCP"]},
-			first:  firstOf("set:mcp-service", "set:mcp.listen", "set:mcp-secret", "set:mcp.allow_mutate", "set:mcp.allow_destructive")},
+			first:  firstOf("set:mcp-service", "set:mcp-passkeys", "set:mcp.allow_mutate", "set:mcp.allow_destructive")},
 	}
 	slices.SortFunc(out, func(a, b section) int { return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)) })
 	for i := range out {
@@ -247,7 +247,7 @@ func (m *Model) upLine() design.Line {
 	f := m.facts
 	switch {
 	case !f.Scheduled.At.IsZero():
-		return design.Line{Name: map[bool]string{true: "Shutdown", false: "Restart"}[f.Scheduled.Mode == "poweroff"], Text: "at " + f.Scheduled.At.Local().Format("15:04"), Tone: design.Own}
+		return design.Line{Name: map[bool]string{true: "Shutdown", false: "Restart"}[f.Scheduled.Off()], Text: "at " + f.Scheduled.At.Local().Format("15:04"), Tone: design.Own}
 	case f.RebootRequired:
 		return design.Line{Name: "Restart", Text: "needed", Level: design.Warn}
 	case m.haveSnap:

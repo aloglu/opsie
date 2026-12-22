@@ -11,8 +11,10 @@ import (
 
 const (
 	popupWidth = 100
-	// cardWidth is how wide a card is.
+	// cardWidth is how wide a card is, and cardWide one with three readings,
+	// so that they fit beside each other in big digits.
 	cardWidth = 66
+	cardWide  = 78
 	// factName is how wide the names of facts are at most, and factsApart
 	// the width from which they're in two columns.
 	factName   = 16
@@ -32,7 +34,7 @@ func (f *frame) detailPage(bottom int) {
 	if f.H < 20 {
 		high, way = 2, 1
 	}
-	ink := f.d.Strip(f.Pen, 0, 0, f.W, high, t.Level, t.Section)
+	ink := f.detailHead(0, 0, f.W, high, t)
 	row := (high - 1) / 2
 	f.Text(2, row, Fit(t.Title, f.W-7), ink, true)
 	end := f.W - 2
@@ -48,7 +50,7 @@ func (f *frame) detailPage(bottom int) {
 	room := bottom - high - way
 	figs := f.figureRows(t, f.W, room)
 	if figs > 0 {
-		f.d.Figures(f.Pen, 0, high, f.W, figs, t.Charts)
+		f.figures(0, high, f.W, figs, t.Charts)
 	}
 	f.detail(0, high+figs, f.W, room-figs, 2, figs, f.pal.Ground, t)
 
@@ -94,7 +96,36 @@ func (f *frame) figureRows(t *Detail, w, room int) int {
 	if room-rows < 8 {
 		return 0
 	}
+	// Three that don't fit beside each other are in two rows of fields.
+	if len(t.Charts) == 3 && w/3 < f.figureFits() && room-2*rows >= 8 {
+		return 2 * rows
+	}
 	return rows
+}
+
+// figureFits is how wide the field of a reading has to be for one like
+// 24.7 Gbps in big digits.
+func (f *frame) figureFits() int { return f.Margin() + 19 }
+
+// figures are the readings of a card, h rows in all. If they're in two rows of
+// fields, the first has one of its own.
+func (f *frame) figures(x, y, w, h int, list []Chart) {
+	if h >= 10 { // see figureRows
+		h /= 2
+		f.d.Figures(f.Pen, x, y, w, h, list[:1])
+		y, list = y+h, list[1:]
+	}
+	f.d.Figures(f.Pen, x, y, w, h, list)
+}
+
+// detailHead is the head of what's open: on the color of how it is, or that of
+// an action while it's being measured and once that's over.
+func (f *frame) detailHead(x, y, w, h int, t *Detail) RGB {
+	if t.Stage == Asking {
+		return f.d.Strip(f.Pen, x, y, w, h, t.Level, t.Section)
+	}
+	ink, _ := f.d.Act(f.Pen, x, y, w, h, t.Stage, t.Level, t.Part)
+	return ink
 }
 
 // detailPopup is it over the page: a head on the color of how it is, what
@@ -105,7 +136,11 @@ func (f *frame) detailPopup() {
 	t := f.s.Detail
 	w := f.popupW()
 	if t.Brief {
-		w = min(w, cardWidth)
+		wide := cardWidth
+		if len(t.Charts) == 3 {
+			wide = cardWide
+		}
+		w = min(w, wide)
 	}
 	const pad = popupPad
 	high, top, air := 4, 2, 1
@@ -127,7 +162,7 @@ func (f *frame) detailPopup() {
 	f.Rect(x, y, w, h, f.pal.Panel)
 	f.Tap(x, y, w, h, Stay, "")
 
-	ink := f.d.Strip(f.Pen, x, y, w, high, t.Level, t.Section)
+	ink := f.detailHead(x, y, w, high, t)
 	row := y + (high-1)/2
 	// The way out is in the head, lit like anything else that's chosen.
 	key, label := t.way()
@@ -156,7 +191,7 @@ func (f *frame) detailPopup() {
 	f.state(at, row, end-at, t, ink)
 
 	if figs > 0 {
-		f.d.Figures(f.Pen, x, y+high, w, figs, t.Charts)
+		f.figures(x, y+high, w, figs, t.Charts)
 	}
 	f.detail(x, y+high+figs, w, h-high-figs-air, pad, figs, f.pal.Panel, t)
 	f.Tap(x+w-pad-long-1, y, pad+long+1, high, PressButton, CloseKey)

@@ -89,9 +89,10 @@ load_crit = 3
 
 [mcp]
 listen = "127.0.0.1:7337" # Loopback/private host:port or "unix:/run/opsie-mcp/mcp.sock"
-secret = ""               # OAuth 2.1 passphrase (set via Settings → MCP or `opsie mcp --init`)
+public_url = ""           # Web address that leads to opsie, e.g. "https://mcp.example.com"; "" finds it in your Cloudflare Tunnel
 allow_mutate = false      # Allow routine fix tools over MCP
 allow_destructive = false # Allow high-risk / lockout-risk tools over MCP
+confirm_approvals = false # Approving an agent's action also takes your passkey
 ```
 
 For `[notify]` alert settings, see [Background checks and alerts](background-checks.md#notification-channels).
@@ -99,5 +100,5 @@ For `[notify]` alert settings, see [Background checks and alerts](background-che
 ## Live reload and legacy keys
 
 - opsie watches `config.toml` and applies edits automatically while running.
-- For `[mcp]`, passphrase (`secret`) changes apply immediately; changing `listen`, `allow_mutate`, or `allow_destructive` requires restarting `opsie-mcp.service`.
+- For `[mcp]`, changes to `public_url` and `confirm_approvals` apply immediately; changing `listen`, `allow_mutate`, or `allow_destructive` requires restarting `opsie-mcp.service`.
 - Legacy keys from opsie 1.2 and earlier (`theme`, `background`, `[charts]`) are ignored safely and can be removed at any time.

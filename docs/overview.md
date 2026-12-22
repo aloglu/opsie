@@ -53,8 +53,8 @@ Below **What needs you**, Overview displays:
 - **CPU, Memory, and Network by app:** The Docker apps using the most resources now (or at the selected past moment). These lists need [background checks](background-checks.md). While they are off, **Worth knowing** starts with a row to turn them on.
 - **Last 24 hours:** Restarts, installed packages, warnings, out-of-memory kills, backups, and busy periods. For a restart of the server, it shows how long the server was off. Open any event to jump to its time on the charts. When the charts show 7 days, this list does too.
 - **Worth knowing:** Informational items that need no immediate action (such as newer Docker images or SSH key counts).
-- **Everything that happened:** Complete list of recent events and opsie job runs.
-- **Everything that's fine:** All health checks that passed, with their current readings.
+- **Events:** Complete list of recent events and opsie job runs.
+- **Passed checks:** All health checks that passed, with their current readings.
 
 ## Health checks
 

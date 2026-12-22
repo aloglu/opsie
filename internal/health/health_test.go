@@ -65,7 +65,7 @@ func TestRebootFixIsGuarded(t *testing.T) {
 	f := baseFacts()
 	f.RebootRequired = true
 	r, ok := find(eval(f, metrics.Snapshot{}), "reboot")
-	if !ok || r.Status != Warn || len(r.Fixes) != 5 {
+	if !ok || r.Status != Warn || len(r.Fixes) != 3 {
 		t.Fatalf("reboot result: %+v", r)
 	}
 	for _, fix := range r.Fixes {

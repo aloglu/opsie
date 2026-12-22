@@ -289,7 +289,7 @@ func (m *Model) diskRow(d metrics.Disk, name string) design.Line {
 // foldersTable is what fills the system's disk: its biggest folders, with
 // what's in the biggest two under them.
 func (m *Model) foldersTable() design.Table {
-	t := design.Table{Title: "What takes it", Cols: []string{"Size"}}
+	t := design.Table{Title: "Folders", Cols: []string{"Size"}}
 	e, ok := m.du["/"]
 	switch {
 	case !ok || e.waiting():
@@ -333,7 +333,7 @@ func (m *Model) foldersTable() design.Table {
 
 // freeTable is what's safe to remove, and how much each would free.
 func (m *Model) freeTable() design.Table {
-	t := design.Table{Title: "Safe to free", Cols: []string{"Size"}}
+	t := design.Table{Title: "Cleanup", Cols: []string{"Size"}}
 	if m.clean.err != "" {
 		t.Empty = m.clean.err
 		return t

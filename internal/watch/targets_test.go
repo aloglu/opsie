@@ -179,3 +179,27 @@ func TestOldStateLoads(t *testing.T) {
 		t.Error("what was told before is told again after an update")
 	}
 }
+
+// What was wrong with the tunnel was a site whose app you stopped since: the
+// tunnel is fine, but nobody says that the site is.
+func TestStoppedIsNotFineAgain(t *testing.T) {
+	r := newRun()
+	r.step()
+	down := res("tunnel:cloudflared", health.Warn)
+	down.Over = "wiki.example.com is fine again"
+	for range 2 {
+		r.step(down)
+	}
+	fine := res("tunnel:cloudflared", health.OK)
+	fine.Over = "The tunnel works again"
+	var said []string
+	for range 3 {
+		_, ev := r.step(fine)
+		for _, e := range ev {
+			said = append(said, e.Line())
+		}
+	}
+	if len(said) != 1 || said[0] != "✓ The tunnel works again" {
+		t.Errorf("%q", said)
+	}
+}

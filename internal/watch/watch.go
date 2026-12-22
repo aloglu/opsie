@@ -179,6 +179,9 @@ func (s *State) Step(results []health.Result, now time.Time, n config.Notify) (m
 			ev.Kind = "still"
 			tell(ev, still(r, t, now))
 		case !bad && t.Told >= min && t.Streak >= settle && (allowed(t.Told)):
+			if r.Over != "" {
+				t.Over = r.Over // it knows better now
+			}
 			ev.Kind, ev.Says = "recovered", t.Over
 			tell(ev, recovered(r.ID, t, now))
 			t.Told, t.SentAt = health.OK, now

@@ -158,13 +158,15 @@ var settingGroups = []settingGroup{
 	}},
 	{"MCP", []setting{
 		{key: "mcp.listen", note: "where agents connect", label: "Listen address", kind: "loopback", placeholder: "127.0.0.1:7337", help: "Loopback (127.0.0.1:7337), a Unix socket (unix:/run/opsie-mcp/mcp.sock, best for cloudflared in Docker), or a private IP:port."},
+		{key: publicURLKey, note: "where you and agents reach it", label: "Web address", kind: "webaddress", optional: true, placeholder: "https://mcp.example.com", help: "The https address that leads to opsie. Passkeys and approvals open there. opsie finds it in your Cloudflare Tunnel's routes; set it if it's something else."},
 		{key: "mcp.allow_mutate", label: "Routine fixes", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents restart containers and services, run backups, install updates and block addresses.",
 			says: map[string]string{"on": "agents can do them", "off": "agents only look"},
-			asks: "Any AI agent that's signed in to opsie can then restart and stop apps and services, install updates, run backups and block addresses, without asking you first. What they do is in Logs."},
+			asks: "Any AI agent that's signed in to opsie can then restart and stop apps and services, install updates and run backups, without asking you first. For the firewall it asks you on your phone. What they do is in Logs."},
 		{key: "mcp.allow_destructive", label: "Destructive actions", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Lets AI agents reboot, change SSH, sudo and firewall settings, remove containers, and restore or delete backups.",
-			says: map[string]string{"on": "agents can do them", "off": "agents can't"},
-			asks: "This is for what can't be undone. Any AI agent that's signed in to opsie can then shut the server down, delete containers and backups, and change who can log in, which can lock you out, without asking you first. What they do is in Logs."},
-		{key: "mcp.secret", label: "OAuth passphrase", kind: "text", secret: true, optional: true, hidden: true},
+			says: map[string]string{"on": "once you approve each", "off": "agents can't"},
+			asks: "This is for what can't be undone: shutting the server down, deleting containers and backups, and changing who can log in, which can lock you out. An AI agent that connects from elsewhere waits until you approve each one on your phone. One that runs on this server does them without asking you first. What they do is in Logs."},
+		{key: confirmKey, label: "Confirm approvals", kind: "choice", options: []string{"on", "off"}, boolean: true, help: "Whether approving an action also takes your passkey, so that a tap in ntfy isn't enough.",
+			says: map[string]string{"on": "with your passkey", "off": "a tap is enough"}},
 	}},
 }
 
@@ -366,7 +368,7 @@ func (m *Model) settingTables() map[string]design.Table {
 			t.Rows = append(t.Rows, design.Line{ID: "set:mcp-service", Name: "Remote access", Text: say, Sub: "agents that run elsewhere", Tone: wordTone(say)})
 		}
 		for _, s := range g.settings {
-			if s.hidden || (s.key == "mcp.listen" && !mcpServiceInstalled()) {
+			if s.hidden || remoteOnly[s.key] && !mcpServiceInstalled() {
 				continue
 			}
 			v := formatValue(eff[s.key])
@@ -375,6 +377,8 @@ func (m *Model) settingTables() map[string]design.Table {
 			switch {
 			case s.key == "design":
 				row.Text = m.design().Name()
+			case v == "" && s.key == publicURLKey && m.mcpAddress() != "":
+				row.Text, row.Tone = m.mcpAddress(), design.Usual
 			case v == "" && s.key == "backup.dir":
 				row.Text, row.Tone = tildePath(m.backupDir()), design.Usual
 			case v == "0" && s.optional:
@@ -389,9 +393,9 @@ func (m *Model) settingTables() map[string]design.Table {
 				}
 			}
 			t.Rows = append(t.Rows, s.turnable(row, eff))
-			if s.key == "mcp.listen" {
-				say := m.mcpSecretWord()
-				t.Rows = append(t.Rows, design.Line{ID: "set:mcp-secret", Name: "Passphrase", Text: say, Sub: "agents sign in with it", Tone: wordTone(say)})
+			if s.key == publicURLKey {
+				say := m.passkeysWord()
+				t.Rows = append(t.Rows, design.Line{ID: "set:mcp-passkeys", Name: "Passkeys", Text: say, Sub: "to connect AI apps", Tone: wordTone(say)})
 			}
 		}
 		switch g.title {
@@ -421,7 +425,7 @@ func (m *Model) serverTable(t design.Table) design.Table {
 	if tm := m.facts.Time; tm.Known {
 		t.Rows = append(t.Rows, design.Line{ID: "clock", Name: "Clock", Text: tm.Timezone, Sub: "the time zone here"})
 	}
-	t.Rows = append(t.Rows, m.powerRow())
+	t.Rows = append(t.Rows, m.restartRow(), m.shutdownRow())
 	return t
 }
 
@@ -646,12 +650,12 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		return m.versionDetail(b)
 	case "keys":
 		return m.keysDetail(b)
-	case "mcp-secret":
-		return m.mcpSecretDetail(b)
+	case "mcp-passkeys":
+		return m.passkeysDetail(b)
 	case "mcp-service":
 		return m.mcpServiceDetail(b)
 	case "motd":
-		b.text("A short summary of the server when you log in over SSH.", plain)
+		b.text("A short summary of the server when you log in over SSH. Terminals that are already open don't show it.", plain)
 		return detail{title: "Login summary", headline: m.settingHead(wordTone(formatValue(m.watcher.Motd)), formatValue(m.watcher.Motd), false), body: b.body,
 			fixes: []health.Fix{{Label: "on", Full: "Show at login", Say: "each time you log in", Current: m.watcher.Motd, Special: "motd:on"},
 				{Label: "off", Full: "Hide at login", Say: "nothing shows", Current: !m.watcher.Motd, Special: "motd:off"}}}
@@ -675,6 +679,8 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		if isDefault = cur == mcpDefaultListen(m.facts.Tunnels); isDefault {
 			tone = design.Usual
 		}
+	case cur == "" && s.key == publicURLKey && m.mcpAddress() != "":
+		tone, shown = design.Usual, m.mcpAddress()
 	case cur == "" && s.key == "backup.dir":
 		tone, shown = design.Usual, tildePath(m.backupDir())
 	case cur == "0" && s.optional:
@@ -689,7 +695,7 @@ func (m *Model) settingDetail(key string, b *detailBuilder) detail {
 		return m.pickDetail(s, b)
 	}
 	head := m.settingHead(tone, shown, isDefault)
-	if s.kind == "text" || s.kind == "url" || s.kind == "urls" || s.kind == "sshdest" || s.kind == "loopback" {
+	if s.kind == "text" || s.kind == "url" || s.kind == "urls" || s.kind == "sshdest" || s.kind == "loopback" || s.kind == "webaddress" {
 		// Too long to be in the head.
 		if head.text = "set"; tone == design.Usual {
 			head.text = "default"
@@ -834,6 +840,9 @@ func (m *Model) saveSetting(f health.Fix) tea.Cmd {
 		var err error
 		if v, err = s.value(strings.TrimSpace(f.Args["value"])); err != nil {
 			return m.setFlash("That isn't a valid value", flashError, 5*time.Second)
+		}
+		if keys, err := m.passkeys(); s.key == confirmKey && v == true && (err != nil || len(keys.Keys) == 0) {
+			return m.setFlash("Add a passkey first: nothing could be approved without one", flashError, 6*time.Second)
 		}
 	}
 	path := m.env.Paths.ConfigFile()

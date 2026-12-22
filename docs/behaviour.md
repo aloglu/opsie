@@ -93,26 +93,28 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 
 ### Memory
 
-- Charts: Memory (`of 11.5G`) and **Where it is**: apps, system, cache, free, swap.
+- Charts: Memory (`of 11.5G`) and **Breakdown**: apps, system, cache, free, swap.
 - *Processes*, biggest first: memory, CPU, what it's part of.
-- *Killed for running out*: the containers, services and programs of which Linux killed a process because there was no memory left, the last one first: how often and what was full (`3 times, 512M limit`, `its own limit`, `the server ran out`), and when last. Note: `in the last week`. It's there only when there were any, and not without admin access, as the kernel's log needs that. A row opens what it means, the container or service as a link, and each kill with the process and what it held, the last twenty (`TestKilledForRunningOut`).
-- *Folders kept in memory*: `/tmp` and the like, when there's something in them.
+- *Out of memory*: the containers, services and programs of which Linux killed a process because there was no memory left, the last one first: how often and what was full (`3 times, 512M limit`, `its own limit`, `the server ran out`), and when last. Note: `in the last week`. It's there only when there were any, and not without admin access, as the kernel's log needs that. A row opens what it means, the container or service as a link, and each kill with the process and what it held, the last twenty (`TestKilledForRunningOut`).
+- *Folders in memory*: `/tmp` and the like, when there's something in them.
 
 ### Network
 
 - Charts: In and Out, with the total of today.
-- *Who uses it*: the containers that move the most: in, out. Once Docker has said it twice.
-  Away from now it's *Who used it*: the apps that did, each in its busiest minute of the five, as that's what's recorded.
-- *Sites*: how fast each answers, and the app it leads to. Note: `3 of 4 answer`. Away from now it's what the visits found then (`3 of 4 answered`): the worst of the five minutes, or the last one before, for as long as a visit counts (until the next is due and ten minutes more); else `not visited`. What else could be wrong with it, such as its app being stopped, is only known of now and isn't said then (`TestNetworkThen`).
+- *Containers*: the containers that move the most: in, out. Once Docker has said it twice.
+  Away from now it's *Apps*: the apps that did, each in its busiest minute of the five, as that's what's recorded.
+- *Sites*: how fast each answers, and the app it leads to. Note: `3 of 4 answer`. Away from now it's what the visits found then (`3 of 4 answered`): the worst of the five minutes, or the last one before, for as long as a visit counts (until the next is due and ten minutes more); else `not visited`. What else could be wrong with it, such as its app being stopped, is only known of now and isn't said then (`TestNetworkThen`). The site of an app that someone stopped (`Facts.RouteOff`) says `app stopped`, calm, and isn't counted: `all 3 answer · 1 stopped`. It isn't visited, nor a warning, so there's nothing to snooze. That of one that ended by itself says `app crashed`, or `app isn't running`, and is a problem (`TestSiteOfAStoppedApp`).
 - A site's details have **its last day**, *Answers in*: the average and the highest, or how often it was down. Slow is in the warning's colour, and where it was down the chart is full height in the problem's, from the visit that found it so to the next (`Chart.Errors`). The figure is `down` while it is (`TestSiteChart`).
-- *The way in*: the tunnel with its connections, the addresses, the speed test.
+- *Connection*: the tunnel with its connections, the addresses, the speed test.
+
+**The speed test has one popup**, before, during and after (`speedDetail`, `TestSpeedTestStaysInItsPopup`). It's a card with everything on it: latency, download and upload in the design's big figures (`Figures`), in the order they're measured, which go up as it measures, five times a second; then the server that answered, and *History*, the five before (20 are kept). While it runs, the head fills up like that of an action (`Detail.Stage`, `Test.Far`). Each direction ends when its time or its data is up, and it goes by the one that's closer, so it never jumps or goes back. Once it's over the head is that of an action that worked and says *finished*, for as long as the popup is open; opened later it says how long ago it was. It has no chart: nobody knows its time scale before (the owner, 2026-12-23). The one choice is `Run`, or `Stop` while it runs. It's an action, so it waits its turn and is in the bar, but it has no screen with steps (`homeOf`), and one that fails holds nothing back.
 
 ### Storage
 
 - Charts, a week: how full the main disk is (`73G of 98G`), and activity.
 - Note: when it's full at this pace, by its weekday if that's within a week, and what's safe to free.
-- *What takes it*: the biggest folders of the main disk, with their size and share. Each opens the folders in it.
-- *Safe to free*: what can go without losing anything, with its size. Note: how much together.
+- *Folders*: the biggest folders of the main disk, with their size and share. Each opens the folders in it.
+- *Cleanup*: what can go without losing anything, with its size. Note: how much together.
 - *Docker*: images, containers, volumes and build cache, with what's unused; each opens clean-up.
 - *Other disks*, if there are any: how full each is.
 - *Drive*: the space on the main disk with its file system, and what's read and written.
@@ -133,7 +135,7 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 - *Apps* is there only to say why there are none: still looking, locked, or nothing runs yet, with "Restore apps from backups".
 - *Not started*: folders in `apps_dir` with a compose file and nothing running.
 - *System services*: CPU (100% is one core), memory, and `up 9d`, for units that are the server's own work. The busiest first, and what's alike by memory. Note: `none failed`, or how many did. One that failed is over the tables, in what needs you, and not here as well; it opens as the service it is from there, with its facts and its log (`TestFailedServiceIsThereOnce`). systemd only tells the CPU time used in all, so CPU is the difference between two readings, the second a second after the first; until then it's `…` (`TestServicesCPU`). No network or disk: systemd doesn't count those unless it's set up to.
-- *Enabled, not running*, if there are any.
+- *Not running*, if there are any that start at boot.
 - *Scheduled jobs*: timers and cron, by when they run next. Its schedule in words is in its details.
 
 ### Logs
@@ -148,19 +150,19 @@ Each row has a level, and may have a *sub* text: more about it, in a column of i
 - **What's an error**: what the program calls one, or if it only calls it a message, a line with *error*, *fatal*, *panic* or *exception* in it. Not the firewall at work, nor sshd about those who didn't get in: anyone on the internet can cause those, and they're on Security.
 - **Without admin access** there's only what was done from opsie, and the note says why. If one of the logs can't be read, it says which.
 - **Chart**: when the lines that are there were written, with the errors among them. Its name is the log's, its figure how many errors, its note `in 2000 lines`. With a filter it counts only lines with that; with only errors listed it still counts all. The needle is at the selected line; `←` `→` and a tap on it go to what was written then.
-- **A line between**: which lines these are ("What everything wrote", "What it wrote", "What was done from opsie", "Only errors", "Lines with “job”"), and at the right `following the newest` or `line 581 of 591`. On a phone, which has no hints, buttons in its place: `Logs`, `Errors`, `Filter` (or what's filtered by), and `Newest` when it isn't following.
+- **A line between**: which lines these are ("All logs", "Log", "opsie's actions", "Errors", "Lines with “job”"), and at the right `following the newest` or `line 581 of 591`. On a phone, which has no hints, buttons in its place: `Logs`, `Errors`, `Filter` (or what's filtered by), and `Newest` when it isn't following.
 - **The lines**: the time (`23:59:06`, `23:59` on a phone) and what. A time that's the same as the one over it isn't said again, so what was written together reads as one. Days have their name over them, with an empty row before it, and can't be selected. The same thing again and again is one line with how many: `×7`. A time the program writes itself isn't said twice. What's filtered by is marked in them.
 - **JSON** is written out: the message, then its other fields as `name=value`, quieter, those that are the same on every line (`service`, `pid`…) last. Its own level counts, and not the words in it.
 - **While it follows, no line is lit** and each is one row. `enter` or `↓` lights the newest, which `↑` lets go of again; a tap or `e` lights another. The lit one is whole, over as many rows as it needs. `enter` again opens what it's about, over Logs: the action with its steps, or the container or service that wrote it, with a button to its page. Where there's nothing to open, such as for the kernel, it says so. `g` follows again, as it goes to the top everywhere.
 - **`f` filters, and is typed in the hints**, right where `f filter` is; on a phone where the buttons are. `enter` keeps it, and the hint says what it is; `esc` clears it.
-- **`i` hides who wrote the selected line**, only where all logs are together, and the line after it that isn't theirs is lit. On a phone it's a button, `Hide`, while a line is lit. The hint names who. It's saved as `logs.hide`, by the name that's before the line. The title says how many are hidden, and `s` lists them under *Hidden from Everything*: `enter` on one shows it again. Hidden ones aren't read either, so the same 2,000 lines go further back. Each one's own log still has everything (`TestHidingALog`).
+- **`i` hides who wrote the selected line**, only where all logs are together, and the line after it that isn't theirs is lit. On a phone it's a button, `Hide`, while a line is lit. The hint names who. It's saved as `logs.hide`, by the name that's before the line. The title says how many are hidden, and `s` lists them under *Hidden*: `enter` on one shows it again. Hidden ones aren't read either, so the same 2,000 lines go further back. Each one's own log still has everything (`TestHidingALog`).
 - **`s`** opens the list of logs, as details: everything, opsie's own, the containers (those in trouble first), the services (failed first), each with how it is. The first is lit, as everywhere but on a phone; the head says which one is open. `esc` goes from one log back to everything, once there's nothing else to clear.
 
 ### Security
 
-- Chart: failed logins, with the day's count. Note: `Nobody got in but with a key listed here`, or who did with something else.
-- *Who's trying*: the busiest addresses, with their tries today, when last, and as whom. Note: how many more there are.
-- *Who got in*: sessions open now, then the day's logins.
+- Chart: failed logins, with the day's count. Note: `Every login used a known key`, or who did with something else.
+- *Top addresses*: the busiest addresses, with their tries today, when last, and as whom. Note: how many more there are.
+- *Logins*: sessions open now, then the day's logins.
 - *Keys*: each key that can log in, and when it was last used. "+ Add key".
 - *Protection*: firewall, password login, root login, sudo, fail2ban.
 - *Open ports*: what listens, and who can reach it. Then "+ Open port" if there's a firewall opsie manages.
@@ -194,9 +196,9 @@ No charts and no time. What needs you comes first, as on any page, and then **ei
 | Alerts | `ntfy, Telegram`, `only in opsie` | *Thresholds* as amounts, with how it is now; *Rules*: the minimum level, logins, quiet hours, reminders, the week's summary, the server-down alert; *Channels*: ntfy, Telegram, a webhook |
 | Backups | `1 of 13 apps` | *General*: which apps, when, where and how many, encryption, backing up or restoring everything, with the note `only on this server`; *Remote*; *Object storage*; *History*, each app's last one |
 | Customize | | the design, animations, what the graphs show, how often live stats are read, the login summary |
-| MCP | | remote access, what agents may do |
+| MCP | | remote access, the web address, passkeys, what agents may do, whether approving takes the passkey |
 | Monitoring | | *General*: background checks, how often; *Sites* |
-| System | | the apps' folder, hidden logs, allowed ports, the clock, restart or shut down |
+| System | | the apps' folder, hidden logs, allowed ports, the clock, restart, shut down |
 | Updates | `2 updates` | opsie's version, the apps with a newer image, Debian's packages, when the lists were checked, automatic updates, services that still run old code, image checks, the apps updated on schedule and when |
 
 **What a section says of itself** is said once on the page. A design has it with the name (`Section.Say`) or as a row like the others (`Line.Said`: *Channels*, *Backed up*), and never both. Blocks has the row: the owner didn't like it on the coloured block. So what a section says is always one of its rows too, except on Updates, whose rows add up to it (`TestWhatASectionSaysIsInItsRows`). Open, its head has it in full: `1 of 13 apps, the last 1d 16h ago`, or what the section is for where there's nothing to say.
@@ -218,7 +220,7 @@ No charts and no time. What needs you comes first, as on any page, and then **ei
 - a choice, and on or off: the one before or after, in the order its details have them, and from the last to the first. With two, either arrow switches;
 - a number: a step, the least it can be (1%, 0.1 of a load, 5 seconds of the check interval, 0.5 of the refresh interval), or 1 where that's 0. It ends where its range does, and a warning at its problem; that arrow is quiet then.
 
-**Letting AI agents change the server asks first** (the owner's rule: "intentional and informed decisions"): *Routine fixes* and *Destructive actions* have no arrows, and turning one on in its details asks, with what an agent can then do. Turning it off doesn't ask. It's `asks` in `settings.go`; a setting that gives anyone else a say over the server gets one too (`TestLettingAgentsActAsksFirst`).
+**Letting AI agents change the server asks first** (the owner's rule: "intentional and informed decisions"): *Routine fixes* and *Destructive actions* have no arrows, and turning one on in its details asks, with what an agent can then do. Turning it off doesn't ask. *Confirm approvals* asks nothing, as it only makes things stricter, but can't be turned on without a passkey. It's `asks` in `settings.go`; a setting that gives anyone else a say over the server gets one too (`TestLettingAgentsActAsksFirst`).
 
 **How a setting is has a colour** (`Line.Tone`), the same for its value on the page and in its section, for the word in its head when it's open, and for its options there (`TestSettingsHaveATone`, `TestOptionsHaveTheirColor`). Rows have no coloured edge: that's for choices, where it says what they do.
 
@@ -363,11 +365,11 @@ From the top:
 2. How the last thing that was done to it went, until that's old, and that it was put off.
 3. Its **readings** now, in big digits beside each other: an app's CPU, Memory and Network, a disk's use, an agent's tokens. 7 rows, 6 on a phone, 5 when short. Where there's no room for them, or under 14 columns for each, they're facts.
 4. The first paragraph of what it means. Without that and without readings, its first four facts that don't open anything.
-5. **Before this**, when something went wrong and something changed in the hour before it began: *Updated photos · 4m earlier*. It's what was done to the same thing, or to the app or tunnel behind a site, and else the latest; the details have five. It opens the action, or *What happened*. It's only there for what can break (`breaks` in `before.go`), not for findings such as updates that wait, and what changes nothing that runs isn't told (`TestWhatChangedBefore`, `TestFindingsHaveNothingBefore`).
+5. **Before this**, when something went wrong and something changed in the hour before it began: *Updated photos · 4m earlier*. It's what was done to the same thing, or to the app or tunnel behind a site, and else the latest; the details have five. It opens the action, or *Events*. It's only there for what can break (`breaks` in `before.go`), not for findings such as updates that wait, and what changes nothing that runs isn't told (`TestWhatChangedBefore`, `TestFindingsHaveNothingBefore`).
 6. The question it asks, if it does: *Is it meant to be open?* What can be done is then the answers to it: *Yes, allow it*, *No, make it private*, *Ask me tomorrow* (`Result.Ask`, `Fix.Answer`).
 7. The **choices**, a row each: a letter, a name, and what comes of it.
 
-A card is 66 columns wide, and as tall as it needs to be. The choices are always in sight; if there's too much over them, that scrolls. On a phone all of it scrolls but the head and the way out, and a choice is 3 rows tall, or 2 if they don't fit otherwise.
+A card is 66 columns wide, or 78 with three readings, which on a phone are in two rows (`figureRows`), and as tall as it needs to be. The choices are always in sight; if there's too much over them, that scrolls. On a phone all of it scrolls but the head and the way out, and a choice is 3 rows tall, or 2 if they don't fit otherwise.
 
 ### The details
 
@@ -426,7 +428,7 @@ An item of Overview opens **right there**, over Overview, and never takes you to
 
 **On a phone nothing is lit until you choose it**: on no page, on no card, in no question or Find, nor in the menu (`TestNothingIsLitOnAPhone`). `enter` and `space` do nothing then, and the first arrow or `tab` lights what's first. Where you type, `enter` ends it all the same: it goes to the first result in Find, and on from a field. What you opened is lit when you come back to it, as you chose it. A design has nothing to do for this: no ID is selected, `Detail.Picked` is -1, and so is `Act.Picked`.
 
-**What's lit when it opens**, on anything wider, is what the table at the top says (`TestFirstIsLit`). On a card that never does anything to the server by itself: it's *Details*, or something that asks first, with Cancel lit. Find starts on its first row. While what it shows is still coming in and no key was pressed, what's first then is lit. Coming back to a list, the row that was opened is lit.
+**What's lit when it opens**, on anything wider, is what the table at the top says (`TestFirstIsLit`). On a card that never does anything to the server by itself: it's *Details*, or something that asks first, with Cancel lit. On the speed test it's `Run`, which changes nothing; pressing `enter` twice on its row doesn't start it (`TestSpeedTestKeys`). Find starts on its first row. While what it shows is still coming in and no key was pressed, what's first then is lit. Coming back to a list, the row that was opened is lit.
 
 ## Actions
 
@@ -447,7 +449,7 @@ From the top:
 | Countdown | *Restarting server* | *Cancel stops it*, and the seconds left | `Cancel` |
 | Running | *Updating photos* | *step 2 of 4* | `Close`, `Stop after this step` |
 | Waiting | its name | what it waits for | `Close`, `Discard` |
-| Done | *Updated photos* | how it is now | `Close`, `Logs`, `Roll back` |
+| Done | *Updated photos* | how it is now, if no step says it | `Close`, `Logs`, `Roll back` |
 | Failed | *Couldn't update photos* | *failed at step 4 of 4* | `Close`, `Logs`, `Roll back`, `Retry`, `Continue`, `Discard rest` |
 
 Only what can be done is there: `Roll back` when there's something to go back to (after an update that worked it asks first, and it's on the app's card too, `wayback.go`), `Continue` and `Discard rest` when actions are held back. `Without a backup` is there for an update that would back up first. Cancelling something that's planned has `Leave it` in place of `Cancel`.
@@ -464,7 +466,7 @@ In the place of how an app is, its tile or its row on Services says *updating* a
 
 ### The rest
 
-- **Opening what it's done to** shows the action first, while it runs and until how it went was seen. After that the details have a fact at the top, *Last action*, that opens it again.
+- **Opening what it's done to** shows the action first, while it runs and until how it went was seen. After that the details have a fact at the top, *Last action*, that opens it again. **What was done is said once**: the fact has it, *Updated photos · took 1m*, and over it is only what there's to add, such as *Running.*
 - **Several at once**: one runs, the others wait in their order. The screen of the one that runs lists them under *Waiting*.
 - **After a failure** the ones that waited are held back. `Retry` goes on from the step that failed, or, when that only looks whether it works, from the last one before it that did something. It says which: *from step 3*.
 - **Every action has a check at the end**, that what it did works, and says what it finds.
@@ -485,15 +487,17 @@ The background service makes them (`internal/daemon/updates.go`), so there's no 
 
 ## The approval page
 
-The one part of opsie that's in a browser: where an AI agent that connects from elsewhere sends its user (`internal/mcp/page.go`, `TestApprovalPage`). It's shared, not a design's: it has Blocks' colours whichever design is chosen, so that people know the page they type their passphrase in. One column, at most 660 pixels, in the system's monospaced font, on *ground*, with flat blocks and no round corners:
+The one part of opsie that's in a browser: where an AI agent that connects from elsewhere sends its user (`internal/mcp/page.go`, `TestApprovalPage`). It's shared, not a design's: it has Blocks' colours whichever design is chosen, so that people know the page they let an app in on. The pages that add a passkey and approve an action are made the same way. One column, at most 660 pixels, in the system's monospaced font, on *ground*, with flat blocks and no round corners:
 
 - `opsie` on cream; the title, *Connect Claude to this server?*; the address it sends back to, in white, to cancel if it's unknown, as an app can call itself anything.
-- *What this app can do on your server*: three tiles, each headed just *Can* or *Can't*, and under it the plain list: *Restart apps, install updates, run backups, block addresses*. Nothing that sums it up, no full stop. Blue, amber and coral for what it can, *panel* for what it can't. Never "on" and "off": that reads as if approving turned them on. Under them one whole sentence: *To change what apps can do, open opsie on your server and go to Settings → MCP.* The owner's rules for the words (2026-12-20): clear, concise, direct, and written for someone who has never seen opsie, so no "this" or "it" that only its makers can place.
-- The passphrase, what was wrong with it on rust, and **Cancel** and **Approve**, which is green, `#57c46a` with `#0b2611` (the owner's wish; the app may get that green too, if they like it). Cancel tells the app no. The field isn't selected, so that a phone doesn't scroll past the rest, but after a wrong passphrase it is.
+- *What this app can do on your server*: three tiles, each headed just *Can* or *Can't*, and under it the plain list: *Restart apps, install updates, run backups, block addresses*. Nothing that sums it up, no full stop. Blue, amber and coral for what it can, *panel* for what it can't. The coral one is headed *Asks*, as each of those waits for the owner's approval, and the sentence under the tiles says so. Never "on" and "off": that reads as if approving turned them on. Under them one whole sentence: *To change what apps can do, open opsie on your server and go to Settings → MCP.* The owner's rules for the words (2026-12-20): clear, concise, direct, and written for someone who has never seen opsie, so no "this" or "it" that only its makers can place.
+- What was wrong with the passkey, on rust, and **Cancel** and **Approve**, which is green, `#57c46a` with `#0b2611` (the owner's wish; the app may get that green too, if they like it). Cancel tells the app no. There's nothing to type: the browser asks for the passkey after **Approve**.
 - A phone has the same colours, words and order; only the tiles are under each other and the buttons share the width.
-- What can't be asked (expired, a bad link, no passphrase set) is a page with a title and what to do, never bare JSON.
+- **Adding a passkey**: what it's for, its name, and **Create passkey**.
+- **Approving an action**: *Claude wants to delete a backup* as the title, what it's about on *panel*, **Deny** and **Approve**, and when the time for it ends. Opening the page does nothing by itself. The button says only *Approve* even when it takes a passkey: more doesn't fit on a phone, and the browser asks for it anyway.
+- What can't be asked (expired, a bad link, no passkey yet) is a page with a title and what to do, never bare JSON.
 
-No pictures, no script, and nothing loaded from anywhere; the page's security policy forbids it. `PAGES=<folder> go test ./internal/mcp -run ApprovalPage` writes the pages there to look at.
+No pictures, and nothing loaded from anywhere else; the page's security policy forbids it. The only script is `passkey.js`, on pages that ask the browser for a passkey. `PAGES=<folder> go test ./internal/mcp -run ApprovalPage` writes the pages there to look at.
 
 ## The phone's menu
 

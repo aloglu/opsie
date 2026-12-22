@@ -284,6 +284,7 @@ func (m *Model) inSection(tab tabID, id string) (*modal, bool) {
 
 // entered is what follows when something was opened.
 func (m *Model) entered() tea.Cmd {
+	m.modal.at = time.Now()
 	// Rows that only do one thing, like "Add a key", go straight to it.
 	if strings.HasPrefix(m.modal.key, "do:") {
 		if fixes := m.detailFor(m.modal.key).fixes; len(fixes) == 1 {
@@ -420,7 +421,7 @@ func resultTab(id string) tabID {
 		return tabSecurity
 	case "spend":
 		return tabAgents
-	case "updates", "reboot", "update", "watcher", "backups", "nobackup", "clock", "power":
+	case "updates", "reboot", "update", "watcher", "backups", "nobackup", "clock", "restart", "shutdown":
 		return tabSettings
 	}
 	return tabNow

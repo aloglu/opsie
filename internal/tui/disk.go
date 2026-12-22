@@ -198,7 +198,7 @@ func (m *Model) duDetail(path string, b *detailBuilder) detail {
 	b.text("Measured "+human.Duration(m.now.Sub(e.at))+" ago. Disks mounted inside this one aren't counted.", t.dim)
 	fixes = append(fixes, m.upFix(path)...)
 	fixes = append(fixes, health.Fix{Label: "Measure again", Special: "explore!:" + path})
-	return detail{title: title, headline: headline(t, health.Info, human.Bytes(u.Size), ""), body: b.body, fixes: fixes, links: links, linksTitle: "Folders in it", list: true}
+	return detail{title: title, headline: headline(t, health.Info, human.Bytes(u.Size), ""), body: b.body, fixes: fixes, links: links, linksTitle: "Folders", list: true}
 }
 
 func (m *Model) upFix(path string) []health.Fix {

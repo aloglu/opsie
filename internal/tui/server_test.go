@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/priv"
 )
@@ -27,55 +28,72 @@ func TestFindZone(t *testing.T) {
 	}
 }
 
-// Power is the same wherever it opens: from Settings, and from the
-// restart that's waiting. Restarting and shutting down now count down.
-func TestPowerIsTheSameEverywhere(t *testing.T) {
+// Restarting and shutting down are settings of their own, each with only its
+// own ways. Doing either now counts down, and all of them ask first.
+func TestRestartAndShutDownAreSeparate(t *testing.T) {
 	m := testModel(t)
 	m.facts.Scheduled = priv.Scheduled{}
-	a, b := m.detailFor("power"), m.detailFor("reboot")
-	if a.title != "Power" || len(a.fixes) != len(b.fixes) {
-		t.Fatalf("power %q %d, reboot %q %d", a.title, len(a.fixes), b.title, len(b.fixes))
+	if items := settingItems(m); !slices.Contains(items, "restart") || !slices.Contains(items, "shutdown") {
+		t.Errorf("not both in Settings: %v", items)
+	}
+	labels := func(key string) (out []string) {
+		for _, f := range m.detailFor(key).fixes {
+			out = append(out, f.Name())
+			if !f.Danger || f.Confirm == "" {
+				t.Errorf("%s must ask first", f.Name())
+			}
+			if (f.Op == "system.reboot" || f.Op == "system.poweroff") && f.Countdown == 0 {
+				t.Errorf("%s must count down", f.Name())
+			}
+		}
+		return out
+	}
+	restart := []string{"Restart server", "Restart at " + health.RestartAt, "Schedule restart"}
+	for _, key := range []string{"restart", "reboot"} {
+		if got := labels(key); !slices.Equal(got, restart) {
+			t.Errorf("%s: %q", key, got)
+		}
+	}
+	if got := labels("shutdown"); !slices.Equal(got, []string{"Shut down server", "Schedule shutdown"}) {
+		t.Errorf("shutdown: %q", got)
 	}
 	// What the server is, is said nowhere else.
 	m.snap.Host.OS, m.snap.Host.Kernel = "Debian 13", "6.12.1"
-	hasAll(t, bodyText(m.detailFor("power")), "Debian 13", "6.12.1", "2 cores")
-	var labels []string
-	for i, f := range a.fixes {
-		labels = append(labels, f.Label)
-		if f.Label != b.fixes[i].Label {
-			t.Errorf("%d: %q here, %q there", i, f.Label, b.fixes[i].Label)
-		}
-		if !f.Danger || f.Confirm == "" {
-			t.Errorf("%s must ask first", f.Label)
-		}
-		if (f.Op == "system.reboot" || f.Op == "system.poweroff") && f.Countdown == 0 {
-			t.Errorf("%s must count down", f.Label)
-		}
-	}
-	if !slices.Contains(labels, "Shut down") || !slices.Contains(labels, "Schedule shutdown") {
-		t.Errorf("no way to shut down: %v", labels)
-	}
+	hasAll(t, bodyText(m.detailFor("restart")), "Debian 13", "6.12.1", "2 cores")
 	if fix := health.PoweroffFix(); !strings.Contains(fix.Confirm, "control panel") {
 		t.Errorf("shutting down should say what turns it back on: %q", fix.Confirm)
 	}
 }
 
-// A shutdown that's set says so, and is the one to cancel.
-func TestSetShutdownShows(t *testing.T) {
-	m := testModel(t)
-	m.width, m.height = 140, 60
-	m.facts.Scheduled = priv.Scheduled{At: m.now.Add(3 * time.Hour), Mode: "poweroff"}
-	m.evaluate()
-	d := m.detailFor("power")
-	if len(d.fixes) == 0 || d.fixes[0].Label != "Cancel shutdown" || d.fixes[0].Done != "The shutdown is cancelled" {
-		t.Fatalf("fixes: %+v", d.fixes)
-	}
-	m.switchTab(tabSettings)
-	if page := rowsText(settingTables(m)); !strings.Contains(page, "shuts down at "+m.facts.Scheduled.At.Local().Format("15:04")) {
-		t.Errorf("Settings doesn't say the server shuts down")
-	}
-	if r := m.upLine(); r.Name != "Shutdown" || r.Text != "at "+m.facts.Scheduled.At.Local().Format("15:04") {
-		t.Errorf("its section says %+v on the page", r)
+// What's scheduled says so on its own setting, and is the one to cancel. The
+// other says that scheduling it takes its place.
+func TestWhatsScheduledShows(t *testing.T) {
+	for _, c := range []struct{ mode, key, other, cancel, short string }{
+		{"poweroff", "shutdown", "restart", "Cancel shutdown", "Shutdown"},
+		{"reboot", "restart", "shutdown", "Cancel restart", "Restart"},
+	} {
+		m := testModel(t)
+		m.width, m.height = 140, 60
+		m.facts.Scheduled, m.facts.RebootRequired = priv.Scheduled{At: m.now.Add(3 * time.Hour), Mode: c.mode}, false
+		m.evaluate()
+		at := "at " + m.facts.Scheduled.At.Local().Format("15:04")
+		for _, key := range []string{c.key, "reboot", "result:reboot"} {
+			d := m.detailFor(key)
+			if !slices.ContainsFunc(d.fixes, func(f health.Fix) bool { return f.Label == c.cancel }) || d.title != m.detailFor(c.key).title {
+				t.Errorf("%s, %s: %q, %+v", c.mode, key, d.title, d.fixes)
+			}
+		}
+		if d := m.detailFor(c.other); slices.ContainsFunc(d.fixes, func(f health.Fix) bool { return f.Op == "system.reboot-cancel" }) || !strings.Contains(bodyText(d), "replaces that") {
+			t.Errorf("%s, %s: %+v", c.mode, c.other, d.fixes)
+		}
+		for _, r := range m.serverTable(design.Table{}).Rows {
+			if r.ID == c.key && r.Text != at || r.ID == c.other && r.Text != "not scheduled" {
+				t.Errorf("%s: %+v", c.mode, r)
+			}
+		}
+		if r := m.upLine(); r.Name != c.short || r.Text != at {
+			t.Errorf("its section says %+v on the page", r)
+		}
 	}
 }
 
@@ -114,12 +132,12 @@ func TestClockChangesTheZone(t *testing.T) {
 
 // Opened from Now's checks, the restart and the clock are the same
 // details as in Settings.
-func TestNowOpensPowerAndClock(t *testing.T) {
+func TestNowOpensRestartAndClock(t *testing.T) {
 	m := testModel(t)
 	m.facts.Time.Known, m.facts.Time.NTP, m.facts.Time.Synced = true, true, true
 	m.evaluate()
-	for id, title := range map[string]string{"reboot": "Power", "clock": "Clock"} {
-		now, sys := m.detailFor("result:"+id), m.detailFor(map[string]string{"reboot": "power", "clock": "clock"}[id])
+	for id, title := range map[string]string{"reboot": "Restart", "clock": "Clock"} {
+		now, sys := m.detailFor("result:"+id), m.detailFor(map[string]string{"reboot": "restart", "clock": "clock"}[id])
 		if now.title != title || sys.title != title || len(now.fixes) < len(sys.fixes) {
 			t.Errorf("%s: Now opens %q with %d actions, System %q with %d", id, now.title, len(now.fixes), sys.title, len(sys.fixes))
 		}

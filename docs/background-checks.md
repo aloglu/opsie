@@ -29,6 +29,7 @@ To avoid noisy notifications:
 - If a check cannot run, opsie does not report its earlier issues as recovered.
 - If Docker is enabled but does not respond, opsie sends one alert for Docker instead of one for each app.
 - While a backup has an app stopped, opsie does not alert about that app, its sites, or its tunnel. If they are still down 2 minutes after the backup, opsie alerts as usual. The same applies while a scheduled update has an app stopped.
+- If you stop an app, opsie does not alert about its site and does not visit it until the app runs again. This works for sites that a Cloudflare Tunnel leads to a container on this server. If the app crashes, or its container is removed (`docker compose down`), opsie alerts as usual.
 - [Scheduled updates](docker.md#scheduled-updates) send one message a night, and only if there is something to tell.
 
 ## What an alert looks like
@@ -80,9 +81,10 @@ opsie sends this to `webhook_url`:
 | `lines` | The most important facts |
 | `details` | The rest |
 | `level` | `crit`, `warn`, `ok`, or `info` |
-| `about` | What it is about, such as `app`, `disk`, `site`, or `login` |
+| `about` | What it is about, such as `app`, `disk`, `site`, `login`, or `agent` |
 | `server` | The server it is from |
 | `thread` | The same for all messages about one problem; empty if there is only one message |
+| `link` | A page about it, such as the one that [approves an AI agent's action](mcp.md#approving-actions-on-your-phone); usually empty |
 
 ### Server-down alert
 
@@ -126,7 +128,7 @@ Per-app and per-service metrics are read directly from Linux control groups (cgr
 
 `opsie motd` prints a short server status summary (overall health, uptime, memory, disk, and up to three active issues) in a few milliseconds by reading the latest background check state.
 
-Enable it automatically at SSH login via **Background checks → Show at login**, or run:
+Enable it automatically at SSH login via **Settings → Customize → Login summary**, or run:
 
 ```bash
 opsie motd --install
@@ -138,4 +140,6 @@ To remove it later:
 opsie motd --remove
 ```
 
-This adds a clearly marked block to your login shell profile (`~/.profile`, `~/.bash_profile`, `~/.zprofile`, or fish `conf.d`) without modifying the rest of the file.
+The setting is **on** only while the block is there and the opsie it runs still exists. Terminals that are already open do not show the summary; it appears at the next login.
+
+This adds a clearly marked block to the profile of the shell you log in with (`~/.profile`, `~/.bash_profile`, `~/.zprofile`, or fish `conf.d`) without modifying the rest of the file.

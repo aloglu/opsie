@@ -225,7 +225,7 @@ func (m *Model) unitsTables() []design.Table {
 		return []design.Table{t}
 	}
 	t.Empty = "None."
-	stopped := design.Table{Title: "Enabled, not running"}
+	stopped := design.Table{Title: "Not running"}
 	var failed, rows []design.Line
 	above := 0
 	var cpus, mems []float64

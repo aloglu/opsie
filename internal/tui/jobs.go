@@ -26,8 +26,8 @@ import (
 // at a time; one asked for while another runs waits its turn, and a job
 // that fails holds the ones after it. Closing a job's screen leaves it
 // running: the bar says what it's doing on every page, and keeps how it went
-// until it's been seen. Each finished job is kept as a run, which What
-// happened opens.
+// until it's been seen. Each finished job is kept as a run, which Events
+// opens.
 
 type runState int
 
@@ -76,6 +76,9 @@ type jobStep struct {
 
 type job struct {
 	mu sync.Mutex
+
+	// along is how much of all of it is done, 0 to 1, if it can tell.
+	along func() float64
 
 	id  int64
 	fix health.Fix
@@ -193,6 +196,9 @@ func (j *job) againFrom() int {
 // time. The first time they count the same, and the one it's on comes nearer
 // to its end without getting there.
 func (j *job) part() float64 {
+	if j.along != nil {
+		return j.along()
+	}
 	known := !slices.ContainsFunc(j.steps, func(s *jobStep) bool { return s.usual == 0 })
 	all, done := 0.0, 0.0
 	for _, s := range j.steps {
@@ -257,8 +263,9 @@ func (m *Model) startJob(j *job) tea.Cmd {
 	}
 	j.state, j.queued = runQueued, time.Now()
 	for _, h := range m.jobs {
-		if j.answer {
-			// Asked for from the failure itself: it's what to do next.
+		if j.answer || homeOf(j.keys) != "" {
+			// Asked for from the failure itself: it's what to do next. Or it
+			// only measures, and nothing depends on it.
 			break
 		}
 		h.mu.Lock()
@@ -327,6 +334,9 @@ func (m *Model) tickJobs() tea.Cmd {
 	return jobTick()
 }
 
+// errStopped is what a step says that was stopped while it was at it, as asked.
+var errStopped = errors.New("stopped")
+
 // work goes through a job's steps, stopping at the first that fails, or
 // after the one it's on when it's asked to stop.
 func (m *Model) work(j *job) tea.Cmd {
@@ -360,12 +370,15 @@ func (m *Model) work(j *job) tea.Cmd {
 				s.ended = time.Now()
 			}
 			if err != nil {
-				s.state = stepFailed
-				j.err = err.Error()
+				s.state, j.state = stepFailed, runFailed
+				if errors.Is(err, errStopped) {
+					s.state, j.state = stepSkipped, runStopped
+				} else {
+					j.err = err.Error()
+				}
 				for _, r := range j.steps[i+1:] {
 					r.state = stepSkipped
 				}
-				j.state = runFailed
 				j.mu.Unlock()
 				return jobDoneMsg{j}
 			}
@@ -419,7 +432,7 @@ func (m *Model) jobDone(j *job) tea.Cmd {
 	}
 	j.mu.Unlock()
 
-	if state == runFailed {
+	if state == runFailed && homeOf(j.keys) == "" {
 		for _, h := range m.jobs {
 			h.mu.Lock()
 			if h.state == runQueued {
@@ -510,6 +523,10 @@ func (m *Model) jobSpecial(f health.Fix) (tea.Cmd, bool) {
 
 func (m *Model) dropJob(j *job) {
 	m.jobs = slices.DeleteFunc(m.jobs, func(h *job) bool { return h == j })
+	if j == m.net.job {
+		m.net.stop()
+		m.net.job, m.net.test, m.net.stop = nil, nil, nil
+	}
 }
 
 // --- what each action does ---

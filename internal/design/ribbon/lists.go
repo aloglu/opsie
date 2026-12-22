@@ -21,7 +21,7 @@ func (Design) Needs(p *design.Pen, y int, list []design.Need) int {
 		nameW, sayW = max(nameW, design.Width(n.Name)), max(sayW, design.Width(n.Say))
 	}
 	nameW = min(nameW, w/2)
-	head(p, x, y, w, "Needs you", alarm(worst, hot), ending(x, w, "Needs you", fmt.Sprint(len(list))))
+	head(p, x, y, w, "Needs attention", alarm(worst, hot), ending(x, w, "Needs attention", fmt.Sprint(len(list))))
 	y++
 	inset := 1
 	if p.Phone {

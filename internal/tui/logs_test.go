@@ -246,7 +246,7 @@ func TestHidingALog(t *testing.T) {
 	if got, want := saysAll(m), "ssh: no more room|ssh: error: kex_exchange_identification: Connection closed by remote host|sudo: me ran /usr/bin/apt update as root|web: GET / 200 x2"; got != want {
 		t.Errorf("it says\n%s\nnot\n%s", got, want)
 	}
-	if l := m.logPage(); l.Title != "What everything wrote, 2 hidden" || l.Chart.Figure != "1" {
+	if l := m.logPage(); l.Title != "All logs, 2 hidden" || l.Chart.Figure != "1" {
 		t.Errorf("%q, %s errors", l.Title, l.Chart.Figure)
 	}
 	if cfg, err := config.Load(m.env.Paths.ConfigFile()); err != nil || !slices.Equal(cfg.Logs.Hide, []string{"firewall", "worker"}) {
@@ -266,7 +266,7 @@ func TestHidingALog(t *testing.T) {
 	}
 	press(m, "s")
 	rows := rowsText(m.detailFor(logsList).tables)
-	hasAll(t, rows, "# Hidden from Everything", "firewall", "worker", "show it again")
+	hasAll(t, rows, "# Hidden", "firewall", "worker", "show it again")
 	m.openLink(hiddenRow + "worker")
 	if got := m.hiddenLogs(); !slices.Equal(got, []string{"firewall"}) || !m.logsSince().IsZero() || m.modal == nil {
 		t.Errorf("%q are hidden, and it reads from %s", got, m.logsSince())
@@ -302,7 +302,7 @@ func TestLogsWithoutAdmin(t *testing.T) {
 	m.width, m.height = 120, 40
 	m.admin, m.adminErr = nil, priv.ErrNeedsPassword
 	m.openLog("")
-	hasAll(t, shown(m), "What was done from opsie", "the rest needs admin access")
+	hasAll(t, shown(m), "opsie's actions", "the rest needs admin access")
 }
 
 func TestPlainJSONEdgeCases(t *testing.T) {

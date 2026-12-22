@@ -292,10 +292,10 @@ func (m *Model) also() []design.Row {
 		out = append(out, row)
 	}
 	if n := len(m.events()); n > 0 {
-		out = append(out, design.Row{ID: "also:events", Name: "Everything that happened", Say: human.Plural(n, "event", "events")})
+		out = append(out, design.Row{ID: "also:events", Name: "Events", Say: human.Plural(n, "event", "events")})
 	}
 	if n := len(m.fine()); n > 0 {
-		out = append(out, design.Row{ID: "also:fine", Name: "Everything that's fine", Say: human.Plural(n, "check", "checks")})
+		out = append(out, design.Row{ID: "also:fine", Name: "Passed checks", Say: human.Plural(n, "check", "checks")})
 	}
 	return out
 }
@@ -392,7 +392,7 @@ func attentionWord(n int) string {
 func (m *Model) attentionDetail(b *detailBuilder) detail {
 	t := m.th
 	list := m.alerts()
-	d := detail{title: "Needs you", linksTitle: "Worst first"}
+	d := detail{title: "Needs attention", linksTitle: "Problems"}
 	if len(list) == 0 {
 		b.text("Nothing needs you now.", t.subtle)
 		d.headline = headline(t, health.OK, "all clear", "")
@@ -605,10 +605,10 @@ func (m *Model) eventsDetail(b *detailBuilder) detail {
 	}
 	title := "More"
 	if len(links) > 0 {
-		title = "Done from opsie"
+		title = "Actions"
 	}
-	links = append(links, link{key: "audit", name: "Everything done from opsie"})
-	return detail{title: "What happened", headline: headline(t, health.Info, m.lately(), ""), body: b.body, links: links, linksTitle: title}
+	links = append(links, link{key: "audit", name: "opsie's actions"})
+	return detail{title: "Events", headline: headline(t, health.Info, m.lately(), ""), body: b.body, links: links, linksTitle: title}
 }
 
 func (m *Model) lately() string {
@@ -626,5 +626,5 @@ func (m *Model) fineDetail(b *detailBuilder) detail {
 		links = append(links, link{key: "result:" + r.ID, name: r.Title, say: r.Summary})
 	}
 	b.text("These checks found nothing wrong.", t.subtle)
-	return detail{title: "Fine", headline: headline(t, health.OK, human.Plural(len(links), "check", "checks"), ""), body: b.body, links: links, linksTitle: "Checks"}
+	return detail{title: "Passed checks", headline: headline(t, health.OK, human.Plural(len(links), "check", "checks"), ""), body: b.body, links: links, linksTitle: "Checks"}
 }

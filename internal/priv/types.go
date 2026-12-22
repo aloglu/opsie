@@ -50,9 +50,8 @@ type Container struct {
 	LogPath    string `json:"log_path,omitempty"`
 	LogSize    uint64 `json:"log_size,omitempty"`
 
-	// Stopped is whether one that ended with an error code was told to
-	// stop. A program that's stopped, or killed for not stopping, ends with
-	// one as well.
+	// Stopped is whether one that ended was told to stop. A program that's
+	// stopped, or killed for not stopping, may end with an error code too.
 	Stopped bool `json:"stopped,omitempty"`
 
 	// hosts is a file in the folder Docker keeps the container in.
@@ -61,6 +60,10 @@ type Container struct {
 
 // Crashed reports whether the container ended by itself, with an error.
 func (c Container) Crashed() bool { return c.State == "exited" && c.Exit != 0 && !c.Stopped }
+
+// Off reports whether the container was stopped by someone, and didn't end by
+// itself.
+func (c Container) Off() bool { return c.State == "exited" && c.Stopped }
 
 // LogUnlimited reports whether the container's log grows without limit.
 func (c Container) LogUnlimited() bool {

@@ -577,7 +577,7 @@ func TestEveryDesignDrawsTheLog(t *testing.T) {
 				t.Errorf("%s: the chips are %v", at, chips)
 			}
 			if !design.IsPhone(w) {
-				has(t, at, ansi.Strip(out.Text), []string{"What it wrote", "line 70 of 80", "Today"}, w)
+				has(t, at, ansi.Strip(out.Text), []string{"Log", "line 70 of 80", "Today"}, w)
 			}
 			// The selected line is whole, over as many rows as it takes.
 			text := strings.Join(strings.Fields(ansi.Strip(out.Text)), " ")

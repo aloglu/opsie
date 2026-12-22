@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,27 +50,63 @@ type Result struct {
 	Moved uint64 `json:"moved"`
 }
 
-// Test is a test in progress. Its progress can be read while Run runs.
+// every is how often the speed so far is worked out.
+const every = 100 * time.Millisecond
+
+// Part is a part of a test.
+type Part int
+
+const (
+	Latency Part = iota
+	Download
+	Upload
+	Done
+)
+
+// Test is a test in progress. What it has found can be read while it runs.
 type Test struct {
-	phase atomic.Value // string
-	moved atomic.Uint64
-	since atomic.Int64 // when the phase's counting began, in ns
+	mu   sync.Mutex
+	res  Result
+	part Part
+	// far is how far the part it's on is, 0 to 1.
+	far float64
 	// URL is the server to test against; empty is Cloudflare's.
 	URL string
 }
 
-// Progress is what the test is doing now, "ping", "download" or "upload",
-// and the speed so far in bits per second.
-func (t *Test) Progress() (phase string, bps float64) {
-	phase, _ = t.phase.Load().(string)
-	since := t.since.Load()
-	if since == 0 {
-		return phase, 0
-	}
-	if secs := time.Since(time.Unix(0, since)).Seconds(); secs > 0.2 {
-		bps = float64(t.moved.Load()) * 8 / secs
-	}
-	return phase, bps
+// Found is what it has found so far, and the part it's on.
+func (t *Test) Found() (Result, Part) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.res, t.part
+}
+
+// Far is how much of it is done, 0 to 1. A direction is over when its time or
+// its data is up, so it's as far as the one that's closer.
+func (t *Test) Far() float64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	from := [...]float64{0, .1, .55, 1, 1} // where each part starts
+	return from[t.part] + t.far*(from[t.part+1]-from[t.part])
+}
+
+// along notes how far the part it's on is. It never goes back.
+func (t *Test) along(far float64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.far = max(t.far, min(far, 1))
+}
+
+func (t *Test) note(f func(r *Result)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	f(&t.res)
+}
+
+func (t *Test) on(p Part) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.part, t.far = p, 0
 }
 
 func (t *Test) url(path string) string {
@@ -82,25 +118,47 @@ func (t *Test) url(path string) string {
 
 // Run does the whole test. It takes about twenty seconds.
 func (t *Test) Run(ctx context.Context) (Result, error) {
-	client := &http.Client{Transport: &http.Transport{
+	for _, part := range []func(context.Context) error{t.Latency, t.Download, t.Upload} {
+		if err := part(ctx); err != nil {
+			r, _ := t.Found()
+			return r, err
+		}
+	}
+	r, _ := t.Found()
+	return r, nil
+}
+
+func newClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{
 		MaxConnsPerHost:     streams * 2,
 		MaxIdleConnsPerHost: streams * 2,
 		ForceAttemptHTTP2:   false,
 		Proxy:               http.ProxyFromEnvironment,
 	}}
-	defer client.CloseIdleConnections()
-	res := Result{At: time.Now()}
+}
 
-	t.phase.Store("ping")
-	res.Server = t.server(ctx, client)
+// Latency is the first part: which data center answers, and how fast.
+func (t *Test) Latency(ctx context.Context) error {
+	client := newClient()
+	defer client.CloseIdleConnections()
+	t.on(Latency)
+	t.note(func(r *Result) { *r = Result{At: time.Now()} })
+	server := t.server(ctx, client)
+	t.note(func(r *Result) { r.Server = server })
 	ping, jitter, err := t.ping(ctx, client)
 	if err != nil {
-		return res, fmt.Errorf("couldn't reach the speed test: %w", err)
+		return fmt.Errorf("couldn't reach the speed test: %w", err)
 	}
-	res.Ping, res.Jitter = ping, jitter
+	t.note(func(r *Result) { r.Ping, r.Jitter = ping, jitter })
+	t.on(Download)
+	return nil
+}
 
-	t.phase.Store("download")
-	down, moved, err := t.measure(ctx, downCap, func(ctx context.Context, count func(int)) error {
+// Download is the second part.
+func (t *Test) Download(ctx context.Context) error {
+	client := newClient()
+	defer client.CloseIdleConnections()
+	down, moved, err := t.measure(ctx, downCap, func(r *Result, bps float64) { r.Down = bps }, func(ctx context.Context, count func(int)) error {
 		req, err := http.NewRequestWithContext(ctx, "GET", t.url(fmt.Sprintf("/__down?bytes=%d", downPart)), nil)
 		if err != nil {
 			return err
@@ -127,12 +185,18 @@ func (t *Test) Run(ctx context.Context) (Result, error) {
 		}
 	})
 	if err != nil {
-		return res, fmt.Errorf("download: %w", err)
+		return fmt.Errorf("download: %w", err)
 	}
-	res.Down, res.Moved = down, moved
+	t.note(func(r *Result) { r.Down, r.Moved = down, r.Moved+moved })
+	t.on(Upload)
+	return nil
+}
 
-	t.phase.Store("upload")
-	up, moved, err := t.measure(ctx, upCap, func(ctx context.Context, count func(int)) error {
+// Upload is the last part.
+func (t *Test) Upload(ctx context.Context) error {
+	client := newClient()
+	defer client.CloseIdleConnections()
+	up, moved, err := t.measure(ctx, upCap, func(r *Result, bps float64) { r.Up = bps }, func(ctx context.Context, count func(int)) error {
 		req, err := http.NewRequestWithContext(ctx, "POST", t.url("/__up"), &zeros{left: upPart, count: count})
 		if err != nil {
 			return err
@@ -152,13 +216,11 @@ func (t *Test) Run(ctx context.Context) (Result, error) {
 		return nil
 	})
 	if err != nil {
-		return res, fmt.Errorf("upload: %w", err)
+		return fmt.Errorf("upload: %w", err)
 	}
-	res.Up = up
-	res.Moved += moved
-	t.phase.Store("")
-	t.since.Store(0)
-	return res, nil
+	t.note(func(r *Result) { r.Up, r.Moved = up, r.Moved+moved })
+	t.on(Done)
+	return nil
 }
 
 // server asks which data center is answering; "" when it won't say.
@@ -188,7 +250,9 @@ func (t *Test) server(ctx context.Context, client *http.Client) string {
 // connection, so it isn't counted.
 func (t *Test) ping(ctx context.Context, client *http.Client) (ping, jitter time.Duration, err error) {
 	var times []time.Duration
-	for i := 0; i < 9; i++ {
+	const pings = 9
+	for i := range pings {
+		t.along(float64(i) / pings)
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		req, err := http.NewRequestWithContext(rctx, "GET", t.url("/__down?bytes=0"), nil)
 		if err != nil {
@@ -213,6 +277,7 @@ func (t *Test) ping(ctx context.Context, client *http.Client) (ping, jitter time
 		}
 		if i > 0 {
 			times = append(times, took)
+			t.note(func(r *Result) { r.Ping = median(times) })
 		}
 	}
 	if len(times) == 0 {
@@ -232,20 +297,22 @@ func (t *Test) ping(ctx context.Context, client *http.Client) (ping, jitter time
 	if len(times) > 1 {
 		jitter = diff / time.Duration(len(times)-1)
 	}
-	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
-	return times[len(times)/2], jitter, nil
+	return median(times), jitter, nil
+}
+
+func median(times []time.Duration) time.Duration {
+	times = slices.Sorted(slices.Values(times))
+	return times[len(times)/2]
 }
 
 // measure runs one transfer after another on each stream until the time
 // or the data is up, and returns the speed in bits per second, not
 // counting the first second while the connections get up to speed.
-func (t *Test) measure(ctx context.Context, limit uint64, one func(ctx context.Context, count func(int)) error) (bps float64, moved uint64, err error) {
+func (t *Test) measure(ctx context.Context, limit uint64, found func(r *Result, bps float64), one func(ctx context.Context, count func(int)) error) (bps float64, moved uint64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	var total atomic.Uint64
-	t.moved.Store(0)
 	start := time.Now()
-	t.since.Store(start.UnixNano())
 	var warm atomic.Uint64 // what had moved when the warm-up ended
 	timer := time.AfterFunc(warmup, func() { warm.Store(total.Load()) })
 	defer timer.Stop()
@@ -253,7 +320,6 @@ func (t *Test) measure(ctx context.Context, limit uint64, one func(ctx context.C
 		if n <= 0 {
 			return
 		}
-		t.moved.Add(uint64(n))
 		if total.Add(uint64(n)) >= limit {
 			cancel()
 		}
@@ -277,19 +343,40 @@ func (t *Test) measure(ctx context.Context, limit uint64, one func(ctx context.C
 			}
 		}()
 	}
+	// speed is what it comes to so far.
+	speed := func() float64 {
+		elapsed, all, before := time.Since(start), total.Load(), warm.Load()
+		if elapsed > 2*warmup && before > 0 && before < all {
+			return float64(all-before) * 8 / (elapsed - warmup).Seconds()
+		}
+		return float64(all) * 8 / elapsed.Seconds()
+	}
+	ended, noted := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(noted)
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ended:
+				return
+			case <-tick.C:
+				t.note(func(r *Result) { found(r, speed()) })
+				t.along(max(float64(time.Since(start))/float64(duration), float64(total.Load())/float64(limit)))
+			}
+		}
+	}()
 	wg.Wait()
-	elapsed := time.Since(start)
-	moved = total.Load()
+	moved, bps = total.Load(), speed()
+	close(ended)
+	<-noted
 	if moved == 0 {
 		if firstErr == nil {
 			firstErr = errors.New("nothing got through")
 		}
 		return 0, 0, firstErr
 	}
-	if elapsed > 2*warmup && warm.Load() > 0 && warm.Load() < moved {
-		return float64(moved-warm.Load()) * 8 / (elapsed - warmup).Seconds(), moved, nil
-	}
-	return float64(moved) * 8 / elapsed.Seconds(), moved, nil
+	return bps, moved, nil
 }
 
 // zeros is an upload body of left zero bytes.

@@ -46,7 +46,7 @@ func (m *Model) readWatcher() tea.Cmd {
 		w := health.Watcher{Dev: env.Dev, Mine: env.Version, ConfigPath: env.Paths.ConfigFile(), Notify: cfg.Notify}
 		if !env.Dev {
 			if home, err := os.UserHomeDir(); err == nil {
-				w.Motd = motd.Installed(home, os.Getenv("SHELL"))
+				w.Motd = motd.Shows(home, motd.Shell())
 			}
 		}
 		w.Installed = priv.ServiceInstalled()
@@ -180,7 +180,7 @@ func (m *Model) loginSummary(on bool) tea.Cmd {
 	if err != nil {
 		return m.setFlash(err.Error(), flashError, 5*time.Second)
 	}
-	shell := os.Getenv("SHELL")
+	shell := motd.Shell()
 	if on {
 		exe, err := update.Executable()
 		if err == nil {

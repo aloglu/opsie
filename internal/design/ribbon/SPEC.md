@@ -54,7 +54,7 @@ One row, `w` wide, with a ramp `f`:
 3. The note at the right end, in *idle*, one column after the last hatch.
 4. **Words in the hatching** name the columns under them: *CPU*, *Memory*, *Part of*, in *idle*, with a free column on both sides, each where its column's figures end. What doesn't fit is left out (`head`).
 
-Ramps: pink for tables with amounts, *Last 24 hours* and the log in details; Network's for tables that are only told; the kind's own for a chart and for a ranking; hot for *Needs you* (amber when they're only warnings). A chart whose reading is a warning or a problem has amber or hot too.
+Ramps: pink for tables with amounts, *Last 24 hours* and the log in details; Network's for tables that are only told; the kind's own for a chart and for a ranking; hot for *Needs attention* (amber when they're only warnings). A chart whose reading is a warning or a problem has amber or hot too.
 
 ## The pages
 
@@ -89,7 +89,7 @@ A **glow** over the row (and its second row): each cell `mix(ground, pink(i/w), 
 
 ## What needs you
 
-On Overview and on the page it's about, the same. A heading `Needs you` in hot, or amber if they're only warnings, with how many at its right. Then a row each: `●` in its level's colour; the name in the same, bold; what's wrong in ink; more about it in *soft*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one. On a phone the name, and under it the rest with ` · ` between, both wrapped (`Need.Lines`). The glow is behind all of it.
+On Overview and on the page it's about, the same. A heading `Needs attention` in hot, or amber if they're only warnings, with how many at its right. Then a row each: `●` in its level's colour; the name in the same, bold; what's wrong in ink; more about it in *soft*, in a column of its own if there are 12 columns for it. `⏎ open` at the right end of the selected one. On a phone the name, and under it the rest with ` · ` between, both wrapped (`Need.Lines`). The glow is behind all of it.
 
 ## Sections
 

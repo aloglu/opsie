@@ -13,8 +13,8 @@ If the main disk fills steadily over several days, the summary line predicts whe
 
 ## Sections
 
-- **What takes it:** Measures top-level directories on the main disk when you open Storage (runs at lowest I/O priority and caches results for 10 minutes). Open any folder to drill down. When one subfolder holds almost all of its parent's size (such as `/home/<user>` inside `/home`), opsie measures inside it automatically.
-- **Safe to free:** Lists items you can remove without losing user data, with estimated reclaimed space:
+- **Folders:** Measures top-level directories on the main disk when you open Storage (runs at lowest I/O priority and caches results for 10 minutes). Open any folder to drill down. When one subfolder holds almost all of its parent's size (such as `/home/<user>` inside `/home`), opsie measures inside it automatically.
+- **Cleanup:** Lists items you can remove without losing user data, with estimated reclaimed space:
   - Trim the systemd journal to 500 MB.
   - Clear downloaded `apt` package caches.
   - Remove unused packages (`apt autoremove`, listing each package before confirmation and never touching the running kernel).

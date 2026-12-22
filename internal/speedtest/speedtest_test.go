@@ -35,6 +35,20 @@ func TestRunAgainstALocalServer(t *testing.T) {
 	test := &Test{URL: srv.URL}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	if far := test.Far(); far != 0 {
+		t.Errorf("%v of it is done before it starts", far)
+	}
+	watched, back := make(chan struct{}), 0
+	go func() { // how far it is only goes up
+		defer close(watched)
+		for was := 0.; was < 1 && ctx.Err() == nil; time.Sleep(time.Millisecond) {
+			far := test.Far()
+			if far < was || far > 1 {
+				back++
+			}
+			was = far
+		}
+	}()
 	res, err := test.Run(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -46,8 +60,11 @@ func TestRunAgainstALocalServer(t *testing.T) {
 	if res.Moved < downCap || res.Moved > downCap+upCap+64<<20 {
 		t.Errorf("moved %d MB, want about the caps", res.Moved>>20)
 	}
-	if phase, _ := test.Progress(); phase != "" {
-		t.Errorf("phase %q after the test", phase)
+	if <-watched; back > 0 || test.Far() != 1 {
+		t.Errorf("it went back %d times, and ended at %v", back, test.Far())
+	}
+	if _, part := test.Found(); part != Done {
+		t.Errorf("on part %d after the test", part)
 	}
 
 	path := filepath.Join(t.TempDir(), "state", "speedtest.json")

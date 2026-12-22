@@ -35,7 +35,8 @@ type Entry struct {
 	Error  string `json:"error,omitempty"`
 	// Was is what an app ran before it was updated.
 	Was []Image `json:"was,omitempty"`
-	// By is Schedule for what opsie did by itself, at its time.
+	// By is Schedule for what opsie did by itself, at its time, and
+	// "agent:" with its name for an AI agent that isn't on the server.
 	By string `json:"by,omitempty"`
 }
 

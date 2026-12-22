@@ -132,8 +132,8 @@ func (m *Model) withJobs(key string, d detail) detail {
 		return d
 	}
 	lead, earlier := m.jobsFor(key)
-	if lead == nil {
-		return d
+	if lead == nil || homeOf(lead.keys) == key {
+		return d // or it says how it goes itself
 	}
 	t := m.th
 	now := m.barOf(lead)
@@ -159,10 +159,21 @@ func (m *Model) withJobs(key string, d detail) detail {
 			fact.Value += " · " + now.Say
 		}
 	default:
-		fact.Name, fact.Value = "Last action", lead.title+" · took "+took(lead.ended.Sub(lead.started))
-		about = []string{m.howItWent(lead)}
+		// What was done is said once: here, and under it only what there's
+		// to add to that.
+		title := lead.title
+		if state == runDone {
+			title = lead.didIt()
+		}
+		fact.Name, fact.Value = "Last action", title+" · took "+took(lead.ended.Sub(lead.started))
+		if s := m.howItWent(lead); s != "" {
+			about = []string{s}
+		}
 		if lead.meant != "" {
-			about = append(about, "", t.subtle.Render(lead.meant))
+			if len(about) > 0 {
+				about = append(about, "")
+			}
+			about = append(about, t.subtle.Render(lead.meant))
 		}
 	}
 	if back != "" && lead.backTo != "" && state == runFailed {
@@ -242,7 +253,25 @@ func (m *Model) withJobs(key string, d detail) detail {
 	return d
 }
 
-// howItWent is a finished job in a sentence. It's called with it locked.
+// didIt is what a job that worked did, as its title.
+func (j *job) didIt() string {
+	if short(j.done) {
+		return j.done
+	}
+	return did(j.title)
+}
+
+// alsoDid is what there's to say of what it did that isn't in that title.
+func (j *job) alsoDid() string {
+	rest, ok := strings.CutPrefix(j.done, j.didIt())
+	if ok {
+		rest = strings.TrimLeft(rest, ";:,. ")
+	}
+	return strings.TrimSuffix(human.Capitalize(rest), ".")
+}
+
+// howItWent is what there's to say of a finished job besides its title, or "".
+// It's called with it locked.
 func (m *Model) howItWent(j *job) string {
 	switch j.state {
 	case runFailed:
@@ -250,10 +279,18 @@ func (m *Model) howItWent(j *job) string {
 	case runStopped:
 		return m.th.warnText.Render("▲ " + stoppedWhy(j.left))
 	}
+	say := j.alsoDid()
 	if j.result != "" {
-		return m.outcome(j.done+", and it works: "+j.result, j.partly)
+		found := j.result
+		if first, _, _ := strings.Cut(found, " "); !strings.Contains(first, ".") { // or it's a site
+			found = human.Capitalize(found)
+		}
+		say = strings.TrimPrefix(say+". "+found, ". ")
 	}
-	return m.outcome(j.done, j.partly)
+	if say == "" {
+		return ""
+	}
+	return m.outcome(say, j.partly)
 }
 
 func (m *Model) anyHeld() bool { return len(m.waiting(runHeld)) > 0 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/aloglu/opsie/internal/term"
 
@@ -48,9 +49,28 @@ func (m *Model) firstPick() int {
 	return 0
 }
 
+// homeOf is the detail view that shows how an action goes itself, for one that
+// has no steps to go through, or "": a speed test is watched on its card.
+func homeOf(keys []string) string {
+	if slices.Contains(keys, speedKey) {
+		return speedKey
+	}
+	return ""
+}
+
 // showJob opens the screen of a job in what's open.
 func (m *Model) showJob(j *job) {
 	d := m.modal
+	if home := homeOf(j.keys); home != "" {
+		d.key, d.stage, d.job, d.direct = home, stageView, nil, false
+		j.mu.Lock()
+		if j.state == runDone && !j.seen {
+			m.net.ended = d
+		}
+		j.seen = j.seen || j.state.over()
+		j.mu.Unlock()
+		return
+	}
 	d.stage, d.job, d.err = stageJob, j, ""
 	d.pick, d.actScroll, d.follow = m.firstPick(), 0, true
 	j.mu.Lock()
@@ -59,6 +79,12 @@ func (m *Model) showJob(j *job) {
 		j.seen = true
 	}
 	j.mu.Unlock()
+}
+
+// watched reports whether how a job goes is what's open.
+func (m *Model) watched(j *job) bool {
+	home := homeOf(j.keys)
+	return j == m.shownJob() || home != "" && m.modal != nil && m.modal.key == home && m.modal.stage == stageView
 }
 
 // shownJob is the job whose screen is open, or nil.
@@ -477,8 +503,11 @@ func (m *Model) jobAct(j *job, a *design.Act) {
 	}
 	switch {
 	case state == runDone:
-		if a.Title != j.done && j.done != "" {
-			a.About = append(a.About, m.outcome(j.done, j.partly))
+		if s := j.alsoDid(); s != "" {
+			a.About = append(a.About, m.outcome(s, j.partly))
+		}
+		if !m.phone() && slices.ContainsFunc(j.steps, func(s *jobStep) bool { return many && s.note == a.Say }) {
+			a.Say = "" // its step says it; on a phone those only have their names
 		}
 		if j.meant != "" {
 			a.About = append(a.About, m.th.subtle.Render(j.meant))
@@ -588,9 +617,7 @@ func (m *Model) barOf(j *job) *design.Bar {
 	b.Stage, b.Part, b.Clock = design.Over, 1, clock(j.ended.Sub(j.started))
 	switch j.state {
 	case runDone:
-		if b.Title, b.Say = did(j.title), j.result; short(j.done) {
-			b.Title = j.done
-		}
+		b.Title, b.Say = j.didIt(), j.result
 		if j.partly {
 			b.Level = design.Warn
 		}
@@ -617,7 +644,7 @@ func (m *Model) barOf(j *job) *design.Bar {
 
 // short reports whether what an action says when it's done fits in a title.
 func short(s string) bool {
-	return s != "" && len(s) <= 44 && !strings.ContainsAny(s, ";:") && !strings.Contains(s, ". ")
+	return s != "" && utf8.RuneCountInString(s) <= 44 && !strings.ContainsAny(s, ";:") && !strings.Contains(s, ". ")
 }
 
 // stands is what a job was done to, and whether that's off now it's over. It
@@ -665,7 +692,7 @@ func (m *Model) barJob() *job {
 // its own screen is open.
 func (m *Model) jobBar() *design.Bar {
 	j := m.barJob()
-	if j == nil || j == m.shownJob() {
+	if j == nil || m.watched(j) {
 		return nil
 	}
 	b := m.barOf(j)
@@ -684,7 +711,7 @@ const barKey = "p"
 // openBar opens the action in the bar, over whatever is open.
 func (m *Model) openBar() tea.Cmd {
 	j := m.barJob()
-	if j == nil || j == m.shownJob() {
+	if j == nil || m.watched(j) {
 		return nil
 	}
 	m.find = nil

@@ -248,6 +248,9 @@ type Scheduled struct {
 	Mode string    `json:"mode,omitempty"` // "reboot" or "poweroff"
 }
 
+// Off reports whether it's a shutdown, and not a restart.
+func (s Scheduled) Off() bool { return !s.At.IsZero() && s.Mode == "poweroff" }
+
 // ParseScheduled reads /run/systemd/shutdown/scheduled.
 func ParseScheduled(text string) Scheduled {
 	var s Scheduled

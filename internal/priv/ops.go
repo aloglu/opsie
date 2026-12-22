@@ -274,7 +274,7 @@ func containersIn(inspected []byte) ([]Container, error) {
 	for i := range list {
 		c := &list[i]
 		c.LogSize = logSize(c.LogPath)
-		if c.State == "exited" && c.Exit != 0 {
+		if c.State == "exited" {
 			c.Stopped = stoppedByHand(*c)
 		}
 	}
@@ -284,8 +284,8 @@ func containersIn(inspected []byte) ([]Container, error) {
 // stoppedByHand reports whether a container that ended was told to, rather
 // than ending by itself. Docker keeps that in the container's folder, and
 // doesn't say it otherwise. Where it can't be read, it goes by the exit code:
-// 143 is only ever from being told to stop, and one that was killed and that
-// Docker should have started again but didn't, was stopped as well.
+// 143 is only ever from being told to stop, and one that was killed or done
+// and that Docker should have started again but didn't, was stopped as well.
 func stoppedByHand(c Container) bool {
 	if c.hosts != "" {
 		var conf struct{ HasBeenManuallyStopped *bool }
@@ -294,7 +294,16 @@ func stoppedByHand(c Container) bool {
 			return *conf.HasBeenManuallyStopped
 		}
 	}
-	return c.Exit == 143 || c.Exit == 137 && !c.OOM && c.Policy != "" && c.Policy != "no"
+	again := c.Policy != "" && c.Policy != "no"
+	switch c.Exit {
+	case 143:
+		return true
+	case 137:
+		return again && !c.OOM
+	case 0:
+		return again && c.Policy != "on-failure"
+	}
+	return false
 }
 
 // logSize adds up a container's log and the older files rotated from it.

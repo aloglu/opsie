@@ -501,6 +501,9 @@ func (w *walk) screen(s *Screen) {
 	if o := s.Detail; o != nil {
 		w.at(o.ID, &o.Moment, w.charts(o.ID, o.Charts))
 		w.tables(o.ID, o.Tables)
+		if o.Stage == Going {
+			w.num(laneKey{scope: o.ID, kind: lkActPart}, &o.Part)
+		}
 	}
 	if o := s.Act; o != nil {
 		w.num(laneKey{scope: o.ID, kind: lkActPart}, &o.Part)

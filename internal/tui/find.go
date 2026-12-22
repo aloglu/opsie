@@ -213,17 +213,18 @@ func (m *Model) known() []found {
 		offered = offered || (len(r.Fixes) > 0 && r.Fixes[0].Op == "system.reboot")
 	}
 	if !offered {
-		add(findDo, "Restart server", "asks first", func(m *Model) tea.Cmd { return m.startFix("power", "", health.RebootFix()) })
+		add(findDo, "Restart server", "asks first", func(m *Model) tea.Cmd { return m.startFix("restart", "", health.RebootFix()) })
 	}
-	add(findDo, "Shut down server", "asks first", func(m *Model) tea.Cmd { return m.startFix("power", "", health.PoweroffFix()) })
-	open("Restart or shut down later", "", tabSettings, "power")
+	add(findDo, "Shut down server", "asks first", func(m *Model) tea.Cmd { return m.startFix("shutdown", "", health.PoweroffFix()) })
+	open("Restart later", "", tabSettings, "restart")
+	open("Shut down later", "", tabSettings, "shutdown")
 	if m.facts.Time.Known {
 		open("Change time zone", m.facts.Time.Timezone, tabSettings, "clock")
 	}
 	if fixes := health.RestartAllFix(m.facts); len(fixes) > 0 {
 		add(findDo, fixes[0].Name(), "waiting for a restart", func(m *Model) tea.Cmd { return m.startFix("stale:all", "", fixes[0]) })
 	}
-	add(findGo, "What happened", "last 24 hours", goTo(tabNow, "also:events"))
+	add(findGo, "Events", "last 24 hours", goTo(tabNow, "also:events"))
 	logs(ownLog)
 	add(findGo, "Actions taken", "", goTo(tabLogs, "audit"))
 

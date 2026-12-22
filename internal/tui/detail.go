@@ -38,6 +38,8 @@ const (
 // ("result:<id>", "ctr:<name>", "proj:<name>", "prune"); its content is
 // rebuilt from current data on every frame, so it stays live.
 type modal struct {
+	// at is when it was opened from a row.
+	at    time.Time
 	key   string
 	stage stage
 	// deep are the details behind its card: see card.go.
@@ -94,7 +96,12 @@ type detail struct {
 	ask string
 	// list is set on what's opened for its rows: see card.go. within is what
 	// there is in its details, where their names don't say it well.
-	list   bool
+	list bool
+	// stage and part are set while it's measured, and once that's over.
+	stage design.Stage
+	part  float64
+	// whole is set on a card that has all there is to say on it.
+	whole  bool
 	within string
 	// links are rows that open something else, under the heading
 	// linksTitle.
@@ -301,8 +308,10 @@ func (m *Model) detailOf(key string) detail {
 		return m.logsListDetail(b)
 	case key == "events":
 		return m.eventsDetail(b)
-	case key == "power" || key == "reboot":
-		return m.powerDetail(b)
+	case key == "shutdown", key == "reboot" && m.facts.Scheduled.Off():
+		return m.shutdownDetail(b)
+	case key == "restart" || key == "reboot":
+		return m.restartDetail(b)
 	case key == "clock":
 		return m.clockDetail(b)
 	case key == "stale:all":
@@ -328,7 +337,7 @@ func (m *Model) detailOf(key string) detail {
 	case key == "speedtest":
 		return m.speedDetail(b)
 	case key == "do:speedtest":
-		return detail{title: "Speed test", fixes: []health.Fix{{Label: "Speed test", Special: "speedtest:run"}}}
+		return detail{title: "Speed test", fixes: []health.Fix{speedFix}}
 	case strings.HasPrefix(key, "service:"):
 		return m.serviceDetail(strings.TrimPrefix(key, "service:"), b)
 	case strings.HasPrefix(key, "agent:"):
@@ -399,10 +408,13 @@ func (m *Model) resultDetail(id string, b *detailBuilder) detail {
 		// opened from, with what can be done about them.
 		if id == "reboot" || id == "clock" {
 			var d detail
-			if id == "clock" {
+			switch {
+			case id == "clock":
 				d = m.clockDetail(b)
-			} else {
-				d = m.powerDetail(b)
+			case m.facts.Scheduled.Off():
+				d = m.shutdownDetail(b)
+			default:
+				d = m.restartDetail(b)
 			}
 			if m.snoozed(r) {
 				d.fixes = append(d.fixes, health.Fix{Label: "Unsnooze", Special: "unsnooze:" + r.ID})
@@ -786,9 +798,9 @@ func checkInput(kind, value string) (note, problem string) {
 		if !mcp.IsValidListenAddr(value) {
 			return "", "Use 127.0.0.1:7337, unix:/run/opsie-mcp/mcp.sock, or a private interface IP:port."
 		}
-	case "passphrase":
-		if len(value) < mcp.MinSecretLength {
-			return "", fmt.Sprintf("Use at least %d characters.", mcp.MinSecretLength)
+	case "webaddress":
+		if !config.ValidPublicURL(value) {
+			return "", "Use an address like https://mcp.example.com, with nothing after it."
 		}
 	}
 	if lo, hi, ok := numberRange(kind); ok {

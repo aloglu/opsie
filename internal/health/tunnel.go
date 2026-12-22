@@ -16,17 +16,35 @@ import (
 // OriginDown reports whether a hostname cloudflared failed to reach is
 // still down. Its log only says when requests failed, never that they
 // work again, so a failure counts for an hour, unless a visit to the site
-// since the last one found it answering.
-func OriginDown(o priv.OriginError, visits []sites.Result) bool {
-	if o.Recent == 0 {
+// since the last one found it answering. One from while its app was stopped by
+// someone, or before the app was started, says nothing.
+func OriginDown(o priv.OriginError, t priv.Tunnel, f facts.Facts) bool {
+	if o.Recent == 0 || originOff(o, t, f) {
 		return false
 	}
-	for _, s := range visits {
+	for _, s := range f.Sites {
 		if s.Host == o.Host && s.Up() && s.At.After(o.Last) {
 			return false
 		}
 	}
 	return true
+}
+
+// originOff reports whether cloudflared couldn't reach a hostname only because
+// what it leads to was off.
+func originOff(o priv.OriginError, t priv.Tunnel, f facts.Facts) bool {
+	found := false
+	for _, r := range t.Routes {
+		if !strings.EqualFold(r.Host, o.Host) {
+			continue
+		}
+		c, ok := f.RouteContainer(r)
+		if !ok || !f.RouteOff(r) && !(c.State == "running" && o.Last.Before(c.Started)) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // tunnels checks each Cloudflare Tunnel connector: that it runs, that it's
@@ -48,8 +66,10 @@ func tunnels(f facts.Facts) []Result {
 		}
 		r.Over = the + " works again"
 		var down []string
+		off := false
 		for _, o := range t.Origins {
-			if OriginDown(o, f.Sites) && !wasPaused(f, t, o.Host, o.Last) {
+			off = off || o.Recent > 0 && originOff(o, t, f)
+			if OriginDown(o, t, f) && !wasPaused(f, t, o.Host, o.Last) {
 				down = append(down, o.Host)
 			}
 		}
@@ -88,6 +108,9 @@ func tunnels(f facts.Facts) []Result {
 				r.Detail = []string{"Connected to Cloudflare in " + strings.Join(t.Locations, ", ") + "."}
 			}
 		}
+		if r.Status < Warn && !off {
+			r.Over = "" // what was wrong says it
+		}
 		out = append(out, r)
 	}
 	return out
@@ -115,13 +138,24 @@ func TunnelFixes(t priv.Tunnel) []Fix {
 // down or slow, so a second site failing alerts too, or one line saying
 // they're all fine.
 func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
-	if len(f.Sites) == 0 {
+	var off []string
+	if cfg.Check {
+		off = f.SitesOff()
+	}
+	if len(f.Sites)+len(off) == 0 {
 		return nil
 	}
 	slow := cfg.Slow()
 	after := cfg.AlertAfter()
 	var out []Result
+	var up []string
 	for _, s := range f.Sites {
+		if slices.Contains(off, s.URL) {
+			continue // the visit is from before
+		}
+		if s.Up() {
+			up = append(up, fmt.Sprintf("%s: %d in %s.", s.Host, s.Status, human.Seconds(s.Took)))
+		}
 		r := Result{ID: "site:" + s.URL, Title: s.Host, Fixes: siteFixes(s)}
 		days := 0
 		if !s.CertExpires.IsZero() {
@@ -139,7 +173,8 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 			// A bad visit is usually a blip, so it's visited again soon
 			// and only counts once the trouble has lasted. It's timed
 			// rather than counted, since visits come with the checks.
-			r.Status = Info
+			// Until then it's no news either way.
+			r.Status, r.Held = Info, true
 			r.Summary = "slow · checking again"
 			r.Detail = []string{fmt.Sprintf("It took %s to answer; more than %s counts as slow.", human.Seconds(s.Took), human.Seconds(slow))}
 			if !s.Up() {
@@ -166,14 +201,24 @@ func sitesCheck(f facts.Facts, cfg config.Sites) []Result {
 		}
 		out = append(out, r)
 	}
-	if len(out) == 0 {
-		r := Result{ID: "sites", Status: OK, Title: "Sites", Summary: human.Plural(len(f.Sites), "site answers", "sites answer")}
-		for _, s := range f.Sites {
-			r.Detail = append(r.Detail, fmt.Sprintf("%s: %d in %s.", s.Host, s.Status, human.Seconds(s.Took)))
-		}
-		out = append(out, r)
+	if len(out) > 0 && len(off) == 0 {
+		return out
 	}
-	return out
+	// An app that you stopped isn't a problem, and so its site isn't either.
+	r := Result{ID: "sites", Status: OK, Title: "Sites", Detail: up}
+	var parts []string
+	if len(up) > 0 {
+		parts = append(parts, human.Plural(len(up), "site answers", "sites answer"))
+	}
+	if len(off) > 0 {
+		parts = append(parts, human.Plural(len(off), "app stopped", "apps stopped"))
+	}
+	r.Summary = strings.Join(parts, " · ")
+	for _, u := range off {
+		r.Detail = append(r.Detail, strings.TrimPrefix(u, "https://")+": its app was stopped, so it isn't visited.")
+		r.Covers = append(r.Covers, "site:"+u)
+	}
+	return append(out, r)
 }
 
 func siteFixes(s sites.Result) []Fix {

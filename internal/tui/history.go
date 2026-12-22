@@ -393,7 +393,7 @@ func busyRuns(samples []history.Sample, from time.Time, level float64, pick func
 // cpuBusiest lists when the CPU worked hardest for longest.
 func (m *Model) cpuBusiest(b *detailBuilder) {
 	t := m.th
-	b.heading("Busiest in the last 7 days")
+	b.heading("Peaks, 7 days")
 	runs := busyRuns(m.hist.samples, m.now.Add(-weekSpan.d), 80, m.cpuReading().pick)
 	if len(runs) == 0 {
 		b.row(t.subtle.Render("It didn't reach 80% in that time."))

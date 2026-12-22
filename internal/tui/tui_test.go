@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +27,7 @@ import (
 	"github.com/aloglu/opsie/internal/facts"
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
+	"github.com/aloglu/opsie/internal/mcp"
 	"github.com/aloglu/opsie/internal/metrics"
 	"github.com/aloglu/opsie/internal/ops"
 	"github.com/aloglu/opsie/internal/priv"
@@ -266,7 +270,7 @@ var screens = map[string]func(m *Model){
 	"speedtest-running": func(m *Model) {
 		newTabs(m)
 		m.switchTab(tabNetwork)
-		m.net.test, m.net.started = &speedtest.Test{}, time.Now()
+		m.runSpeedTest(speedFix)
 	},
 	"agents":          func(m *Model) { newTabs(m); m.switchTab(tabAgents) },
 	"agents-none":     func(m *Model) { m.agents.at = time.Now(); m.switchTab(tabAgents) },
@@ -299,7 +303,7 @@ var screens = map[string]func(m *Model){
 	"prune-unused": func(m *Model) { newTabs(m); m.switchTab(tabStorage); m.openItem(tabStorage, "prune") },
 	"detail":       func(m *Model) { m.openSelected() },
 	"confirm": func(m *Model) {
-		m.openItem(tabSettings, "power")
+		m.openItem(tabSettings, "restart")
 		m.chooseFix(m.detailFor(m.modal.key).fixes[0])
 	},
 	"help":      func(m *Model) { m.openKeys() },
@@ -435,7 +439,7 @@ func TestPhoneLayoutScrollsToSelection(t *testing.T) {
 	if m.lists[tabNow].scroll == 0 {
 		t.Fatal("expected the page to scroll to the last result")
 	}
-	if !strings.Contains(ansi.Strip(frame), "Everything that's fine") {
+	if !strings.Contains(ansi.Strip(frame), "Passed checks") {
 		t.Fatal("the selected row should be on screen")
 	}
 }
@@ -455,7 +459,7 @@ func TestTapOpensResult(t *testing.T) {
 func TestDangerousFixNeedsConfirmAndCountdown(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 120, 40 // on a phone nothing is lit
-	m.openItem(tabSettings, "power")
+	m.openItem(tabSettings, "restart")
 	fixes := m.detailFor(m.modal.key).fixes
 	if len(fixes) == 0 {
 		t.Fatal("reboot result missing")
@@ -1307,7 +1311,7 @@ func TestHistoryCharts(t *testing.T) {
 	hasAll(t, bodyText(m.detailFor("history:io")), "Busy", "12% of the time", "Read", "Written", "avg")
 	m.modal = nil
 	for tab, want := range map[tabID][]string{
-		tabCPU: {"CPU", "Cores"}, tabMemory: {"Memory", "Where it is"}, tabNetwork: {"In", "Out"}, tabStorage: {"Used on /", "Activity"},
+		tabCPU: {"CPU", "Cores"}, tabMemory: {"Memory", "Breakdown"}, tabNetwork: {"In", "Out"}, tabStorage: {"Used on /", "Activity"},
 	} {
 		m.switchTab(tab)
 		var names []string
@@ -1315,7 +1319,7 @@ func TestHistoryCharts(t *testing.T) {
 			names = append(names, c.Name)
 		}
 		for _, w := range want {
-			if !slices.Contains(names, w) && !(w == "Cores" && len(m.snap.PerCore) == 0) && !(w == "Where it is" && m.snap.MemParts.Total == 0) {
+			if !slices.Contains(names, w) && !(w == "Cores" && len(m.snap.PerCore) == 0) && !(w == "Breakdown" && m.snap.MemParts.Total == 0) {
 				t.Errorf("%s has %v, not %s", tabs[tab].name, names, w)
 			}
 		}
@@ -1505,7 +1509,7 @@ func TestNewImagesAreNewsNotProblems(t *testing.T) {
 func TestRestartAtATypedTimeConfirmsIt(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 120, 40 // on a phone nothing is lit
-	m.openItem(tabSettings, "power")
+	m.openItem(tabSettings, "restart")
 	var later health.Fix
 	for _, f := range m.detailFor(m.modal.key).fixes {
 		if f.Input != nil {
@@ -1783,6 +1787,93 @@ func TestVersionInSettings(t *testing.T) {
 	}
 }
 
+// writePasskey is one that was added in a browser.
+func writePasskey(t *testing.T, m *Model) {
+	t.Helper()
+	keys, _ := json.Marshal(mcp.Passkeys{Origin: "https://mcp.example.com", User: []byte("u"), Seal: make([]byte, 32), Keys: []mcp.Passkey{{Name: "1Password", Added: m.now.Add(-time.Hour)}}})
+	if err := os.WriteFile(filepath.Join(m.env.Paths.State, "passkeys.json"), keys, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Passkeys are added through a link that opens where opsie is on the web, which
+// it finds by itself, and nothing can be made to need one that isn't there.
+func TestPasskeysInSettings(t *testing.T) {
+	was := mcpServiceInstalled
+	mcpServiceInstalled = func() bool { return true }
+	defer func() { mcpServiceInstalled = was }()
+	m := testModel(t)
+	m.env.Paths.Config, m.env.Paths.State = t.TempDir(), t.TempDir()
+	m.env.Config.MCP.Listen = mcpDefaultUnix
+	m.facts.Tunnels = nil
+	m.tab = tabSettings
+	fix := func(d detail, label string) health.Fix {
+		t.Helper()
+		for _, f := range d.fixes {
+			if f.Label == label {
+				return f
+			}
+		}
+		t.Fatalf("%s has no %q: %+v", d.title, label, d.fixes)
+		return health.Fix{}
+	}
+
+	if d := m.detailFor("set:mcp-passkeys"); len(d.fixes) != 0 || !strings.Contains(bodyText(d), "Set Web address first") {
+		t.Errorf("without an address: %q %+v", bodyText(d), d.fixes)
+	}
+	m.facts.Tunnels = []priv.Tunnel{{Kind: "container", Name: "cloudflared", Running: true, Routes: []priv.Route{{Host: "blog.example.com", Service: "http://blog:80"}, {Host: "mcp.example.com", Service: mcpDefaultUnix}}}}
+	if got := m.mcpAddress(); got != "https://mcp.example.com" {
+		t.Fatalf("the tunnel leads to %q", got)
+	}
+
+	// Nothing could be approved with a passkey that isn't there.
+	m.runFix(fix(m.detailFor("set:mcp.confirm_approvals"), "on"))
+	if m.env.Config.MCP.ConfirmApprovals {
+		t.Error("approvals take a passkey, and there is none")
+	}
+
+	m.modal = &modal{key: "set:mcp-passkeys"}
+	m.runFix(fix(m.detailFor("set:mcp-passkeys"), "Add passkey"))
+	d := m.detailFor("set:mcp-passkeys")
+	if !strings.HasPrefix(m.passkeyLink.url, "https://mcp.example.com/passkey/") || !strings.Contains(strings.Join(strings.Fields(bodyText(d)), ""), m.passkeyLink.url) {
+		t.Fatalf("no link: %q", bodyText(d))
+	}
+	fix(d, "Copy link")
+	m.now = m.passkeyLink.until.Add(time.Second)
+	fix(m.detailFor("set:mcp-passkeys"), "Add passkey")
+	m.now = time.Now()
+
+	// Once it's used, the passkey is there instead of the link.
+	writePasskey(t, m)
+	d = m.detailFor("set:mcp-passkeys")
+	if body := bodyText(d); !strings.Contains(body, "1Password") || strings.Contains(body, "/passkey/") || m.passkeysWord() != "1Password" {
+		t.Errorf("%q", body)
+	}
+	if f := fix(d, "Remove 1Password"); !f.Danger || !strings.Contains(f.Confirm, "the only one") {
+		t.Errorf("%+v", f)
+	}
+	before, _ := m.passkeys()
+	m.runFix(fix(m.detailFor("set:mcp-passkeys"), "Disconnect apps"))
+	if after, err := m.passkeys(); err != nil || len(after.Keys) != 1 || bytes.Equal(before.Seal, after.Seal) {
+		t.Errorf("the apps aren't disconnected: %v", err)
+	}
+	m.runFix(fix(m.detailFor("set:mcp.confirm_approvals"), "on"))
+	if !m.env.Config.MCP.ConfirmApprovals {
+		t.Error("approvals can't be made to take the passkey")
+	}
+
+	// They're for one address.
+	m.env.Config.MCP.PublicURL = "https://other.example.com"
+	if d = m.detailFor("set:mcp-passkeys"); !strings.Contains(bodyText(d), "They only work at") {
+		t.Errorf("%q", bodyText(d))
+	}
+	for _, f := range d.fixes {
+		if f.Label == "Add passkey" {
+			t.Error("a passkey can be added for another address")
+		}
+	}
+}
+
 func TestMCPSettingsTab(t *testing.T) {
 	origInstalled := mcpServiceInstalled
 	installed := false
@@ -1794,14 +1885,14 @@ func TestMCPSettingsTab(t *testing.T) {
 	m.env.Dev = false
 	m.tab = tabSettings
 
-	// While remote access is off, Listen address and Passphrase are hidden.
+	// While remote access is off, what's about it is hidden.
 	ids := settingItems(m)
 	for _, want := range []string{"set:mcp-service", "set:mcp.allow_mutate", "set:mcp.allow_destructive"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("Settings tab missing %q", want)
 		}
 	}
-	for _, hidden := range []string{"set:mcp.listen", "set:mcp-secret"} {
+	for _, hidden := range []string{"set:mcp.listen", "set:mcp.public_url", "set:mcp-passkeys", "set:mcp.confirm_approvals"} {
 		if slices.Contains(ids, hidden) {
 			t.Errorf("Settings tab should hide %q while remote access is off", hidden)
 		}
@@ -1847,34 +1938,28 @@ func TestMCPSettingsTab(t *testing.T) {
 	m.facts.Tunnels = nil
 	m.env.Config.MCP.Listen = mcpDefaultTCP
 
-	// Turn on refuses to write a passphrase while admin access is locked.
+	// Turn on changes nothing while admin access is locked.
 	m.runFix(health.Fix{Special: "mcp:turnon"})
-	if m.env.Config.MCP.Secret != "" {
-		t.Fatalf("turnOnMCP should not write a secret while admin is locked, got %q", m.env.Config.MCP.Secret)
-	}
-
-	// Generating a passphrase saves a 6-word hyphenated secret.
-	m.runFix(health.Fix{Special: "mcp:newsecret"})
-	if parts := strings.Split(m.env.Config.MCP.Secret, "-"); len(parts) != 6 {
-		t.Fatalf("expected 6-word hyphenated secret, got %q", m.env.Config.MCP.Secret)
+	if _, err := os.Stat(m.env.Paths.ConfigFile()); err == nil {
+		t.Fatal("turning remote access on wrote settings while admin is locked")
 	}
 
 	// The MCP restart a setting starts runs as a job, and ending it
 	// doesn't close the detail view that's open.
-	m.modal = &modal{key: "set:mcp-secret"}
+	m.modal = &modal{key: "set:mcp-passkeys"}
 	j := m.jobFor(health.Fix{Label: "Restart", Op: "unit.restart", Args: map[string]string{"unit": priv.MCPServiceUnit}}, nil)
 	j.state = runDone
 	m.jobs = append(m.jobs, j)
 	m.Update(jobDoneMsg{j})
-	if m.modal == nil || m.modal.key != "set:mcp-secret" {
+	if m.modal == nil || m.modal.key != "set:mcp-passkeys" {
 		t.Fatalf("the MCP restart's end closed the open modal: %+v", m.modal)
 	}
 
 	// Once remote access is on, rows appear in chronological order:
-	// Remote access -> Listen address -> Passphrase -> Routine fixes -> Destructive actions.
+	// Remote access, how it's reached, how apps connect, and what they may do.
 	installed = true
 	ids = settingItems(m)
-	wantOrder := []string{"set:mcp-service", "set:mcp.listen", "set:mcp-secret", "set:mcp.allow_mutate", "set:mcp.allow_destructive"}
+	wantOrder := []string{"set:mcp-service", "set:mcp-passkeys", "set:mcp.allow_mutate", "set:mcp.allow_destructive", "set:mcp.confirm_approvals"}
 	pos := -1
 	for _, want := range wantOrder {
 		idx := slices.Index(ids, want)
@@ -1887,21 +1972,11 @@ func TestMCPSettingsTab(t *testing.T) {
 		pos = idx
 	}
 
-	// Passphrase modal shows only passphrase + Copy / Rotate / Set custom.
-	secDetail := m.detailFor("set:mcp-secret")
-	body := bodyText(secDetail)
-	if !strings.Contains(body, m.env.Config.MCP.Secret) {
-		t.Errorf("secret modal missing passphrase:\n%s", body)
+	// Without a passkey no app can connect, and Remote access says so.
+	if got := m.mcpServiceWord(); got != "on · passkey needed" || !strings.Contains(bodyText(m.detailFor("set:mcp-service")), "No app can connect") {
+		t.Errorf("remote access without a passkey: %q", got)
 	}
-	if len(secDetail.fixes) != 3 || secDetail.fixes[0].Special != "mcp:copysecret" {
-		t.Fatalf("expected Copy/Rotate/Set custom fixes, got %+v", secDetail.fixes)
-	}
-	if _, err := checkInput("passphrase", "too-short"); err == "" {
-		t.Error("expected short custom passphrase to be rejected")
-	}
-	if _, err := checkInput("passphrase", "a-valid-custom-passphrase"); err != "" {
-		t.Errorf("expected valid custom passphrase to be accepted, got %q", err)
-	}
+	writePasskey(t, m)
 
 	// Remote access modal when on shows only [ Restart ] [ Turn off ] with no prose.
 	d = m.detailFor("set:mcp-service")

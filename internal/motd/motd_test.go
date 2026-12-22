@@ -73,3 +73,37 @@ func TestQuoting(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// It's on only if logging in prints it: an opsie that's gone says nothing.
+func TestShowsOnlyWhatRuns(t *testing.T) {
+	home := t.TempDir()
+	exe := filepath.Join(home, "it's here", "opsie")
+	os.MkdirAll(filepath.Dir(exe), 0o755)
+	for _, shell := range []string{"/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"} {
+		os.WriteFile(exe, nil, 0o755)
+		if Shows(home, shell) {
+			t.Errorf("%s: on before it's added", shell)
+		}
+		Install(home, shell, exe)
+		if !Shows(home, shell) {
+			t.Errorf("%s: off after it's added", shell)
+		}
+		os.Chmod(exe, 0o644)
+		if Shows(home, shell) {
+			t.Errorf("%s: on with an opsie that can't run", shell)
+		}
+		os.Remove(exe)
+		if Shows(home, shell) || !Installed(home, shell) {
+			t.Errorf("%s: on without opsie", shell)
+		}
+	}
+}
+
+func TestTheShellYouLogInWith(t *testing.T) {
+	passwd := "root:x:0:0:root:/root:/bin/bash\nme:x:1000:1000:Me,,,:/home/me:/usr/bin/fish\n"
+	for uid, want := range map[int]string{0: "/bin/bash", 1000: "/usr/bin/fish", 1001: ""} {
+		if got := shellOf(passwd, uid); got != want {
+			t.Errorf("%d: %q", uid, got)
+		}
+	}
+}

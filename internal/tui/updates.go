@@ -81,18 +81,27 @@ func (m *Model) updatesTable() design.Table {
 	return t
 }
 
-// powerRow is the server itself: how long it has been up, or why it has to
-// restart.
-func (m *Model) powerRow() design.Line {
+// restartRow is when the server restarts, or why it has to.
+func (m *Model) restartRow() design.Line {
 	f := m.facts
-	row := design.Line{ID: "power", Name: "Restart or shut down"}
+	row := design.Line{ID: "restart", Name: "Restart", Text: "not scheduled", Tone: design.Unset}
 	switch {
-	case !f.Scheduled.At.IsZero():
-		row.Text = map[bool]string{true: "shuts down at ", false: "restarts at "}[f.Scheduled.Mode == "poweroff"] + f.Scheduled.At.Local().Format("15:04")
+	case !f.Scheduled.At.IsZero() && !f.Scheduled.Off():
+		row.Text, row.Tone = "at "+f.Scheduled.At.Local().Format("15:04"), design.Own
 	case f.RebootRequired:
-		row.Text, row.Level = "restart needed: "+rebootWhy(f.RebootPackages), design.Warn
-	case m.haveSnap:
-		row.Text = "up " + human.Duration(m.snap.Host.Uptime)
+		row.Text, row.Level, row.Tone = "needed: "+rebootWhy(f.RebootPackages), design.Warn, design.Usual
+	}
+	if m.haveSnap {
+		row.Sub = "up " + human.Duration(m.snap.Host.Uptime)
+	}
+	return row
+}
+
+// shutdownRow is when the server shuts down.
+func (m *Model) shutdownRow() design.Line {
+	row := design.Line{ID: "shutdown", Name: "Shut down", Text: "not scheduled", Tone: design.Unset}
+	if s := m.facts.Scheduled; s.Off() {
+		row.Text, row.Tone = "at "+s.At.Local().Format("15:04"), design.Own
 	}
 	return row
 }

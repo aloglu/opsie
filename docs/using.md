@@ -110,7 +110,7 @@ When you run an action (such as updating or restarting an app), the same screen 
 - If a step fails, opsie stops, shows the error and recent container logs, and holds back queued actions. **Retry** continues from the failed step, or repeats the change if only the check after it failed. **Roll back** returns a failed update to the previous images. An update that worked [can be rolled back](docker.md#roll-back-after-an-update) too. **Continue** runs the held actions, and **Discard rest** removes them.
 - If you quit while an action is running, opsie asks first. The current step finishes in the background. Later steps and queued actions do not run.
 - If your connection drops, the current step also finishes. The next time you open opsie, it shows how that step ended.
-- Past actions are saved in `~/.local/state/opsie/runs.jsonl` and can be viewed in **Logs → opsie's own** or **Overview → Everything that happened**.
+- Past actions are saved in `~/.local/state/opsie/runs.jsonl` and can be viewed in **Logs → opsie's own** or **Overview → Events**.
 
 ## Logs
 

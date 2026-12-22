@@ -17,7 +17,7 @@ import (
 // title starts with a verb opsie knows. What a title is made of is read from
 // the code, so that a new action can't be forgotten.
 func TestEveryActionCanBeSaid(t *testing.T) {
-	jobs := map[string]bool{"notify:test": true, "notify:ping": true, "notify:weekly": true, "move:pack": true, "move:restore": true, "move:settings": true, "move:fetch:": true}
+	jobs := map[string]bool{"notify:test": true, "notify:ping": true, "notify:weekly": true, "move:pack": true, "move:restore": true, "move:settings": true, "move:fetch:": true, "speedtest:run": true}
 	start := func(e ast.Expr) string { // of "Restart " + name
 		for {
 			sum, ok := e.(*ast.BinaryExpr)

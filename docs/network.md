@@ -8,9 +8,9 @@ At the top, Network charts incoming and outgoing throughput (press `h` to change
 
 Below the charts:
 
-- **Who uses it:** Docker containers transferring the most data (receive and transmit rates).
-- **Sites:** Every monitored public hostname (Cloudflare Tunnel hostnames plus extra URLs added in Settings), with current response time and target app. Open a site to view its response-time chart (up to 24 hours) and downtime events.
-- **The way in:** Cloudflare Tunnel status, public and per-interface IP addresses (plus Tailscale IP if installed), and the **Speed test**.
+- **Containers:** Docker containers transferring the most data (receive and transmit rates). Away from now, it lists **Apps** instead.
+- **Sites:** Every monitored public hostname (Cloudflare Tunnel hostnames plus extra URLs added in Settings), with current response time and target app. Open a site to view its response-time chart (up to 24 hours) and downtime events. The site of an app that you stopped says **app stopped** and is not a problem.
+- **Connection:** Cloudflare Tunnel status, public and per-interface IP addresses (plus Tailscale IP if installed), and the **Speed test**.
 
 Open ports and firewall rules live on the [Security](security-and-updates.md) page.
 
@@ -20,7 +20,9 @@ The built-in speed test measures your server's connection to the nearest Cloudfl
 
 1. Measures round-trip latency.
 2. Runs download and upload tests across four parallel connections for up to 8 seconds (or up to 500 MB down / 250 MB up).
-3. Runs only when you trigger it, shows live progress, and keeps the last 20 results.
+3. Runs only when you trigger it, and keeps the last 20 results.
+
+One popup shows it all: **Latency**, **Download**, and **Upload** in big figures that go up as the test measures. Its head fills up as the test runs, and turns green and says "finished" when it's over. **History** lists the five tests before; opsie keeps the last 20. **Stop** ends a test without keeping it. If you close the popup, the test goes on, and the bar shows the result.
 
 ## Cloudflare Tunnel and site monitoring
 

@@ -183,6 +183,34 @@ func (f Facts) SitesBehind(project, container string) []string {
 	return urls
 }
 
+// RouteOff reports whether the app a route leads to was stopped by someone. One
+// that's stopped for its backup or an update, or that didn't start again after
+// it, isn't: that's told by itself.
+func (f Facts) RouteOff(r priv.Route) bool {
+	c, ok := f.RouteContainer(r)
+	if !ok || !c.Off() {
+		return false
+	}
+	return c.Project == "" || !slices.ContainsFunc(f.Paused, func(p priv.Paused) bool {
+		return p.Project == c.Project && (p.Err != "" || p.Now(f.At))
+	})
+}
+
+// SitesOff are the addresses of the sites whose app was stopped by someone.
+// They aren't visited: that they don't answer is no news.
+func (f Facts) SitesOff() []string {
+	var urls []string
+	for _, t := range f.Tunnels {
+		for _, r := range t.Routes {
+			if u := "https://" + r.Host + r.Path; t.Running && f.RouteOff(r) && !slices.Contains(urls, u) {
+				urls = append(urls, u)
+			}
+		}
+	}
+	slices.Sort(urls)
+	return urls
+}
+
 // Session is how this opsie got here.
 type Session struct {
 	ID       string // logind session
@@ -608,7 +636,9 @@ func (f *Facts) CheckOnline(ctx context.Context, cfg config.Config) {
 		defer wg.Done()
 		f.Sites = nil
 		if cfg.Sites.Check {
-			f.Sites = sites.Check(ctx, sites.Targets(f.Tunnels, cfg.Sites.Extra), sites.Options{Every: cfg.Sites.Visit(), Slow: cfg.Sites.Slow()})
+			off := f.SitesOff()
+			sites.Drop(off) // once it's started again, it starts afresh
+			f.Sites = sites.Check(ctx, sites.Targets(f.Tunnels, off, cfg.Sites.Extra), sites.Options{Every: cfg.Sites.Visit(), Slow: cfg.Sites.Slow()})
 		}
 	}()
 	go func() {

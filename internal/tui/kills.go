@@ -97,7 +97,7 @@ func times(n int) string {
 
 // killsTable is who was killed for running out of memory, if anyone was.
 func (m *Model) killsTable() design.Table {
-	t := design.Table{Title: "Killed for running out", Note: "in the last week"}
+	t := design.Table{Title: "Out of memory", Note: "in the last week"}
 	for _, v := range m.killedList() {
 		last := v.kills[0]
 		row := design.Line{ID: "killed:" + v.name, Name: v.name, Level: design.Warn, Text: full(last), Side: last.At.Local().Format("Mon 15:04")}

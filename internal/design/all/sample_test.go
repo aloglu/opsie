@@ -161,7 +161,7 @@ func sheet() *design.Screen {
 				{ID: "limit:a", Name: "Claude Code", Main: amount(design.Claude, "91% of week", .91), Wide: true, Level: design.Warn, Side: "Mon 19:00"},
 				{ID: "site:a", Name: "photos site", Main: &design.Amount{Kind: design.Network, Value: "no answer", Off: true}, Also: amount(design.Disk, "9.1G", .8), Level: design.Bad}}},
 			{Title: "Keys", Note: "2 keys", Rows: []design.Line{{ID: "key:a", Name: "laptop", Text: "ed25519, used 28m ago"}, {ID: "key:b", Name: "Debian", Text: "7 packages", New: true, Side: "today"}, {ID: "key:add", Name: "Add a key", Add: true}}},
-			{Title: "Who got in", Empty: "Nobody but you."},
+			{Title: "Logins", Empty: "Nobody but you."},
 		},
 	}
 	s.Selected = "pid:photos"
@@ -178,7 +178,7 @@ func sections() *design.Screen {
 		{{Name: "Channels", Text: "only in opsie", Said: true}, {Name: "Swap", Text: "84%, over 60%", Level: design.Warn}, {Name: "Weekly summary", Text: "not set", Tone: design.Unset}},
 		{{Name: "Backed up", Text: "1 of 12 apps", Said: true}, {Name: "Retention", Text: "9 backups", Tone: design.Own}, {Name: "Encryption", Text: "off", Tone: design.Off}},
 		{{Name: "Design", Text: "a design"}, {Name: "Animations", Text: "on", Tone: design.On}, {Name: "Graph range", Text: "12h", Tone: design.Own}, {Name: "Refresh interval", Text: "0.5 seconds"}},
-		{{Name: "Remote access", Text: "on", Tone: design.On}, {Name: "Listen address", Text: "127.0.0.1:7337"}, {Name: "Passphrase", Text: "not set"}, {Name: "Routine fixes", Text: "off"}, {Name: "Destructive actions", Text: "off", Tone: design.Off}},
+		{{Name: "Remote access", Text: "on", Tone: design.On}, {Name: "Listen address", Text: "127.0.0.1:7337"}, {Name: "Passkeys", Text: "not set up"}, {Name: "Routine fixes", Text: "off"}, {Name: "Destructive actions", Text: "off", Tone: design.Off}},
 		{{Name: "Background checks", Text: "alerts failing", Level: design.Bad}, {Name: "Check interval", Text: "30 seconds"}},
 		{{Name: "Apps folder", Text: "~/apps"}, {Name: "Clock", Text: "Buenos Aires"}, {Name: "Uptime", Text: "2d 5h"}},
 		{{Name: "opsie", Text: "v1.10.0 is out", New: true}, {Name: "System packages", Text: "all the newest", Fine: true}},
@@ -349,7 +349,7 @@ func barred(s, act *design.Screen, short string) *design.Screen {
 
 func logs() *design.Screen {
 	s := base("Logs")
-	l := &design.Log{Moment: now, Title: "What it wrote", Note: "line 70 of 80", Filter: "refused", Selected: 70, Empty: "Nothing matches. esc clears it.",
+	l := &design.Log{Moment: now, Title: "Log", Note: "line 70 of 80", Filter: "refused", Selected: 70, Empty: "Nothing matches. esc clears it.",
 		Chart: &design.Chart{Kind: design.Seen, Name: "Every log", Figure: "326", Note: "lines, errors red", Values: curve(96, .3, [3]float64{.1, .01, .3}, [3]float64{.97, .02, .6}), Errors: curve(96, 0, [3]float64{.97, .02, .5}), Hour: 1.2, Hours: 24, Ticks: hours()},
 		Chips: []design.Chip{{ID: "all", Label: "All", On: true}, {ID: "err", Label: "Errors"}, {ID: "own", Label: "opsie's own"}}}
 	for i := range 80 {

@@ -4,31 +4,28 @@
 
 - **Off by default:** Nothing listens until you enable it.
 - **Read-only by default:** Only inspection tools are enabled unless you explicitly allow actions.
-- **Built-in OAuth 2.1:** Remote HTTP clients sign in through a browser approval page using a single passphrase—no custom headers or external identity provider required.
+- **Built-in OAuth 2.1:** Remote HTTP clients sign in through a browser approval page with a [passkey](#3-add-a-passkey)—no password, custom headers, or external identity provider required.
+- **You approve what's dangerous:** An agent that connects from elsewhere waits for your [Approve or Deny](#approving-actions-on-your-phone) on your phone.
 
 ## 1. Enable the server
 
-Skip Steps 1 and 2 if you only connect **locally** or **over SSH** (stdio mode).
+Skip Steps 1 to 3 if you only connect **locally** or **over SSH** (stdio mode).
 
 Installing `opsie-mcp.service` requires a release build of opsie.
 
 ### Option A: From the dashboard (recommended)
 
 1. Open `opsie` and go to **Settings → MCP → Remote access**.
-2. Select **Turn on**. opsie selects `unix:/run/opsie-mcp/mcp.sock` if `cloudflared` runs in Docker (or `127.0.0.1:7337` otherwise), generates a 6-word OAuth passphrase, and starts `opsie-mcp.service`.
-3. Use **Listen address** and **Passphrase** directly below to inspect, copy, rotate, or customize them.
+2. Select **Turn on**. opsie selects `unix:/run/opsie-mcp/mcp.sock` if `cloudflared` runs in Docker (or `127.0.0.1:7337` otherwise) and starts `opsie-mcp.service`.
+3. Use **Listen address** directly below to change where opsie listens.
 
 ### Option B: From the command line
 
-1. Generate and save an OAuth passphrase:
-   ```bash
-   opsie mcp --init
-   ```
-2. Install and start the systemd service:
-   ```bash
-   opsie mcp --install-service
-   ```
-   opsie prompts for your `sudo` password if needed.
+```bash
+opsie mcp --install-service
+```
+
+This installs and starts the systemd service. opsie prompts for your `sudo` password if needed.
 
 Other commands:
 
@@ -68,9 +65,21 @@ tailscale serve --bg http://127.0.0.1:7337
 
 Your remote MCP endpoint is `https://<your-node>.<tailnet>.ts.net/mcp`.
 
-## 3. Connect an AI client
+## 3. Add a passkey
 
-Replace `https://mcp.example.com/mcp` with your remote URL. When your browser opens the approval page, verify the requesting client, redirect target, and allowed permissions, then enter your passphrase to approve.
+You connect every AI app with a passkey: Face ID, Touch ID, Windows Hello, or a password manager such as 1Password. There is no password. Without a passkey, no app can connect.
+
+1. Go to **Settings → MCP → Passkeys** and select **Add passkey**.
+2. Open the link where you want to keep the passkey. The link works once, for 10 minutes. Do not share it.
+3. Give the passkey a name and select **Create passkey**.
+
+- You can add more than one. A second one, kept somewhere else, helps if you lose the first.
+- If you lose all of them, remove them in **Settings → MCP → Passkeys** and add a new one.
+- Passkeys belong to one web address. opsie finds it in your Cloudflare Tunnel's routes. For anything else, such as Tailscale Serve, set **Settings → MCP → Web address**. If the address changes, remove the passkeys and add new ones.
+
+## 4. Connect an AI client
+
+Replace `https://mcp.example.com/mcp` with your remote URL. When your browser opens the approval page, verify the requesting client, redirect target, and allowed permissions, then approve with your passkey. opsie sends an alert when an app is connected.
 
 In **local** and **SSH stdio** modes, `opsie mcp` uses `sudo -n opsie helper` for privileged checks. If passwordless `sudo` is not configured, `admin_available` is `false`.
 
@@ -78,7 +87,7 @@ In **local** and **SSH stdio** modes, `opsie mcp` uses `sudo -n opsie helper` fo
 
 1. Go to **Settings → Connectors → Add custom connector**.
 2. Enter `https://mcp.example.com/mcp` and click **Connect**.
-3. Sign in with your opsie OAuth passphrase on the approval page.
+3. Approve with your passkey on the approval page.
 
 ### Claude Code
 
@@ -148,7 +157,7 @@ Add one of the following entries to `~/.gemini/config/mcp_config.json` and reloa
 }
 ```
 
-## 4. Permissions, revocation, and safety limits
+## 5. Permissions, revocation, and safety limits
 
 ### Default read-only tools (14)
 
@@ -164,21 +173,47 @@ Toggle permissions in **Settings → MCP** (prompts for confirmation and restart
 ```toml
 [mcp]
 listen = "127.0.0.1:7337"
-secret = "amber-creek-fossil-orbit-velvet-cedar"
 allow_mutate = false       # Routine fixes: restart apps/services, backups, apt updates, block IPs
 allow_destructive = false  # High-risk: reboot, shut down, SSH/sudo/firewall edits, restore/delete backups, prune
+confirm_approvals = false  # Approving an action also takes your passkey
 ```
 
 For stdio or foreground runs, you can also pass `--allow-mutate` or `--allow-destructive`.
 
+### Approving actions on your phone
+
+When an agent that connects over HTTP asks for something dangerous, opsie does nothing yet and sends you a notification: *Claude wants to delete a backup*. In ntfy it has **Approve** and **Deny** buttons. Telegram and webhooks get a link to a page with the same buttons.
+
+opsie asks for:
+
+- Every destructive action.
+- Every firewall change, including routine ones such as blocking an address.
+- Starting, stopping, enabling, or disabling the service of the firewall, `fail2ban`, `crowdsec`, or opsie itself, restarting `opsie-mcp.service`, and starting `debug-shell`.
+- A third backup of the same app in a day. Each new backup can delete the oldest one.
+
+What to expect:
+
+- **Approve:** opsie does it and sends you the result.
+- **Deny:** Nothing is done. The agent cannot ask for the same thing again for an hour.
+- **No answer in 10 minutes:** Nothing is done.
+- **No way to ask you:** Nothing is done. You need a [notification channel](background-checks.md#notification-channels) and a web address (see [Add a passkey](#3-add-a-passkey)).
+- An agent can have 3 requests waiting, and make 12 an hour.
+
+The notification holds the code that approves the action. Anyone who can read your ntfy topic can approve, so protect the topic with a login or use a long secret name. To rule that out, turn on **Settings → MCP → Confirm approvals**: **Approve** then opens a page that also takes your passkey. **Deny** stays one tap.
+
+Actions in the dashboard, and agents that run `opsie mcp` locally or over SSH, do not ask. They already have your account on the server.
+
 ### Revoking access
 
-Rotate the passphrase in **Settings → MCP → Passphrase** (or run `opsie mcp --init`). All active OAuth tokens become invalid immediately without restarting `opsie-mcp.service`.
+Select **Disconnect apps** in **Settings → MCP → Passkeys**. Every app stops working immediately, without restarting `opsie-mcp.service`, and requests that wait for your approval end. Connect the apps you want again with your passkey.
+
+Removing a passkey does not disconnect apps, unless it is the only one.
 
 ### Built-in guardrails
 
-- Every MCP action is logged to the [audit log](admin-access.md#audit-log) with secrets redacted.
+- Every MCP action is logged to the [audit log](admin-access.md#audit-log) with secrets redacted and the name of the app. An action you denied or did not answer is logged as failed.
+- The logs that agents read do not show the links that approve an action or add a passkey.
 - `service_action` refuses whole-system targets such as `reboot.target` (reboots require `allow_destructive` via the dedicated maintenance action).
 - Firewall blocking refuses your active SSH IP and ranges broader than `/8` (IPv4) or `/16` (IPv6).
 - Critical connectivity services (such as SSH) cannot be stopped.
-- The OAuth sign-in page rate-limits failed passphrases to 5 attempts per IP per 15 minutes. Behind a reverse proxy other than Cloudflare, make the proxy add the client IP to the end of `X-Forwarded-For`. opsie uses only the last address there.
+- New apps can register 20 times per IP per hour. Behind a reverse proxy other than Cloudflare, make the proxy add the client IP to the end of `X-Forwarded-For`. opsie uses only the last address there.

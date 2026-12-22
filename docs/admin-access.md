@@ -22,9 +22,9 @@ If passwordless `sudo` is not configured, opsie starts normally and marks privil
 
 ## Audit log
 
-opsie records every action to an audit log before it starts and again with its result when it finishes. Secrets (such as backup keys, tokens, and passphrases) are omitted.
+opsie records every action to an audit log before it starts and again with its result when it finishes. Secrets (such as backup keys and tokens) are omitted.
 
-For an app update, the log also has the images the app ran before. That is what [Roll back](docker.md#roll-back-after-an-update) uses. Actions from [scheduled updates](docker.md#scheduled-updates) are marked as made on schedule.
+For an app update, the log also has the images the app ran before. That is what [Roll back](docker.md#roll-back-after-an-update) uses. Actions from [scheduled updates](docker.md#scheduled-updates) are marked as made on schedule. Actions that an AI agent asked for over HTTP have the name of its app, which `audit_log` shows to agents.
 
 View the audit log in any of these ways:
 

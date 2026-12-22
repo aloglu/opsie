@@ -22,12 +22,23 @@ type Message struct {
 	More  []string
 	Level Level
 	About About
+	// Link is a page about it, and Buttons are what can be done from the
+	// message itself.
+	Link    string   `json:",omitempty"`
+	Buttons []Button `json:",omitempty"`
 	// Host is the server it's from.
 	Host string
 	// Thread is the same in messages about the same thing: that something's
 	// wrong, that it still is, and that it's fine again. The newest takes the
 	// place of the ones before, where the service can do that.
 	Thread string
+}
+
+// Button is something to do about a message. It opens URL, or with a Post
+// sends that there as a form, without opening anything. Only ntfy can do that:
+// in the others there's the Link.
+type Button struct {
+	Label, URL, Post string
 }
 
 // About is what a message is about.
@@ -51,6 +62,7 @@ const (
 	AboutSpending About = "spending"
 	AboutWatching About = "watching"
 	AboutWeek     About = "week"
+	AboutAgent    About = "agent"
 	AboutTest     About = "test"
 )
 
@@ -83,6 +95,7 @@ var pictures = map[About]picture{
 	AboutSpending: {"💳", "credit_card"},
 	AboutWatching: {"👀", "eyes"},
 	AboutWeek:     {"📊", "bar_chart"},
+	AboutAgent:    {"🤖", "robot"},
 	AboutTest:     {"👋", "wave"},
 }
 

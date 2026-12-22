@@ -48,6 +48,54 @@ func block(exe, shell string) string {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// Shell is the shell you log in with. $SHELL can be another one, in a
+// terminal that was started with it.
+func Shell() string {
+	data, _ := os.ReadFile("/etc/passwd")
+	if s := shellOf(string(data), os.Getuid()); s != "" {
+		return s
+	}
+	return os.Getenv("SHELL") // the account is kept elsewhere, like in LDAP
+}
+
+// shellOf is the shell of an account in passwd, or "".
+func shellOf(passwd string, uid int) string {
+	for _, line := range strings.Split(passwd, "\n") {
+		if f := strings.Split(line, ":"); len(f) == 7 && f[2] == fmt.Sprint(uid) {
+			return f[6]
+		}
+	}
+	return ""
+}
+
+// Shows reports whether logging in shows the summary: the hook is there, and
+// the opsie it runs still is, as it says nothing where that's gone.
+func Shows(home, shell string) bool {
+	data, err := os.ReadFile(File(home, shell))
+	if err != nil {
+		return false
+	}
+	_, hook, ok := strings.Cut(string(data), begin)
+	hook, _, ended := strings.Cut(hook, end)
+	if !ok || !ended {
+		return false
+	}
+	_, rest, _ := strings.Cut(hook, "-x ")
+	info, err := os.Stat(unquoted(rest))
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+// unquoted is what shellQuote quoted, at the start of s.
+func unquoted(s string) string {
+	s, ok := strings.CutPrefix(s, "'")
+	if !ok {
+		return ""
+	}
+	s = strings.ReplaceAll(s, `'\''`, "\x00")
+	s, _, _ = strings.Cut(s, "'")
+	return strings.ReplaceAll(s, "\x00", "'")
+}
+
 // Installed reports whether the hook is in the login file.
 func Installed(home, shell string) bool {
 	data, err := os.ReadFile(File(home, shell))

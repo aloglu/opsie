@@ -147,6 +147,11 @@ func TestStoppedByHand(t *testing.T) {
 		{"", Container{Exit: 137, Policy: "unless-stopped", OOM: true}, false},
 		{"", Container{Exit: 137, Policy: "no"}, false},
 		{"", Container{Exit: 1, Policy: "always"}, false},
+		{`{"HasBeenManuallyStopped":true}`, Container{hosts: hosts}, true},
+		{`{"HasBeenManuallyStopped":false}`, Container{hosts: hosts, Policy: "always"}, false},
+		{"", Container{Policy: "always"}, true},
+		{"", Container{Policy: "on-failure"}, false},
+		{"", Container{Policy: "no"}, false},
 	} {
 		conf(c.conf)
 		if got := stoppedByHand(c.c); got != c.want {

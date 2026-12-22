@@ -106,20 +106,46 @@ func ntfy(ctx context.Context, n config.Notify, m Message) error {
 	if id := m.sequence(); id != "" {
 		req.Header.Set("X-Sequence-ID", id)
 	}
+	if m.Link != "" {
+		req.Header.Set("Click", m.Link)
+	}
+	if len(m.Buttons) > 0 {
+		req.Header.Set("Actions", actions(m.Buttons))
+	}
 	if n.NtfyToken != "" {
 		req.Header.Set("Authorization", "Bearer "+n.NtfyToken)
 	}
 	return do(req)
 }
 
+// actions are the buttons as ntfy takes them in a header: see
+// https://docs.ntfy.sh/publish/#action-buttons. The message goes away once
+// one has worked.
+func actions(list []Button) string {
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "%27") + "'" }
+	var out []string
+	for _, b := range list {
+		if b.Post == "" {
+			out = append(out, "view, "+quote(b.Label)+", "+quote(b.URL)+", clear=true")
+			continue
+		}
+		out = append(out, "http, "+quote(b.Label)+", "+quote(b.URL)+", method=POST, headers.Content-Type=application/x-www-form-urlencoded, body="+quote(b.Post)+", clear=true")
+	}
+	return strings.Join(out, "; ")
+}
+
 func telegram(ctx context.Context, n config.Notify, m Message) error {
-	body, _ := json.Marshal(map[string]any{
+	msg := map[string]any{
 		"chat_id":              n.TelegramChat,
 		"text":                 m.html(),
 		"parse_mode":           "HTML",
 		"link_preview_options": map[string]any{"is_disabled": true},
 		"disable_notification": m.Level < LevelWarn,
-	})
+	}
+	if m.Link != "" {
+		msg["reply_markup"] = map[string]any{"inline_keyboard": [][]map[string]string{{{"text": "Open", "url": m.Link}}}}
+	}
+	body, _ := json.Marshal(msg)
 	u := TelegramBase + "/bot" + url.PathEscape(n.TelegramToken) + "/sendMessage"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
@@ -138,7 +164,7 @@ func telegram(ctx context.Context, n config.Notify, m Message) error {
 func webhook(ctx context.Context, n config.Notify, m Message) error {
 	level := map[Level]string{LevelInfo: "info", LevelOK: "ok", LevelWarn: "warn", LevelCrit: "crit"}[m.Level]
 	body, _ := json.Marshal(map[string]any{"title": m.title(), "text": m.Text(), "lines": m.Lines, "details": m.More,
-		"level": level, "about": m.About, "server": m.server(), "thread": m.sequence()})
+		"level": level, "about": m.About, "server": m.server(), "thread": m.sequence(), "link": m.Link})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.WebhookURL, bytes.NewReader(body))
 	if err != nil {
 		return bare(err)

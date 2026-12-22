@@ -19,7 +19,8 @@ import (
 )
 
 func testOAuth() *oauthServer {
-	return newOAuthServer(func() string { return "some-long-secret-value" }, ops.Policy{})
+	keys := Passkeys{Origin: testOrigin, User: []byte("u"), Seal: newSeal(), Keys: []Passkey{{Name: "phone"}}}
+	return newOAuthServer(func() (Passkeys, error) { return keys, nil }, ops.Policy{})
 }
 
 // The token in the form holds for the request it was made for, and not
@@ -43,23 +44,23 @@ func TestFormToken(t *testing.T) {
 	}
 }
 
-// Many passphrases sent at once get no more tries than one after another.
-func TestAttemptsAtOnce(t *testing.T) {
+// Many registrations sent at once get no more tries than one after another.
+func TestRegistrationsAtOnce(t *testing.T) {
 	o, now := testOAuth(), time.Now()
 	var let atomic.Int32
 	var wg sync.WaitGroup
-	for range 50 {
+	for range 5 * regRateLimit {
 		wg.Go(func() {
-			if o.allowAttempt("203.0.113.9", now) {
+			if o.allowRegister("203.0.113.9", now) {
 				let.Add(1)
 			}
 		})
 	}
 	wg.Wait()
-	if let.Load() != authFailLimit {
-		t.Fatalf("%d tries of %d", let.Load(), authFailLimit)
+	if let.Load() != regRateLimit {
+		t.Fatalf("%d tries of %d", let.Load(), regRateLimit)
 	}
-	if !o.allowAttempt("203.0.113.10", now) || !o.allowAttempt("203.0.113.9", now.Add(authFailWindow+time.Second)) {
+	if !o.allowRegister("203.0.113.10", now) || !o.allowRegister("203.0.113.9", now.Add(regRateWindow+time.Second)) {
 		t.Error("someone else is held back, or it never ends")
 	}
 }
@@ -121,7 +122,7 @@ func TestApprovalPage(t *testing.T) {
 		post := false
 		if with != nil {
 			with(q)
-			post = q.Has("secret")
+			post = q.Has("credential")
 		}
 		r := httptest.NewRequest("GET", "/oauth/authorize?"+q.Encode(), nil)
 		if post {
@@ -146,10 +147,10 @@ func TestApprovalPage(t *testing.T) {
 	}{
 		{"reading", ops.Policy{}, "Claude", nil, 200, []string{"Connect Claude to", "https://app.example.com<", ">Can</strong>Read", ">Can't</strong>Restart", ">Can't</strong>Delete"}, []string{`class="fix"`, `class="destroy"`, "autofocus"}},
 		{"fixes", ops.Policy{AllowMutate: true}, "", nil, 200, []string{"Connect an app to", ">Can</strong>Restart", `class="fix"`, ">Can't</strong>Delete"}, []string{`class="destroy"`}},
-		{"everything", ops.Policy{AllowMutate: true, AllowDestructive: true}, "Claude", nil, 200, []string{">Can</strong>Restart", ">Can</strong>Delete", `class="fix"`, `class="destroy"`}, []string{"Can't"}},
+		{"everything", ops.Policy{AllowMutate: true, AllowDestructive: true}, "Claude", nil, 200, []string{">Can</strong>Restart", ">Asks</strong>Delete", `class="fix"`, `class="destroy"`}, []string{"Can't"}},
 		{"markup", ops.Policy{}, "<b>x</b>" + strings.Repeat("long", 40), nil, 200, []string{"&lt;b&gt;x"}, []string{"<b>x"}},
-		{"wrong", ops.Policy{}, "Claude", func(q url.Values) { q.Set("secret", "nope") }, 200, []string{"not the passphrase", "autofocus"}, []string{"nope"}},
-		{"expired", ops.Policy{}, "Claude", func(q url.Values) { q.Set("secret", "nope"); q.Set("csrf", "old") }, 400, []string{"This page has expired"}, []string{"<form"}},
+		{"wrong", ops.Policy{}, "Claude", func(q url.Values) { q.Set("credential", "nope") }, 200, []string{"isn&#39;t one of opsie&#39;s"}, []string{"nope"}},
+		{"expired", ops.Policy{}, "Claude", func(q url.Values) { q.Set("credential", "nope"); q.Set("csrf", "old") }, 400, []string{"This page has expired"}, []string{"<form"}},
 		{"badlink", ops.Policy{}, "Claude", func(q url.Values) { q.Set("redirect_uri", "https://other.example.com") }, 400, []string{"This link doesn&#39;t work"}, []string{"<form", "other.example.com"}},
 	} {
 		w := ask(c.policy, c.name, c.with)
@@ -165,7 +166,7 @@ func TestApprovalPage(t *testing.T) {
 				t.Errorf("%s doesn't say %q", c.file, s)
 			}
 		}
-		for _, s := range append(c.hasnt, "<script", "<img", "ZgotmplZ") {
+		for _, s := range append(c.hasnt, "<script>", "http-equiv", "<img", "type=\"password\"", "ZgotmplZ") {
 			if strings.Contains(body, s) {
 				t.Errorf("%s says %q", c.file, s)
 			}

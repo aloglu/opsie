@@ -304,7 +304,7 @@ func (s *Server) toolDockerLogs(ctx context.Context, _ *sdk.CallToolRequest, arg
 	return jsonResult(map[string]any{
 		"container": args.Container,
 		"tail":      tail,
-		"logs":      text,
+		"logs":      hideCodes(text),
 	})
 }
 
@@ -358,7 +358,7 @@ func (s *Server) toolServiceLogs(ctx context.Context, _ *sdk.CallToolRequest, ar
 	return jsonResult(map[string]any{
 		"unit": args.Unit,
 		"tail": tail,
-		"logs": text,
+		"logs": hideCodes(text),
 	})
 }
 
@@ -440,7 +440,7 @@ func (s *Server) toolNetworkStatus(ctx context.Context, _ *sdk.CallToolRequest, 
 		checkSites = *args.CheckSites
 	}
 	if checkSites {
-		targets := sites.Targets(f.Tunnels, cfg.Sites.Extra)
+		targets := sites.Targets(f.Tunnels, f.SitesOff(), cfg.Sites.Extra)
 		if len(targets) > 0 {
 			out["sites"] = sites.Check(ctx, targets, sites.Options{Every: cfg.Sites.Visit(), Slow: cfg.Sites.Slow()})
 		}
@@ -540,6 +540,7 @@ type auditItem struct {
 	Result      string            `json:"result"`
 	Error       string            `json:"error,omitempty"`
 	Unfinished  bool              `json:"unfinished,omitempty"`
+	By          string            `json:"by,omitempty"`
 }
 
 func (s *Server) toolAuditLog(_ context.Context, _ *sdk.CallToolRequest, args auditLogArgs) (*sdk.CallToolResult, any, error) {
@@ -559,6 +560,7 @@ func (s *Server) toolAuditLog(_ context.Context, _ *sdk.CallToolRequest, args au
 			Result:      d.Result,
 			Error:       d.Error,
 			Unfinished:  d.Unfinished,
+			By:          d.By,
 		})
 	}
 	return jsonResult(map[string]any{

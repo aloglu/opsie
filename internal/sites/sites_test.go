@@ -14,10 +14,10 @@ import (
 
 func TestTargets(t *testing.T) {
 	tunnels := []priv.Tunnel{
-		{Running: true, Routes: []priv.Route{{Host: "a.example.com"}, {Host: "b.example.com", Path: "/app"}, {Host: "*.example.com"}}},
+		{Running: true, Routes: []priv.Route{{Host: "a.example.com"}, {Host: "b.example.com", Path: "/app"}, {Host: "off.example.com"}, {Host: "*.example.com"}}},
 		{Running: false, Routes: []priv.Route{{Host: "stopped.example.com"}}},
 	}
-	got := Targets(tunnels, []string{"https://a.example.com", " https://other.example.org/x ", "ftp://nope", "not a url"})
+	got := Targets(tunnels, []string{"https://off.example.com"}, []string{"https://off.example.com", "https://a.example.com", " https://other.example.org/x ", "ftp://nope", "not a url"})
 	var urls []string
 	for _, g := range got {
 		urls = append(urls, g.URL)

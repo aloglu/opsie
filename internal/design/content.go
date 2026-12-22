@@ -415,6 +415,10 @@ type Detail struct {
 	Section *Section
 	// Brief is a card. Its charts are only their readings.
 	Brief bool
+	// Stage is set while what it's about is being measured, and once that's
+	// over: its head is that of an action then, and Part how far it is.
+	Stage Stage
+	Part  float64
 
 	// What there is to say, in the order it's shown. Text may have roles,
 	// and "" is an empty row.

@@ -119,7 +119,7 @@ Do not create tags or releases in the GitHub web interface, because GitHub canno
 On `main`, with all changes committed and signed:
 
 ```bash
-scripts/release.sh publish v1.5.0 notes.md
+scripts/release.sh publish v1.6.0 notes.md
 ```
 
 `notes.md` is a bullet list shown by `opsie update`. The script performs these steps without prompting:
@@ -135,7 +135,7 @@ GitHub Actions does not build release binaries. Its release workflow verifies th
 ### Build only
 
 ```bash
-scripts/release.sh build v1.5.0
+scripts/release.sh build v1.6.0
 ```
 
 ### Signing key management

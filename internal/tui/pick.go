@@ -135,7 +135,7 @@ func (m *Model) pickable(key string) (rows []design.Line, title string) {
 			add(c.Name, "container")
 		}
 		slices.SortFunc(rows, func(a, b design.Line) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
-		return rows, "Who writes logs"
+		return rows, "Logs"
 	}
 	return nil, ""
 }

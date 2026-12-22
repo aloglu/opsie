@@ -56,7 +56,7 @@ func (m *Model) opened(d *modal) opened {
 	var first []button
 	switch {
 	case out.list || len(fixes) == 0:
-	case out.short():
+	case out.whole, out.short():
 		out.brief = true
 	case d.deep:
 		out.deep, out.fixes, out.headline.text = true, nil, "details"

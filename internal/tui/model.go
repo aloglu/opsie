@@ -96,6 +96,8 @@ type Model struct {
 	tails map[string]tailEntry
 	// valued are the settings, as last worked out.
 	valued valuesRead
+	// passkeyLink is the link that adds a passkey, while it works.
+	passkeyLink passkeyLink
 	// audit is the action log, as last read.
 	audit auditCache
 	// net is the interfaces and speed tests; agents the AI agents' usage.
@@ -722,8 +724,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case netMsg:
 		m.netUpdated(msg)
 		return m, nil
-	case speedMsg:
-		return m, m.speedDone(msg)
 	case agentsMsg:
 		return m, m.agentsUpdated(msg)
 	case agentsDueMsg:
@@ -839,6 +839,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case jobDoneMsg:
 		return m, m.jobDone(msg.j)
+
+	case speedTickMsg:
+		return m, m.tickSpeed()
 
 	case jobTickMsg:
 		return m, m.tickJobs()

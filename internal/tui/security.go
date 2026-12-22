@@ -72,9 +72,9 @@ func (m *Model) securityNote() design.Note {
 		}
 	}
 	if len(f.Failures.Accepted) == 0 {
-		return design.Note{Text: "Nobody logged in over SSH in the last 24 hours"}
+		return design.Note{Text: "No SSH logins in 24 hours"}
 	}
-	return design.Note{Text: "Nobody got in but with a key listed here"}
+	return design.Note{Text: "Every login used a known key"}
 }
 
 // knownKey reports whether a login used one of the keys that can log in.
@@ -108,7 +108,7 @@ func (m *Model) securityTables() []design.Table {
 
 // tryingTable is where failed logins come from.
 func (m *Model) tryingTable() design.Table {
-	t := design.Table{Title: "Who's trying", Note: "in 24 hours", Cols: []string{"Tries"}, Empty: "Nobody in the last 24 hours."}
+	t := design.Table{Title: "Top addresses", Note: "in 24 hours", Cols: []string{"Tries"}, Empty: "Nobody in the last 24 hours."}
 	if m.facts.FailuresErr != "" {
 		t.Empty = "Couldn't read the SSH log: " + m.facts.FailuresErr
 		return t
@@ -140,7 +140,7 @@ func loginID(l priv.Login) string { return fmt.Sprintf("login:%d:%s", l.At.Unix(
 
 // gotInTable is who's logged in now, and the last who logged in.
 func (m *Model) gotInTable() design.Table {
-	t := design.Table{Title: "Who got in", Note: "alerts for logins from new addresses", Empty: "Nobody in the last 24 hours."}
+	t := design.Table{Title: "Logins", Note: "alerts for logins from new addresses", Empty: "Nobody in the last 24 hours."}
 	switch m.env.Config.Notify.Logins {
 	case "all":
 		t.Note = "alerts for every login"
@@ -558,7 +558,7 @@ func (m *Model) securityDetail(key string, b *detailBuilder) (detail, bool) {
 					}
 				}
 			}
-			return detail{title: "Login", headline: headline(t, st, word, ""), body: b.body, links: links, linksTitle: "The key"}, true
+			return detail{title: "Login", headline: headline(t, st, word, ""), body: b.body, links: links, linksTitle: "Key"}, true
 		}
 
 	case "sess":

@@ -92,7 +92,12 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 	case f.Special == "clean":
 		return m.openLink("clean")
 	case f.Special == "speedtest:run":
-		return m.runSpeedTest()
+		if m.modal != nil && m.modal.key == speedKey && time.Since(m.modal.at) < calmAfter {
+			return nil // enter on its row, pressed twice
+		}
+		return m.runSpeedTest(f)
+	case f.Special == "speedtest:stop":
+		return m.stopSpeedTest()
 	case f.Special == "agents:refresh":
 		m.modal = nil
 		return tea.Batch(m.agentsPoll(true), m.setFlash("Reading the logs again…", flashInfo, 2*time.Second))
@@ -121,10 +126,14 @@ func (m *Model) runFix(f health.Fix) tea.Cmd {
 		return m.removeBackupKey()
 	case f.Special == "backupkey:show":
 		return m.openLink("backupkey")
-	case f.Special == "mcp:newsecret":
-		return m.newMCPSecret()
-	case f.Special == "mcp:copysecret":
-		return m.copyMCPSecret()
+	case f.Special == "mcp:addpasskey":
+		return m.addPasskey()
+	case f.Special == "mcp:copylink":
+		return m.copyPasskeyLink()
+	case f.Special == "mcp:droppasskey":
+		return m.dropPasskey(f.Args["id"])
+	case f.Special == "mcp:disconnect":
+		return m.disconnectApps()
 	case f.Special == "mcp:turnon":
 		return m.turnOnMCP()
 	case f.Special == "folder":

@@ -85,19 +85,48 @@ func (s *Server) callAction(ctx context.Context, op string, args map[string]stri
 		}
 		return nil, nil, errors.New("admin access unavailable")
 	}
+	if s.remote.Load() && (needsApproval(op, args) || s.manyBackups(op, args)) {
+		raw, waiting, err := s.askFirst(ctx, op, args)
+		switch {
+		case err != nil:
+			return nil, nil, err
+		case waiting != nil:
+			return jsonResult(waiting)
+		}
+		return actionResult(op, args, raw)
+	}
 	if access, ok := priv.OpAccess(op); ok && access != priv.AccessRead {
 		// What changes the server is seen through, though whoever asked for
 		// it may lose their connection meanwhile.
 		ctx = context.WithoutCancel(ctx)
 	}
-	var raw json.RawMessage
-	err := s.runner.Run(ctx, op, args, &raw)
+	who := ""
+	if s.remote.Load() {
+		who = caller(ctx)
+	}
+	raw, err := s.act(ctx, who, op, args)
 	if err != nil {
 		return nil, nil, err
 	}
+	return actionResult(op, args, raw)
+}
+
+// act does it, and writes down for whom.
+func (s *Server) act(ctx context.Context, who, op string, args map[string]string) (json.RawMessage, error) {
+	run := s.runner
+	if who != "" {
+		run.By = byAgent(who)
+	}
+	var raw json.RawMessage
+	if err := run.Run(ctx, op, args, &raw); err != nil {
+		return nil, err
+	}
 	s.gatherer.Invalidate()
 	systemd.Invalidate()
+	return raw, nil
+}
 
+func actionResult(op string, args map[string]string, raw json.RawMessage) (*sdk.CallToolResult, any, error) {
 	var decoded any
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &decoded)

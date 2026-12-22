@@ -26,7 +26,6 @@ func runMCP(env *app.Env, args []string) error {
 	fs.SetOutput(env.Err)
 	httpMode := fs.Bool("http", false, "serve MCP over localhost Streamable HTTP with OAuth 2.1 (for Cloudflare Tunnel / Tailscale Serve)")
 	listen := fs.String("listen", "", "listen address for --http: loopback/private host:port or unix:/run/opsie-mcp/mcp.sock (default 127.0.0.1:7337)")
-	initSecret := fs.Bool("init", false, "generate an OAuth passphrase and save it to [mcp].secret in config.toml")
 	configPath := fs.String("config", env.Paths.ConfigFile(), "config.toml to read")
 	userName := fs.String("user", os.Getenv("SUDO_USER"), "account to inspect when running as root")
 	allowMutate := fs.Bool("allow-mutate", false, "enable routine fix tools (restart containers/services, run backups, apt updates)")
@@ -69,25 +68,6 @@ func runMCP(env *app.Env, args []string) error {
 		env = &envCopy
 	}
 
-	if *initSecret {
-		sec, err := mcp.GenerateSecret()
-		if err != nil {
-			return err
-		}
-		if err := config.Set(cfgPath, "mcp.secret", sec); err != nil {
-			return err
-		}
-		addr := env.Config.MCP.Listen
-		if addr == "" {
-			addr = "127.0.0.1:7337"
-		}
-		fmt.Fprintf(env.Out, "Saved a new MCP OAuth passphrase to %s ([mcp].secret).\n\n", cfgPath)
-		fmt.Fprintf(env.Out, "Passphrase:\n  %s\n\n", sec)
-		fmt.Fprintf(env.Out, "Install and start the background service:\n  opsie mcp --install-service\n\n")
-		fmt.Fprintf(env.Out, "Point Cloudflare Tunnel or Tailscale Serve at %s,\nthen connect any MCP client to https://<your-domain>/mcp and sign in with the passphrase above.\n", mcp.ListenDisplay(addr))
-		return nil
-	}
-
 	if *installSvc || *removeSvc {
 		return manageMCPService(env, cfgPath, acct, *installSvc)
 	}
@@ -127,8 +107,7 @@ func runMCP(env *app.Env, args []string) error {
 	if addr == "" {
 		addr = "127.0.0.1:7337"
 	}
-	sec := strings.TrimSpace(env.Config.MCP.Secret)
-	return srv.ServeHTTP(ctx, addr, sec)
+	return srv.ServeHTTP(ctx, addr)
 }
 
 func manageMCPService(env *app.Env, cfgPath, userName string, install bool) error {
@@ -137,9 +116,6 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 	}
 	if install && env.ConfigErr != nil {
 		return fmt.Errorf("couldn't read %s: %w", cfgPath, env.ConfigErr)
-	}
-	if install && strings.TrimSpace(env.Config.MCP.Secret) == "" {
-		return errors.New("no [mcp].secret found in config.toml; run `opsie mcp --init` first")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -175,7 +151,7 @@ func manageMCPService(env *app.Env, cfgPath, userName string, install bool) erro
 		if addr == "" {
 			addr = "127.0.0.1:7337"
 		}
-		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on %s (OAuth 2.1 MCP endpoint: /mcp, configured via %s).\n", priv.MCPServiceUnit, mcp.ListenDisplay(addr), cfgPath)
+		fmt.Fprintf(env.Out, "Installed and started %s.\nListening on %s (OAuth 2.1 MCP endpoint: /mcp, configured via %s).\nTo connect AI apps, add a passkey: open opsie and go to Settings → MCP → Passkeys.\n", priv.MCPServiceUnit, mcp.ListenDisplay(addr), cfgPath)
 		return nil
 	}
 	if err := runner.Run(ctx, "mcp.service-remove", nil, nil); err != nil {

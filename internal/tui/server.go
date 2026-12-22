@@ -17,21 +17,23 @@ import (
 
 // The server itself: restarting and shutting it down, and its clock.
 
-// powerDetail restarts or shuts the server down, now or at a time, or
-// cancels one that's set. It's the same wherever it opens.
-func (m *Model) powerDetail(b *detailBuilder) detail {
+// restartDetail restarts the server, now or at a time, or cancels a restart
+// that's set. It's the same wherever it opens.
+func (m *Model) restartDetail(b *detailBuilder) detail {
 	t, f := m.th, m.facts
 	plain := tea.NewStyle()
-	if at := f.Scheduled.At; !at.IsZero() {
-		what, word := "restarts", "restart set"
-		if f.Scheduled.Mode == "poweroff" {
-			what, word = "shuts down", "shutdown set"
-		}
-		b.text("The server "+what+" at "+at.Local().Format("15:04 on Mon 2 Jan")+", in "+human.Duration(max(at.Sub(m.now), 0))+". New logins are refused for the five minutes before.", plain)
-		return detail{title: "Power", headline: headline(t, health.Info, word, at.Local().Format("15:04")), body: b.body, fixes: health.PowerFixes(f)}
-	}
-	if f.RebootRequired {
+	st, word, why := health.OK, "not needed", ""
+	at := f.Scheduled.At
+	switch {
+	case !at.IsZero() && !f.Scheduled.Off():
+		st, word, why = health.Info, "scheduled", at.Local().Format("15:04")
+		b.text(m.scheduledSay("restarts"), plain)
+	case f.RebootRequired:
+		st, word, why = health.Warn, "needed", rebootWhy(f.RebootPackages)
 		b.text("Updates were installed that only take effect after a restart.", plain)
+	}
+	if f.Scheduled.Off() {
+		b.text("The server shuts down at "+at.Local().Format("15:04")+". Scheduling a restart replaces that.", plain)
 	}
 	if m.haveSnap {
 		b.kv("Up", human.Duration(m.snap.Host.Uptime)+t.dim.Render(" · since "+m.snap.Host.Boot.Format("2 Jan 15:04")))
@@ -44,12 +46,31 @@ func (m *Model) powerDetail(b *detailBuilder) detail {
 	if f.RebootRequired && len(f.RebootPackages) > 0 {
 		b.kv("Waiting", strings.Join(f.RebootPackages, ", "))
 	}
-	b.text("Restarting or shutting down disconnects everyone, including this session. Containers set to restart come back with the server.", t.subtle)
-	st, word, why := health.OK, "running", ""
-	if f.RebootRequired {
-		st, word, why = health.Warn, "restart needed", rebootWhy(f.RebootPackages)
+	b.text("Everyone is disconnected, including this session. Containers set to restart come back with the server.", t.subtle)
+	return detail{title: "Restart", headline: headline(t, st, word, why), body: b.body, fixes: health.RestartFixes(f)}
+}
+
+// shutdownDetail shuts the server down, now or at a time, or cancels a
+// shutdown that's set.
+func (m *Model) shutdownDetail(b *detailBuilder) detail {
+	t, f := m.th, m.facts
+	plain := tea.NewStyle()
+	word, why := "not scheduled", ""
+	switch at := f.Scheduled.At; {
+	case f.Scheduled.Off():
+		word, why = "scheduled", at.Local().Format("15:04")
+		b.text(m.scheduledSay("shuts down"), plain)
+	case !at.IsZero():
+		b.text("The server restarts at "+at.Local().Format("15:04")+". Scheduling a shutdown replaces that.", plain)
 	}
-	return detail{title: "Power", headline: headline(t, st, word, why), body: b.body, fixes: health.PowerFixes(f)}
+	b.text("Everyone is disconnected, including this session. "+health.OffForGood, t.subtle)
+	return detail{title: "Shut down", headline: headline(t, health.Info, word, why), body: b.body, fixes: health.ShutdownFixes(f)}
+}
+
+// scheduledSay is when what's scheduled happens, and what comes before it.
+func (m *Model) scheduledSay(what string) string {
+	at := m.facts.Scheduled.At
+	return "The server " + what + " at " + at.Local().Format("15:04 on Mon 2 Jan") + ", in " + human.Duration(max(at.Sub(m.now), 0)) + ". New logins are refused for the five minutes before."
 }
 
 // clockDetail is the server's time: its zone and whether it's kept right.
@@ -116,7 +137,7 @@ func (m *Model) restartAllDetail(b *detailBuilder) detail {
 	for _, st := range m.facts.Stale {
 		links = append(links, link{key: "stale:" + st.Unit, name: strings.TrimSuffix(st.Unit, ".service"), say: human.Plural(len(st.Libs), "library", "libraries")})
 	}
-	return detail{list: true, title: "Restart services", body: b.body, fixes: health.RestartAllFix(m.facts), links: links, linksTitle: "One at a time"}
+	return detail{list: true, title: "Restart services", body: b.body, fixes: health.RestartAllFix(m.facts), links: links, linksTitle: "Services"}
 }
 
 // zones are the time zones the system knows. They're kept once they've

@@ -358,7 +358,7 @@ func (m *Model) drawnDetail(d *modal) *design.Detail {
 	out := &design.Detail{ID: d.key, Title: design.Clean(c.title), State: design.Clean(c.headline.text), Level: levelOf(c.headline.status),
 		Place: m.place(d),
 		Back:  c.deep || m.goesBack(d),
-		Brief: c.brief,
+		Brief: c.brief, Stage: c.stage, Part: c.part,
 		About: slices.Concat(c.body.news, c.body.about), Charts: c.body.charts, Moment: c.body.moment, Facts: c.body.facts,
 		Text:    c.body.more,
 		Section: c.section, Tables: c.tables, LinksTitle: c.linksTitle, Lit: d.link, LogTitle: c.body.logTitle, Log: c.body.log, Picked: d.focus}

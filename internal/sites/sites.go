@@ -83,9 +83,13 @@ type Target struct {
 }
 
 // Targets lists the sites to check: every public hostname of the tunnels
-// running here, and the extra addresses from the settings.
-func Targets(tunnels []priv.Tunnel, extra []string) []Target {
+// running here, and the extra addresses from the settings, but for those that
+// are off.
+func Targets(tunnels []priv.Tunnel, off, extra []string) []Target {
 	seen := map[string]bool{}
+	for _, u := range off {
+		seen[u] = true
+	}
 	var out []Target
 	add := func(u string, route bool) {
 		if !seen[u] {
@@ -186,6 +190,15 @@ func Check(ctx context.Context, targets []Target, opt Options) []Result {
 	wg.Wait()
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Host < out[j].Host })
 	return out
+}
+
+// Drop forgets what's known of some addresses.
+func Drop(urls []string) {
+	cache.Lock()
+	defer cache.Unlock()
+	for _, u := range urls {
+		delete(cache.results, u)
+	}
 }
 
 // Forget drops the reused results, so the next check visits again.

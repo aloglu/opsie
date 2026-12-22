@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -63,6 +64,16 @@ type Server struct {
 	spend           daemon.SpendWatch
 
 	mcp *sdk.Server
+
+	// remote is set once agents connect over HTTP: they aren't on the
+	// server, so what would hand it over waits for its owner.
+	remote    atomic.Bool
+	approvals *approvals
+	tokenKey  func() string
+	passkeyMu sync.Mutex
+	addressMu sync.Mutex
+	address   string
+	addressAt time.Time
 }
 
 // New creates an MCP Server, initializing collectors and (unless Caller is
@@ -116,6 +127,7 @@ func New(ctx context.Context, opt Options) *Server {
 		collector: metrics.NewCollector(),
 		procs:     metrics.NewProcSampler(),
 		gatherer:  facts.NewGatherer(),
+		approvals: newApprovals(),
 	}
 
 	s.mcp = sdk.NewServer(&sdk.Implementation{
@@ -125,7 +137,7 @@ func New(ctx context.Context, opt Options) *Server {
 		Version:     env.Version,
 		WebsiteURL:  "https://github.com/aloglu/opsie",
 	}, &sdk.ServerOptions{
-		Instructions: fmt.Sprintf("opsie monitors and manages this Linux server (permission mode: %s). Every mutating action is recorded in opsie's audit log. If admin_available is false on a response, privileged checks and actions require running opsie mcp with sudo or passwordless sudo for opsie helper.", s.policyModeLabel()),
+		Instructions: fmt.Sprintf("opsie monitors and manages this Linux server (permission mode: %s). Every mutating action is recorded in opsie's audit log. Over a remote connection, destructive actions and firewall changes wait until the server's owner approves them on their phone: if a result says waiting_for_approval, tell the user, and call the same tool again with the same arguments to get the outcome. If admin_available is false on a response, privileged checks and actions require running opsie mcp with sudo or passwordless sudo for opsie helper.", s.policyModeLabel()),
 	})
 	s.registerReadTools()
 	s.registerActionTools()
@@ -214,15 +226,30 @@ func ListenDisplay(addr string) string {
 // HTTPHandler returns an http.Handler serving MCP Streamable HTTP on /mcp
 // protected by OAuth 2.1 (RFC 9728, RFC 8414, RFC 7591, PKCE S256), plus
 // a minimal liveness probe on /healthz.
-func (s *Server) HTTPHandler(secret string) http.Handler {
+func (s *Server) HTTPHandler() http.Handler {
 	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server {
 		return s.mcp
 	}, &sdk.StreamableHTTPOptions{
 		Stateless: true,
 	})
 
-	oauth := newOAuthServer(s.secretProvider(secret), s.policy)
+	oauth := newOAuthServer(func() (Passkeys, error) { return ReadPasskeys(s.env.Paths.State) }, s.policy)
+	s.tokenKey = oauth.tokenKey
+	oauth.connected = s.tellConnected
 	authed := oauth.protect(mcpHandler)
+	// The name an app has in its token goes along with what it asks for.
+	s.mcp.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if x := req.GetExtra(); x != nil {
+				_, tok, _ := strings.Cut(x.Header.Get("Authorization"), " ")
+				if c, err := oauth.verifyToken(strings.TrimSpace(tok), "at"); err == nil {
+					ctx = context.WithValue(ctx, callerKey{}, c.Name)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	s.remote.Store(true)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -236,22 +263,32 @@ func (s *Server) HTTPHandler(secret string) http.Handler {
 	mux.HandleFunc("/oauth/register", oauth.handleRegister)
 	mux.HandleFunc("/oauth/authorize", oauth.handleAuthorize)
 	mux.HandleFunc("/oauth/token", oauth.handleToken)
+	mux.HandleFunc("GET /passkey/{code}", s.handleSetupLink(oauth))
+	mux.HandleFunc("POST /passkey", s.handleAddPasskey(oauth))
+	mux.HandleFunc("GET /approve/{code}", s.handleApprovePage(oauth))
+	mux.HandleFunc("POST /approve", s.handleAnswer(oauth))
+	mux.HandleFunc("GET /passkey.js", handleScript)
 	mux.Handle("/mcp", authed)
 	mux.Handle("/", authed)
 	return withCORS(mux)
 }
 
-func (s *Server) secretProvider(fallback string) func() string {
-	return func() string {
-		if s.env != nil && s.env.Paths.Config != "" {
-			cfgPath := s.env.Paths.ConfigFile()
-			if _, err := os.Stat(cfgPath); err == nil {
-				if cfg, err := config.Load(cfgPath); err == nil {
-					return strings.TrimSpace(cfg.MCP.Secret)
-				}
-			}
-		}
-		return strings.TrimSpace(fallback)
+// configNow is the settings as they are, or why they can't be read.
+func (s *Server) configNow() (config.Config, error) {
+	if s.env == nil || s.env.Paths.Config == "" {
+		return config.Default(), nil
+	}
+	return config.Load(s.env.Paths.ConfigFile())
+}
+
+func (s *Server) host() string {
+	host, _ := os.Hostname()
+	return host
+}
+
+func (s *Server) logf(format string, args ...any) {
+	if s.log != nil {
+		fmt.Fprintf(s.log, format+"\n", args...)
 	}
 }
 
@@ -268,12 +305,9 @@ func (s *Server) userHome() string {
 // ServeHTTP starts a Streamable HTTP MCP server protected by OAuth 2.1 on a
 // loopback TCP address, private interface IP:port, or Unix domain socket
 // ("unix:/run/opsie-mcp/mcp.sock"), shutting down cleanly when ctx is cancelled.
-func (s *Server) ServeHTTP(ctx context.Context, addr, secret string) error {
+func (s *Server) ServeHTTP(ctx context.Context, addr string) error {
 	if !IsValidListenAddr(addr) {
 		return fmt.Errorf("refusing to listen on %q; use 127.0.0.1:7337, unix:/run/opsie-mcp/mcp.sock, or a private interface IP:port and expose via Cloudflare Tunnel or Tailscale Serve", addr)
-	}
-	if strings.TrimSpace(secret) == "" {
-		return errors.New("HTTP mode requires an OAuth passphrase; run `opsie mcp --init` or generate one in Settings -> MCP")
 	}
 
 	var (
@@ -314,7 +348,7 @@ func (s *Server) ServeHTTP(ctx context.Context, addr, secret string) error {
 	}
 
 	srv := &http.Server{
-		Handler:           s.HTTPHandler(secret),
+		Handler:           s.HTTPHandler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

@@ -245,20 +245,17 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 	})
 	defer srv.Close()
 
-	if err := srv.ServeHTTP(context.Background(), "0.0.0.0:7337", "tok"); err == nil {
+	if err := srv.ServeHTTP(context.Background(), "0.0.0.0:7337"); err == nil {
 		t.Fatal("expected non-loopback ServeHTTP to fail")
 	}
-	if err := srv.ServeHTTP(context.Background(), "127.0.0.1:7337", ""); err == nil {
-		t.Fatal("expected empty token ServeHTTP to fail")
-	}
 
-	sec, err := GenerateSecret()
-	if err != nil || len(strings.Split(sec, "-")) != 6 || len(sec) < 25 {
-		t.Fatalf("bad secret: %q, %v", sec, err)
-	}
-
-	ts := httptest.NewServer(srv.HTTPHandler(sec))
+	ts := httptest.NewServer(srv.HTTPHandler())
 	defer ts.Close()
+	phone := (&remote{t: t, s: srv, http: ts}).add("phone")
+	keys, err := ReadPasskeys(srv.env.Paths.State)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// /healthz works without auth.
 	resp, err := http.Get(ts.URL + "/healthz")
@@ -267,8 +264,8 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// /mcp rejects missing, wrong, AND raw static secret as Bearer token.
-	for _, hdr := range []string{"", "Bearer wrong", "Bearer " + sec, "Basic abc"} {
+	// /mcp rejects missing and wrong tokens, and the key they are signed with.
+	for _, hdr := range []string{"", "Bearer wrong", "Bearer " + base64.RawURLEncoding.EncodeToString(keys.Seal), "Basic abc"} {
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{}`))
 		if hdr != "" {
 			req.Header.Set("Authorization", hdr)
@@ -344,7 +341,7 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 	}
 	csrf := string(m[1])
 
-	// 4. POST /oauth/authorize with correct passphrase -> 302 redirect with code.
+	// 4. POST /oauth/authorize with a passkey -> 302 redirect with code.
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err = noFollow.PostForm(ts.URL+"/oauth/authorize", url.Values{
 		"client_id":      {reg.ClientID},
@@ -352,7 +349,7 @@ func TestLoopbackAndHTTPAuth(t *testing.T) {
 		"code_challenge": {challenge},
 		"state":          {"xyz"},
 		"csrf":           {csrf},
-		"secret":         {sec},
+		"credential":     {phone.sign(t, string(htmlBytes))},
 	})
 	if err != nil || resp.StatusCode != http.StatusFound {
 		t.Fatalf("POST authorize: status=%v err=%v", resp, err)
@@ -424,12 +421,8 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
+func TestOAuthHardeningAndDisconnect(t *testing.T) {
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(cfgPath, []byte("[mcp]\nsecret = \"initial-secret-value\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	env := &app.Env{
 		Version: "1.1.4-test",
 		Paths:   app.Paths{Config: dir, State: dir, Service: dir, Backups: dir},
@@ -438,8 +431,9 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 	s := New(context.Background(), Options{Env: env, Caller: &fakeCaller{}, Policy: ops.ReadOnly})
 	defer s.Close()
 
-	ts := httptest.NewServer(s.HTTPHandler("initial-secret-value"))
+	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
+	phone := (&remote{t: t, s: s, http: ts}).add("phone")
 
 	// 1. CORS OPTIONS preflight returns 204 without auth.
 	req, _ := http.NewRequest(http.MethodOptions, ts.URL+"/mcp", nil)
@@ -466,12 +460,12 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 		t.Fatalf("X-Forwarded-Host poisoned discovery metadata: %s", body)
 	}
 
-	// 3. Consent page shows redirect host, a form token is for one request, and 5 failed attempts lock out (429).
+	// 3. Consent page shows redirect host, and a form token is for one request.
 	verifier := "valid-pkce-code-verifier-for-hardening-test-123456789"
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
-	fetchCSRF := func() string {
+	page := func() string {
 		u := ts.URL + "/oauth/authorize?" + url.Values{
 			"response_type":         {"code"},
 			"client_id":             {"test-client"},
@@ -497,23 +491,20 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 				t.Errorf("%s is %q", name, got)
 			}
 		}
-		m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindSubmatch(b)
-		if m == nil {
-			t.Fatal("missing csrf")
-		}
-		return string(m[1])
+		return string(b)
 	}
 
-	csrf1 := fetchCSRF()
+	first := page()
+	csrf1 := field(t, first, "csrf")
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	postAuth := func(csrf, secret string) *http.Response {
+	postAuth := func(csrf, credential string) *http.Response {
 		r, err := noFollow.PostForm(ts.URL+"/oauth/authorize", url.Values{
 			"client_id":      {"test-client"},
 			"redirect_uri":   {"https://claude.ai/api/mcp/auth_callback"},
 			"code_challenge": {challenge},
 			"state":          {"s1"},
 			"csrf":           {csrf},
-			"secret":         {secret},
+			"credential":     {credential},
 		})
 		if err != nil {
 			t.Fatalf("POST authorize: %v", err)
@@ -521,43 +512,43 @@ func TestOAuthHardeningAndLiveSecretReload(t *testing.T) {
 		return r
 	}
 
-	// A form token that was made up, or has been changed, is rejected (400)
-	// and doesn't count as an attempt.
-	r := postAuth(csrf1, "wrong-1")
-	r.Body.Close()
+	// A form token that was made up, or has been changed, is rejected (400).
 	for _, bad := range []string{"", "made-up", csrf1 + "x", "9" + csrf1} {
-		r = postAuth(bad, "initial-secret-value")
+		r := postAuth(bad, phone.sign(t, first))
 		if r.StatusCode != http.StatusBadRequest {
 			t.Fatalf("form token %q: status=%d, want 400", bad, r.StatusCode)
 		}
 		r.Body.Close()
 	}
 
-	// 4 more failed attempts (total 5) -> 6th attempt gets 429 Too Many Requests.
-	for i := 0; i < 4; i++ {
-		r := postAuth(fetchCSRF(), "wrong")
+	// However many wrong ones someone sends, the owner still gets in.
+	for range 10 {
+		r := postAuth(field(t, page(), "csrf"), "{}")
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("a wrong passkey: %d", r.StatusCode)
+		}
 		r.Body.Close()
 	}
-	r = postAuth(fetchCSRF(), "initial-secret-value")
-	if r.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 lockout after 5 failures, got %d", r.StatusCode)
+	r := postAuth(csrf1, phone.sign(t, first))
+	if r.StatusCode != http.StatusFound {
+		t.Fatalf("the right one: %d", r.StatusCode)
 	}
 	r.Body.Close()
 
-	// 4. Live secret rotation immediately invalidates old tokens without server restart.
-	o := newOAuthServer(s.secretProvider("initial-secret-value"), ops.Policy{})
+	// 4. Disconnecting apps ends their tokens, without a restart.
+	o := newOAuthServer(func() (Passkeys, error) { return ReadPasskeys(dir) }, ops.Policy{})
 	tok, err := o.signToken(tokenClaims{Kind: "at", CID: "c1", Exp: time.Now().Add(time.Hour).Unix()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.verifyToken(tok, "at"); err != nil {
-		t.Fatalf("token should verify before rotation: %v", err)
+		t.Fatalf("token should verify: %v", err)
 	}
-	if err := os.WriteFile(cfgPath, []byte("[mcp]\nsecret = \"rotated-secret-value\"\n"), 0o600); err != nil {
+	if err := DisconnectApps(dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.verifyToken(tok, "at"); err == nil {
-		t.Fatal("old token must be rejected immediately after secret rotation")
+		t.Fatal("the token works after every app was disconnected")
 	}
 }
 
@@ -647,7 +638,7 @@ func TestListenAddrValidationAndUnixSocketServe(t *testing.T) {
 	if err := os.WriteFile(regFile, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ServeHTTP(context.Background(), "unix:"+regFile, "test-secret"); err == nil {
+	if err := s.ServeHTTP(context.Background(), "unix:"+regFile); err == nil {
 		t.Fatal("expected ServeHTTP to refuse overwriting regular file")
 	}
 
@@ -656,7 +647,7 @@ func TestListenAddrValidationAndUnixSocketServe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- s.ServeHTTP(ctx, "unix:"+sockPath, "test-secret")
+		errCh <- s.ServeHTTP(ctx, "unix:"+sockPath)
 	}()
 
 	// Wait briefly for socket creation.
@@ -688,41 +679,6 @@ func TestListenAddrValidationAndUnixSocketServe(t *testing.T) {
 	}
 	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
 		t.Errorf("expected socket %s to be removed on shutdown", sockPath)
-	}
-}
-
-func TestGenerateSecretWordlistAndFormat(t *testing.T) {
-	if len(passphraseWords) < 1024 {
-		t.Fatalf("wordlist too small: %d", len(passphraseWords))
-	}
-	seen := make(map[string]bool, len(passphraseWords))
-	for _, w := range passphraseWords {
-		if len(w) < 4 || len(w) > 8 {
-			t.Fatalf("unexpected word length: %q", w)
-		}
-		for _, r := range w {
-			if r < 'a' || r > 'z' {
-				t.Fatalf("non-lowercase ASCII word: %q", w)
-			}
-		}
-		if seen[w] {
-			t.Fatalf("duplicate word in wordlist: %q", w)
-		}
-		seen[w] = true
-	}
-	s1, err := GenerateSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s2, err := GenerateSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parts := strings.Split(s1, "-"); len(parts) != 6 {
-		t.Fatalf("expected 6 words, got %q", s1)
-	}
-	if s1 == s2 {
-		t.Fatalf("two generated secrets collided: %q", s1)
 	}
 }
 

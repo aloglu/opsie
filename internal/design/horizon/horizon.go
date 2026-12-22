@@ -429,7 +429,9 @@ func (Design) Figures(p *design.Pen, x, y, w, h int, list []design.Chart) {
 		wash(p, x+at, y, wide, h, panel, color, .5)
 		end := p.Text(x+at+in, y+1, design.Fit(c.Name, wide-in-1), said(c.Level, foam), true) + 2
 		if end+design.Width(c.Note)+in <= x+at+wide {
-			p.Text(end, y+1, c.Note, idle, false)
+			// The light is still strong here in a wide field.
+			far := 1 - float64(end-x-at)/float64(wide)
+			p.Text(end, y+1, c.Note, design.Readable(idle, design.Mix(panel, color, .5*far*far)), false)
 		}
 		p.Reading(x+at, y, wide, h, c, said(c.Level, ink))
 		if len(c.Values) > 0 && h > 5 { // below the digits

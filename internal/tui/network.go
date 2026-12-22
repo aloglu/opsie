@@ -31,22 +31,23 @@ type netState struct {
 	// results are the speed tests so far, newest first.
 	results []speedtest.Result
 	loaded  bool
-	// test is the one running now.
-	test    *speedtest.Test
-	started time.Time
-	err     string
+	// job is the test that's asked for, test what it measures, and stop ends
+	// it. err is why the last one didn't finish, if it didn't.
+	job  *job
+	test *speedtest.Test
+	stop context.CancelFunc
+	err  string
+	// ended is the popup that a test has ended in, which says so for as long
+	// as it's open.
+	ended *modal
 }
 
-type (
-	netMsg struct {
-		ifaces  []metrics.Interface
-		results []speedtest.Result
-	}
-	speedMsg struct {
-		results []speedtest.Result
-		err     error
-	}
-)
+type speedTickMsg struct{}
+
+type netMsg struct {
+	ifaces  []metrics.Interface
+	results []speedtest.Result
+}
 
 func (m *Model) speedFile() string { return filepath.Join(m.env.Paths.State, "speedtest.json") }
 
@@ -60,59 +61,119 @@ func (m *Model) networkPoll() tea.Cmd {
 
 func (m *Model) netUpdated(msg netMsg) {
 	m.net.ifaces, m.net.loaded = msg.ifaces, true
-	if m.net.test == nil {
+	if m.speedJob() == nil {
 		m.net.results = msg.results
 	}
 }
 
-// runSpeedTest starts a test; the page shows its progress as it goes.
-func (m *Model) runSpeedTest() tea.Cmd {
-	if m.net.test != nil {
+const (
+	// speedKey is the detail view of the speed test, which shows it running.
+	speedKey = "speedtest"
+	// speedPart is how long a part of a test may take. They measure for 8
+	// seconds.
+	speedPart = 30 * time.Second
+	// speedTick is how often its figures are drawn while it runs.
+	speedTick = 200 * time.Millisecond
+)
+
+// runSpeedTest tests the connection. It's an action, so that it takes its turn
+// and is in the bar, but it's watched on its own card and not in steps.
+func (m *Model) runSpeedTest(f health.Fix) tea.Cmd {
+	if j := m.speedJob(); j != nil {
+		if m.modal != nil {
+			m.showJob(j)
+		}
 		return nil
 	}
-	test := &speedtest.Test{}
-	// What it was started from shows how it goes.
-	m.net.test, m.net.started, m.net.err = test, time.Now(), ""
-	if m.modal != nil && m.modal.direct {
-		m.modal = &modal{key: "speedtest"}
-	}
-	path := m.speedFile()
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		res, err := test.Run(ctx)
-		if err != nil {
-			return speedMsg{results: speedtest.Load(path), err: err}
-		}
-		list, _ := speedtest.Save(path, res)
-		return speedMsg{results: list}
-	}
+	return tea.Batch(m.startJob(m.speedTestJob(f, &speedtest.Test{})), m.tickSpeed())
 }
 
-func (m *Model) speedDone(msg speedMsg) tea.Cmd {
-	m.net.test, m.net.results = nil, msg.results
-	if msg.err != nil {
-		m.net.err = msg.err.Error()
-		return m.setFlash("Speed test: "+msg.err.Error(), flashError, 6*time.Second)
+func (m *Model) speedTestJob(f health.Fix, test *speedtest.Test) *job {
+	path := m.speedFile()
+	run, stop := context.WithCancel(context.Background())
+	part := func(name string, measure func(context.Context) error) *jobStep {
+		return &jobStep{name: name, do: func(context.Context, *job) error {
+			ctx, cancel := context.WithTimeout(run, speedPart)
+			defer cancel()
+			err := measure(ctx)
+			if run.Err() != nil {
+				return errStopped
+			}
+			return err
+		}}
 	}
-	if len(msg.results) > 0 {
-		r := msg.results[0]
-		return m.setFlash(fmt.Sprintf("↓ %s  ↑ %s  %s", bitRate(r.Down), bitRate(r.Up), human.Seconds(r.Ping)), flashOK, 6*time.Second)
+	j := &job{fix: f, title: f.Name(), done: did(f.Name()), keys: []string{speedKey},
+		steps: []*jobStep{part("Latency", test.Latency), part("Download", test.Download), part("Upload", test.Upload)}}
+	j.along = test.Far
+	m.net.job, m.net.test, m.net.stop, m.net.err, m.net.ended = j, test, stop, "", nil
+	j.after = func(m *Model, j *job) tea.Cmd {
+		stop()
+		m.net.job, m.net.test, m.net.stop = nil, nil, nil
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		switch j.state {
+		case runFailed:
+			m.net.err = j.err
+		case runDone:
+			r, _ := test.Found()
+			j.done = "Speed test ↓ " + bitRate(r.Down) + "  ↑ " + bitRate(r.Up) + "  " + ms(r.Ping)
+			m.net.results, _ = speedtest.Save(path, r)
+			if m.watched(j) {
+				m.net.ended = m.modal
+			}
+		}
+		return nil
+	}
+	return j
+}
+
+// stopSpeedTest ends the test that runs, or takes it out of the queue. Right
+// after it was started it does nothing: enter on Run, pressed twice, mustn't
+// do both.
+func (m *Model) stopSpeedTest() tea.Cmd {
+	j := m.speedJob()
+	if j == nil || time.Since(j.queued) < calmAfter {
+		return nil
+	}
+	m.net.stop()
+	j.mu.Lock()
+	waits := j.state == runQueued
+	j.mu.Unlock()
+	if waits {
+		m.dropJob(j)
 	}
 	return nil
 }
 
+// tickSpeed draws the figures of a test again while it runs.
+func (m *Model) tickSpeed() tea.Cmd {
+	if m.speedJob() == nil {
+		return nil
+	}
+	return tea.Tick(speedTick, func(time.Time) tea.Msg { return speedTickMsg{} })
+}
+
+// speedJob is the speed test that runs or waits its turn, or nil. It's that
+// until what it found is taken in, so that the last result isn't back between.
+func (m *Model) speedJob() *job { return m.net.job }
+
 // bitRate writes a speed the way connections are sold: in bits.
 func bitRate(bps float64) string {
-	switch {
-	case bps >= 1e9:
-		return fmt.Sprintf("%.2f Gbps", bps/1e9)
-	case bps >= 1e8:
-		return fmt.Sprintf("%.0f Mbps", bps/1e6)
-	case bps >= 1e6:
-		return fmt.Sprintf("%.1f Mbps", bps/1e6)
+	n, unit := bps/1e3, "kbps"
+	for _, next := range []string{"Mbps", "Gbps"} {
+		if n < 999.5 {
+			break
+		}
+		n, unit = n/1e3, next
 	}
-	return fmt.Sprintf("%.0f kbps", bps/1e3)
+	places := 2 // three digits, so that it fits as a big figure on a phone
+	switch {
+	case n >= 99.95 || unit == "kbps":
+		places = 0
+	case n >= 9.995 || unit == "Mbps":
+		places = 1
+	}
+	return fmt.Sprintf("%.*f %s", places, n, unit)
 }
 
 func ms(d time.Duration) string {
@@ -184,7 +245,7 @@ const usersShown = 6
 // usersTable is the containers that use the network the most. Away from now
 // it's the apps that did, which is what's recorded.
 func (m *Model) usersTable() design.Table {
-	t := design.Table{Title: "Who uses it", Note: m.asItIsNow("busiest first"), Cols: []string{"In", "Out"}}
+	t := design.Table{Title: "Containers", Note: m.asItIsNow("busiest first"), Cols: []string{"In", "Out"}}
 	if !m.live() && measures[netMeasure].recorded(m.hist.apps) {
 		return m.usersThen()
 	}
@@ -223,7 +284,7 @@ func (m *Model) usersTable() design.Table {
 // usersThen are the apps that used the network the most at the moment shown,
 // each in its busiest minute of it.
 func (m *Model) usersThen() design.Table {
-	t := design.Table{Title: "Who used it", Note: "busiest first", Cols: []string{"In", "Out"}, Empty: m.nothingThen()}
+	t := design.Table{Title: "Apps", Note: "busiest first", Cols: []string{"In", "Out"}, Empty: m.nothingThen()}
 	ms := measures[netMeasure]
 	sum, in, out := map[string]float64{}, map[string]float64{}, map[string]float64{}
 	var most float64
@@ -280,7 +341,7 @@ func (m *Model) sitesTable() design.Table {
 		}
 		row.Level, row.Wide, row.Main = max(row.Level, level), true, &design.Amount{Kind: design.Network, Value: word, Off: true}
 	}
-	n, unknown := 0, 0
+	n, unknown, off := 0, 0, 0
 	unvisited := func(row *design.Line) {
 		if then != nil {
 			unknown++
@@ -301,6 +362,13 @@ func (m *Model) sitesTable() design.Table {
 			} else {
 				row.Side = m.serviceName(r.Service)
 			}
+			if then == nil && m.facts.RouteOff(r) {
+				// You stopped it, so nothing's wrong.
+				off++
+				row.Wide, row.Main = true, &design.Amount{Kind: design.Network, Value: "app stopped", Off: true}
+				t.Rows = append(t.Rows, row)
+				continue
+			}
 			if site, ok := visit("https://" + r.Host + r.Path); ok {
 				if site.Up() {
 					answer(&row, site)
@@ -315,11 +383,11 @@ func (m *Model) sitesTable() design.Table {
 				continue // the rest is how it is now
 			}
 			// A route counts once however many ways it's down.
-			if o, ok := m.originError(tn, r.Host); ok && health.OriginDown(o, m.facts.Sites) {
+			if o, ok := m.originError(tn, r.Host); ok && health.OriginDown(o, tn, m.facts) {
 				fail(&row, design.Warn, "can't reach its app")
 			}
 			if found && c.State != "running" {
-				fail(&row, design.Bad, "app stopped")
+				fail(&row, design.Bad, notRunning(c))
 			}
 			t.Rows = append(t.Rows, row)
 		}
@@ -353,7 +421,7 @@ func (m *Model) sitesTable() design.Table {
 		t.Note = m.asItIsNow("")
 		return t
 	}
-	switch {
+	switch n -= off; {
 	case n == 0:
 	case len(m.facts.Sites) == 0:
 		t.Note = human.Plural(n, "site", "sites")
@@ -364,7 +432,18 @@ func (m *Model) sitesTable() design.Table {
 	default:
 		t.Note, t.Level = fmt.Sprintf("%d of %d answer", n-down, n), design.Bad
 	}
+	if off > 0 {
+		t.Note = strings.TrimPrefix(t.Note+fmt.Sprintf(" · %d stopped", off), " · ")
+	}
 	return t
+}
+
+// notRunning is what's wrong with a site's app that ended by itself.
+func notRunning(c priv.Container) string {
+	if c.Crashed() {
+		return "app crashed"
+	}
+	return "app isn't running"
 }
 
 // serviceName is what a route that doesn't name a container leads to: the
@@ -407,7 +486,7 @@ func appOf(c priv.Container) string {
 // wayIn is how the server is reached: the tunnel, its addresses, and how
 // fast its connection is.
 func (m *Model) wayIn() design.Table {
-	t := design.Table{Title: "The way in"}
+	t := design.Table{Title: "Connection"}
 	for _, tn := range m.facts.Tunnels {
 		st, word := tunnelLook(tn)
 		row := design.Line{ID: "tunnel:" + tn.Name, Name: "Tunnel", Level: levelOf(st), Text: word, Fine: st == health.OK}
@@ -437,10 +516,16 @@ func (m *Model) wayIn() design.Table {
 
 // speedRow is the speed test: how it's going, or what the last one found.
 func (m *Model) speedRow() design.Line {
-	row := design.Line{ID: "speedtest", Name: "Speed test"}
+	row := design.Line{ID: speedKey, Name: "Speed test"}
 	switch {
-	case m.net.test != nil:
-		row.Text, row.Tag = m.speedWord(), design.Note{Text: "running"}
+	case m.speedJob() != nil:
+		row.Text = m.speedWord()
+		if r, part := m.net.test.Found(); part == speedtest.Download && r.Down > 0 {
+			row.Text += "  " + bitRate(r.Down)
+		} else if part == speedtest.Upload && r.Up > 0 {
+			row.Text += "  " + bitRate(r.Up)
+		}
+		row.Tag = design.Note{Text: "running"}
 	case m.net.err != "":
 		row.Text, row.Sub = "the last one didn't finish", m.net.err
 	case len(m.net.results) > 0:
@@ -452,18 +537,16 @@ func (m *Model) speedRow() design.Line {
 	return row
 }
 
-// speedWord is what a speed test is doing.
+// speedWord is what the speed test that's asked for is doing.
 func (m *Model) speedWord() string {
-	phase, bps := m.net.test.Progress()
-	switch phase {
-	case "ping":
-		return "timing the round trip…"
-	case "download":
-		return "downloading  " + bitRate(bps)
-	case "upload":
-		return "uploading  " + bitRate(bps)
+	j := m.speedJob()
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.state == runQueued {
+		return "waits its turn"
 	}
-	return "starting…"
+	_, part := m.net.test.Found()
+	return [...]string{"measuring latency", "downloading", "uploading", "uploading"}[part]
 }
 
 // addresses are the server's public addresses, and its interfaces that
@@ -511,41 +594,71 @@ func (m *Model) addressesDetail(b *detailBuilder) detail {
 	return detail{title: "Addresses", headline: headline(b.t, health.Info, human.Plural(len(public), "public address", "public addresses"), ""), body: b.body}
 }
 
+// speedFix runs a speed test.
+var speedFix = health.Fix{Label: "Run", Full: "Run speed test", Special: "speedtest:run"}
+
+// speedReadings puts what a test found, or has found so far, in big figures
+// that go up as it measures, in the order it does. What it hasn't come to yet
+// has its place already.
+func speedReadings(b *detailBuilder, r speedtest.Result) {
+	speed := func(name string, bps float64) {
+		c := design.Chart{Kind: design.Network, Name: name, Figure: "–"}
+		if bps > 0 {
+			c.Figure, c.Unit = figure(bitRate(bps))
+		}
+		b.chart(c)
+	}
+	latency := design.Chart{Kind: design.Network, Name: "Latency", Figure: "–"}
+	if r.Ping > 0 {
+		latency.Figure, latency.Unit = figure(ms(r.Ping))
+	}
+	b.chart(latency)
+	speed("Download", r.Down)
+	speed("Upload", r.Up)
+	b.kv("Server", strings.TrimSpace("Cloudflare "+r.Server))
+}
+
+// speedDetail is the speed test: the one that runs, or the last one, and the
+// ones before. It's the same card before, during and after a test.
 func (m *Model) speedDetail(b *detailBuilder) detail {
 	t := m.th
-	plain := tea.NewStyle()
-	b.text("Measures the connection to the nearest Cloudflare data center: latency, download and upload.", plain)
-	b.text("Uses up to 750 MB of traffic.", t.subtle)
-	head := state{status: health.Info, text: "not run yet"}
-	if m.net.err != "" {
-		b.text("The last one didn't finish: "+m.net.err, t.warnText)
-	}
-	b.heading("Earlier ones")
-	for i, r := range m.net.results {
-		if i == 0 {
-			head = headline(t, health.Info, "↓ "+bitRate(r.Down)+"  ↑ "+bitRate(r.Up), ms(r.Ping))
-		}
-		if i == 8 {
-			break
-		}
-		via := ""
-		if r.Server != "" {
-			via = t.dim.Render(" · " + r.Server)
-		}
-		b.row(t.subtle.Render(r.At.Local().Format("2 Jan 15:04")) + fmt.Sprintf("  ↓ %s  ↑ %s  %s", bitRate(r.Down), bitRate(r.Up), ms(r.Ping)) + via)
-	}
-	d := detail{title: "Speed test", headline: head, within: "the ones before"}
-	switch {
-	case m.net.test != nil:
-		d.headline = state{status: health.Info, text: m.speedWord()}
+	d := detail{title: "Speed test", headline: state{status: health.Info, text: "not run yet"}, whole: true}
+	before := m.net.results
+	switch going := m.speedJob() != nil; {
+	case going:
+		r, _ := m.net.test.Found()
+		speedReadings(b, r)
+		d.headline.text = m.speedWord()
+		d.stage, d.part = design.Going, m.net.test.Far()
+		d.fixes = []health.Fix{{Label: "Stop", Special: "speedtest:stop"}}
+	case m.net.err != "":
+		b.text(human.Capitalize(m.net.err)+".", t.dangerText)
+		d.headline = headline(t, health.Crit, "didn't finish", "")
+		d.fixes = []health.Fix{speedFix}
 	default:
-		d.fixes = []health.Fix{{Label: "Speed test", Special: "speedtest:run"}}
+		d.fixes = []health.Fix{speedFix}
+		if len(before) > 0 {
+			speedReadings(b, before[0])
+			d.headline.text = human.Duration(m.now.Sub(before[0].At)) + " ago"
+			before = before[1:]
+			if m.modal != nil && m.modal == m.net.ended {
+				d.stage, d.headline.text = design.Over, "finished"
+			}
+		}
 	}
-	if len(m.net.results) > 0 {
-		b.text("The letters are the data center's nearest airport. This is the server's speed, not a visitor's.", t.dim)
-	} else {
-		b.body.more = nil
+	if len(before) > 0 {
+		b.heading("History")
+	}
+	for _, r := range before[:min(len(before), speedsBefore)] {
+		when, line := "_2 Jan 15:04", "   ↓ %-9s   ↑ %-9s   %s"
+		if m.phone() {
+			when, line = "_2 Jan", "  ↓ %-9s  ↑ %-9s  %s" // a row each
+		}
+		b.row(t.subtle.Render(r.At.Local().Format(when)) + fmt.Sprintf(line, bitRate(r.Down), bitRate(r.Up), ms(r.Ping)))
 	}
 	d.body = b.body
 	return d
 }
+
+// speedsBefore is how many tests before the one shown are listed.
+const speedsBefore = 5

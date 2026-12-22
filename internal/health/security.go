@@ -187,38 +187,42 @@ func InstallAllFix(f facts.Facts) []Fix {
 // RestartAt is when "Restart tonight" restarts the server.
 const RestartAt = "04:00"
 
-// PowerFixes are the ways to restart or shut down: now, or at a time, or
-// cancelling one that's already set.
-func PowerFixes(f facts.Facts) []Fix {
-	if !f.Scheduled.At.IsZero() {
-		cancel := "Cancel restart"
-		if f.Scheduled.Mode == "poweroff" {
-			cancel = "Cancel shutdown"
-		}
-		return []Fix{
-			{Label: cancel, Op: "system.reboot-cancel", Wanted: true, Done: "The " + strings.TrimPrefix(cancel, "Cancel ") + " is cancelled"},
-			RebootFix(),
-			PoweroffFix(),
-		}
+// RestartFixes are the ways to restart: now, or at a time, or cancelling a
+// restart that's set.
+func RestartFixes(f facts.Facts) []Fix {
+	if !f.Scheduled.At.IsZero() && !f.Scheduled.Off() {
+		return []Fix{cancelFix("restart"), RebootFix()}
 	}
-	later := "Restart at " + RestartAt
 	return []Fix{
 		RebootFix(),
-		{Label: "At " + RestartAt, Full: later, Say: "once, when it's quiet", Op: "system.reboot-at", Args: map[string]string{"at": RestartAt}, Danger: true, Done: "The server restarts at " + RestartAt,
+		{Label: "At " + RestartAt, Full: "Restart at " + RestartAt, Say: "once, when it's quiet", Op: "system.reboot-at", Args: map[string]string{"at": RestartAt}, Danger: true, Done: "The server restarts at " + RestartAt,
 			Confirm: "Restart the server at " + RestartAt + "? New logins are refused for the five minutes before, and everyone connected then gets disconnected. You can cancel it until then."},
-		{Label: "Schedule restart", Op: "system.reboot-at", Done: "The server restarts at {at}", Danger: true,
+		{Label: "Schedule", Full: "Schedule restart", Op: "system.reboot-at", Done: "The server restarts at {at}", Danger: true,
 			Confirm: "Restart the server at {at}? New logins are refused for the five minutes before, and everyone connected then gets disconnected. You can cancel it until then.",
 			Input:   &Input{Prompt: "Time", Arg: "at", Placeholder: "04:00", Kind: "clock"}},
+	}
+}
+
+// ShutdownFixes are the ways to shut down, as RestartFixes are for a restart.
+func ShutdownFixes(f facts.Facts) []Fix {
+	if f.Scheduled.Off() {
+		return []Fix{cancelFix("shutdown"), PoweroffFix()}
+	}
+	return []Fix{
 		PoweroffFix(),
-		{Label: "Schedule shutdown", Op: "system.poweroff-at", Done: "The server shuts down at {at}", Danger: true,
-			Confirm: "Shut the server down at {at}? New logins are refused for the five minutes before. " + offForGood + " You can cancel it until then.",
+		{Label: "Schedule", Full: "Schedule shutdown", Op: "system.poweroff-at", Done: "The server shuts down at {at}", Danger: true,
+			Confirm: "Shut the server down at {at}? New logins are refused for the five minutes before. " + OffForGood + " You can cancel it until then.",
 			Input:   &Input{Prompt: "Time", Arg: "at", Placeholder: "23:00", Kind: "clock"}},
 	}
 }
 
-// offForGood is what's different about shutting down: nothing here can
+func cancelFix(what string) Fix {
+	return Fix{Label: "Cancel " + what, Op: "system.reboot-cancel", Wanted: true, Done: "The " + what + " is cancelled"}
+}
+
+// OffForGood is what's different about shutting down: nothing here can
 // turn it back on.
-const offForGood = "Every app stops, and on most servers you rent, only the provider's control panel can turn it back on."
+const OffForGood = "Every app stops, and on most servers you rent, only the provider's control panel can turn it back on."
 
 func RebootFix() Fix {
 	return Fix{
@@ -232,7 +236,7 @@ func RebootFix() Fix {
 func PoweroffFix() Fix {
 	return Fix{
 		Label: "Shut down", Full: "Shut down server", Op: "system.poweroff", Danger: true, Countdown: 10,
-		Confirm: "Shut the server down now? Every session, including this one, will disconnect. " + offForGood,
+		Confirm: "Shut the server down now? Every session, including this one, will disconnect. " + OffForGood,
 		Done:    "Shutting down…",
 	}
 }

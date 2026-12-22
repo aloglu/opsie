@@ -256,7 +256,7 @@ func (m *Model) openLogsList() tea.Cmd {
 
 func (m *Model) logsListDetail(_ *detailBuilder) detail {
 	d := detail{title: "Logs", headline: state{text: sourceName(m.logs.source) + " is open"}}
-	own := design.Table{Title: "All together", Rows: []design.Line{
+	own := design.Table{Title: "General", Rows: []design.Line{
 		{ID: logRow, Name: sourceName(""), Text: "the system, every container, and opsie"},
 		{ID: logRow + ownLog, Name: sourceName(ownLog), Text: "what was done from here"}}}
 	if last := m.lastAction(); last != "" {
@@ -289,7 +289,7 @@ func (m *Model) logsListDetail(_ *detailBuilder) detail {
 		}
 		units.Rows = append(units.Rows, row)
 	}
-	hid := design.Table{Title: "Hidden from " + sourceName("")}
+	hid := design.Table{Title: "Hidden"}
 	for _, name := range m.hiddenLogs() {
 		hid.Rows = append(hid.Rows, design.Line{ID: hiddenRow + name, Name: name, Text: "show it again"})
 	}
@@ -304,18 +304,18 @@ func (m *Model) logsListDetail(_ *detailBuilder) detail {
 // logTitle says which lines are on the page.
 func (m *Model) logTitle() string {
 	v := &m.logs
-	what := "What it wrote"
+	what := "Log"
 	switch {
 	case v.source == ownLog, v.source == "" && m.locked():
-		what = "What was done from opsie"
+		what = "opsie's actions"
 	case v.source == "":
-		what = "What everything wrote"
+		what = "All logs"
 		if n := len(m.hiddenLogs()); n > 0 {
 			what += fmt.Sprintf(", %d hidden", n)
 		}
 	}
 	if v.errors {
-		what = "Only errors"
+		what = "Errors"
 	}
 	if words := strings.TrimSpace(v.input.Value()); words != "" {
 		if v.errors {

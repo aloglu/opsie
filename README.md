@@ -45,7 +45,7 @@ opsie includes three visual designs. Every design shows the same data and uses t
 - **Services and processes:** Manage systemd units, timers, and cron jobs, inspect logs, and stop or lower the priority of runaway processes.
 - **Storage and network:** Explore folder sizes, free safe disk space, track public sites and Cloudflare Tunnels, inspect open ports, and run a speed test.
 - **Security and updates:** Review failed logins, active SSH sessions, SSH keys, firewall rules, and install system or container updates.
-- **AI agents and MCP:** Track local Claude Code, Codex, Antigravity, and OpenRouter usage, or expose read-only-by-default server access to AI agents over MCP.
+- **AI agents and MCP:** Track local Claude Code, Codex, Antigravity, and OpenRouter usage, or expose read-only-by-default server access to AI agents over MCP, with dangerous actions approved from your phone.
 - **Background checks and alerts:** Run an optional systemd service (`opsie.service`) that records history and sends alerts to ntfy, Telegram, or a webhook.
 
 ## Documentation

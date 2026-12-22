@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -342,12 +343,16 @@ type MCP struct {
 	// Listen is the host:port for HTTP mode (`opsie mcp --http`).
 	// Defaults to "127.0.0.1:7337" (localhost only, for Cloudflare Tunnel or Tailscale Serve).
 	Listen string `toml:"listen"`
-	// Secret is the passphrase used to approve OAuth 2.1 logins and sign OAuth tokens.
-	Secret string `toml:"secret"`
+	// PublicURL is the https address agents reach opsie at, where its pages
+	// for passkeys and approvals are too. Empty finds it in the tunnel's
+	// routes.
+	PublicURL string `toml:"public_url"`
 	// AllowMutate enables routine fix tools (off by default).
 	AllowMutate bool `toml:"allow_mutate"`
 	// AllowDestructive enables destructive/lockout-risk tools (off by default).
 	AllowDestructive bool `toml:"allow_destructive"`
+	// ConfirmApprovals asks for a passkey before an approved action is done.
+	ConfirmApprovals bool `toml:"confirm_approvals"`
 }
 
 // Default returns the settings used when config.toml doesn't say otherwise.
@@ -487,7 +492,21 @@ func (c Config) Problems() []string {
 	if addr := strings.TrimSpace(c.MCP.Listen); addr != "" && !isValidMCPListen(addr) {
 		out = append(out, fmt.Sprintf("mcp.listen %q must be a loopback/private host:port (like \"127.0.0.1:7337\") or unix socket (\"unix:/run/opsie-mcp/mcp.sock\")", addr))
 	}
+	if u := strings.TrimSpace(c.MCP.PublicURL); u != "" && !ValidPublicURL(u) {
+		out = append(out, fmt.Sprintf("mcp.public_url %q must be an https address without a path, like \"https://mcp.example.com\"", u))
+	}
 	return out
+}
+
+// ValidPublicURL reports whether agents and browsers can be sent to raw: an
+// https address and nothing after it. This computer's own may be http, as
+// browsers have passkeys there too.
+func ValidPublicURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && u.Hostname() == "localhost"
 }
 
 var cgnatCIDR = func() *net.IPNet {

@@ -159,7 +159,7 @@ func TestActionRunsAsAJob(t *testing.T) {
 	}
 
 	// The details of what it was done to say so too.
-	if body := bodyOf(m, "ctr:worker"); !strings.Contains(body, "Restarted worker, and it works: running") || !strings.Contains(body, "Last action Restart worker") {
+	if body := bodyOf(m, "ctr:worker"); !strings.Contains(body, "✓ Running.") || !strings.Contains(body, "Last action Restarted worker") || strings.Count(body, "Restarted") != 1 {
 		t.Errorf("the details don't say it works:\n%s", body)
 	}
 }
@@ -487,7 +487,7 @@ func TestJobShowsWhatItPrints(t *testing.T) {
 	}
 }
 
-// Every job is kept as a run: it's on What happened, opens to its steps,
+// Every job is kept as a run: it's among the events, opens to its steps,
 // and is read back by a new session.
 func TestRunsAreKept(t *testing.T) {
 	m, _ := jobModel(t)
@@ -528,7 +528,7 @@ func TestRunsAreKept(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Error("the run isn't on What happened")
+		t.Error("the run isn't among the events")
 	}
 }
 

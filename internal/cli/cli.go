@@ -42,7 +42,6 @@ Usage:
   opsie mcp        run the Model Context Protocol (MCP) server for AI agents
                    --http               serve Streamable HTTP with OAuth 2.1
                    --listen ADDR        loopback/private host:port or unix:/path.sock (default 127.0.0.1:7337)
-                   --init               generate an OAuth passphrase and save it to config.toml
                    --allow-mutate       enable routine fix tools (off by default)
                    --allow-destructive  enable destructive tools (off by default)
                    --install-service    run opsie mcp --http as a systemd service
@@ -191,7 +190,7 @@ func runMotd(env *app.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	shell := os.Getenv("SHELL")
+	shell := motd.Shell()
 	switch args[0] {
 	case "--install":
 		if env.Dev {

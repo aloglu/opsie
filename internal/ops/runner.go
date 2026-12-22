@@ -51,7 +51,8 @@ type Runner struct {
 	Caller   priv.Caller
 	AuditLog string
 	Policy   Policy
-	// By is who does it, if it's opsie by itself: audit.Schedule.
+	// By is who does it, if it isn't the person at the dashboard:
+	// audit.Schedule, or an AI agent.
 	By string
 }
 

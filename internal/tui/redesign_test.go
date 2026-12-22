@@ -644,7 +644,7 @@ func TestTheWayIn(t *testing.T) {
 	m := testModel(t)
 	newTabs(m)
 	page := rowsText(m.tables(tabNetwork))
-	hasAll(t, page, "# Sites", "site.example.com", "# The way in", "Tunnel", "Addresses", "203.0.113.50 and 1 more", "Speed test")
+	hasAll(t, page, "# Sites", "site.example.com", "# Connection", "Tunnel", "Addresses", "203.0.113.50 and 1 more", "Speed test")
 	hasAll(t, bodyText(m.detailFor("tunnel:cloudflared-tunnel-with-a-long-name")), "fra03")
 	m.facts.Tunnels[0].Running = false
 	if row, _ := rowOf(m, tabNetwork, "tunnel:cloudflared-tunnel-with-a-long-name"); row.Level == design.Calm || !strings.Contains(row.Text, "stopped") {
@@ -1938,7 +1938,7 @@ func TestAgentsAreToldApart(t *testing.T) {
 
 // everything is the key of every detail view the pages lead to.
 func everything(t *testing.T) []string {
-	keys := []string{logsList, "keys", "clean", "prune", "power", allApps, restOfThem}
+	keys := []string{logsList, "keys", "clean", "prune", "restart", "shutdown", allApps, restOfThem}
 	m := testModel(t)
 	newTabs(m)
 	for _, tb := range tabs {
@@ -1987,7 +1987,8 @@ func TestFirstIsLit(t *testing.T) {
 				t.Errorf("%s: %q is lit, but out of sight", at, lit)
 			}
 			m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-			if len(m.jobs) > 0 {
+			// A speed test changes nothing.
+			if len(m.jobs) > 0 && m.jobs[0].fix.Special != speedFix.Special {
 				t.Errorf("%s: enter ran something", at)
 			}
 			if m.modal != nil && m.modal.stage == stageConfirm && m.modal.pick != 0 {

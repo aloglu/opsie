@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aloglu/opsie/internal/design"
+	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/history"
 )
 
@@ -109,11 +110,55 @@ func TestNetworkThen(t *testing.T) {
 		hasAll(t, at(8*time.Hour), "6.0 s", "slow", "all 2 answered")
 		hasAll(t, at(15*time.Hour), "not visited", "it answered")
 		got := at(6 * time.Hour)
-		hasAll(t, got, "# Who used it", "391K/s")
+		hasAll(t, got, "# Apps", "391K/s")
 		if strings.Contains(got, "as it is now") {
 			t.Errorf("it's recorded:\n%s", got)
 		}
 		m.hist.sites = nil
 		hasAll(t, at(5*time.Hour), "as it is now")
+	})
+}
+
+// The site of an app that you stopped says so and is fine; that of one that
+// crashed isn't.
+func TestSiteOfAStoppedApp(t *testing.T) {
+	eachDesign(t, func(t *testing.T, m *Model) {
+		m.switchTab(tabNetwork)
+		m.env.Config.Sites.Check = true
+		const site = "site.example.com"
+		at := -1
+		for i, c := range m.facts.Containers {
+			if c.Name == "web" {
+				at = i
+			}
+		}
+		set := func(stopped bool) (design.Line, design.Table, *design.Detail) {
+			c := &m.facts.Containers[at]
+			c.State, c.Exit, c.Stopped = "exited", 1, stopped
+			m.evaluate()
+			m.modal = &modal{key: "route:" + site}
+			table := m.sitesTable()
+			for _, r := range table.Rows {
+				if r.Name == site {
+					return r, table, m.drawnDetail(m.modal)
+				}
+			}
+			t.Fatal("it isn't there")
+			return design.Line{}, table, nil
+		}
+		wrong := func() bool {
+			for _, r := range m.results {
+				if r.Status >= health.Warn && strings.Contains(r.ID+r.Summary, site) {
+					return true
+				}
+			}
+			return false
+		}
+		if row, table, d := set(false); row.Level != design.Bad || row.Main.Value != "app crashed" || table.Level != design.Bad || d.State != "down" || !wrong() {
+			t.Errorf("crashed: %+v %+v, %q, %q", row, row.Main, table.Note, d.State)
+		}
+		if row, table, d := set(true); row.Level != design.Calm || row.Main.Value != "app stopped" || !table.Fine || !strings.HasSuffix(table.Note, " · 1 stopped") || d.State != "app stopped" || d.Level != design.Calm || wrong() {
+			t.Errorf("stopped: %+v %+v, %q, %q", row, row.Main, table.Note, d.State)
+		}
 	})
 }

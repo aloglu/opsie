@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	_ "embed"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -9,8 +10,8 @@ import (
 // The pages a browser sees when an AI agent asks for access: the question, and
 // what's said when there's nothing to ask. They look like the dashboard, in
 // the colors of its first design, whichever one is chosen: whoever is about to
-// type the passphrase should know the page. Nothing in them is loaded from
-// anywhere, and there's no script.
+// let an app in should know the page. Nothing in them is loaded from
+// anywhere else, and the only script is the one that asks for a passkey.
 var pages = template.Must(template.New("pages").Parse(`{{define "top"}}<!doctype html>
 <html lang="en">
 <head>
@@ -35,10 +36,13 @@ var pages = template.Must(template.New("pages").Parse(`{{define "top"}}<!doctype
   .note { color: #a79fb8; font-size: 14px; }
   label { display: block; color: #fff; font-weight: 700; margin-top: 28px; }
   input { width: 100%; height: 48px; margin-top: 10px; padding: 0 14px; border: 0; border-radius: 0; background: #453e54; color: #fff; font: inherit; font-size: 16px; }
+  [hidden] { display: none !important; }
+  .what { background: #2a2634; padding: 14px 16px; margin-top: 16px; display: grid; gap: 4px; }
   .wrong { background: #5a2119; color: #ffb3a5; padding: 10px 14px; margin-top: 8px; }
   .buttons { display: flex; gap: 8px; margin-top: 20px; }
   .buttons > * { flex: none; min-width: 130px; height: 48px; padding: 0 22px; border: 0; border-radius: 0; background: #453e54; color: #fff; font: inherit; font-weight: 700; line-height: 48px; text-align: center; text-decoration: none; cursor: pointer; }
   .buttons button { background: #57c46a; color: #0b2611; }
+  .buttons .no { background: #453e54; color: #fff; }
   .buttons > *:hover { filter: brightness(1.12); }
   :focus-visible { outline: 2px solid #86c5ff; outline-offset: 2px; }
   @media (max-width: 560px) {
@@ -66,33 +70,81 @@ var pages = template.Must(template.New("pages").Parse(`{{define "top"}}<!doctype
   <ul>
     <li class="read"><strong>Can</strong>Read how the server is doing, and its logs</li>
     <li{{if .Fixes}} class="fix"{{end}}><strong>{{if .Fixes}}Can{{else}}Can't{{end}}</strong>Restart apps, install updates, run backups, block addresses</li>
-    <li{{if .Destructive}} class="destroy"{{end}}><strong>{{if .Destructive}}Can{{else}}Can't{{end}}</strong>Delete apps and backups, shut down, change who can log in</li>
+    <li{{if .Destructive}} class="destroy"{{end}}><strong>{{if .Destructive}}Asks{{else}}Can't{{end}}</strong>Delete apps and backups, shut down, change who can log in</li>
   </ul>
-  <p class="note">To change what apps can do, open opsie on your server and go to Settings → MCP.</p>
-  <form method="POST" action="/oauth/authorize">
+  <p class="note">{{if .Destructive}}Where it says "Asks", and for the firewall, you approve each one on your phone. {{else if .Fixes}}You approve every change to the firewall on your phone. {{end}}To change what apps can do, open opsie on your server and go to Settings → MCP.</p>
+  <form method="POST" action="/oauth/authorize" data-passkey="get" data-ask="{{.Ask}}">
     <input type="hidden" name="client_id" value="{{.ClientID}}">
     <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
     <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
     <input type="hidden" name="state" value="{{.State}}">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label for="secret">Passphrase</label>
-    <p class="note" id="where">To find it, open opsie on your server and go to Settings → MCP.</p>
-    <input id="secret" name="secret" type="password" autocomplete="current-password" aria-describedby="where{{if .Err}} wrong{{end}}" required{{if .Err}} autofocus{{end}}>
-    {{if .Err}}<p class="wrong" id="wrong" role="alert">{{.Err}}</p>{{end}}
+    {{template "credential" .}}
     <div class="buttons">
       <a href="{{.Cancel}}">Cancel</a>
       <button type="submit">Approve</button>
     </div>
+  </form>{{template "script"}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "credential"}}<input type="hidden" name="credential" value="">
+    <p class="wrong" id="wrong" role="alert"{{if not .Err}} hidden{{end}}>{{.Err}}</p>{{end}}
+
+{{define "script"}}
+  <noscript><p class="wrong">Passkeys need JavaScript. Turn it on for this page.</p></noscript>
+  <script src="/passkey.js"></script>{{end}}
+
+{{define "setup"}}{{template "top" .}}
+  <p>{{if .First}}You'll use it to connect AI apps to this server.{{else}}It works as well as the ones you have.{{end}} Your phone, computer or password manager keeps it.</p>
+  <form method="POST" action="/passkey" data-passkey="create" data-ask="{{.Ask}}">
+    <input type="hidden" name="code" value="{{.Code}}">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <label for="name">Name</label>
+    <p class="note" id="where">So you know which one it is, like the place you keep it.</p>
+    <input id="name" name="name" type="text" maxlength="{{.MaxName}}" value="{{.Name}}" placeholder="1Password" autocomplete="off" aria-describedby="where">
+    {{template "credential" .}}
+    <div class="buttons">
+      <button type="submit">Create passkey</button>
+    </div>
+  </form>{{template "script"}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "approve"}}{{template "top" .}}
+  {{if .Lines}}<div class="what">{{range .Lines}}<p>{{.}}</p>{{end}}</div>{{end}}
+  <form method="POST" action="/approve"{{if .Ask}} data-passkey="get" data-ask="{{.Ask}}"{{end}}>
+    <input type="hidden" name="code" value="{{.Code}}">
+    <input type="hidden" name="do" value="approve">
+    {{if .Ask}}<input type="hidden" name="token" value="{{.Token}}">{{end}}
+    {{template "credential" .}}
+    <div class="buttons">
+      <button class="no" type="submit" form="deny" value="deny">Deny</button>
+      <button type="submit">Approve</button>
+    </div>
   </form>
+  <form id="deny" method="POST" action="/approve">
+    <input type="hidden" name="code" value="{{.Code}}">
+    <input type="hidden" name="do" value="deny">
+  </form>
+  <p class="note" style="margin-top:20px">Nothing is done until you approve it. The time for that ends at {{.Until}}, server time.</p>{{if .Ask}}{{template "script"}}{{end}}
 </main>
 </body>
 </html>{{end}}`))
 
-func (o *oauthServer) renderConsent(w http.ResponseWriter, c oauthClient, redirectURI, challenge, state, errMsg string) {
-	o.renderConsentStatus(w, http.StatusOK, c, redirectURI, challenge, state, errMsg)
+//go:embed passkey.js
+var passkeyScript []byte
+
+func handleScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(passkeyScript)
 }
 
-func (o *oauthServer) renderConsentStatus(w http.ResponseWriter, status int, c oauthClient, redirectURI, challenge, state, errMsg string) {
+func (o *oauthServer) renderConsent(w http.ResponseWriter, c oauthClient, redirectURI, challenge, state, errMsg string) {
 	name := c.ClientName
 	if name == "" {
 		name = "an app"
@@ -110,7 +162,12 @@ func (o *oauthServer) renderConsentStatus(w http.ResponseWriter, status int, c o
 		q.Set("state", state)
 	}
 	no.RawQuery = q.Encode()
-	renderPage(w, status, "consent", map[string]any{
+	keys, ok := o.havePasskeys(w)
+	if !ok {
+		return
+	}
+	csrf := o.issueCSRF(c.ClientID, redirectURI, challenge, state)
+	renderPage(w, http.StatusOK, "consent", map[string]any{
 		"Title":         "Connect " + name + " to this server?",
 		"Fixes":         o.policy.AllowMutate,
 		"Destructive":   o.policy.AllowDestructive,
@@ -120,9 +177,24 @@ func (o *oauthServer) renderConsentStatus(w http.ResponseWriter, status int, c o
 		"Cancel":        no.String(),
 		"CodeChallenge": challenge,
 		"State":         state,
-		"CSRF":          o.issueCSRF(c.ClientID, redirectURI, challenge, state),
+		"CSRF":          csrf,
+		"Ask":           askPasskey(keys, csrf),
 		"Err":           errMsg,
 	})
+}
+
+// havePasskeys are the owner's, or a page that says why nobody gets in.
+func (o *oauthServer) havePasskeys(w http.ResponseWriter) (Passkeys, bool) {
+	keys, err := o.passkeys()
+	switch {
+	case err != nil:
+		o.renderNotice(w, http.StatusServiceUnavailable, "opsie can't read its passkeys", "Nothing was approved. Remove them in opsie on your server, under Settings, MCP, Passkeys, and add a new one.")
+	case len(keys.Keys) == 0:
+		o.renderNotice(w, http.StatusServiceUnavailable, "Add a passkey first", "Open opsie on your server and go to Settings, MCP, Passkeys. Then go back to the app and connect again.")
+	default:
+		return keys, true
+	}
+	return keys, false
 }
 
 // renderNotice says why there's nothing to approve.
@@ -142,7 +214,7 @@ func renderPage(w http.ResponseWriter, status int, page string, data map[string]
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	// No form-action: browsers hold the redirect back to the client to it.
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	_ = pages.ExecuteTemplate(w, page, data)
 }

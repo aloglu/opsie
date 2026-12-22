@@ -17,7 +17,6 @@ import (
 	"github.com/aloglu/opsie/internal/health"
 	"github.com/aloglu/opsie/internal/metrics"
 	"github.com/aloglu/opsie/internal/priv"
-	"github.com/aloglu/opsie/internal/speedtest"
 	"github.com/aloglu/opsie/internal/systemd"
 	tea "github.com/aloglu/opsie/internal/term"
 )
@@ -46,7 +45,7 @@ func TestWhatIsTypedIsChecked(t *testing.T) {
 		"whole:1:100":    {[]string{"1", "100"}, []string{"0", "101", "3.5", "1e1", "nan"}},
 		"timezone":       {nil, []string{"Atlantis"}},
 		"text":           {[]string{"anything"}, []string{""}},
-		"passphrase":     {[]string{"long enough to be one"}, []string{"short"}},
+		"webaddress":     {[]string{"https://mcp.example.com", "https://mcp.example.com/"}, []string{"http://mcp.example.com", "mcp.example.com", "https://mcp.example.com/mcp"}},
 		"something else": {[]string{"anything"}, nil},
 	} {
 		for _, v := range c.good {
@@ -208,22 +207,14 @@ func TestWhatComesIn(t *testing.T) {
 		t.Errorf("%+v", m.agents.list)
 	}
 
-	// A test that's running keeps its results to itself until it ends.
-	m.net.test = &speedtest.Test{}
+	// While a test runs, what was read before it doesn't take its place.
+	m.runSpeedTest(speedFix)
 	had := len(m.net.results)
 	m.Update(netMsg{ifaces: []metrics.Interface{{Name: "eth9"}}})
 	if len(m.net.results) != had || len(m.net.ifaces) != 1 {
 		t.Errorf("%+v", m.net)
 	}
-	m.Update(speedMsg{results: []speedtest.Result{{Down: 8e8, Up: 4e7, Ping: 12 * time.Millisecond}}})
-	if m.net.test != nil || !strings.Contains(m.flash.text, "↓ 800 Mbps") || len(m.net.results) != 1 {
-		t.Errorf("after a test: %q, %+v", m.flash.text, m.net.results)
-	}
-	m.net.test = &speedtest.Test{}
-	m.Update(speedMsg{err: errors.New("no way out")})
-	if m.net.err != "no way out" || m.flash.kind != flashError {
-		t.Errorf("after one that failed: %+v", m.flash)
-	}
+	m.dropJob(m.speedJob())
 
 	m.appSizes = map[string]appSize{"site": {loading: true}}
 	m.Update(appSizeMsg{project: "site", bytes: 5 << 30})
@@ -303,7 +294,7 @@ func TestWhereTheMemoryIs(t *testing.T) {
 			total += p.Part
 		}
 	}
-	if math.Abs(total-1) > 1e-9 || !slices.Equal(names, []string{"processes", "files in memory", "kernel", "cache", "free", "swap"}) || c.Name != "Where it is" {
+	if math.Abs(total-1) > 1e-9 || !slices.Equal(names, []string{"processes", "files in memory", "kernel", "cache", "free", "swap"}) || c.Name != "Breakdown" {
 		t.Errorf("%s: %q, together %v", c.Name, names, total)
 	}
 	if swap := c.Parts[5]; (swap.Level == design.Warn) != (m.snap.Swap.Percent >= m.env.Config.Thresholds.SwapWarn) {
@@ -311,7 +302,7 @@ func TestWhereTheMemoryIs(t *testing.T) {
 	}
 	m.switchTab(tabMemory)
 	m.travelTo(m.now.Add(-5 * time.Hour))
-	if c = m.memoryCharts()[1]; c.Name != "Where it is now" {
+	if c = m.memoryCharts()[1]; c.Name != "Breakdown now" {
 		t.Errorf("away from now it's %q", c.Name)
 	}
 }

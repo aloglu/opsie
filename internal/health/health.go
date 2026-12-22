@@ -486,16 +486,16 @@ func reboot(f facts.Facts) Result {
 		}
 		r := Result{ID: "reboot", Status: Info, Title: "Restart", Summary: "set for " + when,
 			Detail: []string{"The server restarts at " + at.Local().Format("15:04 on Mon 2 Jan") + ". New logins are refused for the five minutes before."},
-			Fixes:  PowerFixes(f)}
-		if f.Scheduled.Mode == "poweroff" {
-			r.Summary = "shuts down at " + when
-			r.Detail = []string{"The server shuts down at " + at.Local().Format("15:04 on Mon 2 Jan") + ". New logins are refused for the five minutes before. " + offForGood}
+			Fixes:  RestartFixes(f)}
+		if f.Scheduled.Off() {
+			r.Title, r.Fixes = "Shutdown", ShutdownFixes(f)
+			r.Detail = []string{"The server shuts down at " + at.Local().Format("15:04 on Mon 2 Jan") + ". New logins are refused for the five minutes before. " + OffForGood}
 		}
 		return r
 	}
 	if !f.RebootRequired {
 		return Result{ID: "reboot", Status: OK, Title: "Restart", Summary: "not needed",
-			Detail: []string{"No installed update is waiting for a restart."}, Fixes: PowerFixes(f)}
+			Detail: []string{"No installed update is waiting for a restart."}, Fixes: RestartFixes(f)}
 	}
 	detail := []string{"Updates were installed that only take effect after a restart, usually a new kernel or system library."}
 	if len(f.RebootPackages) > 0 {
@@ -509,7 +509,7 @@ func reboot(f facts.Facts) Result {
 	return Result{
 		ID: "reboot", Status: Warn, Title: "Restart", Summary: summary, Detail: detail,
 		Says: "The server needs a restart", Over: "The server no longer needs a restart",
-		Fixes: PowerFixes(f),
+		Fixes: RestartFixes(f),
 	}
 }
 

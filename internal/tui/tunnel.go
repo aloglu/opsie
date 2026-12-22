@@ -122,7 +122,7 @@ func (m *Model) tunnelDetail(name string, b *detailBuilder) detail {
 		b.text("Short drops are normal: cloudflared keeps several connections and reconnects on its own.", t.subtle)
 	}
 	for _, o := range tn.Origins {
-		if health.OriginDown(o, m.facts.Sites) {
+		if health.OriginDown(o, tn, m.facts) {
 			b.text(o.Host+": "+o.Error+".", t.warnText)
 		}
 	}
@@ -134,7 +134,7 @@ func (m *Model) tunnelDetail(name string, b *detailBuilder) detail {
 	}
 	m.tail("tunnel:"+tn.Name, b)
 	fixes := health.TunnelFixes(tn)[1:] // not "Open tunnel": it's open
-	return detail{title: "Tunnel", headline: headline(t, st, word, summary), body: b.body, fixes: fixes, links: links, linksTitle: "Leads to"}
+	return detail{title: "Tunnel", headline: headline(t, st, word, summary), body: b.body, fixes: fixes, links: links, linksTitle: "Sites"}
 }
 
 func humanCount(n uint64) string {
@@ -173,14 +173,18 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 			}
 		}
 		b.opens("App", app+" · "+health.ContainerStatus(c, m.now), target)
-		if c.State != "running" {
-			st, word = health.Crit, "app stopped"
+		switch {
+		case m.facts.RouteOff(r):
+			st, word = health.Info, "app stopped"
+			b.text(app+" was stopped, so this address shows an error page. opsie doesn't alert about it, and visits it again once the app runs.", t.subtle)
+		case c.State != "running":
+			st, word = health.Crit, notRunning(c)
 			b.text(app+" isn't running, so this address shows an error page.", t.dangerText)
 		}
 	} else if r.Target() != "" {
 		b.text("opsie can't tell which app this is; it isn't a container name here.", t.subtle)
 	}
-	if site, ok := m.site("https://" + r.Host + r.Path); ok {
+	if site, ok := m.site("https://" + r.Host + r.Path); ok && !m.facts.RouteOff(r) {
 		m.siteFacts(site, b)
 		fixes = append(fixes, m.siteChart(site, b)...)
 		if !site.Up() {
@@ -191,7 +195,7 @@ func (m *Model) routeDetail(id string, b *detailBuilder) detail {
 		when := human.Duration(m.now.Sub(o.Last)) + " ago"
 		b.kv("Failed", fmt.Sprintf("%s in 24h · last %s", human.Plural(o.Count, "request", "requests"), when))
 		style := t.subtle
-		if health.OriginDown(o, m.facts.Sites) {
+		if health.OriginDown(o, tn, m.facts) {
 			style = t.warnText
 			if st == health.OK {
 				st, word = health.Warn, "down"
