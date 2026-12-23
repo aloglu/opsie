@@ -36,6 +36,8 @@ type Container struct {
 	Restarts int       `json:"restarts"`
 	Policy   string    `json:"policy,omitempty"`
 	Ports    []string  `json:"ports,omitempty"`
+	// Aliases are the other names it answers to on its networks.
+	Aliases []string `json:"aliases,omitempty"`
 	// Compose labels.
 	Project     string `json:"project,omitempty"`
 	Service     string `json:"service,omitempty"`
@@ -173,7 +175,8 @@ func ParseInspect(out []byte) ([]Container, error) {
 		LogPath         string
 		HostsPath       string
 		NetworkSettings struct {
-			Ports map[string][]struct{ HostIp, HostPort string }
+			Ports    map[string][]struct{ HostIp, HostPort string }
+			Networks map[string]struct{ Aliases, DNSNames []string }
 		}
 		Mounts []struct{ Type, Name, Source, Destination, Driver string }
 	}
@@ -212,6 +215,15 @@ func ParseInspect(out []byte) ([]Container, error) {
 		}
 		sort.Strings(c.Ports)
 		c.Ports = slices.Compact(c.Ports)
+		for _, n := range r.NetworkSettings.Networks {
+			for _, a := range slices.Concat(n.Aliases, n.DNSNames) {
+				if a != c.Name && a != c.Service && !strings.HasPrefix(c.ID, a) {
+					c.Aliases = append(c.Aliases, a)
+				}
+			}
+		}
+		slices.Sort(c.Aliases)
+		c.Aliases = slices.Compact(c.Aliases)
 		list = append(list, c)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })

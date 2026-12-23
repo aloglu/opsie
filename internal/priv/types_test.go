@@ -28,6 +28,9 @@ func TestParseInspect(t *testing.T) {
 		web.Policy != "unless-stopped" || web.ConfigFiles == "" || len(web.Ports) != 1 || web.Ports[0] != "127.0.0.1:8040 → 3000/tcp" {
 		t.Errorf("wiki: %+v", web)
 	}
+	if len(web.Aliases) != 1 || web.Aliases[0] != "wiki-proxy" {
+		t.Errorf("its other names are %q", web.Aliases)
+	}
 }
 
 func TestParseStats(t *testing.T) {

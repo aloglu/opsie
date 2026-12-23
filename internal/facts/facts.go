@@ -129,7 +129,15 @@ func (f Facts) RouteContainer(r priv.Route) (priv.Container, bool) {
 			return c, true
 		}
 	}
-	return priv.Container{}, false
+	// Several can share an alias, so that one takes over from another: then
+	// it's the one that's running.
+	var found priv.Container
+	for _, c := range f.Containers {
+		if slices.Contains(c.Aliases, target) && (found.Name == "" || found.State != "running") {
+			found = c
+		}
+	}
+	return found, found.Name != ""
 }
 
 // RoutesTo are the tunnel routes that lead to an app or a container.

@@ -1,6 +1,7 @@
 package health
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,5 +74,35 @@ func TestSiteOfAStoppedApp(t *testing.T) {
 	f.Sites[0].At = now.Add(5 * time.Minute)
 	if _, site, tunnel, _ := check(f); site.Status != Crit || tunnel.Status != Warn || !strings.Contains(tunnel.Summary, "down") {
 		t.Errorf("still not answering: %+v, %+v", site, tunnel)
+	}
+}
+
+// The same goes for an app that the tunnel reaches by another name it has on
+// their network. Where two share that name, it's off only if neither runs.
+func TestSiteOfAStoppedAppByItsAlias(t *testing.T) {
+	now := time.Now()
+	f := pausedFacts(now)
+	f.Paused = nil
+	f.Sites[0].BadSince = now.Add(-10 * time.Minute)
+	f.Tunnels[0].Routes[0].Service = "http://wiki-proxy:3000"
+	status := func() Status {
+		r, _ := find(Evaluate(Readings{Snap: metrics.Snapshot{Cores: 1}, HaveSnap: true, Facts: f, HaveFacts: true, Thresholds: config.Default().Thresholds,
+			Sites: config.Sites{Check: true, SlowSeconds: 5, AlertAfterMinutes: 2}}), "site:https://wiki.example.com")
+		return r.Status
+	}
+	f.Containers[0].Stopped = true
+	if status() != Crit {
+		t.Error("nothing leads there, and that it's down isn't told")
+	}
+	f.Containers[0].Aliases = []string{"wiki-proxy"}
+	if status() == Crit || len(f.SitesOff()) != 1 {
+		t.Errorf("it's told as down, though its app was stopped: %v", f.SitesOff())
+	}
+	for _, at := range []int{0, len(f.Containers)} {
+		g := f
+		g.Containers = slices.Insert(slices.Clone(f.Containers), at, priv.Container{Name: "wiki-2", Project: "wiki", State: "running", Aliases: []string{"wiki-proxy"}})
+		if off := g.SitesOff(); len(off) != 0 {
+			t.Errorf("one that shares its name runs, and %v is off", off)
+		}
 	}
 }

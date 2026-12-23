@@ -427,7 +427,8 @@ type networkArgs struct {
 func (s *Server) toolNetworkStatus(ctx context.Context, _ *sdk.CallToolRequest, args networkArgs) (*sdk.CallToolResult, any, error) {
 	cfg := s.currentConfig()
 	snap := s.collectMetrics(ctx)
-	f := s.gatherer.GatherDomains(ctx, s.admin, s.adminErr, s.user, facts.DomainTunnel)
+	// The containers say which sites are off because their app was stopped.
+	f := s.gatherer.GatherDomains(ctx, s.admin, s.adminErr, s.user, facts.DomainTunnel|facts.DomainDocker)
 	out := map[string]any{
 		"admin_available": f.Admin.Available,
 		"traffic":         snap.Net,
@@ -440,7 +441,11 @@ func (s *Server) toolNetworkStatus(ctx context.Context, _ *sdk.CallToolRequest, 
 		checkSites = *args.CheckSites
 	}
 	if checkSites {
-		targets := sites.Targets(f.Tunnels, f.SitesOff(), cfg.Sites.Extra)
+		off := f.SitesOff()
+		if len(off) > 0 {
+			out["sites_of_stopped_apps"] = off
+		}
+		targets := sites.Targets(f.Tunnels, off, cfg.Sites.Extra)
 		if len(targets) > 0 {
 			out["sites"] = sites.Check(ctx, targets, sites.Options{Every: cfg.Sites.Visit(), Slow: cfg.Sites.Slow()})
 		}

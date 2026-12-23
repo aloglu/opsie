@@ -699,3 +699,28 @@ func TestReadingsAreOfNow(t *testing.T) {
 		t.Errorf("right after: %d readings; want the last one", reads)
 	}
 }
+
+// The site of an app that was stopped isn't visited, and so isn't said to be
+// down: it's named as what it is.
+func TestNetworkStatusKnowsStoppedApps(t *testing.T) {
+	fc := &fakeCaller{alive: true, answers: map[string]any{
+		"docker.list":   []priv.Container{{Name: "wiki", State: "exited", Stopped: true, Aliases: []string{"wiki-proxy"}}},
+		"tunnel.status": []priv.Tunnel{{Name: "cloudflared", Running: true, Routes: []priv.Route{{Host: "wiki.example.invalid", Service: "http://wiki-proxy:3000"}}}},
+	}}
+	srv := New(context.Background(), Options{Env: testEnv(t), Caller: fc, Policy: ops.ReadOnly})
+	defer srv.Close()
+	res, err := connectInMemory(t, srv).CallTool(context.Background(), &sdk.CallToolParams{Name: "network_status", Arguments: map[string]any{"check_sites": true}})
+	if err != nil || res.IsError {
+		t.Fatalf("network_status failed: err=%v res=%+v", err, res)
+	}
+	var out struct {
+		Sites []any    `json:"sites"`
+		Off   []string `json:"sites_of_stopped_apps"`
+	}
+	if err := json.Unmarshal([]byte(res.Content[0].(*sdk.TextContent).Text), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sites) != 0 || len(out.Off) != 1 || out.Off[0] != "https://wiki.example.invalid" {
+		t.Errorf("it says %+v", out)
+	}
+}

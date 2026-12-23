@@ -46,6 +46,16 @@
      }
     ],
     "5432/tcp": null
+   },
+   "Networks": {
+    "edge": {
+     "Aliases": ["wiki", "wiki-proxy"],
+     "DNSNames": ["wiki", "wiki-proxy", "6b38d80f9266"]
+    },
+    "wiki_default": {
+     "Aliases": null,
+     "DNSNames": null
+    }
    }
   }
  },

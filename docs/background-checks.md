@@ -29,7 +29,7 @@ To avoid noisy notifications:
 - If a check cannot run, opsie does not report its earlier issues as recovered.
 - If Docker is enabled but does not respond, opsie sends one alert for Docker instead of one for each app.
 - While a backup has an app stopped, opsie does not alert about that app, its sites, or its tunnel. If they are still down 2 minutes after the backup, opsie alerts as usual. The same applies while a scheduled update has an app stopped.
-- If you stop an app, opsie does not alert about its site and does not visit it until the app runs again. This works for sites that a Cloudflare Tunnel leads to a container on this server. If the app crashes, or its container is removed (`docker compose down`), opsie alerts as usual.
+- If you stop an app, opsie does not alert about its site and does not visit it until the app runs again. This works for sites that a Cloudflare Tunnel leads to a container on this server, by its name, its Compose service, or a network alias. If the app crashes, or its container is removed (`docker compose down`), opsie alerts as usual.
 - [Scheduled updates](docker.md#scheduled-updates) send one message a night, and only if there is something to tell.
 
 ## What an alert looks like
