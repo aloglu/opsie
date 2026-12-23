@@ -1,6 +1,7 @@
 package design
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -47,12 +48,24 @@ func (f *frame) detailPage(bottom int) {
 	f.Right(f.W-2, row, "✕", ink, true)
 	f.Tap(f.W-7, 0, 7, row+1, Close, "")
 
-	room := bottom - high - way
+	// An empty row over the way out keeps it apart from what's above it.
+	room := bottom - high - way - 1
 	figs := f.figureRows(t, f.W, room)
+	if figs > 0 && 1+f.body(f.W-2*bleed, f.pal.Ground, t, 0, figs, 2).H > room-figs {
+		figs = figs / 6 * 5 // a row less for each, for more of what's under them
+	}
 	if figs > 0 {
 		f.figures(0, high, f.W, figs, t.Charts)
 	}
-	f.detail(0, high+figs, f.W, room-figs, 2, figs, f.pal.Ground, t)
+	if n, to := f.detail(0, high+figs, f.W, room-figs, 2, figs, f.pal.Ground, t); to > 0 {
+		// In the empty row, so nothing moves for it.
+		say := "more ↓"
+		if n > 0 {
+			say = strconv.Itoa(n) + " " + say
+		}
+		f.Text((f.W-Width(say))/2, bottom-way-1, say, f.pal.Soft, false)
+		f.Tap(0, bottom-way-1, f.W, 1, ScrollTo, strconv.Itoa(to))
+	}
 
 	// The way out is always in the same place, and always as big. What the
 	// charts show is beside it: a phone has no line of keys for that.
@@ -239,14 +252,20 @@ func (f *frame) jumps(x, y, more int, t *Detail, ink RGB) {
 	f.Tap(x+3+w/2, y, w-w/2+5, 1+more, Jump, "next")
 }
 
-// detail is what's under the head, h rows of it and the first of them empty:
+// detail is what's under the head, h rows of it and the first of them empty,
+// or on a phone the design's if charts come first (see Design.Inside):
 // what there is to say, and what can be done. That's always in sight and the
 // rest scrolls, unless there's so little room, or so much to do, that all of
 // it has to scroll. On a phone it always does. figs is how tall the readings
 // over it are.
-func (f *frame) detail(x, y, w, h, pad, figs int, ground RGB, t *Detail) {
+//
+// If there's more under what's in sight, to is the row to scroll to for the
+// next of it, and more how many choices are there.
+func (f *frame) detail(x, y, w, h, pad, figs int, ground RGB, t *Detail) (more, to int) {
 	iw := w - 2*pad
-	y, h = y+1, h-1
+	if !f.Phone || t.Brief || len(t.About) > 0 || len(t.Charts) == 0 {
+		y, h = y+1, h-1
+	}
 	each, foot := 1, 0
 	if len(t.Choices) > 0 {
 		foot = choiceRows(t.Choices, 1)
@@ -256,7 +275,7 @@ func (f *frame) detail(x, y, w, h, pad, figs int, ground RGB, t *Detail) {
 			bare := *t
 			bare.Choices = nil
 			each = 3
-			if left := h - f.body(iw, ground, &bare, 0, figs, 1).H - 1; choiceRows(t.Choices, 3) > left {
+			if left := h - f.body(iw, ground, &bare, 0, figs, 1).H - 1; bigRows(t.Choices, w, 3) > left {
 				each = 2
 			}
 		}
@@ -291,6 +310,31 @@ func (f *frame) detail(x, y, w, h, pad, figs int, ground RGB, t *Detail) {
 	f.paste(body.Canvas, f.out.Inside, x+pad-bleed, y, min(room, body.H-f.out.Inside))
 	f.keep(body.targets, f.out.Inside, x+pad-bleed, y, room)
 	f.bar(x+w-1, y, room, body.H, f.out.Inside)
+
+	end := f.out.Inside + room
+	if f.out.Inside == f.out.Most {
+		return 0, 0
+	}
+	if f.Phone && len(t.Choices) > 0 {
+		// Those with text that's out of sight. What's under the last one's
+		// text is nothing to scroll for.
+		tops := bigTops(t.Choices, w, each)
+		first := body.H - bigRows(t.Choices, w, each)
+		for i, c := range t.Choices {
+			last := first + tops[i] + each/2
+			if each > 1 && !c.besides(w) {
+				last++
+			}
+			if last >= end {
+				more++
+			}
+		}
+		if more == 0 {
+			return 0, 0
+		}
+	}
+	// Two rows stay, to see where it goes on.
+	return more, min(f.out.Inside+max(room-2, 1), f.out.Most)
 }
 
 // bleed is how far the bands of lists reach out on both sides of what's in
@@ -354,7 +398,15 @@ func (f *frame) body(w int, ground RGB, t *Detail, room, figs, each int) *Pen {
 	}
 	if len(t.Charts) > 0 {
 		gap()
-		y = f.d.Inside(p, y, charts, t.Charts, t.Moment)
+		if f.Phone {
+			// From edge to edge, as on its pages.
+			add(y)
+			y = f.d.Inside(out, y, charts, t.Charts, t.Moment)
+			p.grow(y)
+			done = y
+		} else {
+			y = f.d.Inside(p, y, charts, t.Charts, t.Moment)
+		}
 	}
 	if len(t.Facts) > 0 {
 		gap()
@@ -559,6 +611,14 @@ func choiceRows(list []Choice, each int) int {
 
 // choiceList is what can be done, in its groups, over the whole width of p.
 func (f *frame) choiceList(p *Pen, y, each int, t *Detail) {
+	if f.Phone {
+		lit := t.Picked
+		if t.Lit != "" {
+			lit = -1
+		}
+		f.bigList(p, y, each, t.Choices, lit, PressButton)
+		return
+	}
 	p.grow(y + choiceRows(t.Choices, each))
 	names := 0
 	for _, c := range t.Choices {
@@ -569,16 +629,12 @@ func (f *frame) choiceList(p *Pen, y, each int, t *Detail) {
 			y++
 		}
 		on := t.Lit == "" && i == t.Picked
-		if f.Phone {
-			f.bigChoice(p, y, each, i, c, on)
-		} else {
-			back := f.pal.Foot
-			if i%2 == 0 {
-				back = Mix(f.pal.Panel, f.pal.Foot, .55) // so that each row stands apart
-			}
-			p.Rect(0, y, p.W, each, back)
-			f.choiceRow(p, 0, y, p.W, c, on, 1, max(choiceSayCard, names+8))
+		back := f.pal.Foot
+		if i%2 == 0 {
+			back = Mix(f.pal.Panel, f.pal.Foot, .55) // so that each row stands apart
 		}
+		p.Rect(0, y, p.W, each, back)
+		f.choiceRow(p, 0, y, p.W, c, on, 1, max(choiceSayCard, names+8))
 		p.Tap(0, y, p.W, each, PressButton, c.Key)
 		if on {
 			p.picked = [2]int{y, y + each}

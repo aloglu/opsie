@@ -50,12 +50,13 @@ func (f *frame) act(end int, a *Act) {
 	if !f.Phone || a.Stage == Asking {
 		f.dim(Choose, a.Choices[0].Key)
 	}
-	each, foot := f.actChoiceRows(len(a.Choices), end-y)
+	each, foot := f.actChoiceRows(a.Choices, end-y)
 	most := foot
 	if spare := actChoices - len(a.Choices); spare > 0 && !f.Phone {
 		most += spare
 	} else if spare > 1 {
-		most += (spare - 1) * each // they're big
+		// They're big. What of it is said in a row of its own is within this.
+		most = max(most, (len(a.Choices)+spare-1)*each)
 	}
 	prints := a.Prints || len(a.Output) > 0
 	shown := prints && a.Stage != Asking
@@ -108,7 +109,10 @@ func (f *frame) act(end int, a *Act) {
 	}
 	below := 1 // over the choices
 	if size.head+gap+below+foot >= end-y {
-		foot, gap, below = len(a.Choices)*each, 0, 0
+		gap, below = 0, 0
+		if !f.Phone {
+			foot = len(a.Choices) * each
+		}
 	}
 	if f.Phone && a.Stage == Asking && size.step > 1 {
 		// What each step does is under its name, if there's room for that.
@@ -386,12 +390,13 @@ func (f *frame) outputInto(p *Pen, y, w, rows int, list []outRow) {
 	p.grow(y + rows)
 }
 
-// actChoiceRows is how tall each of n choices is, and all of them with the
-// empty rows round them. A phone's are big where there's room.
-func (f *frame) actChoiceRows(n, most int) (each, all int) {
+// actChoiceRows is how tall each choice is, and all of them with the empty
+// rows round them. A phone's are big where there's room.
+func (f *frame) actChoiceRows(list []Choice, most int) (each, all int) {
+	n := len(list)
 	if f.Phone {
 		each = min(max(most/2/n, 1), 3)
-		return each, n * each
+		return each, bigRows(list, f.W, each)
 	}
 	if f.Short {
 		return 1, n + 1
@@ -401,9 +406,11 @@ func (f *frame) actChoiceRows(n, most int) (each, all int) {
 
 // choices are what can be done, under each other, each with what comes of it.
 func (f *frame) choices(x, y, w, h, each, side int, a *Act) {
-	if !f.Phone {
-		f.Rect(x, y, w, h, f.pal.Foot)
+	if f.Phone {
+		f.bigList(f.Pen, y, each, a.Choices, a.Picked, Choose)
+		return
 	}
+	f.Rect(x, y, w, h, f.pal.Foot)
 	x, w = x+side, w-2*side
 	y += (h - len(a.Choices)*each) / 2
 	keys, names := 4, 0
@@ -412,11 +419,7 @@ func (f *frame) choices(x, y, w, h, each, side int, a *Act) {
 	}
 	for i, c := range a.Choices {
 		f.Tap(x, y, w, each, Choose, c.Key)
-		if on := i == a.Picked; f.Phone {
-			f.bigChoice(f.Pen, y, each, i, c, on)
-		} else {
-			f.choiceRow(f.Pen, x, y, w, c, on, keys, max(choiceSay, keys+names+7))
-		}
+		f.choiceRow(f.Pen, x, y, w, c, i == a.Picked, keys, max(choiceSay, keys+names+7))
 		y += each
 	}
 }
@@ -444,9 +447,84 @@ func (f *frame) choiceRow(p *Pen, x, y, w int, c Choice, on bool, keys, say int)
 	}
 }
 
-// bigChoice is one on a phone, big enough for a thumb.
-func (f *frame) bigChoice(p *Pen, y, h, i int, c Choice, on bool) {
-	const pad = 3
+// A phone's choices are blocks as wide as the way out under them, big enough
+// for a thumb and with the text in the middle. Each is 3 rows tall, or 2 where
+// there's less room. Nothing is in the middle of 2 rows, so those start and end
+// in the middle of one: half a row, the text, and half a row.
+const (
+	bigEdge = 1 // what's free at both sides of them
+	bigPad  = 3 // where their text starts, and ends on the other side
+)
+
+// besides reports whether what comes of a choice has room beside its name, on
+// a page w wide.
+func (c Choice) besides(w int) bool {
+	return bigPad+Width(c.Label)+2+c.says() <= w-bigPad
+}
+
+// says is how wide what comes of it is, with its tag.
+func (c Choice) says() int {
+	n := Width(c.Tag) + Width(c.Say)
+	if c.Tag != "" && c.Say != "" {
+		n += Width(" · ")
+	}
+	return n
+}
+
+// bigHigh is how tall one is: a row more than each if what comes of it is
+// under its name.
+func bigHigh(c Choice, w, each int) int {
+	if each > 1 && !c.besides(w) {
+		return each + 1
+	}
+	return each
+}
+
+// bigTops is the row each of them starts in, with an empty one between groups,
+// and after those the one they end in.
+func bigTops(list []Choice, w, each int) []int {
+	tops, n := make([]int, 0, len(list)+1), 0
+	for i, c := range list {
+		if i > 0 && c.Group != list[i-1].Group {
+			n++
+		}
+		tops = append(tops, n)
+		n += bigHigh(c, w, each)
+	}
+	return append(tops, n)
+}
+
+// bigRows is how many rows they all take.
+func bigRows(list []Choice, w, each int) int {
+	n := bigTops(list, w, each)[len(list)]
+	if each == 2 {
+		n++ // half a row over them, and half a row under them
+	}
+	return n
+}
+
+// bigList draws them from row y on, over the whole width of p.
+func (f *frame) bigList(p *Pen, y, each int, list []Choice, picked int, do Do) {
+	p.grow(y + bigRows(list, p.W, each))
+	tops, from := bigTops(list, p.W, each), y
+	for i, c := range list {
+		y := from + tops[i]
+		h := bigHigh(c, p.W, each)
+		last := i == len(list)-1 || list[i+1].Group != c.Group
+		f.bigChoice(p, y, h, each, i, c, i == picked, last)
+		tall := h
+		if each == 2 && last {
+			tall++
+		}
+		p.Tap(0, y, p.W, tall, do, c.Key)
+		if i == picked {
+			p.picked = [2]int{y, y + tall}
+		}
+	}
+}
+
+// bigChoice is one of them, h rows of the list. The last of a group ends it.
+func (f *frame) bigChoice(p *Pen, y, h, each, i int, c Choice, on, last bool) {
 	back := f.pal.Button
 	if i%2 == 0 {
 		back = Mix(back, f.pal.Panel, .35) // so that each stands apart
@@ -456,27 +534,50 @@ func (f *frame) bigChoice(p *Pen, y, h, i int, c Choice, on bool) {
 		back, quiet = f.pal.Pick, Mix(f.pal.OnPick, f.pal.Pick, .1)
 		ink, tag = Readable(f.pal.option(c.Tone, f.pal.OnPick), back), Readable(tag, back)
 	}
-	p.Rect(0, y, p.W, h, back)
-	if edge, ok := f.pal.Edge(c.Tone); ok {
-		p.Rect(0, y, 1, h, edge)
+	fill := func(x, w int, color RGB) {
+		if each != 2 {
+			p.Rect(x, y, w, h, color)
+			return
+		}
+		for i := range w {
+			p.Half(x+i, y, true, color)
+		}
+		p.Rect(x, y+1, w, h-1, color)
+		// Its last half row is over the first of the next one, or the end.
+		for i := range w {
+			if cell := p.at(x+i, y+h); cell != nil && last {
+				under := cell.bg
+				p.Rect(x+i, y+h, 1, 1, color)
+				p.Half(x+i, y+h, true, under)
+			} else if cell != nil {
+				p.Rect(x+i, y+h, 1, 1, color)
+			}
+		}
 	}
-	row := y + (h-1)/2
-	at := p.Text(pad, row, Fit(c.Label, p.W-2*pad), ink, true) + 2
-	say := c.Say
-	if c.Tag != "" && say != "" {
-		say = " · " + say
+	edge, ok := f.pal.Edge(c.Tone)
+	if !ok {
+		edge = back
 	}
-	long := Width(c.Tag) + Width(say)
+	fill(bigEdge, 1, edge)
+	fill(bigEdge+1, p.W-2*bigEdge-1, back)
+
+	row := y + each/2
+	p.Text(bigPad, row, Fit(c.Label, p.W-2*bigPad), ink, true)
+	at := p.W - bigPad - c.says()
 	switch {
-	case long <= p.W-2-at:
-		at = p.W - 2 - long
-	case h >= 2:
-		at, row = pad, row+1
+	case c.besides(p.W):
+	case each > 1:
+		at, row = bigPad, row+1
 	default:
 		return
 	}
-	at = p.Text(at, row, c.Tag, tag, true)
-	p.Text(at, row, Fit(say, p.W-pad-at+1), quiet, false)
+	if c.Tag != "" {
+		at = p.Text(at, row, c.Tag, tag, true)
+		if c.Say != "" {
+			at = p.Text(at, row, " · ", quiet, false)
+		}
+	}
+	p.Text(at, row, Fit(c.Say, p.W-bigPad-at), quiet, false)
 }
 
 // option is the color of the name of a choice. What it does is said at its

@@ -1327,6 +1327,172 @@ func TestColorsStayOnWhatIsSelected(t *testing.T) {
 	}
 }
 
+// A phone's choices are blocks with their text in the middle, on a card and on
+// an action's screen, also where they're so low that a block starts and ends
+// within a row. The way out of a card is apart from what's over it.
+func TestPhoneChoicesAreInTheMiddle(t *testing.T) {
+	for _, d := range Designs {
+		halves := 0
+		for _, w := range []int{34, 46, 55, 70} {
+			for h := 24; h <= 60; h += 3 {
+				for name, make := range map[string]func() *design.Screen{"card": card, "act": func() *design.Screen { return asked(sheet()) }} {
+					s := make()
+					list, do := []design.Choice(nil), design.PressButton
+					if s.Act != nil {
+						list, do = s.Act.Choices, design.Choose
+						s.Act.Picked = -1
+					} else {
+						list = s.Detail.Choices
+						s.Detail.Picked = -1
+					}
+					out := design.Draw(d, w, h, s, design.View{})
+					rows := glyphs(out.Text)
+					// The color of each half row, in a column within the blocks
+					// that has no text.
+					const x = 2
+					half := func(i int) design.RGB {
+						if g := rows[i/2][x]; g.r == '▀' && i%2 == 0 {
+							return g.ink
+						}
+						return rows[i/2][x].bed
+					}
+					for _, c := range list {
+						i := slices.IndexFunc(out.Targets, func(g design.Target) bool { return g.Do == do && g.ID == c.Key && g.H < 8 }) // and not what's round a question
+						if i < 0 || out.Most > 0 {
+							continue // out of sight, or cut
+						}
+						at := fmt.Sprintf("%s, %s at %dx%d, %s", d.Name(), name, w, h, c.Label)
+						first, last := -1, -1
+						for y := out.Targets[i].Y; y < out.Targets[i].Y+out.Targets[i].H; y++ {
+							if slices.ContainsFunc(rows[y], func(g glyph) bool { return g.r != ' ' && g.r != '▀' }) {
+								if last = y; first < 0 {
+									first = y
+								}
+							}
+						}
+						if first < 0 {
+							t.Errorf("%s: it says nothing", at)
+							continue
+						}
+						back, over, under := half(2*first), 0, 0
+						for i := 2*first - 1; i >= 0 && half(i) == back; i-- {
+							over++
+						}
+						for i := 2*last + 2; i < 2*h && half(i) == back; i++ {
+							under++
+						}
+						if over != under {
+							t.Errorf("%s: %d half rows are over it and %d under it", at, over, under)
+						}
+						if over == 1 {
+							halves++
+						}
+						if rows[first][0].bed == back || rows[first][w-1].bed == back {
+							t.Errorf("%s: it goes on to the edge", at)
+						}
+					}
+					if name != "card" {
+						continue
+					}
+					i := slices.IndexFunc(out.Targets, func(g design.Target) bool { return g.Do == do && g.ID == design.CloseKey })
+					y := out.Targets[i].Y - 1
+					more := strings.Contains(strings.Split(ansi.Strip(out.Text), "\n")[y], "more ↓")
+					for x, g := range rows[y] {
+						if g.r != ' ' && !more || g.bed != rows[y][0].bed || g.bed == rows[y+1][w/2].bed {
+							t.Errorf("%s at %dx%d: nothing sets the way out apart, in column %d", d.Name(), w, h, x)
+							break
+						}
+					}
+				}
+			}
+		}
+		if halves == 0 {
+			t.Errorf("%s: no choice is 2 rows tall", d.Name())
+		}
+	}
+}
+
+// Where not all of a card or its details fits on a phone, the row over the way
+// out says so, with how many choices are out of sight. A tap there goes on, and
+// at the end it's gone.
+func TestPhoneSaysThereIsMore(t *testing.T) {
+	said := regexp.MustCompile(`(?:(\d+) )?more ↓`)
+	for _, d := range Designs {
+		for _, w := range []int{34, 46, 55, 70} {
+			for h := 16; h <= 70; h += 3 {
+				for name, make := range map[string]func() *design.Screen{"card": card, "details": sheet} {
+					s := make()
+					if name == "details" {
+						s.Detail.Choices = nil
+					}
+					v, was := design.View{}, len(s.Detail.Choices)+1
+					for turn := 0; ; turn++ {
+						at := fmt.Sprintf("%s, %s at %dx%d, turn %d", d.Name(), name, w, h, turn)
+						if turn > 40 {
+							t.Fatalf("%s: it never ends", at)
+						}
+						out := design.Draw(d, w, h, s, v)
+						text := ansi.Strip(out.Text)
+						hidden := 0
+						for _, c := range s.Detail.Choices {
+							if !strings.Contains(text, "   "+c.Label) {
+								hidden++
+							}
+						}
+						i := slices.IndexFunc(out.Targets, func(g design.Target) bool { return g.Do == design.ScrollTo })
+						m := said.FindStringSubmatch(text)
+						if (i >= 0) != (m != nil) {
+							t.Fatalf("%s: it says %q, and a tap goes on: %v", at, m, i >= 0)
+						}
+						if m == nil {
+							if name == "details" && out.Inside != out.Most {
+								t.Errorf("%s: it doesn't say that there's more", at)
+							}
+							if last := s.Detail.Choices; name == "card" && !strings.Contains(text, "   "+last[len(last)-1].Label) {
+								t.Errorf("%s: it doesn't say that there's more to choose", at)
+							}
+							break
+						}
+						n, _ := strconv.Atoi(m[1])
+						if name == "details" && m[1] != "" || name == "card" && (n < 1 || n > was || turn == 0 && n < hidden) {
+							t.Errorf("%s: it says %q with %d out of sight", at, m[0], hidden)
+						}
+						was = n
+						to, _ := strconv.Atoi(out.Targets[i].ID)
+						if to <= v.Inside || to > out.Most {
+							t.Fatalf("%s: a tap goes from %d to %d of %d", at, v.Inside, to, out.Most)
+						}
+						v.Inside = to
+					}
+				}
+			}
+		}
+	}
+}
+
+// On a phone the charts of details are as wide as those of a page.
+func TestPhoneChartsAreAsWideInDetails(t *testing.T) {
+	width := func(d design.Design, w int, s *design.Screen) (x, wide int) {
+		for _, g := range design.Draw(d, w, 60, s, design.View{}).Targets {
+			if g.Do == design.Travel {
+				x = max(x, g.X+g.W)
+				wide = max(wide, g.W)
+			}
+		}
+		return x, wide
+	}
+	for _, d := range Designs {
+		for _, w := range []int{46, 55, 70} {
+			page := sheet()
+			page.Detail = nil
+			x, wide := width(d, w, page)
+			if dx, dw := width(d, w, sheet()); wide == 0 || dx != x || dw != wide {
+				t.Errorf("%s at %d: a page's are %d wide and end at %d, those in details %d and %d", d.Name(), w, wide, x, dw, dx)
+			}
+		}
+	}
+}
+
 // An option of a setting has the color of how it would be, in its name and at
 // its edge, lit or not: on is green and off is red.
 func TestOptionsHaveTheirColor(t *testing.T) {
@@ -1349,11 +1515,15 @@ func TestOptionsHaveTheirColor(t *testing.T) {
 					edge, _ := pal.Edge(c.Tone)
 					want, _ := colored(edge, .2)
 					found := false
+					side := g.X
+					if design.IsPhone(w) {
+						side++ // a phone's are blocks with a column free at both sides
+					}
 					for y := g.Y; y < g.Y+g.H; y++ {
-						if rows[y][g.X].bed != edge {
-							t.Errorf("%s: its edge is %v", at, rows[y][g.X].bed)
+						if rows[y][side].bed != edge {
+							t.Errorf("%s: its edge is %v", at, rows[y][side].bed)
 						}
-						for x := g.X + 1; x < g.X+g.W; x++ {
+						for x := side + 1; x < g.X+g.W; x++ {
 							if rows[y][x].r != rune(c.Label[0]) || rows[y][x+1].r != rune(c.Label[1]) || found {
 								continue
 							}

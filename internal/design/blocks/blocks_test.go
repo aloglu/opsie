@@ -230,3 +230,27 @@ func TestOnlyTheNameIsOnASection(t *testing.T) {
 		}
 	}
 }
+
+// On a phone nothing is between the head of details and their charts, as
+// nothing is between that of a card and its readings. Text keeps an empty row.
+func TestPhoneChartsTouchTheHead(t *testing.T) {
+	top := func(h int, about ...string) int {
+		s := &design.Screen{Sheet: &design.Sheet{}, Detail: &design.Detail{Title: "photos", About: about, Moment: design.Moment{Live: true},
+			Charts: []design.Chart{{Kind: design.CPU, Name: "CPU", Figure: "1.9", Unit: "%"}}}}
+		y := h
+		for _, g := range design.Draw(Design{}, 55, h, s, design.View{}).Targets {
+			if g.Do == design.Travel {
+				y = min(y, g.Y)
+			}
+		}
+		return y
+	}
+	for h, head := range map[int]int{38: 4, 18: 2} {
+		if y := top(h); y != head {
+			t.Errorf("%d rows: the head has %d rows, and the chart starts in row %d", h, head, y)
+		}
+		if y := top(h, "It's slow."); y != head+3 {
+			t.Errorf("%d rows: under a line of text the chart starts in row %d, not %d", h, y, head+3)
+		}
+	}
+}

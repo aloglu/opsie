@@ -178,6 +178,10 @@ func (m *Model) tapped(t design.Target) tea.Cmd {
 		}
 	case design.FollowLink:
 		return m.openLink(t.ID)
+	case design.ScrollTo:
+		if n, err := strconv.Atoi(t.ID); err == nil && m.modal != nil {
+			m.modal.scroll = min(n, m.modal.most)
+		}
 	case design.Close:
 		if m.find != nil {
 			m.find = nil

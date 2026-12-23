@@ -48,8 +48,24 @@ func TestScrollBarComesAndGoes(t *testing.T) {
 			if with == without {
 				t.Errorf("%v: it doesn't show", size)
 			}
-			if ansi.Strip(with) != ansi.Strip(without) {
-				t.Errorf("%v: something moved for it", size)
+			// It's over what's in one column, where there's no text.
+			a, b := strings.Split(ansi.Strip(with), "\n"), strings.Split(ansi.Strip(without), "\n")
+			thumb := 0
+			for y := range b {
+				is, was := []rune(a[y]), []rune(b[y])
+				if n := len(is) - 1; is[n] == '▐' && was[n] != '▐' {
+					if was[n] != ' ' && (was[n] < '─' || was[n] > '▟') {
+						t.Errorf("%v: it covers %q", size, was[n])
+					}
+					thumb++
+					is[n] = was[n]
+				}
+				if string(is) != string(was) {
+					t.Errorf("%v: something moved for it in row %d", size, y)
+				}
+			}
+			if thumb == 0 {
+				t.Errorf("%v: it isn't at the edge", size)
 			}
 
 			// What scrolls without you doesn't count.

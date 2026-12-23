@@ -535,6 +535,28 @@ func (c *Canvas) Bar(x, y, w int, part float64, color RGB) {
 	}
 }
 
+// thumb is what moves in a scroll bar, h rows of it: the right half of a
+// column. What's behind the cells stays as it is, because many terminals, a
+// phone's among them, go on with that of the last column into their margin,
+// where the bar would be several times as wide.
+func (c *Canvas) thumb(x, y, h int, ink RGB) {
+	for j := y; j < y+h; j++ {
+		p := c.at(x, j)
+		if p == nil {
+			continue
+		}
+		if r := p.rune(); r != ' ' && (r < '─' || r > '▟') {
+			continue // text is never covered
+		}
+		under := p.under()
+		p = c.putRune(x, j, '▐')
+		p.fg, p.bg = Mix(under, ink, thumbInk), under
+	}
+}
+
+// thumbInk is how much of the ink there is in a scroll bar.
+const thumbInk = .2
+
 // Tint mixes a color into a column of cells, such as the line that marks
 // a moment on a chart.
 func (c *Canvas) Tint(x, y, w, h int, color RGB, t float64) {

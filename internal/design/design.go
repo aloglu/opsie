@@ -63,7 +63,10 @@ type Design interface {
 	// color of the section it is, if it's one, and returns the color of the text
 	// on it. Word writes on it, when it's calm, a word that has a color, up to
 	// two columns wider than the word, and returns where it ended. Inside is
-	// their charts, in about as many rows as there are to spare. Figures are
+	// their charts, in about as many rows as there are to spare: on a phone
+	// over the whole width of the screen, as on its pages, with what's written
+	// Pen.Margin from the edge. There row 0 is right under the strip: what's
+	// filled starts in it, and anything else leaves it empty. Figures are
 	// only their readings, in big digits beside each other: what a card has
 	// under its strip.
 	Heading(p *Pen, y int, title string) int
@@ -159,6 +162,8 @@ const (
 	ReadLine
 	// PickFound opens ID, which was found.
 	PickFound
+	// ScrollTo scrolls what's open to row ID of it.
+	ScrollTo
 )
 
 // Target is a rectangle that can be tapped.

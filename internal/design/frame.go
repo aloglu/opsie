@@ -67,7 +67,7 @@ func (d *Drawing) ShowBars() {
 		return
 	}
 	for _, b := range d.bars {
-		d.Screen.Tint(b.x, b.y, 1, b.thumb, b.ink, .2)
+		d.Screen.thumb(b.x, b.y, b.thumb, b.ink)
 	}
 	d.bars = nil
 }
@@ -363,7 +363,7 @@ func (f *frame) bar(x, y, room, length, at int) {
 		thumb := max(room*room/length, 1)
 		by := y + (room-thumb)*at/most
 		if f.v.Bar {
-			f.Tint(x, by, 1, thumb, f.pal.Ink, .2)
+			f.thumb(x, by, thumb, f.pal.Ink)
 		} else {
 			f.out.bars = append(f.out.bars, scrollBarSpec{x: x, y: by, thumb: thumb, ink: f.pal.Ink})
 		}

@@ -129,7 +129,7 @@ On the ground, quiet. Time in *dim*, source in *soft*, text in ink. A warning or
 
 What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.md#what-opens).
 
-A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. How it is, where that has a colour (`Word`), is a label cut out of it, bold on ground, as colours are lost on pink: good for what's fine or on, bad for off, rose for a value of your own. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last. *It last wrote* is a pink heading.
+A popup on *panel*, a phone's page on ground. The **strip** is a whole ramp across: pink, amber or hot by level; title in ground, bold. How it is, where that has a colour (`Word`), is a label cut out of it, bold on ground, as colours are lost on pink: good for what's fine or on, bad for off, rose for a value of your own. Charts are the small version of a page's: heading with figure and note, then 2 to 6 rows; the times once, under the last; on a phone 2 columns from both edges, as on a page. *It last wrote* is a pink heading.
 
 **A card's readings** (`Design.Figures`) are on *panel*, with nothing filled behind them. Each has a ribbon over it as a heading has: its name filled with its kind's ramp, amber or hot by its level, and then the hatching. The note is at the end of it only if there's one reading; beside each other they'd be taken for the next one's. The figure is in big digits, in ink or its level's colour, under the name, and a row apart from it where there's room.
 

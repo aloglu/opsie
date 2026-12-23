@@ -121,3 +121,26 @@ func TestTextHasNoControlCharacters(t *testing.T) {
 		}
 	}
 }
+
+// The scroll bar is half a column. It leaves what's behind the cells as it is:
+// terminals go on with that of the last column into their margin.
+func TestThumbStaysInItsColumn(t *testing.T) {
+	red, ink := Hex("#aa2030"), Hex("#ffffff")
+	c := NewCanvas(4, 3, Hex("#101018"))
+	c.Rect(0, 1, 4, 1, red)
+	c.Text(3, 2, "x", ink, false)
+	var was []RGB
+	for y := range 3 {
+		was = append(was, c.at(3, y).bg)
+	}
+	c.thumb(3, 0, 5, ink) // and nothing under the screen
+	for y, r := range []rune("▐▐x") {
+		p := c.at(3, y)
+		if p.rune() != r {
+			t.Errorf("row %d has %q, not %q", y, p.rune(), r)
+		}
+		if p.bg != was[y] {
+			t.Errorf("row %d has %v behind it, not %v", y, p.bg, was[y])
+		}
+	}
+}

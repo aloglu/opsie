@@ -568,6 +568,13 @@ func columns(p *design.Pen, y int, list []design.Chart) int {
 // Inside is one small picture of all there is about something, with a row
 // for each chart over it.
 func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.Moment) int {
+	in := 0
+	if p.Phone {
+		in = margin // only the picture goes on to the edge
+		if y == 0 {
+			y, rows = 1, rows-1 // the names are apart from the strip
+		}
+	}
 	views, made := parted(list)
 	for n, v := range views {
 		if n > 0 {
@@ -579,10 +586,10 @@ func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.M
 		}
 		for i := range v {
 			c := &v[i]
-			p.Text(0, y, "■", swatch(v, i), false)
-			p.Text(2, y, design.Fit(c.Name, p.W/2), idle, false)
-			p.Text(nameW+4, y, figureOf(c), said(c.Level, ink), true)
-			p.Right(p.W, y, design.Fit(c.Note, p.W-nameW-figureW-6), soft, false)
+			p.Text(in, y, "■", swatch(v, i), false)
+			p.Text(in+2, y, design.Fit(c.Name, p.W/2), idle, false)
+			p.Text(in+nameW+4, y, figureOf(c), said(c.Level, ink), true)
+			p.Right(p.W-in, y, design.Fit(c.Note, p.W-2*in-nameW-figureW-6), soft, false)
 			y++
 		}
 		h := min(max(rows/len(views)-len(v)-2, 4), 10)
@@ -592,7 +599,7 @@ func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.M
 		if i > 0 || len(views) > 0 {
 			y++
 		}
-		y = bars(p, 0, y, p.W, &made[i])
+		y = bars(p, in, y, p.W-2*in, &made[i])
 	}
 	return y
 }

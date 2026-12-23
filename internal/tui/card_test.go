@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/aloglu/opsie/internal/term"
+
 	"github.com/aloglu/opsie/internal/design"
 	"github.com/aloglu/opsie/internal/health"
 )
@@ -272,5 +274,33 @@ func TestStoppedOnPurposeIsFine(t *testing.T) {
 		if opens := m.detailFor(p).opens(); slices.Contains(opens, p) {
 			t.Errorf("%s opens itself: %v", p, opens)
 		}
+	}
+}
+
+// On a phone a tap on "3 more ↓" scrolls on, to the last of what can be done.
+func TestMoreScrollsOn(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 46, 30
+	m.switchTab(tabServices)
+	m.openItem(tabServices, "proj:site")
+	taps := 0
+	for ; taps < 20; taps++ {
+		m.render()
+		i := slices.IndexFunc(m.targets, func(g design.Target) bool { return g.Do == design.ScrollTo })
+		if i < 0 {
+			break
+		}
+		if text := shown(m); !strings.Contains(text, " more ↓") {
+			t.Fatalf("it doesn't say that there's more:\n%s", text)
+		}
+		g := m.targets[i]
+		m.Update(tea.MouseClickMsg{X: g.X + g.W/2, Y: g.Y, Button: tea.MouseLeft})
+		if m.modal == nil {
+			t.Fatal("it closed")
+		}
+	}
+	list := m.opened(m.modal).btns
+	if last := list[len(list)-2].label; taps == 0 || taps == 20 || !strings.Contains(shown(m), last) {
+		t.Errorf("after %d taps %s is out of sight:\n%s", taps, last, shown(m))
 	}
 }

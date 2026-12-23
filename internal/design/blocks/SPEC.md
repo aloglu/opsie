@@ -174,9 +174,9 @@ What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.m
 - An empty row, then what there is to say, 4 columns from both sides. Tables and links reach out 2 columns further on both sides with their bands, so that their names are under everything else's.
 - An empty row, then the **choices**, as far out as those bands, a row each, taking turns between *foot* and `mix(panel, foot, .55)`, with an empty row between two groups and one under them. The letter in *soft*, bold; the name in white, bold; what comes of it in *soft*, from column 25; and *suggested* or *now* after it in mint, bold. The first column is a solid edge: mint for what's called for, amber for careful, coral for drastic; an option of a setting has mint for on and coral for off, there and on its name. The one that's lit is cream with ground, and keeps its colours.
 
-Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from 70 columns they're in two columns of the same width, and what's too long for one has the whole row. The log's title is cream, its lines on *ground*. The scrollbar is in the popup's last column.
+Charts are tiles. Fact names are in *soft*, up to 16 columns, values white; from 70 columns they're in two columns of the same width, and what's too long for one has the whole row. The log's title is cream, its lines on *ground*. The scrollbar is the right half of the popup's last column.
 
-**On a phone** the head is 4 rows (2 under 20 rows), with the title and the state on rows of their own and `✕` at the right. All of it is on ground. Choices run from edge to edge, 3 rows tall or 2, on *raised* and `mix(raised, panel, .35)` in turns, without letters, what comes of it at the right end or, if it's too long for that, under the name. The way out is a block of *raised*, 3 rows (1 when under 20), over the tabs; the lit one is cream.
+**On a phone** the head is 4 rows (2 under 20 rows), with the title and the state on rows of their own and `✕` at the right. All of it is on ground. Charts run from edge to edge, and touch the head if nothing is said before them, as a card's readings do (`TestPhoneChartsTouchTheHead`). Choices are blocks with a column of ground at both sides, 3 rows tall or 2 (from half a row to half a row, `▀`), with the text in the middle, on *raised* and `mix(raised, panel, .35)` in turns, without letters, what comes of it at the right end or, if it's too long for that, under the name. The way out is a block of *raised*, 3 rows (1 when under 20), over the tabs and under an empty row; the lit one is cream.
 
 ## An action
 
@@ -206,7 +206,7 @@ Found while building Overview with real data. These hold, not the reference:
 - In a tile of bars, a part that's at its warning or problem line is amber or coral.
 - Amounts in lists are figures with a line; the reference had bars over the whole row.
 - A told row may have a side text too, at its right end.
-- The scrollbar is the page's colours mixed .2 with white, not .4: the reference's was too strong.
+- The scrollbar is half a column, the page's colours mixed .2 with white, not .4: the reference's was too strong.
 
 ## Don't
 

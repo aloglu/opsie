@@ -17,7 +17,7 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 - **Charts sit at the top with nothing above them** (`TestChartsAreAtTheTop`). Services shows apps at the top according to the active design: tiles in Blocks, a list in Ribbon and Horizon (`TestServicesTiles`, `TestAppsAsAList`). When drawn as tiles, every row has an equal number of tiles at any width; *All apps* and *System* join as summary tiles when needed (`TestTileRows`).
 - **Side-by-side sections have equal width** and fill their rows at every width (`TestSections`, `TestOverviewLinesUp`).
 - **Page names stay calm.** Tab labels never change color to signal errors; Overview shows what needs attention (`TestTabsStayCalm`).
-- **The scrollbar auto-hides.** It appears only while scrolling and for 3 seconds afterward, without shifting content (`TestScrollBarComesAndGoes`).
+- **The scrollbar auto-hides.** It appears only while scrolling and for 3 seconds afterward, without shifting content (`TestScrollBarComesAndGoes`). It is half a column wide and never changes a cell's background, because phone terminals stretch the background of the last column into the screen margin (`TestThumbStaysInItsColumn`).
 - **The phone navigation bar stays still.** Highlighting or opening an item never shifts labels in the phone bar (`TestPhoneBarStaysPut`).
 - **Problems appear first.** Items that need attention appear worst-first on Overview and on their own page, using the same style. Warnings that say the same thing share one row that opens to each of them; problems never do (`TestAlikeWarningsShareARow`). Overview shows the worst five plus a row that opens the rest. Opening an item on Overview opens it in place with a button to jump to its page (`TestOverviewListsWhatNeedsYou`, `TestOpenPage`, `TestDesignedItemsOpen`).
 - **Tables on a page align their columns** (`TestTablesLineUp`).
@@ -44,7 +44,7 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
   - A card that has room for everything has no **Details**.
   - An item with nothing to do about it opens as its details.
   - A list, such as the backups of an app, opens complete, with the choices below it.
-- **Cards and details open the same way everywhere:** as a popup on desktop and as a full page on a phone (`TestDetailsOpenTheSameWayEverywhere`).
+- **Cards and details open the same way everywhere:** as a popup on desktop and as a full page on a phone (`TestDetailsOpenTheSameWayEverywhere`). On a phone, charts in details are as wide as those of a page (`TestPhoneChartsAreAsWideInDetails`).
 - **`esc` goes back one step:** from the details to their card, then to where you opened the card. **Close**, **Back**, `✕`, and a tap beside the popup do the same (`TestDetailsAreBehindTheCard`, `TestDetailViewsCloseWithTheirX`).
 - **What is open is what you control.** The page behind it stays exactly as it was, and so does a card behind its details: they show no cursor, time, or range from what is open (`TestThePageBehindStays`). The next item opens at the same time (`TestTheNextItemKeepsTheTime`).
 - **What runs well is green**, whatever else there is to say about it (`TestRunningIsGreen`).
@@ -55,6 +55,8 @@ Every interaction gives the same result everywhere. The same key, tap, or gestur
 ## Choices
 
 - **A choice is always in the same place.** Choices have fixed groups: look, run, change, and snooze. In each group they go from harmless to destructive. The state of the item never moves them (`TestArrange`, `TestChoicesAreWhereTheyAlwaysAre`).
+- **On a phone, choices are blocks with their text in the middle**, and an empty row sets **Close** or **Back** apart from what is above it (`TestPhoneChoicesAreInTheMiddle`).
+- **On a phone, that row says when there is more to scroll to:** `3 more ↓` counts the choices out of sight, and `more ↓` is for details. A tap on it scrolls down, and it goes away at the end (`TestPhoneSaysThereIsMore`, `TestMoreScrollsOn`).
 - **Each choice says what comes of it**, in a few words beside its name (`TestEveryFixSaysWhatComesOfIt`, `TestCardsSayItAll`).
 - **Order, words, and color come from one shared table** (`internal/health/effect.go`, `TestEveryFixHasAnEffect`). The choices in a question carry the same severity color at their edge.
 - **At most one choice is *suggested***, when something calls for it. A choice that ends or destroys something never is (`TestChoicesAreWhereTheyAlwaysAre`).

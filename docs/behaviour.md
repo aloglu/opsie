@@ -15,7 +15,7 @@ It's all built, in `internal/tui` and the frame in `internal/design`. The rules 
 
 **Empty rows**, where the screen isn't short: one over a page's first line or charts; one over its note, which on Overview is the title, and one over what needs you; on Logs one over and under the line between the chart and the log. A table has one over its title at every size. Text stays two columns from both edges, so also from the scroll bar.
 
-**The scroll bar** is only there while you scroll: it comes when a key or the wheel moved what's on the screen, and goes three seconds after the last time. It's over what's there, so nothing moves for it. Opening a page, or a log that follows its newest line, doesn't show it (`View.Bar`, `internal/tui/scrollbar.go`, `TestScrollBarComesAndGoes`).
+**The scroll bar** is only there while you scroll: it comes when a key or the wheel moved what's on the screen, and goes three seconds after the last time. It's over what's there, so nothing moves for it. It's the right half of the last column (`Canvas.thumb`), and what's behind the cells stays: a phone's terminal goes on with that into its margin. Opening a page, or a log that follows its newest line, doesn't show it (`View.Bar`, `internal/tui/scrollbar.go`, `TestScrollBarComesAndGoes`).
 
 These numbers are in `frame.go`. (The reference has phones under 72; ten names need 76.)
 
@@ -363,13 +363,13 @@ From the top:
 
 1. The **head**, two lines on the colour of its level. The title and the way out: `esc Close` or `esc Back` (on a phone `✕`). Under them how it is, and `‹ 12 of 51 ›` when there are others to go to, at every size (`TestEveryDesignSaysWhereItIs`). A popup in a short window has one line for all of it. **What's fine is green**: *running*, *answers*, *healthy* (`Detail.Fine`). What runs is green too when there's something to say about it that isn't a problem, such as a stopped container in its app (`TestRunningIsGreen`).
 2. How the last thing that was done to it went, until that's old, and that it was put off.
-3. Its **readings** now, in big digits beside each other: an app's CPU, Memory and Network, a disk's use, an agent's tokens. 7 rows, 6 on a phone, 5 when short. Where there's no room for them, or under 14 columns for each, they're facts.
+3. Its **readings** now, in big digits beside each other: an app's CPU, Memory and Network, a disk's use, an agent's tokens. 7 rows, 6 on a phone, or 5 there if what's under them doesn't all fit, 5 when short. Where there's no room for them, or under 14 columns for each, they're facts.
 4. The first paragraph of what it means. Without that and without readings, its first four facts that don't open anything.
 5. **Before this**, when something went wrong and something changed in the hour before it began: *Updated photos · 4m earlier*. It's what was done to the same thing, or to the app or tunnel behind a site, and else the latest; the details have five. It opens the action, or *Events*. It's only there for what can break (`breaks` in `before.go`), not for findings such as updates that wait, and what changes nothing that runs isn't told (`TestWhatChangedBefore`, `TestFindingsHaveNothingBefore`).
 6. The question it asks, if it does: *Is it meant to be open?* What can be done is then the answers to it: *Yes, allow it*, *No, make it private*, *Ask me tomorrow* (`Result.Ask`, `Fix.Answer`).
 7. The **choices**, a row each: a letter, a name, and what comes of it.
 
-A card is 66 columns wide, or 78 with three readings, which on a phone are in two rows (`figureRows`), and as tall as it needs to be. The choices are always in sight; if there's too much over them, that scrolls. On a phone all of it scrolls but the head and the way out, and a choice is 3 rows tall, or 2 if they don't fit otherwise.
+A card is 66 columns wide, or 78 with three readings, which on a phone are in two rows (`figureRows`), and as tall as it needs to be. The choices are always in sight; if there's too much over them, that scrolls. On a phone what's under the readings scrolls, down to an empty row over the way out. A choice is a block there, with a column free at both sides like the way out: 3 rows tall, or 2 if they don't fit otherwise, and one more if what comes of it is under its name. Nothing is in the middle of 2 rows, so those blocks start and end half a row in (`bigList`, `TestPhoneChoicesAreInTheMiddle`). While choices are out of sight under the others, the empty row says how many, `3 more ↓` in *soft*, and in details that go on `more ↓`. A tap there scrolls on by what's in sight less two rows (`ScrollTo`, `TestPhoneSaysThereIsMore`).
 
 ### The details
 
@@ -377,7 +377,7 @@ The same popup, 100 columns wide, with *details* after the title. In this order:
 
 1. The head.
 2. What it means.
-3. **Charts** of it, at the page's moment. `h` has [the same ranges as the pages](#what-the-graphs-show), and `←` `→` move in time; on a phone there's a button for the range beside *Back*, and a tap on a chart goes there. Their note has the average and the highest.
+3. **Charts** of it, at the page's moment. `h` has [the same ranges as the pages](#what-the-graphs-show), and `←` `→` move in time; on a phone they're as wide as a page's (`TestPhoneChartsAreAsWideInDetails`), and right under the head if they come first and the design fills them (`Design.Inside`), there's a button for the range beside *Back*, and a tap on a chart goes there. Their note has the average and the highest.
 4. **Facts**: name and value. One that opens something is in the link's colour. One a row where there are under 70 columns, beside each other otherwise.
 5. The rest of its text, then tables as on a page whose rows open, and links to other things.
 6. **It last wrote**: its last lines of log, up to 8, newest first as on Logs. `It wrote by 18:45` away from now.

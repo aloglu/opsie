@@ -134,7 +134,7 @@ Time in soft, source in soft, text in ink, from column 22 (28 from 120 columns, 
 
 What's on them, and in what order: [docs/behaviour.md](../../../docs/behaviour.md#what-opens).
 
-A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. How it is has a colour (`Word`) where that says something, bold and lighter until it reads: meadow for what's fine or on, *bad* for off, heather for a value of your own. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end.
+A popup on *panel*, a phone's page on ground. The **strip** is `mix(C, panel, .75 × i/w)`, C being `#3b556b`, or `#8a6120` for a warning, `#a3423a` for a problem; title in ink, bold. How it is has a colour (`Word`) where that says something, bold and lighter until it reads: meadow for what's fine or on, *bad* for off, heather for a value of your own. All charts of a thing are one small landscape, with a row for each above it: swatch, name, figure, and its note at the right end. On a phone the picture runs from edge to edge.
 
 **A card's readings** (`Design.Figures`) are each in the light of its kind, which falls in from the left over *panel* and runs out: the middle of its ramp, .5, but for a calm CPU the green at .2, as its middle is of being busy; amber or red by its level. The name in foam, bold, its note in *idle*, lighter where the light behind it is strong, the figure in big digits in ink. The last row is its day as if seen from far away, the line that rows of a list have, but not where there are only 5 rows: it would be over the digits.
 

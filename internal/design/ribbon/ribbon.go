@@ -607,10 +607,17 @@ func parts(p *design.Pen, x, y, w int, c *design.Chart) int {
 }
 
 func (Design) Inside(p *design.Pen, y, rows int, list []design.Chart, m design.Moment) int {
+	in := 0
+	if p.Phone {
+		in = margin // as on a page
+		if y == 0 {
+			y, rows = 1, rows-1 // apart from the strip
+		}
+	}
 	h := min(max((rows-1)/len(list), 3), 7)
 	last := lastTimed(list)
 	for i, c := range list {
-		y = chart(p, 0, y, p.W, h-1, &c, m, i == last)
+		y = chart(p, in, y, p.W-2*in, h-1, &c, m, i == last)
 	}
 	return y
 }
